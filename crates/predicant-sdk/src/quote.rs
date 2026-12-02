@@ -8,7 +8,13 @@ use crate::{order_state, Batch, Market, Order};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Quote {
-    pub side: u8,
+    /// "yes" or "no"
+    pub side: &'static str,
+    /// "buy" or "sell"
+    pub action: &'static str,
+    #[serde(skip)]
+    pub side_code: u8,
+    #[serde(skip)]
     pub is_buy: bool,
     pub shares: u64,
     /// Collateral paid (buy) or received before fee (sell), in base units.
@@ -29,6 +35,9 @@ pub fn quote(m: &Market, open_batch: Option<&Batch>, side: u8, is_buy: bool, sha
     let mut orders: Vec<Order> = open_batch
         .map(|b| b.orders.iter().filter(|o| o.state == order_state::PENDING).cloned().collect())
         .unwrap_or_default();
+    if orders.len() >= predicant::state::MAX_ORDERS {
+        return None; // the open batch is full; the order would go in the next one
+    }
     let others = orders.len();
     orders.push(Order {
         owner: Pubkey::default(),
@@ -43,7 +52,7 @@ pub fn quote(m: &Market, open_batch: Option<&Batch>, side: u8, is_buy: bool, sha
     let state = m.lmsr();
     let (mask, c) = clearing::find_mask(&state, &orders, m.fee_bps);
     let me = orders.len() - 1;
-    if mask & (1 << me) != 0 {
+    if mask & (1u32 << me) != 0 {
         return None;
     }
     let f = c.fills[me];
@@ -54,7 +63,9 @@ pub fn quote(m: &Market, open_batch: Option<&Batch>, side: u8, is_buy: bool, sha
     };
     let suggested_limit = if is_buy { slip(f.amount + f.fee, true) } else { slip(f.amount.saturating_sub(f.fee), false) };
     Some(Quote {
-        side,
+        side: if side == crate::side::YES { "yes" } else { "no" },
+        action: if is_buy { "buy" } else { "sell" },
+        side_code: side,
         is_buy,
         shares,
         amount: f.amount,
@@ -66,9 +77,21 @@ pub fn quote(m: &Market, open_batch: Option<&Batch>, side: u8, is_buy: bool, sha
     })
 }
 
-/// Largest number of shares a buyer can get for `budget` (fee included), by bisection.
-pub fn shares_for_budget(m: &Market, open_batch: Option<&Batch>, side: u8, budget: u64) -> Option<Quote> {
-    let (mut lo, mut hi) = (0u64, budget.saturating_mul(100).max(1));
+/// Largest number of shares a buyer can get for `budget` (fee included) while
+/// leaving `slippage_bps` of headroom for other orders in the batch, by
+/// bisection. The returned quote's `suggested_limit` is the full budget.
+pub fn shares_for_budget(m: &Market, open_batch: Option<&Batch>, side: u8, budget: u64, slippage_bps: u16) -> Option<Quote> {
+    let target = (budget as u128 * 10_000 / (10_000 + slippage_bps as u128)) as u64;
+    // Grow the upper bound until it costs more than the budget (cheap outcomes
+    // can cost far less than 0.01 per share).
+    let mut hi = target.max(1);
+    for _ in 0..40 {
+        match quote(m, open_batch, side, true, hi, 0) {
+            Some(q) if q.amount + q.fee <= target => hi = hi.saturating_mul(2),
+            _ => break,
+        }
+    }
+    let mut lo = 0u64;
     let mut best = None;
     for _ in 0..64 {
         if lo >= hi {
@@ -76,12 +99,15 @@ pub fn shares_for_budget(m: &Market, open_batch: Option<&Batch>, side: u8, budge
         }
         let mid = lo + (hi - lo).div_ceil(2);
         match quote(m, open_batch, side, true, mid, 0) {
-            Some(q) if q.amount + q.fee <= budget => {
+            Some(q) if q.amount + q.fee <= target => {
                 lo = mid;
                 best = Some(q);
             }
             _ => hi = mid - 1,
         }
     }
-    best
+    best.map(|mut q| {
+        q.suggested_limit = budget;
+        q
+    })
 }

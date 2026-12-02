@@ -26,8 +26,13 @@ use crate::state::Shared;
 
 pub struct X402 {
     pub fee_payer: Option<Keypair>,
+    /// Payment signatures that confirmed (and so may be served again on retry).
     pub used: Mutex<HashSet<String>>,
 }
+
+/// Most the gateway will pay as fee payer: a compute-unit limit and price cap.
+const MAX_CU_LIMIT: u32 = 200_000;
+const MAX_CU_PRICE_MICRO_LAMPORTS: u64 = 50_000;
 
 pub fn network(cluster: &str) -> &'static str {
     if cluster == "mainnet" {
@@ -95,7 +100,7 @@ fn parse_tx(wire: &[u8]) -> Option<ParsedTx> {
     let message = wire.get(i..)?.to_vec();
     let m = &message;
     let mut j = 0;
-    let versioned = m[0] & 0x80 != 0;
+    let versioned = *m.first()? & 0x80 != 0;
     if versioned {
         if m[0] & 0x7f != 0 {
             return None; // only v0
@@ -138,14 +143,39 @@ fn parse_tx(wire: &[u8]) -> Option<ParsedTx> {
 
 const COMPUTE_BUDGET: Pubkey = Pubkey::from_str_const("ComputeBudget111111111111111111111111111111");
 
-/// Check that the transaction only pays `amount` of `asset` to `pay_to`'s token account.
-fn verify(p: &ParsedTx, asset: &Pubkey, pay_to: &Pubkey, amount: u64) -> Result<Pubkey, String> {
+/// Check that the transaction only pays `amount` of `asset` to `pay_to`'s
+/// token account, from an account that is not the gateway's fee payer, with
+/// at most a capped compute budget. The fee payer may appear only as the
+/// transaction's fee payer, never inside an instruction.
+fn verify(p: &ParsedTx, asset: &Pubkey, pay_to: &Pubkey, amount: u64, fee_payer: Option<&Pubkey>) -> Result<Pubkey, String> {
     let dest = pda::ata(pay_to, asset, &TOKEN_PROGRAM);
     let mut paid = false;
     let mut payer = None;
     for (prog, accts, data) in &p.ixs {
         let program = p.keys.get(*prog as usize).ok_or("bad program index")?;
+        if let Some(fp) = fee_payer {
+            for a in accts {
+                if p.keys.get(*a as usize) == Some(fp) {
+                    return Err("the gateway's fee payer may not appear in an instruction".into());
+                }
+            }
+        }
         if *program == COMPUTE_BUDGET {
+            match data.first() {
+                Some(2) if data.len() == 5 => {
+                    let units = u32::from_le_bytes(data[1..5].try_into().unwrap());
+                    if units > MAX_CU_LIMIT {
+                        return Err(format!("compute-unit limit above {MAX_CU_LIMIT}"));
+                    }
+                }
+                Some(3) if data.len() == 9 => {
+                    let price = u64::from_le_bytes(data[1..9].try_into().unwrap());
+                    if price > MAX_CU_PRICE_MICRO_LAMPORTS {
+                        return Err(format!("compute-unit price above {MAX_CU_PRICE_MICRO_LAMPORTS} micro-lamports"));
+                    }
+                }
+                _ => return Err("only SetComputeUnitLimit and SetComputeUnitPrice are allowed".into()),
+            }
             continue;
         }
         if *program != TOKEN_PROGRAM {
@@ -158,6 +188,9 @@ fn verify(p: &ParsedTx, asset: &Pubkey, pay_to: &Pubkey, amount: u64) -> Result<
         let key = |i: usize| p.keys.get(accts[i] as usize).copied().ok_or("bad account index");
         if key(1)? != *asset || key(2)? != dest {
             return Err("transfer must send the required asset to payTo".into());
+        }
+        if key(0)? == dest {
+            return Err("source and destination are the same account".into());
         }
         let amt = u64::from_le_bytes(data[1..9].try_into().unwrap());
         if amt != amount || paid {
@@ -199,7 +232,8 @@ pub async fn premium_history(
     let Some(wire) = B64.decode(tx_b64).ok() else { return fail("transaction is not base64".into()) };
     let Some(mut p) = parse_tx(&wire) else { return fail("unsupported transaction format".into()) };
     let (asset, pay_to) = (st.cfg.collateral_mint.unwrap(), st.cfg.x402_pay_to.unwrap());
-    let payer = match verify(&p, &asset, &pay_to, st.cfg.x402_price) {
+    let fp_key = x.fee_payer.as_ref().map(|k| k.pubkey());
+    let payer = match verify(&p, &asset, &pay_to, st.cfg.x402_price, fp_key.as_ref()) {
         Ok(p) => p,
         Err(e) => return fail(e),
     };
@@ -216,12 +250,19 @@ pub async fn premium_history(
         signed.extend_from_slice(s);
     }
     signed.extend_from_slice(&p.message);
-    let sig = match st.rpc.send_transaction(&signed).await {
-        Ok(s) => s,
-        Err(e) => return fail(format!("payment rejected: {e}")),
+    // The transaction's id is its first signature; a client retrying the same
+    // payment gets the data again instead of paying twice.
+    let sig = match p.sigs.first() {
+        Some(s) if s.iter().any(|b| *b != 0) => bs58_encode(s),
+        _ => return fail("the payment transaction is not signed".into()),
     };
-    if !x.used.lock().await.insert(sig.clone()) {
-        return fail("payment already used".into());
+    if !x.used.lock().await.contains(&sig) {
+        if let Err(e) = st.rpc.send_transaction(&signed).await {
+            let msg = e.to_string();
+            if !msg.contains("already been processed") && !msg.contains("AlreadyProcessed") {
+                return fail(format!("payment rejected: {msg}"));
+            }
+        }
     }
     // Wait for confirmation.
     let mut ok = false;
@@ -240,12 +281,86 @@ pub async fn premium_history(
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
     if !ok {
-        return fail("payment not confirmed in time".into());
+        return fail("payment not confirmed yet; retry with the same PAYMENT-SIGNATURE to receive the data once it confirms".into());
     }
+    x.used.lock().await.insert(sig.clone());
     let c = st.cache.read().await;
-    let body = json!({"market": addr, "points": c.history.get(&addr).cloned().unwrap_or_default()});
+    let body = json!({
+        "market": addr,
+        "fills": c.fills.get(&addr).cloned().unwrap_or_default(),
+        "points": c.history.get(&addr).cloned().unwrap_or_default(),
+    });
     let receipt = json!({"success": true, "transaction": sig, "network": network(&st.cfg.cluster), "payer": payer.to_string()});
     let mut resp = Json(body).into_response();
     resp.headers_mut().insert("PAYMENT-RESPONSE", HeaderValue::from_str(&B64.encode(receipt.to_string())).unwrap());
     resp
+}
+
+fn bs58_encode(b: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let mut digits: Vec<u8> = vec![0];
+    for &byte in b {
+        let mut carry = byte as u32;
+        for d in digits.iter_mut() {
+            carry += (*d as u32) << 8;
+            *d = (carry % 58) as u8;
+            carry /= 58;
+        }
+        while carry > 0 {
+            digits.push((carry % 58) as u8);
+            carry /= 58;
+        }
+    }
+    let mut out = String::new();
+    for &byte in b {
+        if byte == 0 { out.push('1'); } else { break; }
+    }
+    for &d in digits.iter().rev() {
+        out.push(ALPHABET[d as usize] as char);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tx_with(ixs: Vec<(Pubkey, Vec<Pubkey>, Vec<u8>)>, payer: Pubkey) -> ParsedTx {
+        let mut keys = vec![payer];
+        let mut compiled = vec![];
+        for (prog, accts, data) in ixs {
+            let mut idx = |k: Pubkey| {
+                if let Some(i) = keys.iter().position(|x| *x == k) { i as u8 } else { keys.push(k); (keys.len() - 1) as u8 }
+            };
+            let pi = idx(prog);
+            let ai: Vec<u8> = accts.into_iter().map(&mut idx).collect();
+            compiled.push((pi, ai, data));
+        }
+        ParsedTx { sig_count: 1, sigs: vec![[1u8; 64]], message: vec![], keys, ixs: compiled }
+    }
+
+    fn transfer(src: Pubkey, mint: Pubkey, dst: Pubkey, auth: Pubkey, amount: u64) -> (Pubkey, Vec<Pubkey>, Vec<u8>) {
+        let mut d = vec![12u8];
+        d.extend_from_slice(&amount.to_le_bytes());
+        d.push(6);
+        (TOKEN_PROGRAM, vec![src, mint, dst, auth], d)
+    }
+
+    #[test]
+    fn refuses_fee_payer_as_authority_and_high_priority_fees() {
+        let (mint, pay_to, fp, user) = (Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique());
+        let dst = pda::ata(&pay_to, &mint, &TOKEN_PROGRAM);
+        let src = pda::ata(&user, &mint, &TOKEN_PROGRAM);
+        let ok = tx_with(vec![transfer(src, mint, dst, user, 100)], fp);
+        assert!(verify(&ok, &mint, &pay_to, 100, Some(&fp)).is_ok());
+        let fp_src = pda::ata(&fp, &mint, &TOKEN_PROGRAM);
+        let bad = tx_with(vec![transfer(fp_src, mint, dst, fp, 100)], fp);
+        assert!(verify(&bad, &mint, &pay_to, 100, Some(&fp)).is_err());
+        let mut price = vec![3u8];
+        price.extend_from_slice(&10_000_000u64.to_le_bytes());
+        let pricey = tx_with(vec![(COMPUTE_BUDGET, vec![], price), transfer(src, mint, dst, user, 100)], fp);
+        assert!(verify(&pricey, &mint, &pay_to, 100, Some(&fp)).is_err());
+        assert!(parse_tx(&[0u8]).is_none());
+        assert!(parse_tx(&[]).is_none());
+    }
 }

@@ -35,6 +35,24 @@ pub struct Point {
     pub signature: String,
 }
 
+/// One delivered order: who traded what, at what price.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Fill {
+    pub market: String,
+    pub batch_id: u64,
+    pub index: u8,
+    pub owner: String,
+    pub side: String,
+    pub action: String,
+    pub shares: u64,
+    pub amount: u64,
+    pub fee: u64,
+    pub filled: bool,
+    pub slot: u64,
+    pub ts: Option<i64>,
+    pub signature: String,
+}
+
 #[derive(Default)]
 pub struct Cache {
     pub slot: u64,
@@ -44,6 +62,9 @@ pub struct Cache {
     pub batches: HashMap<Pubkey, Vec<(Pubkey, Batch)>>,
     pub vaults: HashMap<Pubkey, u64>,
     pub history: HashMap<String, Vec<Point>>,
+    pub fills: HashMap<String, Vec<Fill>>,
+    /// Serialized view of each market as last broadcast (change detection).
+    pub last_views: HashMap<Pubkey, String>,
     /// Newest program signature already ingested.
     pub last_signature: Option<String>,
 }

@@ -27,6 +27,7 @@ anchor-spl = { version = "1.2.2", features = ["token", "token_2022", "token_2022
 fixed = "1"
 solana-sha256-hasher = "3"
 solana-security-txt = "1"
+solana-instructions-sysvar = "3"
 
 [dev-dependencies]
 litesvm = "0.15.0"

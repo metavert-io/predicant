@@ -128,7 +128,15 @@ pub async fn send(
         if Instant::now() > deadline {
             return Err(SendError::Timeout);
         }
-        let st = rpc.signature_statuses(std::slice::from_ref(&signature)).await?;
+        let st = match rpc.signature_statuses(std::slice::from_ref(&signature)).await {
+            Ok(s) => s,
+            // A transient RPC failure says nothing about the transaction: keep polling.
+            Err(e) if e.is_transient() || matches!(e, RpcError::Rpc { .. }) => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
         let ms = start.elapsed().as_millis() as u64;
         if let Some(Some(s)) = st.first() {
             if let Some(e) = &s.err {

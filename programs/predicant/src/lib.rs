@@ -66,10 +66,10 @@ pub mod predicant {
         trade::place_order(ctx, batch_id, side, is_buy, shares, limit)
     }
 
-    /// Clear a closed batch at one price per side. Bit i of `excluded_mask`
-    /// leaves order i out (only the strictest limits may be left out).
-    pub fn clear_batch(ctx: Context<ClearBatch>, excluded_mask: u32) -> Result<()> {
-        trade::clear_batch(ctx, excluded_mask)
+    /// Clear a closed batch at one price per side. The program leaves out only
+    /// the orders whose limits cannot be met; anyone may call it.
+    pub fn clear_batch(ctx: Context<ClearBatch>) -> Result<()> {
+        trade::clear_batch(ctx)
     }
 
     /// Deliver a cleared order's tokens or collateral to its owner. Anyone may call.

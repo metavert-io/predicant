@@ -33,8 +33,11 @@ pub fn fmt_time(ts: i64) -> String {
 }
 
 pub fn fmt_scaled(v: i128, expo: i32) -> String {
+    if !(-30..=30).contains(&expo) {
+        return format!("{v}e{expo}");
+    }
     if expo >= 0 {
-        return (v * 10i128.pow(expo as u32)).to_string();
+        return v.checked_mul(10i128.pow(expo as u32)).map(|x| x.to_string()).unwrap_or_else(|| format!("{v}e{expo}"));
     }
     let d = (-expo) as u32;
     let base = 10i128.pow(d);

@@ -35,8 +35,8 @@ pub struct BatchCleared {
     pub batch_id: u64,
     pub filled: u8,
     pub excluded: u8,
-    pub net_yes: i64,
-    pub net_no: i64,
+    pub net_yes: i128,
+    pub net_no: i128,
     pub price_yes_e12: u64,
     pub price_no_e12: u64,
     pub marginal_yes_e12: u64,
@@ -53,9 +53,15 @@ pub struct OrderClaimed {
     pub batch_id: u64,
     pub index: u8,
     pub owner: Pubkey,
+    /// order_state::FILLED or EXCLUDED before this claim.
     pub state: u8,
+    pub side: u8,
+    pub is_buy: bool,
     pub shares: u64,
-    pub amount: u64,
+    /// Collateral the order paid (buy) or received before fee (sell); 0 if left out.
+    pub filled_amount: u64,
+    /// Collateral sent to the owner by this claim (refund or proceeds).
+    pub paid_out: u64,
     pub fee: u64,
 }
 
@@ -63,7 +69,7 @@ pub struct OrderClaimed {
 #[derive(Debug, Clone)]
 pub struct Observed {
     pub market: Pubkey,
-    pub value: i64,
+    pub value: i128,
     pub publish_time: i64,
     pub by: Pubkey,
     pub challenge_end_slot: u64,
@@ -75,7 +81,7 @@ pub struct Observed {
 pub struct Settled {
     pub market: Pubkey,
     pub outcome: u8,
-    pub value: i64,
+    pub value: i128,
     pub settled_by: Pubkey,
     pub bounty_to: Pubkey,
     pub bounty: u64,

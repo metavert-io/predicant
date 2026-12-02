@@ -140,6 +140,8 @@ pub struct Market {
     /// Collateral in the escrow account that belongs to nobody's order
     /// (bounty, bonds, vote stakes). Order escrow is tracked per batch.
     pub escrow_reserved: u64,
+    /// Buy limits escrowed in batches that have not been cleared yet.
+    pub escrowed_buys: u64,
 
     // Batches
     pub next_batch_id: u64,
@@ -168,6 +170,8 @@ pub struct Market {
     pub total_stake: u64,
     /// Bonds posted on each outcome (indexed by outcome::*).
     pub bond_totals: [u64; 4],
+    /// The vote ended in a tie for first place: every stake and bond is returned.
+    pub tied: bool,
 
     // Stats
     pub volume: u64,

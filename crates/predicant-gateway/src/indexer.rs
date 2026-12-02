@@ -12,7 +12,7 @@ use predicant_sdk::events::{self, Event};
 use predicant_sdk::{client, pda, view, PROGRAM_ID};
 use serde_json::json;
 
-use crate::state::{Point, Shared};
+use crate::state::{Fill, Point, Shared};
 
 const CLOCK: &str = "SysvarC1ock11111111111111111111111111111111";
 
@@ -55,35 +55,33 @@ pub async fn refresh_accounts(state: &Shared) -> anyhow::Result<()> {
         }
     }
 
+    // A market changed when anything in its public view changed (ignoring the slot).
     let mut changed = vec![];
     {
         let mut c = state.cache.write().await;
-        for (k, m) in &markets {
-            let before = c.markets.get(k);
-            let differs = before.map(|b| {
-                b.q_yes != m.q_yes
-                    || b.status != m.status
-                    || b.next_batch_id != m.next_batch_id
-                    || b.next_to_clear != m.next_to_clear
-                    || b.has_observation != m.has_observation
-                    || b.obs_publish_time != m.obs_publish_time
-                    || b.dispute_round != m.dispute_round
-            });
-            if differs.unwrap_or(true) {
-                changed.push(*k);
-            }
-        }
         c.slot = slot;
         c.chain_ts = ts;
         c.markets = markets.into_iter().collect();
         c.batches = batches;
         c.vaults = vaults;
+        let keys: Vec<Pubkey> = c.markets.keys().copied().collect();
+        for k in keys {
+            let m = &c.markets[&k];
+            let open = c.batches.get(&k).and_then(|v| v.iter().find(|(_, b)| b.status == 0 && slot < b.close_slot).map(|(_, b)| b.clone()));
+            let mut v = view::market_view(&k, m, c.vaults.get(&pda::vault(&k)).copied(), open.as_ref(), 0);
+            v["slot"] = json!(0);
+            let fingerprint = v.to_string();
+            if c.last_views.get(&k) != Some(&fingerprint) {
+                c.last_views.insert(k, fingerprint);
+                changed.push(k);
+            }
+        }
     }
     if !changed.is_empty() {
         let c = state.cache.read().await;
         for k in changed {
             if let Some(m) = c.markets.get(&k) {
-                let open = c.batches.get(&k).and_then(|v| v.iter().find(|(_, b)| b.status == 0).map(|(_, b)| b.clone()));
+                let open = c.batches.get(&k).and_then(|v| v.iter().find(|(_, b)| b.status == 0 && slot < b.close_slot).map(|(_, b)| b.clone()));
                 let v = view::market_view(&k, m, c.vaults.get(&pda::vault(&k)).copied(), open.as_ref(), slot);
                 let _ = state.stream.send(json!({"type": "market", "market": k.to_string(), "slot": slot, "data": v}).to_string());
                 if let Some(db) = &state.db {
@@ -127,21 +125,23 @@ pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<u
     if sigs.is_empty() {
         return Ok(0);
     }
-    let newest = sigs.first().map(|s| s.signature.clone());
     sigs.reverse();
     let mut n = 0;
+    // Advance the cursor only over transactions actually read, so one the RPC
+    // node can't serve yet is retried on the next pass instead of skipped.
+    let mut cursor = until;
     for s in sigs {
-        if s.err.is_some() {
-            continue;
+        if s.err.is_none() {
+            let Some(t) = state.rpc.transaction_logs(&s.signature).await? else { break };
+            for (i, e) in events::from_logs(&t.logs).into_iter().enumerate() {
+                n += 1;
+                handle_event(state, &s.signature, i, t.slot, t.block_time, e).await;
+            }
         }
-        let Some(t) = state.rpc.transaction_logs(&s.signature).await? else { continue };
-        for (i, e) in events::from_logs(&t.logs).into_iter().enumerate() {
-            n += 1;
-            handle_event(state, &s.signature, i, t.slot, t.block_time, e).await;
-        }
+        cursor = Some(s.signature.clone());
     }
     let mut c = state.cache.write().await;
-    c.last_signature = newest;
+    c.last_signature = cursor;
     c.indexed_slot = c.slot;
     Ok(n)
 }
@@ -183,10 +183,41 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
             (b.market, json!({"type": "batch_cleared", "batch_id": b.batch_id, "price_yes": p.price_yes, "price_yes_paid": p.price_yes_paid, "price_no_paid": p.price_no_paid, "filled": b.filled, "excluded": b.excluded, "volume": b.volume, "keeper": b.keeper.to_string(), "keeper_reward": b.keeper_reward}))
         }
         Event::OrderPlaced(o) => (o.market, json!({"type": "order_placed", "batch_id": o.batch_id, "index": o.index, "owner": o.owner.to_string(), "side": if o.side == 1 { "yes" } else { "no" }, "action": if o.is_buy { "buy" } else { "sell" }, "shares": o.shares, "close_slot": o.close_slot})),
-        Event::Observed(o) => (o.market, json!({"type": "observed", "value": o.value, "publish_time": o.publish_time, "by": o.by.to_string(), "replaced": o.replaced, "challenge_end_slot": o.challenge_end_slot})),
-        Event::Settled(s) => (s.market, json!({"type": "settled", "outcome": predicant_sdk::outcome_name(s.outcome), "value": s.value, "bounty_to": s.bounty_to.to_string(), "bounty": s.bounty})),
+        Event::Observed(o) => (o.market, json!({"type": "observed", "value": o.value.to_string(), "publish_time": o.publish_time, "by": o.by.to_string(), "replaced": o.replaced, "challenge_end_slot": o.challenge_end_slot})),
+        Event::Settled(s) => (s.market, json!({"type": "settled", "outcome": predicant_sdk::outcome_name(s.outcome), "value": s.value.to_string(), "bounty_to": s.bounty_to.to_string(), "bounty": s.bounty})),
         Event::MarketCreated(m) => (m.market, json!({"type": "market_created", "creator": m.creator.to_string()})),
-        Event::OrderClaimed(o) => (o.market, json!({"type": "order_claimed", "batch_id": o.batch_id, "index": o.index, "owner": o.owner.to_string()})),
+        Event::OrderClaimed(o) => {
+            let f = Fill {
+                market: o.market.to_string(),
+                batch_id: o.batch_id,
+                index: o.index,
+                owner: o.owner.to_string(),
+                side: if o.side == 1 { "yes".into() } else { "no".into() },
+                action: if o.is_buy { "buy".into() } else { "sell".into() },
+                shares: o.shares,
+                amount: o.filled_amount,
+                fee: o.fee,
+                filled: o.state == 1,
+                slot,
+                ts,
+                signature: sig.to_string(),
+            };
+            {
+                let mut c = state.cache.write().await;
+                let v = c.fills.entry(f.market.clone()).or_default();
+                if !v.iter().any(|x| x.batch_id == f.batch_id && x.index == f.index) {
+                    v.push(f.clone());
+                }
+            }
+            if let Some(db) = &state.db {
+                if let Ok(mut d) = to_document(&f) {
+                    let id = format!("{}:{}:{}", f.market, f.batch_id, f.index);
+                    d.insert("_id", id.clone());
+                    let _ = db.collection::<mongodb::bson::Document>("fills").replace_one(doc! {"_id": id}, d).upsert(true).await;
+                }
+            }
+            (o.market, json!({"type": "order_claimed", "batch_id": o.batch_id, "index": o.index, "owner": o.owner.to_string(), "side": f.side, "action": f.action, "shares": o.shares, "filled": f.filled, "amount": o.filled_amount, "fee": o.fee}))
+        }
         Event::Proposed(p) => (p.market, json!({"type": "proposed", "outcome": predicant_sdk::outcome_name(p.outcome), "bond": p.bond, "round": p.round})),
         Event::VotingStarted(v) => (v.market, json!({"type": "voting_started", "commit_end_slot": v.commit_end_slot, "reveal_end_slot": v.reveal_end_slot})),
         Event::Redeemed(r) => (r.market, json!({"type": "redeemed", "owner": r.owner.to_string(), "paid": r.paid})),
@@ -196,7 +227,7 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
     msg["market"] = json!(market.to_string());
     msg["slot"] = json!(slot);
     msg["signature"] = json!(sig);
-    msg["index"] = json!(index);
+    msg["log_index"] = json!(index);
     if let Some(db) = &state.db {
         if let Ok(mut d) = to_document(&msg) {
             let id = format!("{sig}:{index}");

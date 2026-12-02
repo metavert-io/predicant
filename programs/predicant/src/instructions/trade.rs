@@ -116,16 +116,11 @@ pub fn place_order(
 
     let decimals = ctx.accounts.collateral_mint.decimals;
     if is_buy {
-        // Security budget (Question markets): vault plus every escrowed buy limit.
-        let escrowed: u64 = ctx
-            .accounts
-            .batch
-            .orders
-            .iter()
-            .filter(|o| o.is_buy)
-            .map(|o| o.limit)
-            .sum();
-        let projected = (ctx.accounts.vault.amount as u128) + escrowed as u128 + limit as u128;
+        // Security budget (Question markets): vault plus every buy limit escrowed
+        // in any batch not yet cleared, plus this order.
+        let projected = (ctx.accounts.vault.amount as u128)
+            + ctx.accounts.market.escrowed_buys as u128
+            + limit as u128;
         require!(
             projected <= ctx.accounts.market.max_vault as u128,
             PredicantError::SecurityBudgetFull
@@ -166,6 +161,10 @@ pub fn place_order(
         )?;
     }
 
+    if is_buy {
+        let m = &mut ctx.accounts.market;
+        m.escrowed_buys = m.escrowed_buys.checked_add(limit).ok_or(PredicantError::Overflow)?;
+    }
     let owner = ctx.accounts.owner.key();
     let batch = &mut ctx.accounts.batch;
     batch.orders.push(Order {
@@ -231,7 +230,7 @@ pub struct ClearBatch<'info> {
     pub outcome_program: Program<'info, Token2022>,
 }
 
-pub fn clear_batch(ctx: Context<ClearBatch>, excluded_mask: u32) -> Result<()> {
+pub fn clear_batch(ctx: Context<ClearBatch>) -> Result<()> {
     let clock = Clock::get()?;
     let market_key = ctx.accounts.market.key();
     {
@@ -241,15 +240,11 @@ pub fn clear_batch(ctx: Context<ClearBatch>, excluded_mask: u32) -> Result<()> {
         require!(clock.slot >= b.close_slot, PredicantError::BatchStillOpen);
         require!(b.id == m.next_to_clear, PredicantError::ClearOutOfOrder);
     }
+    // The program itself decides which orders cannot fill: starting from every
+    // order, it repeatedly leaves out the order with the strictest limit in a
+    // group whose limit fails, until the rest clear. No keeper chooses.
     let state = ctx.accounts.market.lmsr();
-    let c = clearing::clear(&state, &ctx.accounts.batch.orders, excluded_mask, ctx.accounts.market.fee_bps)
-        .map_err(|e| match e {
-            clearing::ClearError::LimitNotMet(_) => error!(PredicantError::LimitNotMet),
-            clearing::ClearError::BadExclusion(_) => error!(PredicantError::BadExclusion),
-            clearing::ClearError::Overflow => error!(PredicantError::Overflow),
-        })?;
-    let n = ctx.accounts.batch.orders.len();
-    require!(n >= 32 || excluded_mask >> n == 0, PredicantError::BadExclusion);
+    let (_mask, c) = clearing::find_mask(&state, &ctx.accounts.batch.orders, ctx.accounts.market.fee_bps);
     for (o, f) in ctx.accounts.batch.orders.iter_mut().zip(c.fills.iter()) {
         o.state = f.state;
         o.amount = f.amount;
@@ -290,7 +285,9 @@ pub fn clear_batch(ctx: Context<ClearBatch>, excluded_mask: u32) -> Result<()> {
         &market_ai, burned_no, signer)?;
 
     // State.
+    let batch_buy_limits: u64 = ctx.accounts.batch.orders.iter().filter(|o| o.is_buy).map(|o| o.limit).sum();
     let m = &mut ctx.accounts.market;
+    m.escrowed_buys = m.escrowed_buys.saturating_sub(batch_buy_limits);
     m.q_yes += d_yes;
     m.q_no += d_no;
     m.pending_yes = m.pending_yes.checked_add(minted_yes).ok_or(PredicantError::Overflow)?;
@@ -327,8 +324,8 @@ pub fn clear_batch(ctx: Context<ClearBatch>, excluded_mask: u32) -> Result<()> {
         batch_id: b.id,
         filled,
         excluded,
-        net_yes: d_yes as i64,
-        net_no: d_no as i64,
+        net_yes: d_yes,
+        net_no: d_no,
         price_yes_e12: b.price_yes_e12,
         price_no_e12: b.price_no_e12,
         marginal_yes_e12: (marginal * Fx::from_num(E12 as u64)).to_num::<u64>(),
@@ -462,8 +459,11 @@ pub fn claim_order(ctx: Context<ClaimOrder>, index: u8) -> Result<()> {
         index,
         owner: o.owner,
         state: o.state,
+        side: o.side,
+        is_buy: o.is_buy,
         shares: o.shares,
-        amount: paid_out,
+        filled_amount: o.amount,
+        paid_out,
         fee: o.fee,
     });
     Ok(())
@@ -536,6 +536,10 @@ pub fn sets(ctx: Context<Sets>, amount: u64, mint: bool) -> Result<()> {
             Clock::get()?.unix_timestamp < ctx.accounts.market.close_ts,
             PredicantError::TradingClosed
         );
+        let projected = ctx.accounts.vault.amount as u128
+            + ctx.accounts.market.escrowed_buys as u128
+            + amount as u128;
+        require!(projected <= ctx.accounts.market.max_vault as u128, PredicantError::SecurityBudgetFull);
     }
     let decimals = ctx.accounts.collateral_mint.decimals;
     let m = &ctx.accounts.market;

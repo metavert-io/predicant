@@ -94,4 +94,8 @@ pub enum PredicantError {
     SecurityBudgetFull,
     #[msg("Nothing to claim")]
     NothingToClaim,
+    #[msg("An observation of on-chain state must be alone in its transaction")]
+    ObservationNotAlone,
+    #[msg("Collateral must be a classic SPL token mint")]
+    UnsupportedCollateral,
 }
