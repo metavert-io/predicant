@@ -9,46 +9,80 @@ export PATH=$HOME/.local/share/solana/install/active_release/bin:$PATH
 anchor build   # or an up-to-date target/deploy/predicant.so
 cargo test -p predicant-sdk --test gates -- --nocapture --test-threads=1
 # one gate:  ... --test gates g1   (or g2, g3)
-# the two known-bug tests:  ... --test gates -- --ignored
+# the regression tests for the two bugs below:  ... --test gates _bug_
 ```
 
-Last run: 15 passed, 2 ignored (the ignored tests are program bugs, below),
-about 2 minutes single-threaded. Invariants are assertions; the tables below
-are copied from that run's `--nocapture` output. Amounts are in collateral
+Last run: 17 passed, 0 failed, 0 ignored, 125.5 s single-threaded.
+Invariants are assertions; the tables below are copied from that run's
+`--nocapture` output. Amounts are in collateral
 units (USDC, 6 decimals); b is the LMSR liquidity parameter; every market
 opens at 0.50.
 
 ## Findings
 
-1. **Clearing can exceed the compute limit** (test
-   `g2_bug_every_full_batch_clears_within_compute`, ignored). Some full
-   32-order batches need more than 1,400,000 compute units to clear
-   (`clearing.rs` `find_mask`:296 and `readmit`:255, run by `trade.rs`
-   `clear_batch`:299). Nobody can clear such a batch until it goes stale
-   (1,500 slots after close, ~10 minutes); then every order is refunded and
-   batches behind it wait (`ClearOutOfOrder`). Cost to cause it: 32 placement
-   fees. 3 of 9 tried patterns hit it; the existing
-   `worst_case_batch_fits_the_compute_budget` test covers only an all-hopeless
-   batch, which is cheap.
-2. **Exclusion is size-blind** (test
-   `g1_bug_a_large_unfillable_order_cannot_exclude_a_fillable_one`, ignored).
-   One large buy with a per-share limit looser than (or equal to) a victim's,
-   too large to fill at its own price impact, gets the victim left out of the
-   batch too: `check_exclusions` (`clearing.rs`:233) forbids filling a stricter
-   order while a looser one in its group is out, and `readmit` (:255) only
-   retries the loosest left-out tier. Cost: one placement fee, the limit is
-   refunded. This contradicts `readmit`'s stated aim ("an order that could
-   never fill could push a victim out"); the cross-group version of that attack
-   is handled (G1.T last row).
-3. **Restart hazard for witnesses.** `slash_witness` (`witness.rs`:172)
+1. **Clearing could exceed the compute limit.** Found by these gates and
+   fixed in f5f3217; test `g2_bug_every_full_batch_clears_within_compute`
+   (was ignored, now passes). Before the fix, 3 of 9 full 32-order patterns
+   in G2.C needed more than 1,400,000 compute units. Nobody could clear such
+   a batch until it went stale (1,500 slots after close, ~10 minutes); then
+   every order was refunded, and batches behind it waited
+   (`ClearOutOfOrder`). Root causes: each price evaluation allocated a fills
+   vector and the program's 32 KB heap is never freed, so a long search ran
+   out of heap; the standard library sort nested calls past the call-depth
+   limit; and the number of evaluations had no bound. Fix (`clearing.rs`):
+   the search checks limits without allocating (`violators`:350), sorts once
+   with an insertion sort grouped by (side, direction) then limit
+   (`Search::new`:285), uses 64-bit division where the numbers fit
+   (`div_floor`:96), and spends at most `MAX_EVALUATIONS` = 26 price
+   evaluations (:154). If the search runs out before it settles on a set,
+   the whole batch is refunded; if putting orders back runs out, the set
+   found so far stands. To bound each evaluation's cost, an order is at most
+   `MAX_ORDER_SHARES` = 10^9 base units of shares (:159; `place_order` refuses
+   bigger ones with `OrderTooLarge`, `trade.rs`:89), and collateral may have
+   at most 6 decimals (`TooManyDecimals`, `create_market.rs`:226). Now all 9
+   patterns clear normally; the most expensive used 1,235,052 CU.
+
+   The refund-on-budget path is reachable. G2.C's "alternating YES/NO, steps
+   of 1%" cleared with 0 filled: the search used its 26 evaluations without
+   settling, so all 32 orders were refunded, although a set of 20 clears
+   (checked off-chain against the same `clearing.rs`: `find_mask` leaves all
+   32 out; leaving out the 6 strictest of each group fills 20). Any order in
+   a batch like that is refunded too; the attacker pays its placement fees,
+   as with stuffing (G2.S). Not run with a victim order in the batch.
+2. **A large unfillable order could exclude a fillable one in its group.**
+   Found by these gates and fixed in f5f3217; test
+   `g1_bug_a_large_unfillable_order_cannot_exclude_a_fillable_one` (was
+   ignored, now passes), plus the unit test
+   `a_large_order_that_cant_fill_cannot_push_out_a_smaller_one_in_its_group`
+   in `clearing.rs`. Before the fix, one buy with a looser per-share limit
+   than a victim's, too large to fill at the price its own size creates, got
+   the victim left out of the batch too, for one placement fee: the
+   exclusion rule forbade leaving an order out while a stricter one in its
+   group filled, and `readmit` only retried each group's loosest left-out
+   tier. Fix: `readmit` (`clearing.rs`:438) tries each group's left-out tiers
+   loosest first and passes over tiers that don't fit, and `check_exclusions`
+   (:394) now reads "an order may be left out only if it is among the
+   strictest of its group, or if putting it back would break a limit". G1.T's
+   first row now shows the victim filling at its lone cost.
+
+   The equal-limit case remains (G1.T tie row): orders with the same
+   per-share limit are kept or left out together, so a 100-share buy at
+   exactly the victim's per-share limit, too large to fill, takes the victim
+   out with it. The victim is refunded all but its placement fee; the
+   attacker pays one placement fee. The victim's limit is public once its
+   order lands. This is the documented tie rule, and the cheapest exclusion
+   these gates found.
+3. **Restart hazard for witnesses.** `slash_witness` (`witness.rs`:160)
    slashes two statements with the same URL, check and second whose result
-   *or* page bytes differ. A witness that restarts and re-fetches within the
-   same second, getting the same result but different bytes (a timestamp on the
-   page), loses its stake. The module comment (`witness.rs`:3) says
-   "different result". Witness software must never sign two fetches in one
-   second.
-4. **Docs drift:** `docs/ARCHITECTURE.md`:92 says the placement fee goes "to the
-   LP"; the program burns it (G2.S confirms).
+   *or* page bytes differ. G3.T confirms: a restarted witness that re-signs in
+   the same second with the same result but different page bytes is
+   slashable; one second later it isn't. The module doc (`witness.rs`:1–7)
+   now says equivocation is a different result or page in the same second,
+   and that the witness service never signs twice for one URL, check and
+   second and waits out the second after a restart. The gates use scripted
+   keys, so that service behaviour is not tested here.
+4. **Docs drift, fixed:** `docs/ARCHITECTURE.md`:101 now says the placement
+   fee is burned at clearing, which matches the program (G2.S).
 
 ## Gate 1: exact execution replay of cross-batch sandwiches
 
@@ -141,7 +175,11 @@ claimed fails; claiming is permissionless.
 | join | max | 700 | 18 | 0 | 9 | +71.935867 | 22.15% |
 
 `join-max` (runs per row vary: in 9 of 72 cells, all at b = 10, not even one
-whole share fits inside the victim's limit, so no attack):
+whole share fits inside the victim's limit, so no attack). The attacker's
+size is searched in whole shares up to 50·b, then capped at
+`MAX_ORDER_SHARES` (1,000 shares at 6 decimals) with its per-share limit
+kept. The cap applied in 12 cells, all at the maximum limit with b = 100 or
+1000 (A = 1000 in those runs):
 
 | variant | slippage | fee bps | runs | victim excluded | attacker profitable | max attacker net | max victim extra (as % of alone) |
 |---|---|---|---|---|---|---|---|
@@ -154,9 +192,9 @@ whole share fits inside the victim's limit, so no attack):
 | join-max | 5.0% | 0 | 6 | 0 | 6 | +30.933988 | 5.00% |
 | join-max | 5.0% | 200 | 6 | 0 | 5 | +28.942344 | 4.99% |
 | join-max | 5.0% | 700 | 6 | 0 | 3 | +23.690487 | 5.00% |
-| join-max | max | 0 | 6 | 0 | 6 | +366.274371 | 92.41% |
-| join-max | max | 200 | 6 | 0 | 6 | +346.641987 | 90.60% |
-| join-max | max | 700 | 6 | 0 | 3 | +297.561028 | 86.24% |
+| join-max | max | 0 | 6 | 0 | 6 | +96.755907 | 90.66% |
+| join-max | max | 200 | 6 | 0 | 6 | +89.664467 | 88.90% |
+| join-max | max | 700 | 6 | 0 | 3 | +71.935867 | 84.66% |
 
 Reading the grid:
 
@@ -165,12 +203,18 @@ Reading the grid:
   (victim refunded, attacker loses its round trip); none of the 162 runs at
   0.5% was profitable for a fixed size.
 - An attacker who sizes its order to the victim's limit (`join-max`) and only
-  needs to see a landed order captures almost all of the allowance (0.45–0.50%
-  of the victim's cost at 0.5%, ~2% at 2%, ~5% at 5%) wherever one whole share fits. Unprofitable
-  `join-max` cells are small victims (V = b/10) where placement and trading
-  fees exceed the allowance.
+  needs to see a landed order captures most of the allowance wherever one
+  whole share fits: 0.34–0.50% of the victim's lone cost at 0.5%,
+  1.69–2.00% at 2%, 3.44–5.00% at 5%. The low ends are runs where the
+  attacker's size is only 1 or 2 whole shares. Unprofitable `join-max` cells
+  are small victims (V = b/10) where placement and trading fees exceed the
+  allowance.
 - With no slippage protection (limit at the program maximum), extraction was
-  up to 92% of the victim's lone cost.
+  up to 90.66% of the victim's lone cost (b = 10, V = 1, A = 500, not
+  capped). In the 12 capped runs it was 14.84–81.57%. The cap limits one
+  order, not one attacker: a trade split into several orders fills the same
+  apart from placement fees (G1.S), so these capped rows understate what
+  several orders could take.
 - Higher fee rates shrink the profitable region (e.g. `across-3` at the
   maximum limit: 18/18 profitable at 0 bps, 9/18 at 700 bps).
 
@@ -231,13 +275,15 @@ slippage; the attacker adds a 100-share YES buy.
 
 | attacker order | attacker fills | victim fills | victim cost vs alone | attacker cost |
 |---|---|---|---|---|
-| YES buy, looser per-share limit | no | no (refunded) | n/a | 0.010000 |
+| YES buy, looser per-share limit | no | yes | +0.000000 | 0.010000 |
 | YES buy, equal per-share limit (tie) | no | no (refunded) | n/a | 0.010000 |
 | YES buy, stricter per-share limit | no | yes | +0.000000 | 0.010000 |
 | NO sell asking 1.0/share | no | yes | +0.000000 | 0.010000 |
 
-The first two rows are finding 2. The tie row follows the documented rule
-(equal limits are kept or dropped together).
+The first row is finding 2 after its fix: the 100-share order can't fill at
+its own size and is passed over, and the victim fills (before f5f3217 it was
+refunded). The tie row follows the documented rule (equal limits are kept or
+dropped together); see finding 2.
 
 ## Gate 2: admission and censorship
 
@@ -281,16 +327,17 @@ exactly 32 placement fees (asserted); no clearing reward is paid.
 
 | placement fee | attacker collateral cost per batch | attacker SOL per batch (lamports, after closing the batch) | victim's order | clear compute units | clearing reward paid |
 |---|---|---|---|---|---|
-| 0.000000 | 0.000000 | 160000 | rejected: BatchFull | 266209 | 0.000000 |
-| 0.001000 | 0.032000 | 160000 | rejected: BatchFull | 276350 | 0.000000 |
-| 0.010000 | 0.320000 | 160000 | rejected: BatchFull | 270295 | 0.000000 |
-| 0.100000 | 3.200000 | 160000 | rejected: BatchFull | 274780 | 0.000000 |
+| 0.000000 | 0.000000 | 160000 | rejected: BatchFull | 240850 | 0.000000 |
+| 0.001000 | 0.032000 | 160000 | rejected: BatchFull | 240421 | 0.000000 |
+| 0.010000 | 0.320000 | 160000 | rejected: BatchFull | 246421 | 0.000000 |
+| 0.100000 | 3.200000 | 160000 | rejected: BatchFull | 246491 | 0.000000 |
 
 A creator may set the placement fee to 0, which makes stuffing cost only
 transaction fees. Sustained censorship costs 32 × placement fee per batch
 (1,800 batches an hour at 5-slot batches and 400 ms slots) only if the
 attacker wins every race to open a batch; that race is not simulated.
-Finding 2 is cheaper: one order excludes one victim group for one batch.
+The equal-limit case in finding 2 is cheaper: one order at a victim's
+per-share limit takes that victim's tier out for one batch.
 
 **Stale refunds (G2.R).** A batch cleared 1,500 slots after close fills
 normally; at 1,501 every order is refunded (placement fee kept), and the
@@ -302,20 +349,24 @@ clearer gets nothing (asserted).
 | close + 1501 | excluded (stale) | 0.010000 | 0.000000 |
 
 **Compute (G2.C).** Full batches built to make the exclusion search work hard
-(b = 20, 200 bps). Three patterns exceed the limit (finding 1); the stale path
-then clears them (asserted).
+(b = 20, 200 bps). All nine clear normally within the 1,400,000-unit limit
+(asserted by `g2_bug_every_full_batch_clears_within_compute`), so the stale
+path, which the test exercises for any pattern that fails, was not needed.
+"Steps of 1%" filled 0 because the search ran out of its 26 evaluations and
+refunded the batch (finding 1). Before f5f3217 three of these patterns
+exceeded the limit.
 
 | pattern | normal clear | filled | stale clear after 1,501 slots |
 |---|---|---|---|
-| 32 YES buys, distinct limits, none can fill | 374626 CU | 0 | not needed |
-| 32 YES buys, limits rising, about half fill | 547645 CU | 17 | not needed |
-| alternating YES/NO, steps of 2% | 1233798 CU | 24 | not needed |
-| 16 tied pairs | 530382 CU | 8 | not needed |
-| alternating YES/NO, steps of 1% | exceeds 1,400,000 CU | - | 126685 CU, all 32 refunded; next batch waited 1,501 slots |
-| alternating YES/NO, steps of 3% | 1225835 CU | 21 | not needed |
-| alternating YES/NO, 10-share orders | exceeds 1,400,000 CU | - | 125255 CU, all 32 refunded; next batch waited 1,501 slots |
-| YES block then NO block | 1239138 CU | 24 | not needed |
-| alternating, sizes growing | exceeds 1,400,000 CU | - | 131185 CU, all 32 refunded; next batch waited 1,501 slots |
+| 32 YES buys, distinct limits, none can fill | 575757 CU | 0 | not needed |
+| 32 YES buys, limits rising, about half fill | 966289 CU | 17 | not needed |
+| alternating YES/NO, steps of 2% | 1176590 CU | 24 | not needed |
+| 16 tied pairs | 719896 CU | 8 | not needed |
+| alternating YES/NO, steps of 1% | 1120379 CU | 0 | not needed |
+| alternating YES/NO, steps of 3% | 1124702 CU | 21 | not needed |
+| alternating YES/NO, 10-share orders | 1199516 CU | 24 | not needed |
+| YES block then NO block | 1162127 CU | 24 | not needed |
+| alternating, sizes growing | 1235052 CU | 23 | not needed |
 
 Compute numbers vary by a few thousand units between runs (fresh keys and
 addresses).
@@ -422,4 +473,10 @@ limits how far ahead a stake can be committed.
   whether operators are independent. Gate 3 measures what the program does
   with signed readings, not whether readings are true.
 - Off-chain components (keeper, gateway, web app, CLI quotes and default
-  slippage limits) are not exercised.
+  slippage limits, and the witness service's rule of never signing twice in
+  one second) are not exercised.
+- G2.C tries nine hand-built patterns; it does not search for the batch that
+  uses the most compute. What bounds any batch is the evaluation budget and
+  the order size cap in `clearing.rs`, not these measurements. The same
+  holds for the budget refund: the gates show one pattern that reaches it,
+  not how many do.
