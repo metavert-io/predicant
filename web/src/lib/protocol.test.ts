@@ -157,4 +157,39 @@ describe("batch quotes", () => {
     const more = quote(state, pending, 100, "yes", "buy", q.shares + 2n, 0)!;
     expect(more.amount + more.fee).toBeGreaterThan(10_000_000n);
   });
+
+  it("drops the fewest strictest orders per group, across groups, as the program does", () => {
+    const mixed: PendingOrder[] = [
+      { side: SIDE.yes, isBuy: true, shares: 30_000_000n, limit: 30_000_000n },
+      { side: SIDE.yes, isBuy: true, shares: 30_000_000n, limit: 8_000_000n },
+      { side: SIDE.no, isBuy: false, shares: 10_000_000n, limit: 9_000_000n },
+      { side: SIDE.yes, isBuy: true, shares: 25_000_000n, limit: 9_000_000n },
+      { side: SIDE.no, isBuy: true, shares: 12_000_000n, limit: 12_000_000n },
+      { side: SIDE.no, isBuy: false, shares: 5_000_000n, limit: 0n },
+    ];
+    const { mask, clearing } = findMask(state, mixed, 100);
+    expect(mask).toBe(v.mixed.mask);
+    clearing.fills.forEach((f, i) => {
+      expect(f.state === "filled" ? 1 : 2).toBe(v.mixed.fills[i].state);
+      expect(Math.abs(Number(f.amount) - v.mixed.fills[i].amount)).toBeLessThanOrEqual(1);
+      expect(Math.abs(Number(f.fee) - v.mixed.fills[i].fee)).toBeLessThanOrEqual(1);
+    });
+  });
+
+  it("budget buys leave slippage headroom and use the whole budget as the limit", () => {
+    const pendings = [[], pending, pending];
+    v.budgets.forEach((b, i) => {
+      const q = sharesForBudget(state, pendings[i], 100, b.side === 1 ? "yes" : "no", BigInt(b.budget), b.slippage_bps)!;
+      expect(q.suggestedLimit).toBe(BigInt(b.budget));
+      // Same size as the Rust bisection, to within a millionth.
+      expect(Math.abs(Number(q.shares) - b.shares) / b.shares).toBeLessThan(1e-6);
+      expect(Number(q.amount + q.fee)).toBeLessThanOrEqual(Math.floor((b.budget * 10_000) / (10_000 + b.slippage_bps)));
+    });
+  });
+
+  it("returns no quote when the open batch already holds 32 orders", () => {
+    const one: PendingOrder = { side: SIDE.yes, isBuy: true, shares: 1_000_000n, limit: 1_000_000n };
+    expect(quote(state, Array(31).fill(one), 100, "yes", "buy", 1_000_000n, 0) !== null).toBe(v.quote_31_pending_ok);
+    expect(quote(state, Array(32).fill(one), 100, "yes", "buy", 1_000_000n, 0)).toBeNull();
+  });
 });

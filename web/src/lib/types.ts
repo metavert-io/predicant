@@ -56,6 +56,16 @@ export interface QuestionStateView {
   vote_reveal_end_slot: number;
   votes: { yes: number; no: number; invalid: number };
   total_stake: number;
+  /** Direct mode (not in the gateway view): the vote tied, so every stake and bond is returned. */
+  tied?: boolean;
+  /** Direct mode: bonds posted on each outcome, for exact payouts. */
+  bond_totals?: { yes: number; no: number; invalid: number };
+}
+
+/** A wallet's bonds and vote on a question market. */
+export interface StakesView {
+  bonds: Array<{ round: number; outcome: Outcome; amount: number; claimed: boolean }>;
+  vote: { stake: number; revealed: boolean; choice: Outcome; claimed: boolean } | null;
 }
 
 export interface MarketView {
@@ -98,11 +108,11 @@ export interface MarketView {
    */
   q_yes?: string;
   q_no?: string;
-  /** Not in docs/API.md v1 (optional): the vault cap for question markets. */
-  max_vault?: number;
-  /** Not in docs/API.md v1 (optional): the collateral's token program (classic SPL Token when absent). */
+  /** The vault cap for question markets (null when uncapped). */
+  max_vault?: number | null;
+  /** The collateral's token program (classic SPL Token). */
   collateral_program?: string;
-  /** Direct mode only: false while create_market has run but open_market has not. */
+  /** False while create_market has run but open_market has not. */
   opened?: boolean;
 }
 

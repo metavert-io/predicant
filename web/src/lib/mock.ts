@@ -14,7 +14,8 @@ import { fmtScaled } from "./format";
 import { LmsrState, opening, priceYes } from "./lmsr";
 import { ruleText, title } from "./render";
 import { applyFilter, BuiltTx, DataSource } from "./source";
-import type { BatchView, FeedView, HistoryPoint, MarketDetail, MarketFilter, MarketView, OrderView, PortfolioView, PositionView, StreamMessage } from "./types";
+import type { BatchView, FeedView, HistoryPoint, MarketDetail, MarketFilter, MarketView, OrderView, PortfolioView, PositionView, StakesView, StreamMessage } from "./types";
+import { stakePayouts } from "./payouts";
 
 const key = (seed: string) => new PublicKey(sha256(new TextEncoder().encode(seed))).toBase58();
 
@@ -274,11 +275,57 @@ export class MockSource implements DataSource {
     });
     this.markets.set(m6.view.address, m6);
 
+    // 7. A question settled by its vote, where the demo wallet proposed the winner and voted for it.
+    const q3Text = "Will the Firedancer validator client be running on more than 20% of mainnet stake on 1 December 2026?";
+    const q3Spec: EventSpec = { version: 1, closeTs: now - 3 * 86_400, rule: { kind: "question", text: q3Text, source: "validators.app", proposalBond: BigInt(20 * U) } };
+    const m7 = this.make("q-firedancer", q3Spec, { text: q3Text, source: "validators.app", proposal_bond: 20 * U }, {
+      rule_kind: "question",
+      b: 200 * U,
+      bps: 4000,
+      walk: 0.04,
+      drift: 0.006,
+      points: 40,
+      seed: 17,
+      status: "settled",
+      outcome: "yes",
+      max_vault: 500 * U,
+      challenge_slots: 9000,
+      question: {
+        proposed_outcome: "yes",
+        current_bond: 80 * U,
+        dispute_round: 2,
+        challenge_end_slot: 0,
+        vote_commit_end_slot: this.currentSlot() - 30_000,
+        vote_reveal_end_slot: this.currentSlot() - 20_000,
+        votes: { yes: 260 * U, no: 90 * U, invalid: 0 },
+        total_stake: 380 * U,
+        tied: false,
+        bond_totals: { yes: 100 * U, no: 40 * U, invalid: 0 },
+      },
+    });
+    m7.view.created_ts = now - 12 * 86_400;
+    this.markets.set(m7.view.address, m7);
+    this.stakeFixtures.set(m7.view.address, {
+      bonds: [
+        { round: 0, outcome: "yes", amount: 20 * U, claimed: false },
+        { round: 2, outcome: "yes", amount: 80 * U, claimed: false },
+      ],
+      vote: { stake: 60 * U, revealed: true, choice: "yes", claimed: false },
+    });
+
     // The demo wallet's holdings.
     this.balances.set(m1.view.address, { yes: 180 * U, no: 0 });
     this.balances.set(m2.view.address, { yes: 0, no: 95 * U });
     this.balances.set(m4.view.address, { yes: 60 * U, no: 25 * U });
     this.balances.set(m3.view.address, { yes: 40 * U, no: 0 });
+    this.balances.set(m7.view.address, { yes: 35 * U, no: 0 });
+  }
+
+  private stakeFixtures = new Map<string, StakesView>();
+
+  async stakes(m: MarketView, owner: string): Promise<StakesView> {
+    const s = owner === DEMO_WALLET ? this.stakeFixtures.get(m.address) : undefined;
+    return structuredClone(s ?? { bonds: [], vote: null });
   }
 
   private openBatch(m: MockMarket, orders: Array<Omit<OrderView, "index" | "state" | "amount" | "fee">>): BatchView {
@@ -527,6 +574,24 @@ export class MockSource implements DataSource {
         return {};
       }
       case "reveal": {
+        return {};
+      }
+      case "claimBond":
+      case "claimVote": {
+        const s = this.stakeFixtures.get(v.address);
+        const pay = s ? stakePayouts(v, s) : null;
+        if (s && pay) {
+          if (a.type === "claimBond") {
+            const b = s.bonds.find((x) => x.round === a.round);
+            if (b && !b.claimed) {
+              this.usdc += pay.bonds.get(b.round) ?? 0;
+              b.claimed = true;
+            }
+          } else if (s.vote && !s.vote.claimed) {
+            this.usdc += pay.vote;
+            s.vote.claimed = true;
+          }
+        }
         return {};
       }
       case "observe":

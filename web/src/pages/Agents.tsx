@@ -58,7 +58,7 @@ const TOOLS: Array<[string, string]> = [
 
 export function AgentsPage() {
   const { gateway, kind } = useData();
-  const base = config.gatewayUrl ?? "http://127.0.0.1:8080";
+  const base = config.gatewayUrl ?? "http://127.0.0.1:4881";
   const mcp = JSON.stringify({ mcpServers: { predicant: { type: "http", url: `${base}/mcp` } } }, null, 2);
 
   return (

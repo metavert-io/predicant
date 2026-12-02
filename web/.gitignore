@@ -5,3 +5,4 @@ dist-mock/
 tools/rust-vectors/target/
 tools/rust-vectors/Cargo.lock
 !.env.example
+*.tsbuildinfo

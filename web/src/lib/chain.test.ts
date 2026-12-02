@@ -6,6 +6,7 @@ import { FEEDS, PRICE_UPDATE_V2_DISCRIMINATOR, PROGRAM_ID, TOKEN_2022_PROGRAM, T
 import { hexToBytes } from "./eventspec";
 import { opening, priceYes } from "./lmsr";
 import * as pda from "./pda";
+import { isTied, stakePayouts } from "./payouts";
 import type { MarketView } from "./types";
 
 // No network: the instructions tested here need no RPC reads.
@@ -45,6 +46,7 @@ function marketAccount() {
     keeperBounty: new BN(2_000_000),
     maxVault: new BN("18446744073709551615"),
     escrowReserved: new BN(2_000_000),
+    escrowedBuys: new BN(0),
     nextBatchId: new BN(4),
     openBatchCloseSlot: new BN(5000),
     openBatchLive: true,
@@ -68,6 +70,7 @@ function marketAccount() {
     bondTotals: [new BN(0), new BN(0), new BN(0), new BN(0)],
     volume: new BN(123_000_000),
     trades: new BN(14),
+    tied: false,
   };
 }
 
@@ -174,5 +177,54 @@ describe("client-built transactions", () => {
     const back = Transaction.from(Buffer.from(b64, "base64"));
     expect(back.instructions[0].data.equals(ix.data)).toBe(true);
     expect(back.feePayer?.equals(owner)).toBe(true);
+  });
+
+  it("observe_account is alone in its transaction and passes the instructions sysvar last", async () => {
+    const tb = { ...view, rule_kind: "token_balance", rule: { account: collateral.toBase58(), cmp: "gte", threshold: 1 } } as MarketView;
+    const groups = await chain.instructions({ type: "observe", observer: owner.toBase58(), market: tb });
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toHaveLength(1);
+    const ix = groups[0][0];
+    expect(ix.keys).toHaveLength(4);
+    expect(ix.keys[2].pubkey.equals(collateral)).toBe(true);
+    expect(ix.keys[3].pubkey.toBase58()).toBe("Sysvar1nstructions1111111111111111111111111");
+  });
+
+  it("claim_bond and claim_vote pass the bond or vote account as a remaining account", async () => {
+    const [[, bond]] = await chain.instructions({ type: "claimBond", payer: owner.toBase58(), market: view, round: 1, owner: owner.toBase58() });
+    expect(bond.keys[bond.keys.length - 1].pubkey.equals(pda.bondPda(market, 1))).toBe(true);
+    expect(bond.keys[3].pubkey.equals(pda.ata(owner, collateral, TOKEN_PROGRAM))).toBe(true);
+    const [[, vote]] = await chain.instructions({ type: "claimVote", payer: owner.toBase58(), market: view, owner: owner.toBase58() });
+    expect(vote.keys[vote.keys.length - 1].pubkey.equals(pda.votePda(market, owner))).toBe(true);
+    const d = (chain.program.coder.instruction as unknown as { decode(d: Buffer): unknown }).decode(vote.data) as { name: string; data: { voter: PublicKey } };
+    expect(d.name).toBe("claimVote");
+    expect(d.data.voter.equals(owner)).toBe(true);
+  });
+});
+
+describe("question payouts (claim_bond / claim_vote rules)", () => {
+  const base = { outcome: "yes", question: { dispute_round: 2, votes: { yes: 260, no: 90, invalid: 0 }, total_stake: 380, bond_totals: { yes: 100, no: 40, invalid: 0 } } } as unknown as MarketView;
+  const stakes = {
+    bonds: [
+      { round: 0, outcome: "yes" as const, amount: 20, claimed: false },
+      { round: 1, outcome: "no" as const, amount: 40, claimed: false },
+    ],
+    vote: { stake: 60, revealed: true, choice: "yes" as const, claimed: false },
+  };
+
+  it("winners share the losing side pro rata, losers get nothing", () => {
+    const p = stakePayouts(base, stakes);
+    expect(p.bonds.get(0)).toBe(20 + Math.floor((20 * 40) / 100));
+    expect(p.bonds.get(1)).toBe(0);
+    expect(p.vote).toBe(60 + Math.floor((60 * 120) / 260));
+  });
+
+  it("a tied vote returns every bond and stake", () => {
+    const tied = { ...base, outcome: "invalid", question: { ...base.question!, votes: { yes: 100, no: 100, invalid: 0 } } } as MarketView;
+    expect(isTied(tied)).toBe(true);
+    const p = stakePayouts(tied, stakes);
+    expect(p.bonds.get(0)).toBe(20);
+    expect(p.bonds.get(1)).toBe(40);
+    expect(p.vote).toBe(60);
   });
 });

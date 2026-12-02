@@ -148,7 +148,7 @@ export function CreatePage() {
   const worst = worstCaseLoss(Number(b), p);
   const subsidy = Math.ceil(worst) + 2;
   const maxVault = isQ ? bondBase * 25n : 0n;
-  const liquidityError = b < 1_000n ? "Liquidity must be at least 0.001 USDC." : null;
+  const liquidityError = b < 1_000n ? "Liquidity must be at least 0.001 USDC." : b > 1_000_000_000_000_000n ? "Liquidity can be at most 1,000,000,000 USDC." : null;
   const error = built?.error ?? liquidityError;
   const preview: Pick<MarketView, "rule_kind" | "rule" | "close_ts"> | null = built && !built.error ? { rule_kind: kind, rule: built.rule, close_ts: closeTs } : null;
   const eid = built && !built.error ? eventIdHex(built.spec) : null;

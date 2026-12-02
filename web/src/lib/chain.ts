@@ -9,6 +9,7 @@ import {
   AccountInfo,
   ComputeBudgetProgram,
   Connection,
+  SYSVAR_INSTRUCTIONS_PUBKEY,
   PublicKey,
   Transaction,
   TransactionInstruction,
@@ -49,6 +50,7 @@ import type {
   PositionView,
   RuleKind,
   RuleView,
+  StakesView,
   StreamMessage,
 } from "./types";
 
@@ -215,6 +217,8 @@ export class ChainSource implements DataSource {
             vote_reveal_end_slot: n(m.voteRevealEndSlot),
             votes: { yes: votes[1] ?? 0, no: votes[2] ?? 0, invalid: votes[3] ?? 0 },
             total_stake: n(m.totalStake),
+            tied: !!m.tied,
+            bond_totals: { yes: n(m.bondTotals[1]), no: n(m.bondTotals[2]), invalid: n(m.bondTotals[3]) },
           }
         : null,
       opened: !!m.opened,
@@ -454,6 +458,28 @@ export class ChainSource implements DataSource {
     return out;
   }
 
+  async stakes(m: MarketView, owner: string): Promise<StakesView> {
+    const market = new PublicKey(m.address);
+    const rounds = [0, 1, 2].filter((r) => r <= (m.question?.dispute_round ?? 0));
+    const keys = [...rounds.map((r) => pda.bondPda(market, r)), pda.votePda(market, new PublicKey(owner))];
+    const infos = await this.connection.getMultipleAccountsInfo(keys);
+    const bonds: StakesView["bonds"] = [];
+    rounds.forEach((round, i) => {
+      const info = infos[i];
+      if (!info) return;
+      const b: Decoded = this.program.coder.accounts.decode("bond", info.data);
+      if (b.poster.toBase58() !== owner) return;
+      bonds.push({ round, outcome: OUTCOME_NAMES[b.outcome] ?? "none", amount: n(b.amount), claimed: !!b.claimed });
+    });
+    const vi = infos[infos.length - 1];
+    let vote: StakesView["vote"] = null;
+    if (vi) {
+      const v: Decoded = this.program.coder.accounts.decode("vote", vi.data);
+      vote = { stake: n(v.stake), revealed: !!v.revealed, choice: OUTCOME_NAMES[v.choice] ?? "none", claimed: !!v.claimed };
+    }
+    return { bonds, vote };
+  }
+
   subscribe(onMessage: (m: StreamMessage) => void): () => void {
     let id: number | null = null;
     try {
@@ -493,7 +519,7 @@ export class ChainSource implements DataSource {
     const feePayer = new PublicKey(
       action.type === "order" || action.type === "sets" || action.type === "redeem"
         ? action.owner
-        : action.type === "claim"
+        : action.type === "claim" || action.type === "claimBond" || action.type === "claimVote"
           ? action.payer
           : action.type === "observe"
             ? action.observer
@@ -634,7 +660,8 @@ export class ChainSource implements DataSource {
           return [[ix]];
         }
         const target = new PublicKey(String(a.market.rule_kind === "token_supply" ? a.market.rule.mint : a.market.rule.account));
-        const ix = await methods.observeAccount().accountsStrict({ observer, market, target }).instruction();
+        // The program checks the transaction holds only compute-budget instructions and this one.
+        const ix = await methods.observeAccount().accountsStrict({ observer, market, target, instructions: SYSVAR_INSTRUCTIONS_PUBKEY }).instruction();
         return [[ix]];
       }
       case "settle": {
@@ -734,11 +761,31 @@ export class ChainSource implements DataSource {
           .instruction();
         return [[ix]];
       }
+      case "claimBond":
+      case "claimVote": {
+        const k = marketKeys(a.market);
+        const owner = new PublicKey(a.owner);
+        const stake = {
+          market: k.market,
+          collateralMint: k.collateralMint,
+          escrow: pda.escrowPda(k.market),
+          to: k.collateralAta(owner),
+          collateralProgram: k.collateralProgram,
+        };
+        const extraAccount = a.type === "claimBond" ? pda.bondPda(k.market, a.round) : pda.votePda(k.market, owner);
+        const builder = a.type === "claimBond" ? methods.claimBond(a.round) : methods.claimVote(owner);
+        const ix = await builder
+          .accountsStrict(stake)
+          .remainingAccounts([{ pubkey: extraAccount, isSigner: false, isWritable: true }])
+          .instruction();
+        return [[ensureAta(new PublicKey(a.payer), owner, k.collateralMint, k.collateralProgram), ix]];
+      }
       case "create": {
         const creator = new PublicKey(a.creator);
         const collateralMint = new PublicKey(a.collateralMint);
         const mintInfo = await this.connection.getAccountInfo(collateralMint);
-        const collateralProgram = mintInfo?.owner ?? TOKEN_PROGRAM;
+        if (mintInfo && !mintInfo.owner.equals(TOKEN_PROGRAM)) throw new Error("The collateral must be a classic SPL Token mint.");
+        const collateralProgram = TOKEN_PROGRAM;
         const id = eventId(a.spec);
         const market = pda.marketPda(id, creator);
         const yesMint = pda.yesMintPda(market);

@@ -1,7 +1,8 @@
 import { DownloadSimple, Gavel, Scales, ShieldCheck, UploadSimple } from "@phosphor-icons/react";
 import { ReactNode, useRef, useState } from "react";
 import { hexToBytes } from "../lib/eventspec";
-import { useSlot } from "../lib/data";
+import { useLoad, useSlot } from "../lib/data";
+import { isTied, stakePayouts } from "../lib/payouts";
 import { cents, duration, fmtScaled, parseAmount, relative, shares as fmtShares, slotsToSeconds, usd, utcDate } from "../lib/format";
 import { feedName, sourceLine, tokenAmount } from "../lib/render";
 import type { MarketView, PortfolioView } from "../lib/types";
@@ -50,7 +51,8 @@ export function HowItSettles({ m }: { m: MarketView }) {
         {m.rule_kind === "question" && (
           <Row k="How the answer is found">
             After close, anyone proposes YES, NO or INVALID with a bond of {usd(Number(m.rule.proposal_bond))} USDC. Anyone who disagrees disputes by posting double the bond.
-            After two disputes the question goes to a staked vote with sealed ballots. The losing side's bonds and stakes pay the winners.
+            After two disputes the question goes to a staked vote with sealed ballots. The losing side's bonds and stakes pay the winners; if the vote ties, or nobody
+            bonded the result, every stake and bond goes back to whoever posted it.
           </Row>
         )}
         <Row k="Who can settle">
@@ -61,9 +63,9 @@ export function HowItSettles({ m }: { m: MarketView }) {
         </Row>
         <Row k="If it can't be decided">
           {m.rule_kind === "pyth_price"
-            ? `If no acceptable reading is posted within ${m.rule.max_delay_secs} seconds of close, the market settles INVALID.`
+            ? `If no acceptable reading is posted within ${m.rule.max_delay_secs} seconds of close (plus a 10-minute grace period to post one), the market settles INVALID.`
             : m.rule_kind === "question"
-              ? "Voters can choose INVALID, and a tied or empty vote is INVALID."
+              ? "Voters can choose INVALID, and a tied or empty vote is INVALID, with every stake and bond returned."
               : "Token readings never fail, so this market always settles YES or NO."}{" "}
           INVALID pays every YES and NO token half a USDC.
         </Row>
@@ -146,6 +148,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
               <FinalityTimer progress={progress} />
             </div>
           )}
+          {m.rule_kind === "question" && actor.address && <StakePayouts m={m} owner={actor.address} />}
         </div>
       </div>
     );
@@ -156,7 +159,8 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
   // Price and token markets after close.
   const obs = m.observation;
   const windowOpen = obs ? slot < obs.challenge_end_slot : false;
-  const invalidAt = m.rule_kind === "pyth_price" ? m.close_ts + Number(m.rule.max_delay_secs) : Infinity;
+  // The program allows INVALID only after the reading window plus a 600 s grace period to post one.
+  const invalidAt = m.rule_kind === "pyth_price" ? m.close_ts + Number(m.rule.max_delay_secs) + 600 : Infinity;
   const canInvalid = !obs && now > invalidAt;
   const value = obs
     ? m.rule_kind === "pyth_price"
@@ -221,6 +225,71 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
       </div>
       {progress && (
         <div className="mt-4">
+          <FinalityTimer progress={progress} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Bonds and the vote this wallet can collect on a settled question market. Keepers push these too. */
+function StakePayouts({ m, owner }: { m: MarketView; owner: string }) {
+  const stakes = useLoad((s) => s.stakes(m, owner), [m.address, owner], { market: m.address });
+  const { run, busy, actor, progress } = useTx();
+  const s = stakes.data;
+  if (!s || (!s.bonds.length && !s.vote)) return null;
+  const pay = stakePayouts(m, s);
+  const tied = isTied(m);
+  const rows: Array<{ key: string; label: string; amount: number | null; claimed: boolean; action: () => Promise<unknown> }> = [
+    ...s.bonds.map((b) => ({
+      key: `bond-${b.round}`,
+      label: `${b.round === 0 ? "Proposal" : `Dispute ${b.round}`} bond on ${b.outcome.toUpperCase()}, ${usd(b.amount)} USDC`,
+      amount: pay.bonds.get(b.round) ?? null,
+      claimed: b.claimed,
+      action: () => run({ type: "claimBond", payer: actor.address!, market: m, round: b.round, owner }, { success: "Bond payout collected" }),
+    })),
+    ...(s.vote
+      ? [
+          {
+            key: "vote",
+            label: `Vote ${s.vote.revealed ? `for ${s.vote.choice.toUpperCase()}` : "never revealed"}, ${usd(s.vote.stake)} USDC staked`,
+            amount: pay.vote,
+            claimed: s.vote.claimed,
+            action: () => run({ type: "claimVote", payer: actor.address!, market: m, owner }, { success: "Vote payout collected" }),
+          },
+        ]
+      : []),
+  ];
+  return (
+    <div className="mt-5 border-t border-line pt-4">
+      <p className="text-[16px]">Your bonds and vote</p>
+      <p className="mt-1 text-[14px] text-soft">
+        {tied ? "The vote tied, so every bond and stake is returned in full." : "Bonds and stakes on the result share the losing side's. Keepers push these payouts; you can collect yours now."}
+      </p>
+      <ul className="mt-3 grid gap-2">
+        {rows.map((r) => (
+          <li key={r.key} className="flex items-center justify-between gap-3 border-t border-line pt-2">
+            <span className="text-[15px]">
+              {r.label}
+              <span className="block text-[13px] text-muted">{r.claimed ? "Paid out" : r.amount === 0 ? "Pays nothing: it was on the losing side" : r.amount !== null ? `Pays ${usd(r.amount)} USDC` : "Pays its share"}</span>
+            </span>
+            {!r.claimed && r.amount !== 0 && (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={busy}
+                onClick={async () => {
+                  if (await r.action()) stakes.reload();
+                }}
+              >
+                Collect
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {progress && (
+        <div className="mt-3">
           <FinalityTimer progress={progress} />
         </div>
       )}

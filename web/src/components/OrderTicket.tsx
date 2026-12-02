@@ -55,11 +55,8 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
   const q = useMemo(() => {
     if (!amount || amount <= 0n) return null;
     try {
-      if (effBy === "budget") {
-        // "Spend at most" is a hard cap: size the order so the limit, slippage included, fits the budget.
-        const sized = sharesForBudget(state, pend.orders, m.fee_bps, side, (amount * 10_000n) / BigInt(10_000 + slip), slip);
-        return sized ? { ...sized, suggestedLimit: sized.suggestedLimit > amount ? amount : sized.suggestedLimit } : null;
-      }
+      // "Spend at most" is a hard cap: shares are sized with slippage headroom and the limit is the budget.
+      if (effBy === "budget") return sharesForBudget(state, pend.orders, m.fee_bps, side, amount, slip);
       return quote(state, pend.orders, m.fee_bps, side, action, amount, slip);
     } catch {
       return null;

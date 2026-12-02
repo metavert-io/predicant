@@ -34,6 +34,38 @@ fn quote(state: &lmsr::State, pending: &[Order], fee_bps: u16, side: u8, is_buy:
            "price_yes_e12": c.price_yes.e12(), "price_no_e12": c.price_no.e12(), "mask": mask})
 }
 
+// Same as predicant-sdk quote::shares_for_budget.
+fn budget(state: &lmsr::State, pending: &[Order], fee_bps: u16, side: u8, budget: u64, slippage_bps: u16) -> Value {
+    let target = (budget as u128 * 10_000 / (10_000 + slippage_bps as u128)) as u64;
+    let cost = |n: u64| -> Option<u64> {
+        let q = quote(state, pending, fee_bps, side, true, n, 0);
+        if q.is_null() { None } else { Some(q["amount"].as_u64().unwrap() + q["fee"].as_u64().unwrap()) }
+    };
+    let mut hi = target.max(1);
+    for _ in 0..40 {
+        match cost(hi) {
+            Some(c) if c <= target => hi = hi.saturating_mul(2),
+            _ => break,
+        }
+    }
+    let mut lo = 0u64;
+    let mut best = 0u64;
+    for _ in 0..64 {
+        if lo >= hi {
+            break;
+        }
+        let mid = lo + (hi - lo).div_ceil(2);
+        match cost(mid) {
+            Some(c) if c <= target => {
+                lo = mid;
+                best = mid;
+            }
+            _ => hi = mid - 1,
+        }
+    }
+    json!({"budget": budget, "slippage_bps": slippage_bps, "side": side, "shares": best, "cost": cost(best)})
+}
+
 fn main() {
     let sol_feed = hex::decode("ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d").unwrap();
     let mut feed_id = [0u8; 32];
@@ -97,11 +129,32 @@ fn main() {
     ];
     let (mask, c) = clearing::find_mask(&lmsr::State { q_yes: 0, q_no: 0, b: 50_000_000 }, &strict, 0);
     let fills: Vec<Value> = c.fills.iter().map(|x| json!({"state": x.state, "amount": x.amount, "fee": x.fee})).collect();
+    // Mixed groups: two strict YES buys, a strict NO sell and loose orders.
+    let mixed = vec![
+        order(side::YES, true, 30_000_000, 30_000_000),
+        order(side::YES, true, 30_000_000, 8_000_000),
+        order(side::NO, false, 10_000_000, 9_000_000),
+        order(side::YES, true, 25_000_000, 9_000_000),
+        order(side::NO, true, 12_000_000, 12_000_000),
+        order(side::NO, false, 5_000_000, 0),
+    ];
+    let (mmask, mc) = clearing::find_mask(&st, &mixed, 100);
+    let mfills: Vec<Value> = mc.fills.iter().map(|x| json!({"state": x.state, "amount": x.amount, "fee": x.fee})).collect();
+    let budgets = vec![
+        budget(&st, &[], 100, side::YES, 25_000_000, 100),
+        budget(&st, &pending, 100, side::NO, 10_000_000, 300),
+        budget(&st, &pending, 100, side::YES, 1_000_000_000, 50),
+    ];
+    let full: Vec<Order> = (0..32).map(|_| order(side::YES, true, 1_000_000, 1_000_000)).collect();
+    let full_quote = quote(&st, &full[..31], 100, side::YES, true, 1_000_000, 0);
 
     let out = json!({
         "state_6200": {"q_yes": qy.to_string(), "q_no": qn.to_string(), "b": 100_000_000u64, "fee_bps": 100},
         "events": ev, "costs": costs, "openings": openings, "splits": splits, "quotes": quotes,
         "strict": {"mask": mask, "fills": fills, "price_yes_e12": c.price_yes.e12()},
+        "mixed": {"mask": mmask, "fills": mfills, "price_yes_e12": mc.price_yes.e12(), "price_no_e12": mc.price_no.e12()},
+        "budgets": budgets,
+        "quote_31_pending_ok": !full_quote.is_null(),
         "commitment": hex::encode(predicant::instructions::question::vote_commitment(1, &[7u8; 32], &creator)),
     });
     println!("{}", serde_json::to_string_pretty(&out).unwrap());

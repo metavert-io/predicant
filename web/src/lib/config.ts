@@ -7,7 +7,7 @@ function clean(v: string | undefined): string | undefined {
 }
 
 export const config = {
-  /** Optional gateway, e.g. http://127.0.0.1:8080. Without it the app reads Solana directly. */
+  /** Optional gateway, e.g. http://127.0.0.1:4881. Without it the app reads Solana directly. */
   gatewayUrl: clean(env.VITE_GATEWAY_URL)?.replace(/\/+$/, ""),
   rpcUrl: clean(env.VITE_RPC_URL) ?? "https://api.devnet.solana.com",
   /** Optional separate websocket endpoint for the RPC (defaults to the RPC URL's ws:// form). */

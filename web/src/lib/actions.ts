@@ -22,6 +22,8 @@ export type Action =
   | { type: "bond"; poster: string; market: MarketView; round: number; choice: "yes" | "no" | "invalid"; amount: bigint }
   | { type: "commit"; voter: string; market: MarketView; commitment: Uint8Array; stake: bigint; choice: "yes" | "no" | "invalid" }
   | { type: "reveal"; voter: string; market: MarketView; choice: "yes" | "no" | "invalid"; salt: Uint8Array }
+  | { type: "claimBond"; payer: string; market: MarketView; round: number; owner: string }
+  | { type: "claimVote"; payer: string; market: MarketView; owner: string }
   | { type: "create"; creator: string; spec: EventSpec; params: CreateParams; collateralMint: string };
 
 /** What the action does, in words, for the wallet step and the activity line. */
@@ -45,6 +47,10 @@ export function describe(a: Action): string {
       return "Commit a sealed vote";
     case "reveal":
       return "Reveal your vote";
+    case "claimBond":
+      return "Collect a bond payout";
+    case "claimVote":
+      return "Collect a vote payout";
     case "create":
       return "Create and fund the market";
   }

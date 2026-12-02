@@ -369,8 +369,8 @@ export type Predicant = {
     {
       "name": "clearBatch",
       "docs": [
-        "Clear a closed batch at one price per side. Bit i of `excluded_mask`",
-        "leaves order i out (only the strictest limits may be left out)."
+        "Clear a closed batch at one price per side. The program leaves out only",
+        "the orders whose limits cannot be met; anyone may call it."
       ],
       "discriminator": [
         194,
@@ -553,12 +553,7 @@ export type Predicant = {
           "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
         }
       ],
-      "args": [
-        {
-          "name": "excludedMask",
-          "type": "u32"
-        }
-      ]
+      "args": []
     },
     {
       "name": "closeBatch",
@@ -948,6 +943,10 @@ export type Predicant = {
         },
         {
           "name": "target"
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
         }
       ],
       "args": []
@@ -2322,6 +2321,16 @@ export type Predicant = {
       "code": 6045,
       "name": "nothingToClaim",
       "msg": "Nothing to claim"
+    },
+    {
+      "code": 6046,
+      "name": "observationNotAlone",
+      "msg": "An observation of on-chain state must be alone in its transaction"
+    },
+    {
+      "code": 6047,
+      "name": "unsupportedCollateral",
+      "msg": "Collateral must be a classic SPL token mint"
     }
   ],
   "types": [
@@ -2421,11 +2430,11 @@ export type Predicant = {
           },
           {
             "name": "netYes",
-            "type": "i64"
+            "type": "i128"
           },
           {
             "name": "netNo",
-            "type": "i64"
+            "type": "i128"
           },
           {
             "name": "priceYesE12",
@@ -2678,6 +2687,13 @@ export type Predicant = {
             "type": "u64"
           },
           {
+            "name": "escrowedBuys",
+            "docs": [
+              "Buy limits escrowed in batches that have not been cleared yet."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "nextBatchId",
             "type": "u64"
           },
@@ -2773,6 +2789,13 @@ export type Predicant = {
                 4
               ]
             }
+          },
+          {
+            "name": "tied",
+            "docs": [
+              "The vote ended in a tie for first place: every stake and bond is returned."
+            ],
+            "type": "bool"
           },
           {
             "name": "volume",
@@ -2897,7 +2920,7 @@ export type Predicant = {
           },
           {
             "name": "value",
-            "type": "i64"
+            "type": "i128"
           },
           {
             "name": "publishTime",
@@ -2991,14 +3014,35 @@ export type Predicant = {
           },
           {
             "name": "state",
+            "docs": [
+              "order_state::FILLED or EXCLUDED before this claim."
+            ],
             "type": "u8"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "isBuy",
+            "type": "bool"
           },
           {
             "name": "shares",
             "type": "u64"
           },
           {
-            "name": "amount",
+            "name": "filledAmount",
+            "docs": [
+              "Collateral the order paid (buy) or received before fee (sell); 0 if left out."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "paidOut",
+            "docs": [
+              "Collateral sent to the owner by this claim (refund or proceeds)."
+            ],
             "type": "u64"
           },
           {
@@ -3264,7 +3308,7 @@ export type Predicant = {
           },
           {
             "name": "value",
-            "type": "i64"
+            "type": "i128"
           },
           {
             "name": "settledBy",

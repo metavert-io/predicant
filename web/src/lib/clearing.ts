@@ -8,6 +8,8 @@ import { SIDE } from "./constants";
 import { LmsrState, priceYes, shifted, split } from "./lmsr";
 
 export const E12 = 1_000_000_000_000n;
+/** A batch holds at most this many orders (state::MAX_ORDERS). */
+export const MAX_ORDERS = 32;
 
 export interface PendingOrder {
   side: number; // SIDE.yes | SIDE.no
@@ -47,7 +49,6 @@ export class BadExclusion extends Error {
   }
 }
 
-const absBig = (x: bigint) => (x < 0n ? -x : x);
 const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
 
 function fromFloat(p: number): GroupPrice {
@@ -55,11 +56,16 @@ function fromFloat(p: number): GroupPrice {
   return { num: BigInt(Math.ceil(clamped * 1e12)), den: E12 };
 }
 
+/**
+ * Price per share on a 1e-12 grid from the unrounded group cost: p = cost / net,
+ * rounded up when the group buys on net and down when it sells on net. A group
+ * whose net is zero takes the mid price.
+ */
 export function groupPrice(net: number, groupCost: number, midPrice: number): GroupPrice {
   if (net === 0) return fromFloat(midPrice);
-  const paid = Math.ceil(groupCost);
-  if (paid !== 0 && paid > 0 !== net > 0) return { num: 0n, den: 1n };
-  return { num: absBig(BigInt(paid)), den: absBig(BigInt(net)) };
+  const p = Math.min(Math.max(groupCost / net, 0), 1);
+  const scaled = p * 1e12;
+  return { num: BigInt(net > 0 ? Math.ceil(scaled) : Math.floor(scaled)), den: E12 };
 }
 
 /** Price per share scaled by 1e12, rounded up (as Batch.price_*_e12). */
@@ -72,13 +78,15 @@ export function toFloat(p: GroupPrice): number {
   return p.den === 0n ? 0 : Number((p.num * 1_000_000_000_000n) / p.den) / 1e12;
 }
 
-export function clear(state: LmsrState, orders: PendingOrder[], mask: number, feeBps: number): Clearing {
-  const leftOut = (i: number) => i < 32 && (mask & (1 << i)) !== 0;
+const leftOut = (mask: number, i: number) => i < 32 && (mask & (1 << i)) !== 0;
+
+/** Price every included order; returns the clearing and the bitmask of included orders whose limit is not met. */
+function evaluate(state: LmsrState, orders: PendingOrder[], mask: number, feeBps: number): { clearing: Clearing; violators: number } {
   const fee = BigInt(feeBps);
   let dYes = 0;
   let dNo = 0;
   orders.forEach((o, i) => {
-    if (leftOut(i)) return;
+    if (leftOut(mask, i)) return;
     const s = o.isBuy ? Number(o.shares) : -Number(o.shares);
     if (o.side === SIDE.yes) dYes += s;
     else dNo += s;
@@ -86,57 +94,81 @@ export function clear(state: LmsrState, orders: PendingOrder[], mask: number, fe
   const sp = split(state, dYes, dNo);
   const pYes = groupPrice(dYes, sp.yes, sp.midPriceYes);
   const pNo = groupPrice(dNo, sp.no, 1 - sp.midPriceYes);
-
+  let violators = 0;
   const fills: Fill[] = orders.map((o, i) => {
-    if (leftOut(i)) return { state: "excluded", amount: 0n, fee: 0n };
+    if (leftOut(mask, i)) return { state: "excluded", amount: 0n, fee: 0n };
     const p = o.side === SIDE.yes ? pYes : pNo;
     if (o.isBuy) {
       const amount = ceilDiv(o.shares * p.num, p.den);
       const f = ceilDiv(amount * fee, 10_000n);
-      if (amount + f > o.limit) throw new LimitNotMet(i);
+      if (amount + f > o.limit) violators |= 1 << i;
       return { state: "filled", amount, fee: f };
     }
     const amount = (o.shares * p.num) / p.den;
     const f = ceilDiv(amount * fee, 10_000n);
-    if (amount < f + o.limit) throw new LimitNotMet(i);
+    if (amount < f + o.limit) violators |= 1 << i;
     return { state: "filled", amount, fee: f };
   });
-
-  // Only the strictest-limit orders of a group may be left out.
-  orders.forEach((x, e) => {
-    if (!leftOut(e)) return;
-    orders.forEach((o, i) => {
-      if (leftOut(i) || o.side !== x.side || o.isBuy !== x.isBuy) return;
-      const lhs = x.limit * o.shares;
-      const rhs = o.limit * x.shares;
-      const ok = x.isBuy ? lhs <= rhs : lhs >= rhs;
-      if (!ok) throw new BadExclusion(e);
-    });
-  });
-  return { fills, dYes, dNo, priceYes: pYes, priceNo: pNo };
+  return { clearing: { fills, dYes, dNo, priceYes: pYes, priceNo: pNo }, violators: violators >>> 0 };
 }
 
-/** The smallest set of strictest-limit orders to leave out so the batch clears (what keepers do). */
+/** Per-share limit of `a` is stricter than `b`'s (buy: lower; sell: higher). */
+function stricter(a: PendingOrder, b: PendingOrder): boolean {
+  const lhs = a.limit * b.shares;
+  const rhs = b.limit * a.shares;
+  return a.isBuy ? lhs < rhs : lhs > rhs;
+}
+
+const lowestBit = (v: number) => 31 - Math.clz32(v & -v);
+
+/** Clear with a given exclusion mask, as the program would (throws on an unmet limit or a bad exclusion). */
+export function clear(state: LmsrState, orders: PendingOrder[], mask: number, feeBps: number): Clearing {
+  const { clearing, violators } = evaluate(state, orders, mask, feeBps);
+  if (violators !== 0) throw new LimitNotMet(lowestBit(violators));
+  orders.forEach((x, e) => {
+    if (!leftOut(mask, e)) return;
+    orders.forEach((o, i) => {
+      if (leftOut(mask, i) || o.side !== x.side || o.isBuy !== x.isBuy) return;
+      if (stricter(o, x)) throw new BadExclusion(e);
+    });
+  });
+  return clearing;
+}
+
+/**
+ * Which orders cannot fill (the program runs this itself at clearing). Within
+ * a group (side, buy/sell) the loosest limits fill; when a group has an unmet
+ * limit, binary search finds the fewest strictest orders to leave out of it.
+ * Repeat until every remaining limit is met.
+ */
 export function findMask(state: LmsrState, orders: PendingOrder[], feeBps: number): { mask: number; clearing: Clearing } {
-  let mask = 0;
-  for (let guard = 0; guard <= orders.length + 1; guard++) {
-    try {
-      return { mask, clearing: clear(state, orders, mask, feeBps) };
-    } catch (err) {
-      if (!(err instanceof LimitNotMet)) break;
-      const g = orders[err.index];
-      let worst = err.index;
-      orders.forEach((o, j) => {
-        if ((mask & (1 << j)) !== 0 || o.side !== g.side || o.isBuy !== g.isBuy) return;
-        const w = orders[worst];
-        const stricter = g.isBuy ? o.limit * w.shares < w.limit * o.shares : o.limit * w.shares > w.limit * o.shares;
-        if (stricter) worst = j;
-      });
-      mask |= 1 << worst;
-    }
-  }
+  if (orders.length > MAX_ORDERS) throw new Error("a batch holds at most 32 orders");
   const all = orders.length >= 32 ? 0xffffffff : (1 << orders.length) - 1;
-  return { mask: all, clearing: clear(state, orders, all, feeBps) };
+  let mask = 0;
+  for (let round = 0; round < 16; round++) {
+    const { clearing, violators } = evaluate(state, orders, mask, feeBps);
+    if (violators === 0) return { mask: mask >>> 0, clearing };
+    const g = orders[lowestBit(violators)];
+    const members = orders
+      .map((_, j) => j)
+      .filter((j) => !leftOut(mask, j) && orders[j].side === g.side && orders[j].isBuy === g.isBuy);
+    // Loosest first, strictest last (stable on ties).
+    members.sort((a, b) => (stricter(orders[a], orders[b]) ? 1 : stricter(orders[b], orders[a]) ? -1 : 0));
+    const dropMask = (keep: number) => members.slice(keep).reduce((m, j) => m | (1 << j), 0);
+    const groupOk = (keep: number) => {
+      const { violators: v } = evaluate(state, orders, mask | dropMask(keep), feeBps);
+      return members.slice(0, keep).every((j) => (v & (1 << j)) === 0);
+    };
+    let lo = 0;
+    let hi = members.length - 1;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi + 1) / 2);
+      if (groupOk(mid)) lo = mid;
+      else hi = mid - 1;
+    }
+    mask |= dropMask(lo);
+  }
+  return { mask: all >>> 0, clearing: evaluate(state, orders, all, feeBps).clearing };
 }
 
 export interface LocalQuote {
@@ -154,7 +186,7 @@ export interface LocalQuote {
   suggestedLimit: bigint;
 }
 
-/** Quote an order as if added to the open batch (pass [] when no batch is open). */
+/** Quote an order as if added to the open batch (pass [] when no batch is open). Null when it would not fill or the batch is full. */
 export function quote(
   state: LmsrState,
   pending: PendingOrder[],
@@ -165,6 +197,7 @@ export function quote(
   slippageBps: number,
 ): LocalQuote | null {
   if (shares <= 0n) return null;
+  if (pending.length >= MAX_ORDERS) return null;
   const isBuy = action === "buy";
   const sideNum = side === "yes" ? SIDE.yes : SIDE.no;
   const orders = [...pending, { side: sideNum, isBuy, shares, limit: isBuy ? (1n << 62n) : 0n }];
@@ -193,7 +226,11 @@ export function quote(
   };
 }
 
-/** Most shares a buyer gets for `budget` (fee included), by bisection, as the SDK does. */
+/**
+ * Most shares a buyer gets for `budget` (fee included) while leaving
+ * `slippageBps` of headroom for other orders in the batch, by bisection (as
+ * quote::shares_for_budget). The returned limit is the full budget.
+ */
 export function sharesForBudget(
   state: LmsrState,
   pending: PendingOrder[],
@@ -202,18 +239,22 @@ export function sharesForBudget(
   budget: bigint,
   slippageBps: number,
 ): LocalQuote | null {
+  const target = (budget * 10_000n) / BigInt(10_000 + slippageBps);
+  const fits = (n: bigint) => {
+    const q = quote(state, pending, feeBps, side, "buy", n, 0);
+    return q && q.amount + q.fee <= target ? q : null;
+  };
+  let hi = target > 0n ? target : 1n;
+  for (let i = 0; i < 40 && fits(hi); i++) hi *= 2n;
   let lo = 0n;
-  let hi = budget * 100n > 0n ? budget * 100n : 1n;
   let best: LocalQuote | null = null;
   for (let i = 0; i < 64 && lo < hi; i++) {
     const mid = lo + (hi - lo + 1n) / 2n;
-    const q = quote(state, pending, feeBps, side, "buy", mid, 0);
-    if (q && q.amount + q.fee <= budget) {
+    const q = fits(mid);
+    if (q) {
       lo = mid;
       best = q;
     } else hi = mid - 1n;
   }
-  if (!best) return null;
-  // Re-quote the best size with the slippage allowance for its limit.
-  return quote(state, pending, feeBps, side, "buy", best.shares, slippageBps);
+  return best ? { ...best, suggestedLimit: budget } : null;
 }

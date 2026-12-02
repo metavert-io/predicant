@@ -7,6 +7,7 @@
 import { Transaction } from "@solana/web3.js";
 import type { Action } from "./actions";
 import type { ChainSource } from "./chain";
+import { bytesToHex } from "./eventspec";
 import { fmtScaled } from "./format";
 import { BuiltTx, DataSource } from "./source";
 import type {
@@ -243,9 +244,20 @@ export class GatewaySource implements DataSource {
         });
       }
       case "commit":
+        // The commitment is computed here; the gateway never sees the choice or the salt.
+        return this.tx("vote-commit", { voter: a.voter, market: a.market.address, commitment: bytesToHex(a.commitment), stake: str(a.stake) });
       case "reveal":
-        return this.chain.build(a);
+        return this.tx("vote-reveal", { voter: a.voter, market: a.market.address, choice: a.choice, salt: bytesToHex(a.salt) });
+      case "claimBond":
+        return this.tx("claim-bond", { payer: a.payer, market: a.market.address, round: a.round, owner: a.owner });
+      case "claimVote":
+        return this.tx("claim-vote", { payer: a.payer, market: a.market.address, owner: a.owner });
     }
+  }
+
+  /** Bonds and votes are read straight from their accounts (the gateway has no endpoint for them). */
+  stakes(m: MarketView, owner: string) {
+    return this.chain.stakes(m, owner);
   }
 
   async faucet(owner: string): Promise<{ signature: string }> {
