@@ -46,3 +46,11 @@ pub fn ata(owner: &Pubkey, mint: &Pubkey, token_program: &Pubkey) -> Pubkey {
 pub fn outcome_ata(owner: &Pubkey, outcome_mint: &Pubkey) -> Pubkey {
     ata(owner, outcome_mint, &TOKEN_2022_PROGRAM)
 }
+
+pub fn bond(market: &Pubkey, round: u8) -> Pubkey {
+    Pubkey::find_program_address(&[b"bond", market.as_ref(), &[round]], &PROGRAM_ID).0
+}
+
+pub fn vote(market: &Pubkey, voter: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[b"vote", market.as_ref(), voter.as_ref()], &PROGRAM_ID).0
+}
