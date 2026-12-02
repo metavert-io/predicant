@@ -43,12 +43,11 @@ Prices are floats in [0, 1].
   "next_batch_id": 4, "next_to_clear": 3,
   "observation": null | { "value": 8123000000, "value_display": "81.23", "publish_time": 1796000002, "by": "base58", "challenge_end_slot": 412345900 },
   // Only in GET /v1/markets/{address}, for web_proof markets: the posted evidence (null until someone posts it)
-  "evidence": null | { "claim": "holds" | "does_not_hold", "claim_outcome": "yes" | "no", "claim_bond": 10000000,
-    "extracted": "\"Final\"", "sightings": [{ "witness": "0x…", "fetched_at": 1796000000, "http_status": 200, "content_sha256": "hex64" }],
+  "evidence": null | { "claim": "holds" | "does_not_hold", "claim_outcome": "yes" | "no",
+    "sightings": [{ "witness": "0x…", "fetched_at": 1796000000, "http_status": 200, "content_sha256": "hex64", "extracted": "true" }],
     "posted_by": "base58", "posted_slot": 1, "posted_ts": 1796000010,
-    "challenged": false, "challenger": null | "base58", "challenge_bond": 0, "challenged_ts": 0,
-    "challenge_extracted": "", "challenge_sightings": [], "recheck_end_ts": 0, "recheck_claim": false, "recheck_challenge": false,
-    "owed_claimant": 0, "owed_challenger": 0 },
+    "challenged": false, "challenger": null | "base58", "challenged_ts": 0, "challenge_sightings": [],
+    "settles": "yes" | "no" | "invalid" },
   "slot": 412345000
 }
 
@@ -105,9 +104,8 @@ Sign and send `transactions` in order, waiting for each to confirm (create-marke
 | POST `/v1/tx/claim` | `{ payer, market, batch_id, index }` | |
 | POST `/v1/tx/sets` | `{ owner, market, amount, mint: bool }` | |
 | POST `/v1/tx/observe` | `{ observer, market, price_update? }` (Pyth and token markets; web-proof evidence is posted with the CLI or SDK) | |
-| POST `/v1/tx/settle` | `{ settler, market }` (web-proof markets settle from their evidence record, after any re-check) | |
+| POST `/v1/tx/settle` | `{ settler, market }` (web-proof markets settle from their evidence record: YES/NO, or INVALID if challenged) | |
 | POST `/v1/tx/redeem` | `{ owner, market }` (redeems everything the owner holds) | `paid` |
-| POST `/v1/tx/collect-bond` | `{ owner, market }` after a web-proof market settled: pays the claim or challenge bond owed to `owner` | `amount` |
 | POST `/v1/faucet` | `{ owner }` devnet only: the gateway mints 1,000 test USDC and sends it | `signature` |
 
 ## Streams
@@ -118,7 +116,7 @@ Sign and send `transactions` in order, waiting for each to confirm (create-marke
 
 `POST /mcp` is a Model Context Protocol server (streamable HTTP, JSON responses). Tools:
 `find_markets`, `describe_market`, `quote`, `build_order`, `build_create_market`, `build_settle`,
-`build_collect_bond`, `witnesses`, `web_sources`, `positions`, `live_prices`. Build tools return unsigned transactions; agents sign with their own keys.
+`witnesses`, `web_sources`, `positions`, `live_prices`. Build tools return unsigned transactions; agents sign with their own keys.
 
 ## Paid endpoints (x402)
 
