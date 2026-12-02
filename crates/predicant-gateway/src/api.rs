@@ -194,6 +194,8 @@ fn witness_view(k: &Pubkey, w: &Witness) -> Value {
         "slashed": w.slashed,
         "attestations": w.attestations,
         "last_attested_slot": w.last_attested_slot,
+        "obligations_until": w.obligations_until,
+        "max_obligation_secs": w.max_obligation_secs,
         "active": w.active(),
     })
 }
@@ -311,6 +313,15 @@ fn side_code(s: &str) -> Result<u8, ApiError> {
     }
 }
 
+/// What's left of a buy budget to size the order with once the market's
+/// placement fee (charged on top of the order's limit) is set aside.
+fn budget_after_order_fee(budget: u64, m: &Market) -> Result<u64, ApiError> {
+    match budget.checked_sub(m.order_fee) {
+        Some(b) if b > 0 => Ok(b),
+        _ => Err(bad(format!("budget must exceed the market's placement fee of {} collateral units", m.order_fee))),
+    }
+}
+
 async fn fresh_market(st: &Shared, k: &Pubkey) -> Result<Market, ApiError> {
     // Writes use fresh chain state, not the cache.
     client::market(&st.rpc, k).await?.ok_or_else(|| not_found("no such market"))
@@ -325,11 +336,12 @@ pub async fn get_quote(State(st): State<Shared>, Query(q): Query<QuoteQ>) -> R {
     let sell = is_sell(q.action.as_deref())?;
     let quote = match (q.shares, q.budget) {
         (Some(s), _) => quote::quote(&m, open.as_ref(), sd, !sell, s, q.slippage_bps.unwrap_or(300)),
-        (None, Some(b)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd, b, q.slippage_bps.unwrap_or(300)),
+        // The placement fee is charged on top of the limit: it comes out of the budget first.
+        (None, Some(b)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd, budget_after_order_fee(b, &m)?, q.slippage_bps.unwrap_or(300)),
         _ => return Err(bad("give shares, or budget for a buy")),
     }
     .ok_or_else(|| bad("no fill possible at that size"))?;
-    Ok(Json(json!({"slot": slot, "quote": quote})))
+    Ok(Json(json!({"slot": slot, "quote": quote, "order_fee": m.order_fee})))
 }
 
 pub async fn positions(State(st): State<Shared>, Path(owner): Path<String>) -> R {
@@ -470,16 +482,11 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
                 max_delay_secs: u32_of("max_delay_secs", 120)?,
             }
         }
-        "token_balance" => Rule::TokenBalance {
-            account: key(r.get("account").and_then(|v| v.as_str()).ok_or_else(|| bad("account"))?)?,
-            cmp,
-            threshold: u("threshold").ok_or_else(|| bad("threshold"))?,
-        },
-        "token_supply" => Rule::TokenSupply {
-            mint: key(r.get("mint").and_then(|v| v.as_str()).ok_or_else(|| bad("mint"))?)?,
-            cmp,
-            threshold: u("threshold").ok_or_else(|| bad("threshold"))?,
-        },
+        // The program refuses new token-state markets (TokenStateRetired): a
+        // balance or supply can be staged around the reading in one bundle.
+        "token_balance" | "token_supply" => {
+            return Err(bad(format!("{kind} markets are retired; use pyth_price or web_proof")))
+        }
         "web_proof" => {
             let url = r.get("url").and_then(|v| v.as_str()).ok_or_else(|| bad("url"))?.trim().to_string();
             if url.len() > 200 || predicant::state::url_host(&url).is_none() {
@@ -610,7 +617,8 @@ pub async fn build_order(st: &Shared, b: OrderBody) -> R {
     let slip = b.slippage_bps.unwrap_or(300);
     let q = match (b.shares, b.budget) {
         (Some(s), _) => quote::quote(&m, open.as_ref(), sd, !sell, s, slip),
-        (None, Some(budget)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd, budget, slip),
+        // The placement fee is charged on top of the limit: it comes out of the budget first.
+        (None, Some(budget)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd, budget_after_order_fee(budget, &m)?, slip),
         _ => return Err(bad("give shares, or budget for a buy")),
     }
     .ok_or_else(|| bad("no fill possible at that size"))?;
@@ -618,19 +626,33 @@ pub async fn build_order(st: &Shared, b: OrderBody) -> R {
     let batch_id = client::batch_for_new_order(&m, slot);
     let k = MarketKeys::from_market(mk, &m);
     let mut ixs = vec![];
-    if !sell {
+    // Buys pay from the collateral account; sells do too when there is a placement fee.
+    if !sell || m.order_fee > 0 {
         ixs.push(ix::create_ata_idempotent(&owner, &owner, &k.collateral_mint, &k.collateral_program));
     }
     ixs.push(ix::place_order(&k, &owner, batch_id, sd, !sell, q.shares, limit));
+    let fee_words = if m.order_fee > 0 {
+        format!(" Placing it costs a non-refundable fee of {} collateral units.", m.order_fee)
+    } else {
+        String::new()
+    };
+    let max_spend = if sell { m.order_fee } else { limit.saturating_add(m.order_fee) };
     let words = format!(
-        "{} {} {} share units in batch {batch_id}; {} {} collateral units. Everyone in the batch gets the same price.",
+        "{} {} {} share units in batch {batch_id}; {} {} collateral units.{fee_words} Everyone in the batch gets the same price.",
         if sell { "Sell" } else { "Buy" },
         q.shares,
         if sd == side::YES { "YES" } else { "NO" },
         if sell { "receive at least" } else { "pay at most" },
         limit
     );
-    unsigned(st, vec![ixs], &owner, words, json!({"batch_id": batch_id, "quote": q, "limit": limit})).await
+    unsigned(
+        st,
+        vec![ixs],
+        &owner,
+        words,
+        json!({"batch_id": batch_id, "quote": q, "limit": limit, "order_fee": m.order_fee, "max_spend": max_spend}),
+    )
+    .await
 }
 
 pub async fn tx_order(State(st): State<Shared>, Json(b): Json<OrderBody>) -> R {
@@ -863,5 +885,31 @@ mod tests {
         http["threshold"] = json!(1);
         assert!(rule_from_json(&http).is_err(), "plain http");
         assert!(rule_from_json(&json!({"kind": "question", "text": "?"})).is_err());
+        // Retired on-chain (TokenStateRetired): the gateway doesn't build them either.
+        let mint = Pubkey::new_unique().to_string();
+        assert!(rule_from_json(&json!({"kind": "token_balance", "account": mint, "cmp": "gte", "threshold": 1})).is_err());
+        assert!(rule_from_json(&json!({"kind": "token_supply", "mint": mint, "cmp": "gte", "threshold": 1})).is_err());
+    }
+
+    #[test]
+    fn witness_view_shows_its_obligations() {
+        let w = Witness {
+            address: [7; 20],
+            operator: Pubkey::new_unique(),
+            bump: 255,
+            name: "w".into(),
+            endpoint: "https://w.example".into(),
+            stake: 1,
+            registered_slot: 1,
+            unbond_at_slot: 0,
+            slashed: false,
+            attestations: 0,
+            last_attested_slot: 0,
+            obligations_until: 1_796_100_000,
+            max_obligation_secs: 5_184_000,
+        };
+        let v = witness_view(&Pubkey::new_unique(), &w);
+        assert_eq!(v["obligations_until"], 1_796_100_000);
+        assert_eq!(v["max_obligation_secs"], 5_184_000);
     }
 }

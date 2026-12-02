@@ -203,7 +203,11 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             let grace = fmt_duration(*grace_secs as i64);
             let check = check_text(check);
             let list = witnesses.iter().map(crate::witness::address_hex).collect::<Vec<_>>().join(", ");
-            let from = if *observe_after > 0 { format!(" Readings fetched before {} don't count.", fmt_time(*observe_after)) } else { String::new() };
+            let from = if *observe_after > 0 {
+                format!(" Readings fetched before {} don't count, a challenge's included.", fmt_time(*observe_after))
+            } else {
+                String::new()
+            };
             let when_evidence = match mode {
                 crate::WebMode::FinalResult => format!(
                     "This market reads a final record. YES if {threshold} of these {n} registered witnesses sign that \
@@ -221,12 +225,22 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             } else {
                 format!("It stays correct if at most {f} of the {n} witnesses are faulty or dishonest.")
             };
+            // challenge_window: a before-deadline YES can only be contradicted by
+            // readings from its first reading on (and before close); every other
+            // claim by readings within 60 seconds either side of its own.
+            let opposite = match mode {
+                crate::WebMode::FinalResult => "who saw the opposite within 60 seconds of the claim's readings".to_string(),
+                crate::WebMode::BeforeDeadline => format!(
+                    "who saw the opposite (against a YES claim, fetched from the claim's first reading until 60 seconds \
+                     after its last, and before {when}; against a NO claim, within 60 seconds of the claim's readings)"
+                ),
+            };
             format!(
                 "{when_evidence} Readings must be posted within {max_age_secs} seconds of being fetched. {tolerance} During \
-                 the challenge window, {challenge} listed witnesses who saw the opposite within the same minute settle the \
-                 market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was \
-                 down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome \
-                 follows from the listed witnesses' signatures. Witnesses: {list}."
+                 the challenge window, {challenge} listed witnesses {opposite} settle the market INVALID; nothing is \
+                 forfeited. If no readable evidence arrives in time (for example the site was down), the market settles \
+                 INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed \
+                 witnesses' signatures. Witnesses: {list}."
             )
         }
     }

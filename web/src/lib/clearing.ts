@@ -148,21 +148,54 @@ function stricter(a: PendingOrder, b: PendingOrder): boolean {
 
 const lowestBit = (v: number) => 31 - Math.clz32(v & -v);
 
+/**
+ * clearing::violators: the included orders whose limit is not met, with the
+ * same prices and rounding as `evaluate` but nothing built.
+ */
+function violators(state: LmsrState, orders: PendingOrder[], mask: number, feeBps: number): number {
+  let dYes = 0n;
+  let dNo = 0n;
+  orders.forEach((o, i) => {
+    if (leftOut(mask, i)) return;
+    const s = o.isBuy ? o.shares : -o.shares;
+    if (o.side === SIDE.yes) dYes += s;
+    else dNo += s;
+  });
+  const p = netPriceYesFx(exactState(state), dYes - dNo);
+  const pYes = sidePrice(dYes, p);
+  const pNo = sidePrice(dNo, FX_ONE - p);
+  let v = 0;
+  orders.forEach((o, i) => {
+    if (leftOut(mask, i)) return;
+    const gp = o.side === SIDE.yes ? pYes : pNo;
+    const amount = o.isBuy ? ceilDiv(o.shares * gp.num, gp.den) : (o.shares * gp.num) / gp.den;
+    const f = fee(amount, gp, feeBps);
+    if (o.isBuy ? amount + f > o.limit : amount < f + o.limit) v |= 1 << i;
+  });
+  return v >>> 0;
+}
+
 /** Clear with a given exclusion mask, as the program would (throws on an unmet limit or a bad exclusion). */
 export function clear(state: LmsrState, orders: PendingOrder[], mask: number, feeBps: number): Clearing {
   const r = evaluate(state, orders, mask, feeBps);
   if (!r) throw new RangeError("overflow");
-  const { clearing, violators } = r;
-  if (violators !== 0) throw new LimitNotMet(lowestBit(violators));
+  const { clearing, violators: v } = r;
+  if (v !== 0) throw new LimitNotMet(lowestBit(v));
+  // An order may be left out only if it is among the strictest of its group,
+  // or if it doesn't fit: putting it back would break a limit.
   orders.forEach((x, e) => {
     if (!leftOut(mask, e)) return;
-    orders.forEach((o, i) => {
-      if (leftOut(mask, i) || o.side !== x.side || o.isBuy !== x.isBuy) return;
-      if (stricter(o, x)) throw new BadExclusion(e);
-    });
+    const blocks = orders.some((o, i) => !leftOut(mask, i) && o.side === x.side && o.isBuy === x.isBuy && stricter(o, x));
+    if (blocks && violators(state, orders, (mask & ~(1 << e)) >>> 0, feeBps) === 0) throw new BadExclusion(e);
   });
   return clearing;
 }
+
+/** clearing::MAX_EVALUATIONS: most price evaluations one clearing may use. */
+export const MAX_EVALUATIONS = 26;
+
+/** clearing::MAX_ORDER_SHARES: largest order, in shares' base units. */
+export const MAX_ORDER_SHARES = 1_000_000_000n;
 
 /** Groups in the fixed order find_mask visits them: YES buys, YES sells, NO buys, NO sells. */
 const GROUPS: Array<[number, boolean]> = [
@@ -172,81 +205,149 @@ const GROUPS: Array<[number, boolean]> = [
   [SIDE.no, false],
 ];
 
-/**
- * clearing::readmit: after trimming, put back what now fits — each group's
- * loosest left-out tier (orders with equal limits together), alone or paired
- * with another group's tier, while every limit is still met (`clear`
- * succeeds). At most four rounds. Without it, an order that could never fill
- * could push a victim out and then be left out itself.
- */
-function readmit(state: LmsrState, orders: PendingOrder[], feeBps: number, mask: number, best: Clearing): { mask: number; clearing: Clearing } {
-  const bit = (j: number) => (1 << j) >>> 0;
-  for (let round = 0; round < 4; round++) {
-    const tiers: number[] = [];
-    for (const [sd, buy] of GROUPS) {
-      const out = (i: number) => leftOut(mask, i) && orders[i].side === sd && orders[i].isBuy === buy;
-      const idx = orders.map((_, i) => i);
-      const loosest = idx.find((i) => out(i) && !idx.some((j) => out(j) && stricter(orders[i], orders[j])));
-      if (loosest === undefined) continue;
-      tiers.push(idx.filter((j) => out(j) && !stricter(orders[j], orders[loosest]) && !stricter(orders[loosest], orders[j])).reduce((m, j) => (m | bit(j)) >>> 0, 0));
+const groupOf = (o: PendingOrder) => {
+  const g = GROUPS.findIndex(([sd, buy]) => o.side === sd && o.isBuy === buy);
+  return g < 0 ? 4 : g;
+};
+
+/** clearing::Search — the orders sorted once: by group, loosest limit first, equal limits in index order. */
+class Search {
+  readonly sorted: number[] = [];
+  budget = MAX_EVALUATIONS;
+  constructor(
+    readonly state: LmsrState,
+    readonly orders: PendingOrder[],
+    readonly feeBps: number,
+  ) {
+    const after = (a: PendingOrder, b: PendingOrder) => {
+      const ga = groupOf(a);
+      const gb = groupOf(b);
+      return ga > gb || (ga === gb && stricter(a, b));
+    };
+    for (let i = 0; i < orders.length; i++) {
+      this.sorted.push(i);
+      let j = this.sorted.length - 1;
+      while (j > 0 && after(orders[this.sorted[j - 1]], orders[this.sorted[j]])) {
+        [this.sorted[j - 1], this.sorted[j]] = [this.sorted[j], this.sorted[j - 1]];
+        j--;
+      }
     }
-    let found: { t: number; c: Clearing } | null = null;
-    search: for (let i = 0; i < tiers.length; i++) {
-      for (let j = i; j < tiers.length; j++) {
-        const t = i === j ? tiers[i] : (tiers[i] | tiers[j]) >>> 0;
-        try {
-          found = { t, c: clear(state, orders, (mask & ~t) >>> 0, feeBps) };
-          break search;
-        } catch {
-          /* doesn't fit */
+  }
+  spend(): boolean {
+    if (this.budget === 0) return false;
+    this.budget--;
+    return true;
+  }
+  violators(mask: number): number {
+    return violators(this.state, this.orders, mask, this.feeBps);
+  }
+  group(mask: number, sd: number, buy: boolean, wantLeftOut: boolean): number[] {
+    return this.sorted.filter((i) => this.orders[i].side === sd && this.orders[i].isBuy === buy && leftOut(mask, i) === wantLeftOut);
+  }
+  leftOutTiers(mask: number, sd: number, buy: boolean): number[] {
+    const members = this.group(mask, sd, buy, true);
+    const tiers: number[] = [];
+    members.forEach((j, k) => {
+      if (k === 0 || stricter(this.orders[j], this.orders[members[k - 1]])) tiers.push(0);
+      tiers[tiers.length - 1] = (tiers[tiers.length - 1] | (1 << j)) >>> 0;
+    });
+    return tiers;
+  }
+  /** null once the budget is spent, else whether every limit is met. */
+  fits(mask: number): boolean | null {
+    if (!this.spend()) return null;
+    return this.violators(mask >>> 0) === 0;
+  }
+}
+
+/**
+ * clearing::readmit: after trimming, put back what now fits. Each group's
+ * left-out tiers are tried loosest first; a tier that doesn't fit is passed
+ * over, so an order that can never fill can't keep a fillable one out. Then
+ * the loosest tiers of two groups together. Repeats while anything goes back,
+ * within the evaluation budget.
+ */
+function readmit(x: Search, mask: number): number {
+  for (;;) {
+    let progressed = false;
+    for (const [sd, buy] of GROUPS) {
+      for (const t of x.leftOutTiers(mask, sd, buy)) {
+        const r = x.fits((mask & ~t) >>> 0);
+        if (r === null) return mask;
+        if (r) {
+          mask = (mask & ~t) >>> 0;
+          progressed = true;
+          break;
         }
       }
     }
-    if (!found) break;
-    mask = (mask & ~found.t) >>> 0;
-    best = found.c;
+    if (!progressed) {
+      const l: number[] = [];
+      for (const [sd, buy] of GROUPS) {
+        const first = x.leftOutTiers(mask, sd, buy)[0];
+        if (first !== undefined) l.push(first);
+      }
+      pairs: for (let i = 0; i < l.length; i++) {
+        for (let j = i + 1; j < l.length; j++) {
+          const r = x.fits((mask & ~(l[i] | l[j])) >>> 0);
+          if (r === null) return mask;
+          if (r) {
+            mask = (mask & ~(l[i] | l[j])) >>> 0;
+            progressed = true;
+            break pairs;
+          }
+        }
+      }
+    }
+    if (!progressed) return mask;
   }
-  return { mask: mask >>> 0, clearing: best };
 }
 
 /**
  * Which orders cannot fill (clearing::find_mask; the program runs it itself
  * at clearing). Within a group (side, buy/sell) everyone pays one price, so
- * the loosest limits fill. The first group in a fixed order with an unmet
- * limit is cut by binary search, only where the per-share limit changes
- * (orders with equal limits are kept or left out together), so arrival order
- * never decides. Repeat until every remaining limit is met, then re-admit
- * what now fits (readmit).
+ * the loosest limits normally fill. The first group in a fixed order with an
+ * unmet limit is cut by binary search, only where the per-share limit changes,
+ * so arrival order never decides. Repeat until every remaining limit is met,
+ * then put back what fits (readmit). At most MAX_EVALUATIONS evaluations;
+ * past that every order is left out.
  */
 export function findMask(state: LmsrState, orders: PendingOrder[], feeBps: number): { mask: number; clearing: Clearing } {
   if (orders.length > MAX_ORDERS) throw new Error("a batch holds at most 32 orders");
   const all = orders.length >= 32 ? 0xffffffff : (1 << orders.length) - 1;
-  let mask = 0;
+  const x = new Search(state, orders, feeBps);
   const bit = (j: number) => (1 << j) >>> 0;
+  let mask = 0;
+  let settled: number | null = null;
   for (let round = 0; round < 16; round++) {
-    const r = evaluate(state, orders, mask, feeBps);
-    if (!r) break;
-    const { clearing, violators } = r;
-    if (violators === 0) return readmit(state, orders, feeBps, mask, clearing);
-    const [gSide, gBuy] = GROUPS.find(([sd, buy]) => orders.some((o, j) => (violators & bit(j)) !== 0 && o.side === sd && o.isBuy === buy))!;
-    const members = orders.map((_, j) => j).filter((j) => !leftOut(mask, j) && orders[j].side === gSide && orders[j].isBuy === gBuy);
-    // Loosest first, strictest last.
-    members.sort((a, b) => (stricter(orders[a], orders[b]) ? 1 : stricter(orders[b], orders[a]) ? -1 : 0));
+    if (!x.spend()) break;
+    const v = x.violators(mask);
+    if (v === 0) {
+      settled = readmit(x, mask);
+      break;
+    }
+    const [gSide, gBuy] = GROUPS.find(([sd, buy]) => orders.some((o, j) => (v & bit(j)) !== 0 && o.side === sd && o.isBuy === buy))!;
+    const members = x.group(mask, gSide, gBuy, false);
     // A cut may only fall where the limit changes.
     const cuts = members.map((_, i) => i).filter((i) => i === 0 || stricter(orders[members[i]], orders[members[i - 1]]));
-    const dropMask = (keep: number) => members.slice(keep).reduce((m, j) => m | bit(j), 0);
-    const groupOk = (keep: number) => {
-      const e = evaluate(state, orders, mask | dropMask(keep), feeBps);
-      return e !== null && members.slice(0, keep).every((j) => (e.violators & bit(j)) === 0);
-    };
+    const dropMask = (keep: number) => members.slice(keep).reduce((m, j) => (m | bit(j)) >>> 0, 0);
     let lo = 0;
     let hi = cuts.length - 1;
     while (lo < hi) {
       const mid = Math.floor((lo + hi + 1) / 2);
-      if (groupOk(cuts[mid])) lo = mid;
+      let ok = false;
+      if (x.spend()) {
+        const e = x.violators((mask | dropMask(cuts[mid])) >>> 0);
+        ok = members.slice(0, cuts[mid]).every((j) => (e & bit(j)) === 0);
+      }
+      if (ok) lo = mid;
       else hi = mid - 1;
     }
-    mask |= dropMask(cuts[lo]);
+    mask = (mask | dropMask(cuts[lo])) >>> 0;
+  }
+  if (settled !== null) {
+    const r = evaluate(state, orders, settled, feeBps);
+    if (r && r.violators === 0) return { mask: settled >>> 0, clearing: r.clearing };
   }
   return { mask: all >>> 0, clearing: evaluate(state, orders, all, feeBps)!.clearing };
 }
@@ -287,6 +388,7 @@ export function quote(
 ): LocalQuote | null {
   if (shares <= 0n) return null;
   if (pending.length >= MAX_ORDERS) return null;
+  if (shares > MAX_ORDER_SHARES) return null; // larger than one order may be; split it
   const isBuy = action === "buy";
   const sideNum = side === "yes" ? SIDE.yes : SIDE.no;
   const orders = [...pending, { side: sideNum, isBuy, shares, limit: isBuy ? (1n << 62n) : 0n }];

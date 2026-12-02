@@ -1,6 +1,6 @@
 import { BN } from "@anchor-lang/core";
 import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ChainSource, parsePriceUpdate } from "./chain";
 import { FEEDS, PRICE_UPDATE_V2_DISCRIMINATOR, PROGRAM_ID, TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from "./constants";
 import { hexToBytes } from "./eventspec";
@@ -97,6 +97,34 @@ describe("direct-to-chain decoding", () => {
     expect(v.collateral_program).toBe(TOKEN_PROGRAM.toBase58());
     expect(v.slot).toBe(4321);
     expect(v).toMatchObject({ order_fee: 10_000, clear_reward: 10_000, clear_budget: 990_000, witness_fee: 0 });
+  });
+
+  it("listMarkets skips (and warns once about) a market account that doesn't decode, instead of failing", async () => {
+    const good = await chain.program.coder.accounts.encode("market", marketAccount());
+    const broken = Buffer.concat([good.subarray(0, 8), Buffer.alloc(16)]);
+    const brokenKey = Keypair.generate().publicKey;
+    const acct = (data: Buffer) => ({ data, owner: PROGRAM_ID, lamports: 1, executable: false });
+    const fake = {
+      getProgramAccounts: async () => ({
+        context: { slot: 77 },
+        value: [
+          { pubkey: brokenKey, account: acct(broken) },
+          { pubkey: market, account: acct(good) },
+        ],
+      }),
+      getMultipleAccountsInfo: async (keys: PublicKey[]) => keys.map(() => null),
+    } as unknown as Connection;
+    const src = new ChainSource(fake);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const first = await src.listMarkets({});
+      expect(first.markets.map((m) => m.address)).toEqual([market.toBase58()]);
+      await src.listMarkets({});
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain(brokenKey.toBase58());
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("decodes a Batch account with its orders", async () => {

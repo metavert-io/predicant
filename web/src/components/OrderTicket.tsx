@@ -1,6 +1,6 @@
 import { CheckCircle, Receipt } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
-import { maxBuyLimit, minShares, quote, sharesForBudget } from "../lib/clearing";
+import { MAX_ORDER_SHARES, maxBuyLimit, minShares, quote, sharesForBudget } from "../lib/clearing";
 import { PRE_CLOSE_HALT_SECS } from "../lib/constants";
 import { useSlot } from "../lib/data";
 import { cents, duration, parseAmount, shares as fmtShares, slotsToSeconds, usd } from "../lib/format";
@@ -55,6 +55,9 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
   const held = holdings ? holdings[side] : 0;
   // The program refuses orders smaller than one whole share.
   const tooSmall = q !== null && q.shares < minShares(m.collateral_decimals);
+  // Nor larger than MAX_ORDER_SHARES (OrderTooLarge): bigger trades go in as several orders.
+  const tooBig = effBy !== "budget" && amount !== null && amount > MAX_ORDER_SHARES;
+  const maxWholeShares = Number(MAX_ORDER_SHARES) / 10 ** m.collateral_decimals;
   // A buy's limit can't pass shares + shares/50 + 1 (BadLimit): a quote that needs more can't be placed.
   const overCap = q !== null && action === "buy" && q.amount + q.fee > maxBuyLimit(q.shares);
   // Most this order can take from the wallet: the limit (fees included) plus the placement fee.
@@ -252,12 +255,14 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
         . Every YES order in the batch fills at one price and every NO order at one minus it; arriving first or last changes nothing.
       </p>
 
-      <button type="button" className="btn btn--primary btn--block mt-4" disabled={busy || (!!actor.address && (!q || tooMuch || tooSmall || overCap))} onClick={place}>
+      <button type="button" className="btn btn--primary btn--block mt-4" disabled={busy || (!!actor.address && (!q || tooMuch || tooSmall || tooBig || overCap))} onClick={place}>
         {!actor.address
           ? "Connect wallet to trade"
           : busy
             ? "Waiting…"
-            : tooSmall
+            : tooBig
+              ? `At most ${maxWholeShares.toLocaleString()} shares per order`
+              : tooSmall
               ? "The smallest order is one share"
               : overCap
                 ? "Price too close to 1 for a buy"

@@ -1,8 +1,10 @@
 //! The witness registry. Anyone can register a witness key with a SOL stake.
-//! A witness that signs two contradictory statements about the same fetch
-//! (same URL and check, same second, different result) can be reported by
-//! anyone and loses its stake (half to the reporter, half burned): no judge
-//! decides, the signatures prove it.
+//! A witness that signs two different statements about the same fetch (same
+//! URL and check, same second, but a different result or page) can be
+//! reported by anyone and loses its stake (half to the reporter, half
+//! burned): no judge decides, the signatures prove it. The witness service
+//! never signs twice for one URL, check and second, and waits out the second
+//! after a restart, so an honest operator running it can't be caught by this.
 
 use anchor_lang::prelude::*;
 use anchor_lang::system_program;

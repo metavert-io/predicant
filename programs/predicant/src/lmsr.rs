@@ -273,10 +273,16 @@ pub fn split(s: &State, d_yes: i128, d_no: i128) -> Split {
 /// cost is still exactly C(q + d) − C(q): adding the same number of YES and NO
 /// shares to an LMSR costs exactly that number of collateral units.
 pub fn net_price_yes(s: &State, d_net: i128) -> Fx {
+    net_price_yes_from(s, cost_q64(s), d_net)
+}
+
+/// `net_price_yes` with C(q) already computed (`base` = `cost_q64(s)`), for
+/// callers that price many batches against the same state.
+pub fn net_price_yes_from(s: &State, base: i128, d_net: i128) -> Fx {
     if d_net == 0 {
         return q64_to_fx(price_yes_q64(s) as i128);
     }
-    let c = cost_q64(&s.shifted(d_net, 0)) - cost_q64(s);
+    let c = cost_q64(&s.shifted(d_net, 0)) - base;
     (q64_to_fx(c) / Fx::from_num(d_net)).max(Fx::ZERO).min(Fx::ONE)
 }
 

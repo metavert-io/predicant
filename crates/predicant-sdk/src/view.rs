@@ -170,6 +170,21 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
                      \x20           posted in [close + {max_age_secs}s, close + {grace_secs}s]"
                 ),
             };
+            // web::challenge_window: a before-deadline YES only from its first
+            // reading on (and before close); otherwise 60s either side.
+            let c = crate::challenge_threshold(n, *threshold);
+            let challenge = match mode {
+                crate::WebMode::FinalResult => format!(
+                    "challenge   >= {c} (f + 1) witnesses sign check == opposite, fetched >= {created} and within\n\
+                     \x20           60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)"
+                ),
+                crate::WebMode::BeforeDeadline => format!(
+                    "challenge   >= {c} (f + 1) witnesses sign check == opposite, fetched >= {created} and\n\
+                     \x20           against YES: in [claim's first reading, its last + 60s], before {close}\n\
+                     \x20           against NO:  within 60s of the claim's readings\n\
+                     \x20           during the challenge window -> INVALID (nothing forfeited)"
+                ),
+            };
             format!(
                 "rule        web_proof\n\
                  request     GET {url}  (no cookies, no redirects)\n\
@@ -179,11 +194,9 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
                  witnesses   n = {n}, tolerates f = {f} faulty (n >= 3f + 1):\n{}\n\
                  freshness   posted_at - fetched_at <= {max_age_secs}s\n\
                  {windows}\n\
-                 challenge   >= {} (f + 1) witnesses sign check == opposite, fetched within 60s of the claim's\n\
-                 \x20           readings, during the challenge window -> INVALID (nothing forfeited)\n\
+                 {challenge}\n\
                  INVALID     no evidence by close + {grace_secs}s",
                 witnesses.iter().map(|w| format!("              {}", crate::witness::address_hex(w))).collect::<Vec<_>>().join("\n"),
-                crate::challenge_threshold(n, *threshold),
             )
         }
     }

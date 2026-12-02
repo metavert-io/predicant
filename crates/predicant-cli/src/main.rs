@@ -181,24 +181,6 @@ enum CreateKind {
         #[arg(long, default_value_t = 120)]
         max_delay_secs: u32,
     },
-    /// YES if a token account holds at least N tokens at close.
-    Balance {
-        #[arg(long)]
-        account: String,
-        #[arg(long)]
-        at_least: f64,
-        #[arg(long, default_value_t = 6)]
-        decimals: u8,
-    },
-    /// YES if a mint's supply is at least N at close.
-    Supply {
-        #[arg(long)]
-        mint: String,
-        #[arg(long)]
-        at_least: f64,
-        #[arg(long, default_value_t = 6)]
-        decimals: u8,
-    },
     /// YES if registered witnesses see a check hold on a public URL before close.
     /// Text: --text. JSON: --pointer or --find-array/--find-key/--find-value/--field,
     /// then --equals or --cmp/--number.
@@ -444,6 +426,15 @@ impl Ctx {
 fn units(x: f64, decimals: u8) -> u64 {
     (x * 10f64.powi(decimals as i32)).round() as u64
 }
+/// What's left of a buy budget to size the order with, once the market's
+/// placement fee (charged on top of the order's limit) is set aside.
+fn budget_after_order_fee(budget: u64, m: &predicant_sdk::Market) -> Result<u64> {
+    match budget.checked_sub(m.order_fee) {
+        Some(b) if b > 0 => Ok(b),
+        _ => bail!("the budget doesn't cover this market's placement fee of {:.4}", display(m.order_fee, m.collateral_decimals)),
+    }
+}
+
 fn display(x: u64, decimals: u8) -> f64 {
     x as f64 / 10f64.powi(decimals as i32)
 }
@@ -621,16 +612,6 @@ async fn main() -> Result<()> {
                         max_delay_secs,
                     }
                 }
-                CreateKind::Balance { account, at_least, decimals: d } => Rule::TokenBalance {
-                    account: parse_pubkey(&account).map_err(|e| anyhow!(e))?,
-                    cmp: Cmp::Gte,
-                    threshold: units(at_least, d),
-                },
-                CreateKind::Supply { mint, at_least, decimals: d } => Rule::TokenSupply {
-                    mint: parse_pubkey(&mint).map_err(|e| anyhow!(e))?,
-                    cmp: Cmp::Gte,
-                    threshold: units(at_least, d),
-                },
                 CreateKind::Web {
                     url, witnesses, threshold, max_age_secs, grace_secs, observe_after, mode, text, marker, guard_pointer, guard_equals,
                     raw, ignore_case, pointer, find_array, find_key, find_value, field, equals, cmp, number, allow_string,
@@ -707,13 +688,16 @@ async fn main() -> Result<()> {
             let d = m.collateral_decimals;
             let q = match (shares, budget) {
                 (Some(s), _) => quote::quote(&m, open.as_ref(), sd.code(), !sell, units(s, d), 300),
-                (None, Some(b)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd.code(), units(b, d), 300),
+                // The placement fee comes out of the budget before sizing.
+                (None, Some(b)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd.code(), budget_after_order_fee(units(b, d), &m)?, 300),
                 _ => bail!("give --shares, or --budget for a buy"),
             }
             .ok_or_else(|| anyhow!("no fill possible at that size"))?;
+            let mut v = serde_json::to_value(&q)?;
+            v["order_fee"] = json!(m.order_fee);
             c.out(
-                || format!("{} {:.4} shares: {:.4} + fee {:.4}  (avg {:.4}; YES after batch {:.1}%)", if sell { "sell" } else { "buy" }, display(q.shares, d), display(q.amount, d), display(q.fee, d), q.avg_price, q.price_yes_after * 100.0),
-                serde_json::to_value(&q)?,
+                || format!("{} {:.4} shares: {:.4} + fee {:.4} + placement fee {:.4}  (avg {:.4}; YES after batch {:.1}%)", if sell { "sell" } else { "buy" }, display(q.shares, d), display(q.amount, d), display(q.fee, d), display(m.order_fee, d), q.avg_price, q.price_yes_after * 100.0),
+                v,
             );
         }
         Cmd::Buy { market, side: sd, shares, budget, slippage_bps } => {
@@ -724,16 +708,21 @@ async fn main() -> Result<()> {
             let d = m.collateral_decimals;
             let q = match (shares, budget) {
                 (Some(s), _) => quote::quote(&m, open.as_ref(), sd.code(), true, units(s, d), slippage_bps),
-                (None, Some(b)) => quote::shares_for_budget(&m, open.as_ref(), sd.code(), units(b, d), slippage_bps),
+                // The placement fee is charged on top of the limit, so it comes out of the budget first.
+                (None, Some(b)) => quote::shares_for_budget(&m, open.as_ref(), sd.code(), budget_after_order_fee(units(b, d), &m)?, slippage_bps),
                 _ => bail!("give --shares or --budget"),
             }
             .ok_or_else(|| anyhow!("no fill possible at that size"))?;
             let k = MarketKeys::from_market(key, &m);
             let batch_id = client::batch_for_new_order(&m, slot);
             let s = c.send(vec![ix::place_order(&k, &kp.pubkey(), batch_id, sd.code(), true, q.shares, q.suggested_limit)], &kp, &[]).await?;
+            let max_spend = q.suggested_limit.saturating_add(m.order_fee);
             c.out(
-                || format!("Order in batch {batch_id}: buy {:.4} {} for at most {:.4}. It fills at the batch price when a keeper clears it.\n{}", display(q.shares, d), if sd.code() == side::YES { "YES" } else { "NO" }, display(q.suggested_limit, d), sent_line(&s)),
-                json!({"batch_id": batch_id, "shares": q.shares, "limit": q.suggested_limit, "quote": q, "tx": sent_json(&s)}),
+                || format!(
+                    "Order in batch {batch_id}: buy {:.4} {} for at most {:.4}, plus a non-refundable placement fee of {:.4} (at most {:.4} in all). It fills at the batch price when a keeper clears it.\n{}",
+                    display(q.shares, d), if sd.code() == side::YES { "YES" } else { "NO" }, display(q.suggested_limit, d), display(m.order_fee, d), display(max_spend, d), sent_line(&s)
+                ),
+                json!({"batch_id": batch_id, "shares": q.shares, "limit": q.suggested_limit, "order_fee": m.order_fee, "max_spend": max_spend, "quote": q, "tx": sent_json(&s)}),
             );
         }
         Cmd::Sell { market, side: sd, shares, slippage_bps } => {
@@ -745,10 +734,19 @@ async fn main() -> Result<()> {
             let q = quote::quote(&m, open.as_ref(), sd.code(), false, units(shares, d), slippage_bps).ok_or_else(|| anyhow!("no fill possible"))?;
             let k = MarketKeys::from_market(key, &m);
             let batch_id = client::batch_for_new_order(&m, slot);
-            let s = c.send(vec![ix::place_order(&k, &kp.pubkey(), batch_id, sd.code(), false, q.shares, q.suggested_limit)], &kp, &[]).await?;
+            let mut ixs = vec![];
+            if m.order_fee > 0 {
+                // The placement fee is paid from the seller's collateral account.
+                ixs.push(ix::create_ata_idempotent(&kp.pubkey(), &kp.pubkey(), &k.collateral_mint, &k.collateral_program));
+            }
+            ixs.push(ix::place_order(&k, &kp.pubkey(), batch_id, sd.code(), false, q.shares, q.suggested_limit));
+            let s = c.send(ixs, &kp, &[]).await?;
             c.out(
-                || format!("Order in batch {batch_id}: sell {:.4} for at least {:.4}.\n{}", display(q.shares, d), display(q.suggested_limit, d), sent_line(&s)),
-                json!({"batch_id": batch_id, "quote": q, "tx": sent_json(&s)}),
+                || format!(
+                    "Order in batch {batch_id}: sell {:.4} for at least {:.4}, paying a non-refundable placement fee of {:.4} now.\n{}",
+                    display(q.shares, d), display(q.suggested_limit, d), display(m.order_fee, d), sent_line(&s)
+                ),
+                json!({"batch_id": batch_id, "order_fee": m.order_fee, "quote": q, "tx": sent_json(&s)}),
             );
         }
         Cmd::Claim { market } => {
@@ -1223,7 +1221,9 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64) -> 
         };
         let (sd, gap) = if fair > market_p + edge { (side::YES, fair - market_p) } else if fair < market_p - edge { (side::NO, market_p - fair) } else { continue };
         let budget = units(max_spend * (gap / 0.2).min(1.0), m.collateral_decimals).max(10_000);
-        let Some(q) = quote::shares_for_budget(&m, open.as_ref(), sd, budget, 300) else { continue };
+        // The placement fee is charged on top of the limit.
+        let Some(sizing) = budget.checked_sub(m.order_fee).filter(|b| *b > 0) else { continue };
+        let Some(q) = quote::shares_for_budget(&m, open.as_ref(), sd, sizing, 300) else { continue };
         // Don't push the price past fair value.
         let after = if sd == side::YES { q.price_yes_after } else { 1.0 - q.price_yes_after };
         let fair_side = if sd == side::YES { fair } else { 1.0 - fair };
@@ -1232,8 +1232,12 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64) -> 
         }
         let kk = MarketKeys::from_market(key, &m);
         let batch_id = client::batch_for_new_order(&m, slot);
-        match c.send(vec![ix::place_order(&kk, &kp.pubkey(), batch_id, sd, true, q.shares, budget)], kp, &[]).await {
-            Ok(_) => println!("{}  fair {:.1}% vs market {:.1}%: bought {} worth {:.2}", &key.to_string()[..8], fair * 100.0, market_p * 100.0, if sd == side::YES { "YES" } else { "NO" }, display(budget, m.collateral_decimals)),
+        match c.send(vec![ix::place_order(&kk, &kp.pubkey(), batch_id, sd, true, q.shares, q.suggested_limit)], kp, &[]).await {
+            Ok(_) => println!(
+                "{}  fair {:.1}% vs market {:.1}%: ordered {} for at most {:.2} (+{:.2} placement fee)",
+                &key.to_string()[..8], fair * 100.0, market_p * 100.0, if sd == side::YES { "YES" } else { "NO" },
+                display(q.suggested_limit, m.collateral_decimals), display(m.order_fee, m.collateral_decimals)
+            ),
             Err(e) => eprintln!("{}  order failed: {e:#}", &key.to_string()[..8]),
         }
     }

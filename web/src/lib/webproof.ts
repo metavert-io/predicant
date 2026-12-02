@@ -168,7 +168,7 @@ export function webRuleText(r: WebRuleFields, closeTs: number): string {
   const check = checkText(r.check);
   const list = r.witnesses.join(", ");
   const observeAfter = r.observe_after ?? 0;
-  const from = observeAfter > 0 ? ` Readings fetched before ${fmtTimeUtc(observeAfter)} don't count.` : "";
+  const from = observeAfter > 0 ? ` Readings fetched before ${fmtTimeUtc(observeAfter)} don't count, a challenge's included.` : "";
   const evidence =
     r.mode === "final_result"
       ? `This market reads a final record. YES if ${k} of these ${n} registered witnesses sign that fetching ${r.url} (plain GET, no login) returned a successful response where ${check}; NO if ${k} sign that it did not. Either can be posted until ${grace} after ${when}; the first one stops trading.${from}`
@@ -177,9 +177,17 @@ export function webRuleText(r: WebRuleFields, closeTs: number): string {
     f === 0
       ? `Every listed witness must sign, so the market trusts all ${n} of them; any one dissenting reading voids it.`
       : `It stays correct if at most ${f} of the ${n} witnesses are faulty or dishonest.`;
+  // web::challenge_window: a before-deadline YES can only be contradicted by readings
+  // from its first reading on (and before close); every other claim by readings
+  // within 60 seconds either side of its own.
+  const opposite =
+    r.mode === "final_result"
+      ? "who saw the opposite within 60 seconds of the claim's readings"
+      : `who saw the opposite (against a YES claim, fetched from the claim's first reading until 60 seconds after its last, and before ${when}; ` +
+        "against a NO claim, within 60 seconds of the claim's readings)";
   return (
-    `${evidence} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} During the challenge window, ${challenge} listed witnesses who saw ` +
-    `the opposite within the same minute settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market ` +
+    `${evidence} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} During the challenge window, ${challenge} listed witnesses ${opposite} ` +
+    `settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market ` +
     `settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: ${list}.`
   );
 }
@@ -221,8 +229,17 @@ export function webRuleSymbolic(r: WebRuleFields, closeTs: number, createdTs: nu
     ...r.witnesses.map((w) => `              ${w}`),
     `freshness   posted_at - fetched_at <= ${r.max_age_secs}s`,
     windows,
-    `challenge   >= ${challengeThreshold(n, k)} (f + 1) witnesses sign check == opposite, fetched within 60s of the claim's`,
-    "            readings, during the challenge window -> INVALID (nothing forfeited)",
+    ...(r.mode === "final_result"
+      ? [
+          `challenge   >= ${challengeThreshold(n, k)} (f + 1) witnesses sign check == opposite, fetched >= ${created} and within`,
+          "            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)",
+        ]
+      : [
+          `challenge   >= ${challengeThreshold(n, k)} (f + 1) witnesses sign check == opposite, fetched >= ${created} and`,
+          `            against YES: in [claim's first reading, its last + 60s], before ${close}`,
+          "            against NO:  within 60s of the claim's readings",
+          "            during the challenge window -> INVALID (nothing forfeited)",
+        ]),
     `INVALID     no evidence by close + ${r.grace_secs}s`,
   ].join("\n");
 }
@@ -634,6 +651,15 @@ export function parseCheck(v: unknown): CheckJson {
   throw new Error("check.type must be text_contains or json");
 }
 
+/**
+ * A template's draft with the earliest-final time the form picked (`finalTs`),
+ * which the template itself leaves at 0. What the form submits, and what the
+ * advanced editor must start from.
+ */
+export function withEarliestFinal(d: WebDraft, finalTs: number | null): WebDraft {
+  return { ...d, observeAfter: finalTs !== null && Number.isFinite(finalTs) ? finalTs : 0 };
+}
+
 /** The advanced editor's document: everything about a web rule except its witnesses. */
 export function draftToJson(d: WebDraft): string {
   return JSON.stringify({ url: d.url, mode: d.mode, max_age_secs: d.maxAgeSecs, grace_secs: d.graceSecs, observe_after: d.observeAfter, check: d.check }, null, 2);
@@ -697,23 +723,31 @@ export function settleExamples(r: WebRuleView, closeTs: number): SettleExample[]
     noCase = r.mode === "before_deadline" ? `readings fetched after ${when} show it did not hold` : "the final record shows it did not hold";
   }
   const others = `${c} witness${c === 1 ? "" : "es"}`;
+  // web::challenge_window: a before-deadline YES is contradicted only by readings
+  // from its first reading on (until 60 seconds after its last, and before close).
+  const sinceAfter = r.observe_after ? ` (and after ${fmtTimeUtc(r.observe_after)})` : "";
+  const nearYes =
+    r.mode === "before_deadline"
+      ? `between that reading and 60 seconds after it, before ${when}${sinceAfter}`
+      : `within 60 seconds of it${sinceAfter}`;
+  const nearNo = `within 60 seconds of it${sinceAfter}`;
   return [
     {
       outcome: "yes",
       title: "Settles YES",
-      body: `${cap(yesCase)}. ${k} of the ${n} witnesses sign that reading${after}; anyone posts it, and no ${others} saw the opposite within the same minute.`,
+      body: `${cap(yesCase)}. ${k} of the ${n} witnesses sign that reading${after}; anyone posts it, and no ${others} saw the opposite ${nearYes}.`,
     },
     {
       outcome: "no",
       title: "Settles NO",
-      body: `${cap(noCase)}. ${k} of the ${n} witnesses sign that the check did not hold${after}; anyone posts it, and no ${others} saw the opposite within the same minute.`,
+      body: `${cap(noCase)}. ${k} of the ${n} witnesses sign that the check did not hold${after}; anyone posts it, and no ${others} saw the opposite ${nearNo}.`,
     },
     {
       outcome: "invalid",
       title: "Settles INVALID",
-      body: `${hostOf(r.url)} is down or changes its page shape until ${grace} after close, so ${k} readable readings never arrive. Or, after a claim, ${others} sign the opposite reading from the same minute${
-        f === 0 ? " (every witness must sign, so one dissent is enough)" : ""
-      }. Every YES and NO token then pays 0.50.`,
+      body: `${hostOf(r.url)} is down or changes its page shape until ${grace} after close, so ${k} readable readings never arrive. Or, after a claim, ${others} sign the opposite reading ${
+        r.mode === "before_deadline" ? "close enough to the claim's (for a YES, after it and before close)" : "within 60 seconds of the claim's"
+      }${f === 0 ? " (every witness must sign, so one dissent is enough)" : ""}. Every YES and NO token then pays 0.50.`,
     },
   ];
 }

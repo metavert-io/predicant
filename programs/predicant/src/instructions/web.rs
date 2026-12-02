@@ -88,10 +88,25 @@ pub fn evidence_window(r: &WebRule, claim: u8, created_ts: i64, close_ts: i64, n
             // After every YES reading has had its chance to be posted.
             require!(now >= close_ts + r.max_age, PredicantError::NotClosed);
             require!(now <= close_ts + r.grace, PredicantError::StatementTooOld);
-            Ok((close_ts.max(fresh), now + CLOCK_SKEW_SECS))
+            Ok((close_ts.max(fresh).max(r.observe_after), now + CLOCK_SKEW_SECS))
         }
         _ => err!(PredicantError::StatementMismatch),
     }
+}
+
+/// When readings that contradict a posted claim may have been fetched: within
+/// a minute of the claim's readings (only at or after them for a
+/// before-deadline YES, and only before close), never before the market was
+/// created or before `observe_after`, and never in the future.
+pub fn challenge_window(r: &WebRule, claim: u8, claim_first: i64, claim_last: i64, created_ts: i64, close_ts: i64, now: i64) -> (i64, i64) {
+    let before_deadline_yes = r.mode == WebMode::BeforeDeadline && claim == web_result::HOLDS;
+    let before_claim = if before_deadline_yes { 0 } else { CONTRADICTION_WINDOW_SECS };
+    let lo = (claim_first - before_claim).max(created_ts).max(r.observe_after);
+    let mut hi = (claim_last + CONTRADICTION_WINDOW_SECS).min(now + CLOCK_SKEW_SECS);
+    if before_deadline_yes {
+        hi = hi.min(close_ts - 1);
+    }
+    (lo, hi)
 }
 
 fn statement_of(rule: &WebRule, s: &Sighting, result: u8) -> WebStatement {
@@ -283,11 +298,15 @@ pub fn contradict_web<'info>(
     let rec = &ctx.accounts.record;
     require!(!rec.challenged, PredicantError::AlreadySettled);
     // Before-deadline YES: readings from before the claim's first reading
-    // can't contradict it (the condition may simply have become true then).
-    let before_claim = if rule.mode == WebMode::BeforeDeadline && rec.claim == web_result::HOLDS { 0 } else { CONTRADICTION_WINDOW_SECS };
-    let lo = rec.sightings.iter().map(|s| s.sighting.fetched_at).min().unwrap_or(0) - before_claim;
-    let hi = rec.sightings.iter().map(|s| s.sighting.fetched_at).max().unwrap_or(0) + CONTRADICTION_WINDOW_SECS;
+    // can't contradict it (the condition may simply have become true then),
+    // nor can readings from after close.
     let claim = rec.claim;
+    let first = rec.sightings.iter().map(|s| s.sighting.fetched_at).min().unwrap_or(0);
+    let last = rec.sightings.iter().map(|s| s.sighting.fetched_at).max().unwrap_or(0);
+    let (lo, hi) = {
+        let m = &ctx.accounts.market;
+        challenge_window(&rule, claim, first, last, m.created_ts, m.close_ts, clock.unix_timestamp)
+    };
     let recorded = verify_sightings(
         ctx.remaining_accounts, ctx.program_id, &rule, &sightings, opposite(claim), lo, hi, clock.slot,
     )?;

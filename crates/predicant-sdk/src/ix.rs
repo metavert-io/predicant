@@ -24,6 +24,9 @@ pub struct MarketKeys {
     pub yes_mint: Pubkey,
     pub no_mint: Pubkey,
     pub creator: Pubkey,
+    /// The market's placement fee. Sells pass the owner's collateral account
+    /// only when it is non-zero (the fee is paid from it).
+    pub order_fee: u64,
 }
 
 impl MarketKeys {
@@ -35,6 +38,7 @@ impl MarketKeys {
             yes_mint: m.yes_mint,
             no_mint: m.no_mint,
             creator: m.creator,
+            order_fee: m.order_fee,
         }
     }
     pub fn outcome_mint(&self, side: u8) -> Pubkey {
@@ -127,8 +131,10 @@ pub fn place_order(
         (Some(k.collateral_ata(owner)), None, None, None)
     } else {
         let mint = k.outcome_mint(side);
-        // Sells pass the collateral account too: the placement fee is paid from it.
-        (Some(k.collateral_ata(owner)), Some(mint), Some(pda::outcome_ata(owner, &mint)), Some(k.escrow_outcome(side)))
+        // Sells pass the collateral account only when there is a placement fee
+        // to pay from it (a seller may have no collateral account at all).
+        let owner_collateral = if k.order_fee > 0 { Some(k.collateral_ata(owner)) } else { None };
+        (owner_collateral, Some(mint), Some(pda::outcome_ata(owner, &mint)), Some(k.escrow_outcome(side)))
     };
     ix(
         acc::PlaceOrder {

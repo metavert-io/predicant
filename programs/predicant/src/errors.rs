@@ -124,4 +124,8 @@ pub enum PredicantError {
     TokenStateRetired,
     #[msg("a buy limit can't exceed what the shares could cost")]
     BadLimit,
+    #[msg("an order can be at most 1,000,000,000 base units of shares; split bigger trades")]
+    OrderTooLarge,
+    #[msg("collateral with more than 6 decimals isn't supported")]
+    TooManyDecimals,
 }

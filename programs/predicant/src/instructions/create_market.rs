@@ -149,6 +149,8 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
             require!((60..=604_800).contains(grace_secs), PredicantError::BadRule);
             require!(*grace_secs >= *max_age_secs, PredicantError::BadRule);
             require!(*observe_after >= 0 && *observe_after <= spec.close_ts + *grace_secs as i64, PredicantError::BadRule);
+            // A before-deadline YES needs readings from before close.
+            require!(*mode != WebMode::BeforeDeadline || *observe_after < spec.close_ts, PredicantError::BadRule);
             // Long enough for a contradiction to be posted (~2 minutes at 400 ms slots).
             require!(params.challenge_slots >= MIN_WEB_CHALLENGE_SLOTS, PredicantError::BadRule);
             require!(!witnesses.is_empty() && witnesses.len() <= 5, PredicantError::BadRule);
@@ -220,6 +222,8 @@ pub fn handler<'info>(
     m.created_slot = clock.slot;
     m.opened = false;
     m.collateral_mint = ctx.accounts.collateral_mint.key();
+    // Whole shares must fit the per-order cap (see clearing::MAX_ORDER_SHARES).
+    require!(ctx.accounts.collateral_mint.decimals <= 6, PredicantError::TooManyDecimals);
     m.collateral_decimals = ctx.accounts.collateral_mint.decimals;
     m.collateral_program = ctx.accounts.collateral_program.key();
     m.yes_mint = ctx.accounts.yes_mint.key();

@@ -8,6 +8,7 @@ import {
   draftFromJson,
   draftToJson,
   espnTemplate,
+  withEarliestFinal,
   fixedPoint,
   defaultThreshold,
   DEFAULT_MAX_OBLIGATION_SECS,
@@ -159,7 +160,10 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
     }
   }, [raw]);
 
-  const draft: WebDraft = advanced.draft ?? { ...template.draft, observeAfter: finalTs ?? 0 };
+  // The template's rule with the picked earliest-final time: submitted as is, and
+  // the starting point of the advanced editor (so opening it keeps that time).
+  const templateDraft = withEarliestFinal(template.draft, finalTs);
+  const draft: WebDraft = advanced.draft ?? templateDraft;
   const timeError =
     raw === null && isGame && !Number.isFinite(startTs)
       ? "Pick the game's scheduled start."
@@ -333,7 +337,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
         className="rounded-md border border-line p-4"
         open={raw !== null}
         onToggle={(e) => {
-          if ((e.currentTarget as HTMLDetailsElement).open && raw === null) setRaw(draftToJson(template.draft));
+          if ((e.currentTarget as HTMLDetailsElement).open && raw === null) setRaw(draftToJson(templateDraft));
         }}
       >
         <summary className="cursor-pointer text-[15px]">Advanced: edit the rule as JSON</summary>

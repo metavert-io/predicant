@@ -10,7 +10,7 @@ use anchor_lang::prelude::Pubkey;
 use serde_json::{json, Value};
 
 use crate::rpc::{Rpc, RpcError};
-use crate::{pda, view, web_result, witness, Market, Rule, Sighting, WebMode, WebStatement};
+use crate::{pda, view, web_result, witness, Market, Rule, Sighting, WebStatement};
 
 /// One witness's signed reading.
 #[derive(Clone, Debug)]
@@ -243,9 +243,10 @@ pub fn challenge(m: &Market, rec: &crate::WebProofRecord, g: &Gathered) -> Optio
     let need = w::challenge_threshold(rule.witnesses.len(), rule.threshold);
     let first = rec.sightings.iter().map(|s| s.sighting.fetched_at).min()?;
     let last = rec.sightings.iter().map(|s| s.sighting.fetched_at).max()?;
-    let before = if rule.mode == WebMode::BeforeDeadline && rec.claim == web_result::HOLDS { 0 } else { w::CONTRADICTION_WINDOW_SECS };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let window = w::challenge_window(&rule, rec.claim, first, last, m.created_ts, m.close_ts, now);
     let opposite = if rec.claim == web_result::HOLDS { web_result::DOES_NOT_HOLD } else { web_result::HOLDS };
-    let (s, a) = g.saying_within(opposite, (first - before, last + w::CONTRADICTION_WINDOW_SECS), need);
+    let (s, a) = g.saying_within(opposite, window, need);
     (a.len() >= need).then_some((s, a))
 }
 

@@ -350,8 +350,28 @@ export class ChainSource implements DataSource {
     return targets.map((t) => this.metaCache.get(`${kind}:${t.toBase58()}`) ?? null);
   }
 
-  private async decodeMany(accounts: Array<{ pubkey: PublicKey; account: AccountInfo<Buffer> }>, slot: number): Promise<MarketView[]> {
-    const decoded: Decoded[] = accounts.map((a) => this.program.coder.accounts.decode("market", a.account.data));
+  /** Accounts that didn't decode (an older or newer layout), warned about once each. */
+  private undecodable = new Set<string>();
+
+  private warnUndecodable(address: PublicKey, err: unknown) {
+    const k = address.toBase58();
+    if (this.undecodable.has(k)) return;
+    this.undecodable.add(k);
+    console.warn(`Skipping market account ${k}: it doesn't decode with this app's program layout.`, err);
+  }
+
+  private async decodeMany(all: Array<{ pubkey: PublicKey; account: AccountInfo<Buffer> }>, slot: number): Promise<MarketView[]> {
+    // One account this app can't read (an older layout, say) must not hide every other market.
+    const accounts: typeof all = [];
+    const decoded: Decoded[] = [];
+    for (const a of all) {
+      try {
+        decoded.push(this.program.coder.accounts.decode("market", a.account.data));
+        accounts.push(a);
+      } catch (e) {
+        this.warnUndecodable(a.pubkey, e);
+      }
+    }
     const vaults = accounts.map((a) => pda.vaultPda(a.pubkey));
     const openBatches = accounts.map((a, i) =>
       decoded[i].openBatchLive ? pda.batchPda(a.pubkey, BigInt(decoded[i].nextBatchId.toString()) - 1n) : null,
@@ -379,12 +399,18 @@ export class ChainSource implements DataSource {
     const mintMeta = await this.tokenMeta(supplyTargets.filter(Boolean) as PublicKey[], "mint").catch(() => []);
     let ai = 0;
     let mi = 0;
-    return accounts.map((a, i) => {
+    const views: MarketView[] = [];
+    accounts.forEach((a, i) => {
       const meta = balanceTargets[i] ? accMeta[ai++] : supplyTargets[i] ? mintMeta[mi++] : undefined;
-      const view = this.decodeMarket(a.pubkey, a.account.data, slot, { vault: vaultAmounts[i], openBatchOrders: openCounts[i], meta });
-      this.marketCache.set(view.address, view);
-      return view;
+      try {
+        const view = this.decodeMarket(a.pubkey, a.account.data, slot, { vault: vaultAmounts[i], openBatchOrders: openCounts[i], meta });
+        this.marketCache.set(view.address, view);
+        views.push(view);
+      } catch (e) {
+        this.warnUndecodable(a.pubkey, e);
+      }
     });
+    return views;
   }
 
   async slot(): Promise<number> {
@@ -415,6 +441,7 @@ export class ChainSource implements DataSource {
     const res = await this.connection.getAccountInfoAndContext(key);
     if (!res.value) throw new Error("No market at this address on this cluster.");
     const [market] = await this.decodeMany([{ pubkey: key, account: res.value }], res.context.slot);
+    if (!market) throw new Error("This account can't be read as a market by this version of the app.");
     const [batches, evidence] = await Promise.all([this.batchesFor(key), market.rule_kind === "web_proof" ? this.evidence(market) : Promise.resolve(undefined)]);
     if (evidence !== undefined) market.evidence = evidence;
     if (market.open_batch) {

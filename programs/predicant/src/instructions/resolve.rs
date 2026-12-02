@@ -29,7 +29,8 @@ pub struct ObservePyth<'info> {
 
 /// Record the first Pyth reading published at or after close. During the
 /// challenge window anyone may replace it with a reading published earlier
-/// (still at or after close); the window restarts each time.
+/// (still at or after close), or with the feed's canonical first update after
+/// close; the window never restarts, and the canonical update closes it.
 pub fn observe_pyth(ctx: Context<ObservePyth>) -> Result<()> {
     let clock = Clock::get()?;
     let m = &mut ctx.accounts.market;
@@ -59,15 +60,25 @@ pub fn observe_pyth(ctx: Context<ObservePyth>) -> Result<()> {
         // An earlier reading may replace a later one during the window, but
         // the window itself never restarts (no endless delay by stepping back).
         require!(clock.slot < m.challenge_end_slot, PredicantError::AlreadySettled);
-        require!(r.publish_time < m.obs_publish_time, PredicantError::NotEarlier);
     }
     // The feed's first update at or after close can't be beaten by an earlier
-    // one: it settles the reading at once.
+    // one: it settles the reading at once. It also replaces a non-canonical
+    // reading published in the same second (several updates share a second).
     let canonical = r.prev_publish_time < m.close_ts;
+    if m.has_observation {
+        require!(
+            r.publish_time < m.obs_publish_time || (canonical && r.publish_time == m.obs_publish_time),
+            PredicantError::NotEarlier
+        );
+    }
     m.has_observation = true;
     m.obs_value = r.price as i128;
     m.obs_publish_time = r.publish_time;
-    m.obs_slot = clock.slot;
+    if !replaced {
+        // Batches still collecting when the first reading arrived are
+        // refunded; a later replacement doesn't move that line.
+        m.obs_slot = clock.slot;
+    }
     m.obs_by = ctx.accounts.observer.key();
     if canonical {
         m.challenge_end_slot = clock.slot;

@@ -394,3 +394,79 @@ fn buy_limits_are_capped_and_orders_stop_before_close() {
     h.set_time(close - 10);
     h.fails_with(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, 10 * USDC, 6 * USDC)], &alice, &[], "TradingClosed");
 }
+
+#[test]
+fn the_canonical_reading_replaces_a_same_second_one() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let keeper = h.user(0);
+    let close = NOW + 600;
+    let k = create(&mut h, &creator, &price_spec(close, 80), &params());
+    h.set_time(close + 5);
+    // Two updates published in the same second: the later one goes first.
+    let later = Keypair::new().pubkey();
+    h.set_pyth(&later, PriceReading { prev_publish_time: close + 1, ..reading(79 * 100_000_000, close + 1) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &later)], &keeper, &[]);
+    let first_slot = h.market(&k.market).obs_slot;
+    h.warp(5);
+    let canonical = Keypair::new().pubkey();
+    h.set_pyth(&canonical, PriceReading { prev_publish_time: close - 1, ..reading(81 * 100_000_000, close + 1) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &canonical)], &keeper, &[]);
+    let m = h.market(&k.market);
+    assert_eq!(m.obs_slot, first_slot, "a replacement doesn't move the line for refunds");
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
+    assert_eq!(h.market(&k.market).outcome, outcome::YES, "settled on the canonical update, at once");
+}
+
+#[test]
+fn budget_quotes_give_limits_the_program_accepts() {
+    // A near-certain side with slippage headroom: the full budget would be more
+    // than the shares could ever cost, which the program refuses (BadLimit).
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let alice = h.user(500 * USDC);
+    let p = MarketParams { initial_price_bps: 9900, order_fee: USDC / 100, clear_reward: 0, clear_reserve: 0, ..params() };
+    let k = create(&mut h, &creator, &price_spec(NOW + 3_600, 80), &p);
+    let m = h.market(&k.market);
+    let budget = 10 * USDC;
+    let q = predicant_sdk::quote::shares_for_budget(&m, None, side::YES, budget - m.order_fee, 300).unwrap();
+    assert!(q.suggested_limit < budget - m.order_fee, "capped below the budget");
+    assert_eq!(q.suggested_limit, predicant_sdk::quote::max_buy_limit(q.shares));
+    h.ok(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, q.shares, q.suggested_limit)], &alice, &[]);
+    assert!(500 * USDC - h.usdc_of(&alice.pubkey()) <= budget, "limit plus placement fee stay within the budget");
+    // A budget that can't buy one whole share gets no quote (the program would refuse the order).
+    assert!(predicant_sdk::quote::shares_for_budget(&m, None, side::YES, USDC / 2, 0).is_none());
+    // With a placement fee, a sell passes the collateral account and pays the fee from it.
+    let keeper = h.user(0);
+    h.warp(6);
+    clear_and_claim(&mut h, &k, &keeper, 0);
+    let before = h.usdc_of(&alice.pubkey());
+    h.ok(&[ix::place_order(&k, &alice.pubkey(), 1, side::YES, false, USDC, 1)], &alice, &[]);
+    assert_eq!(h.usdc_of(&alice.pubkey()), before - USDC / 100);
+}
+
+#[test]
+fn the_largest_orders_still_clear_within_compute() {
+    // Orders at the size cap, alternating sides, limits stepping 1%: the
+    // costliest evaluations the program can be asked to do.
+    let mut h = H::new();
+    let creator = h.user(1_000_000 * USDC);
+    let keeper = h.user(0);
+    let p = MarketParams { b: 2_000 * USDC, ..params() };
+    let k = create(&mut h, &creator, &price_spec(NOW + 3_600, 80), &p);
+    let max = predicant::clearing::MAX_ORDER_SHARES;
+    let u = h.user(2_000 * USDC);
+    h.fails_with(&[ix::place_order(&k, &u.pubkey(), 0, side::YES, true, max + 1, USDC)], &u, &[], "OrderTooLarge");
+    for i in 0..32u64 {
+        let u = h.user(2_000 * USDC);
+        let side = if i % 2 == 0 { side::YES } else { side::NO };
+        let shares = max - 1_000 * i;
+        let limit = (shares / 100 * (40 + i)).min(shares + shares / 50 + 1);
+        h.ok(&[ix::place_order(&k, &u.pubkey(), 0, side, true, shares, limit)], &u, &[]);
+    }
+    h.warp(5);
+    let meta = h.ok(&[ix::clear_batch(&k, &keeper.pubkey(), 0)], &keeper, &[]);
+    println!("largest orders: {} compute units", meta.compute_units_consumed);
+    assert!(meta.compute_units_consumed < 1_300_000);
+}

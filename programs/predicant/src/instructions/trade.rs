@@ -86,6 +86,7 @@ pub fn place_order(
         require!(side == side::YES || side == side::NO, PredicantError::BadOutcome);
         // At least one whole share, so a batch can't be filled with dust.
         require!(shares >= 10u64.saturating_pow(m.collateral_decimals as u32), PredicantError::ZeroAmount);
+        require!(shares <= clearing::MAX_ORDER_SHARES, PredicantError::OrderTooLarge);
         require!(!is_buy || limit > 0, PredicantError::ZeroAmount);
         // No share costs more than 1 plus the highest fee (0.07 × 0.25): a buy
         // can't escrow more, so one order can't fill the vault cap alone.

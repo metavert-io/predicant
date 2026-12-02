@@ -53,7 +53,8 @@ Prices are floats in [0, 1].
 
 // Witness
 { "address": "0x…", "account": "base58", "operator": "base58", "name": "…", "endpoint": "https://…", "stake": 1000000000,
-  "registered_slot": 1, "unbond_at_slot": 0, "slashed": false, "attestations": 3, "last_attested_slot": 9, "active": true }
+  "registered_slot": 1, "unbond_at_slot": 0, "slashed": false, "attestations": 3, "last_attested_slot": 9,
+  "obligations_until": 1796100000, "max_obligation_secs": 5184000, "active": true }
 
 // WebSource (one per host)
 { "host": "statsapi.mlb.com", "account": "base58", "proofs": 4,
@@ -82,7 +83,7 @@ Prices are floats in [0, 1].
 | GET | `/v1/markets/{address}/history` | `{ slot, points: [{ slot, ts, price_yes, volume }] }` (one per cleared batch) |
 | GET | `/v1/markets/{address}/integrity` | `{ unique_traders, volume, top1_share, top5_share, hhi, self_cross_volume, round_trip_shares, flags: [{kind, words, …}], top_traders }` from delivered orders |
 | GET | `/v1/events/{event_id}` | `{ slot, markets: [MarketView] }` all markets on one event |
-| GET | `/v1/quote?market=&side=yes\|no&action=buy\|sell&shares=` or `&budget=` | `{ slot, quote: Quote }` |
+| GET | `/v1/quote?market=&side=yes\|no&action=buy\|sell&shares=` or `&budget=` | `{ slot, quote: Quote, order_fee }` (a budget includes the market's placement fee, which comes out of it first) |
 | GET | `/v1/positions/{owner}` | `{ slot, positions: [{ market, title, yes, no, status, outcome, redeemable }], usdc }` |
 | GET | `/v1/markets/{address}/explainer` | `{ market, note: null \| { description, sources: [{url, title}], model, created_ts, … }, stale, generating, available }` — a neutral, AI-written description of the market (what it asks; what decides YES / NO / INVALID; for web-proof markets what the source and check mean). No odds or predictions; it decides nothing. `POST` the same path to have it written (202 while writing, 501 if the gateway has no AI key) |
 | GET | `/v1/witnesses` | `{ slot, witnesses: [Witness] }` every registered witness |
@@ -99,11 +100,11 @@ Sign and send `transactions` in order, waiting for each to confirm (create-marke
 
 | Path | Body | Extra |
 |---|---|---|
-| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault }, collateral_mint? }`. `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs? }` with `check` in the shape `rule.check` has in a MarketView; `challenge_slots` defaults to 300 for them | `market, event_id, title` |
-| POST `/v1/tx/order` | `{ owner, market, side, action, shares? , budget?, limit?, slippage_bps? }` | `batch_id, quote` |
+| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee }, collateral_mint? }`. Kinds: `pyth_price` and `web_proof` (`token_balance` and `token_supply` are retired). `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs?, mode?: "final_result" \| "before_deadline", observe_after? }` with `check` in the shape `rule.check` has in a MarketView: `text_contains` needs a `marker` (text that must be on the page for a reading to count), and a `json` check needs a `guard` (the page saying the result is final) when `mode` is `final_result`; `challenge_slots` defaults to 300 for them | `market, event_id, title` |
+| POST `/v1/tx/order` | `{ owner, market, side, action, shares? , budget?, limit?, slippage_bps? }`. Every order also pays the market's non-refundable `order_fee`; a `budget` includes it | `batch_id, quote, limit, order_fee, max_spend` |
 | POST `/v1/tx/claim` | `{ payer, market, batch_id, index }` | |
 | POST `/v1/tx/sets` | `{ owner, market, amount, mint: bool }` | |
-| POST `/v1/tx/observe` | `{ observer, market, price_update? }` (Pyth and token markets; web-proof evidence is posted with the CLI or SDK) | |
+| POST `/v1/tx/observe` | `{ observer, market, price_update? }` (Pyth markets, and token markets created before they were retired; web-proof evidence is posted with the CLI or SDK) | |
 | POST `/v1/tx/settle` | `{ settler, market }` (web-proof markets settle from their evidence record: YES/NO, or INVALID if challenged) | |
 | POST `/v1/tx/redeem` | `{ owner, market }` (redeems everything the owner holds) | `paid` |
 | POST `/v1/faucet` | `{ owner }` devnet only: the gateway mints 1,000 test USDC and sends it | `signature` |

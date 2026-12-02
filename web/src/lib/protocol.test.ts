@@ -9,7 +9,7 @@ import BN from "bn.js";
 import { PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import idl from "../idl/predicant.json";
-import { E12, fee, findMask, maxBuyLimit, quote, sharesForBudget, sidePrice, PendingOrder } from "./clearing";
+import { E12, fee, findMask, MAX_ORDER_SHARES, maxBuyLimit, quote, sharesForBudget, sidePrice, PendingOrder } from "./clearing";
 import { SIDE } from "./constants";
 import { bytesToHex, encodeEventSpec, encodeStatement, eventIdHex, EventSpec, hexToBytes, statementDigest, WebRuleSpec } from "./eventspec";
 import { cost, costQ64, FX_ONE, netPriceYesFx, opening, priceYes, priceYesFx, priceYesQ64, split, stateFromPrice, worstCaseLoss } from "./lmsr";
@@ -20,6 +20,8 @@ import type { RuleKind, RuleView } from "./types";
 import {
   challengeThreshold,
   defaultThreshold,
+  draftFromJson,
+  draftToJson,
   espnTemplate,
   faultTolerance,
   recognize,
@@ -30,6 +32,7 @@ import {
   verifySightings,
   webRuleProblem,
   webRuleView,
+  withEarliestFinal,
 } from "./webproof";
 
 const SOL_FEED = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
@@ -199,6 +202,26 @@ describe("rules in words and as code (render.rs, view.rs)", () => {
     expect(yes.body).toContain("3 of the 4");
     expect(no.body).toContain("2 witnesses");
     expect(invalid.body).toContain("0.50");
+  });
+
+  it("settle examples describe the one-sided challenge window of a before-deadline YES", () => {
+    const { rule } = viewOf(specs.web_number);
+    const [yes, no, invalid] = settleExamples(rule as never, specs.web_number.closeTs);
+    expect(yes.body).toContain("between that reading and 60 seconds after it, before");
+    expect(no.body).toContain("within 60 seconds of it");
+    expect(invalid.body).toContain("for a YES, after it and before close");
+    const final = settleExamples(viewOf(specs.web_espn).rule as never, specs.web_espn.closeTs);
+    expect(final[0].body).toContain("within 60 seconds of it");
+    expect(final[0].body).not.toContain("same minute");
+  });
+
+  it("the advanced editor starts from the template with its earliest-final time", () => {
+    const t = espnTemplate({ sport: "basketball", league: "nba", event: "401", team: "BOS" });
+    expect(t.observeAfter).toBe(0);
+    const d = withEarliestFinal(t, 1_799_109_000);
+    expect(draftFromJson(draftToJson(d)).observeAfter).toBe(1_799_109_000);
+    expect(withEarliestFinal(t, null).observeAfter).toBe(0);
+    expect(withEarliestFinal(t, Number.NaN).observeAfter).toBe(0);
   });
 
   it("templates are guarded, valid final-result rules, and only exact template rules get a friendly headline", () => {
@@ -435,6 +458,12 @@ describe("batch quotes", () => {
       expect(Number(q.shares)).toBe(b.shares);
       expect(Number(q.amount + q.fee)).toBeLessThanOrEqual(Math.floor((b.budget * 10_000) / (10_000 + b.slippage_bps)));
     });
+  });
+
+  it("never quotes an order above the size cap; a big budget buys at most the cap", () => {
+    expect(quote(state, [], v.state_6200.fee_bps, "yes", "buy", MAX_ORDER_SHARES + 1n, 0)).toBeNull();
+    const q = sharesForBudget(state, [], v.state_6200.fee_bps, "yes", 5_000_000_000n, 50)!;
+    expect(q.shares).toBe(MAX_ORDER_SHARES);
   });
 
   it("returns no quote when the open batch already holds 32 orders", () => {

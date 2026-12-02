@@ -513,3 +513,61 @@ fn orders_placed_after_the_evidence_was_fetched_are_refunded() {
     h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::clear_batch(&k, &keeper.pubkey(), 0)], &keeper, &[]);
     assert_eq!(h.batch(&k.market, 0).orders[0].state, predicant_sdk::order_state::EXCLUDED);
 }
+
+#[test]
+fn challenges_only_count_readings_the_rule_would_accept() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let claimant = h.user(0);
+    let challenger = h.user(0);
+    let ws = witnesses(&mut h, 4);
+    let game_end = NOW + 1_000;
+    let k = create(&mut h, &creator, spec_with(&refs(&ws), 3, NOW + 3_600, WebMode::FinalResult, game_end));
+    h.set_time(game_end + 20);
+    h.ok(&[claim(&k, &claimant, web_result::HOLDS, vec![(&ws[0], game_end + 5), (&ws[1], game_end + 6), (&ws[2], game_end + 7)])], &claimant, &[]);
+    // Readings from before observe_after never count, not even against a claim.
+    h.fails_with(&[challenge(&k, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[3], game_end - 30), (&ws[0], game_end - 29)])], &challenger, &[], "StatementTooOld");
+    // Nor do readings dated in the future.
+    h.fails_with(&[challenge(&k, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[3], game_end + 60), (&ws[0], game_end + 61)])], &challenger, &[], "StatementTooOld");
+    h.ok(&[challenge(&k, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[3], game_end + 8), (&ws[0], game_end + 9)])], &challenger, &[]);
+}
+
+#[test]
+fn a_before_deadline_yes_cant_be_voided_by_readings_after_close() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let claimant = h.user(0);
+    let challenger = h.user(0);
+    let ws = witnesses(&mut h, 4);
+    let close = NOW + 600;
+    // observe_after at or past close would make YES impossible.
+    let bad = spec_with(&refs(&ws), 3, close, WebMode::BeforeDeadline, close);
+    let usdc = h.usdc;
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &bad, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.fails_with(&ixs, &creator, &[], "BadRule");
+    let k = create(&mut h, &creator, spec(&refs(&ws), 3, close, WebMode::BeforeDeadline));
+    h.set_time(close + 10);
+    h.ok(&[claim(&k, &claimant, web_result::HOLDS, vec![(&ws[0], close - 30), (&ws[1], close - 29), (&ws[2], close - 28)])], &claimant, &[]);
+    // The condition stopped holding after the deadline: that's not a contradiction.
+    h.fails_with(&[challenge(&k, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[3], close + 5), (&ws[0], close + 6)])], &challenger, &[], "StatementTooOld");
+    h.ok(&[challenge(&k, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[3], close - 20), (&ws[0], close - 19)])], &challenger, &[]);
+}
+
+#[test]
+fn a_before_deadline_market_records_no_retractions() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let poster = h.user(0);
+    let reporter = h.user(0);
+    let ws = witnesses(&mut h, 1);
+    let close = NOW + 600;
+    let k = create(&mut h, &creator, spec(&[&ws[0]], 1, close, WebMode::BeforeDeadline));
+    h.set_time(close + 10);
+    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], close - 30)])], &poster, &[]);
+    h.warp(CHALLENGE_SLOTS as u64);
+    settle_web(&mut h, &k, &poster, &poster.pubkey());
+    assert_eq!(h.market(&k.market).outcome, outcome::YES);
+    let later = statement(close + 500, LOST, web_result::DOES_NOT_HOLD, 7);
+    h.set_time(close + 600);
+    h.fails_with(&[ix::report_retraction(&reporter.pubkey(), &k.market, later.clone(), sign_statement(&ws[0].key, &later), &ws[0].addr)], &reporter, &[], "WrongRule");
+}

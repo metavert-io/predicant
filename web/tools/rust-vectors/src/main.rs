@@ -205,7 +205,7 @@ fn main() {
     let budgets = vec![
         budget(&st, &[], FEE, side::YES, 25_000_000, 100),
         budget(&st, &pending, FEE, side::NO, 10_000_000, 300),
-        budget(&st, &pending, FEE, side::YES, 1_000_000_000, 50),
+        budget(&st, &pending, FEE, side::YES, 500_000_000, 50),
     ];
     let full: Vec<Order> = (0..32).map(|_| order(side::YES, true, 1_000_000, 1_000_000)).collect();
     let full_quote = quote(&st, &full[..31], FEE, side::YES, true, 1_000_000, 0);

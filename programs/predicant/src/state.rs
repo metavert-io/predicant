@@ -228,7 +228,8 @@ pub struct Witness {
     /// before `obligations_until`).
     pub unbond_at_slot: u64,
     pub slashed: bool,
-    /// Proofs it signed that settled a market.
+    /// Readings it signed that were posted as evidence (claims and
+    /// challenges), whatever the market's eventual outcome.
     pub attestations: u64,
     pub last_attested_slot: u64,
     /// The latest moment a market listing this witness may still need its

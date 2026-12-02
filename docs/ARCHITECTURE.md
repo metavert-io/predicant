@@ -88,9 +88,18 @@ slots (at least 5, about 2 s), and then anyone may clear the batch. Clearing:
    fixed order (YES buys, YES sells, NO buys, NO sells); within a group the
    loosest limits fill first, orders with equal limits are kept or dropped
    together, and a binary search finds the fewest strictest orders to drop.
+   Then it puts back whatever fits, trying each group's left-out tiers from the
+   loosest down, so an order too big to fill at the price its own size creates
+   can't keep a smaller, fillable one out.
+5. Stays within a fixed budget of 26 price evaluations, so every batch clears
+   inside one transaction's compute limit (an order is at most 10⁹ base units
+   of shares, which keeps each evaluation's cost bounded; bigger trades are
+   several orders). If the search runs out before it settles on a set, every
+   order is refunded; if putting orders back runs out, the set found so far
+   stands. The worst batches measured use about 1.25M of the 1.4M units.
 
-Every order pays a small non-refundable placement fee (to the LP), so filling a
-batch's 32 places with orders that can never fill isn't free. Orders stop 15 s
+Every order pays a small non-refundable placement fee, burned at clearing, so
+filling a batch's 32 places with orders that can never fill isn't free. Orders stop 15 s
 before close. A batch still collecting when the deciding evidence or reading
 arrives is refunded whole, so nobody can trade in the same transaction as the
 result. A batch nobody clears within 1,500 slots of closing can be cleared by
