@@ -197,6 +197,7 @@ answer 422 with each witness's reading.
 | POST `/v1/tx/settle` | `{ settler, market }` (web-proof markets settle from their evidence record: YES/NO, or INVALID if challenged) | |
 | POST `/v1/tx/redeem` | `{ owner, market }` (redeems everything the owner holds) | `paid` |
 | POST `/v1/faucet` | `{ owner }` devnet only: the gateway mints 100 pUSDC (the devnet test dollar) and sends it; one claim per wallet per hour (429 otherwise) | `signature`, `amount`, `mint`, `next_claim_at` |
+| GET `/v1/pnl/{owner}` | A wallet's gain or loss from the chain's records: shares held now (wallet + filled, unclaimed) at the current price or settled payout, plus collateral received (sells, sets, redemptions), minus collateral spent (buys with fees, sets, placement fees) | `value`, `cost`, `received`, `pnl`, `pnl_pct`, `markets[]` (base units) |
 | GET `/v1/faucet/{owner}` | The faucet's terms and when this wallet may claim next | `enabled`, `symbol`, `mint`, `amount`, `every_secs`, `next_claim_at` (null = now), `now` |
 
 ## Streams

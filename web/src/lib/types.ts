@@ -421,3 +421,14 @@ export interface FaucetStatus {
   next_claim_at: number | null;
   now: number;
 }
+
+/** GET /v1/pnl/{owner}: a wallet's gain or loss, in collateral base units. */
+export interface PnlView {
+  value: number;
+  cost: number;
+  received: number;
+  pnl: number;
+  /** pnl ÷ cost; null before anything was spent. */
+  pnl_pct: number | null;
+  markets: Array<{ market: string; title: string; status: string; yes: number; no: number; value: number; cost: number; received: number; pnl: number }>;
+}

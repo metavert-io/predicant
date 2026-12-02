@@ -11,6 +11,7 @@ import { fmtScaled } from "./format";
 import { BuiltTx, DataSource } from "./source";
 import type {
   FaucetStatus,
+  PnlView,
   EvidenceView,
   ExplainerView,
   FeedView,
@@ -356,6 +357,10 @@ export class GatewaySource implements DataSource {
 
   async faucet(owner: string): Promise<{ signature: string; next_claim_at?: number }> {
     return request<{ signature: string; next_claim_at?: number }>(this.base, "/v1/faucet", { method: "POST", body: JSON.stringify({ owner }) }, 30_000);
+  }
+
+  async pnl(owner: string): Promise<PnlView> {
+    return this.get<PnlView>(`/v1/pnl/${owner}`);
   }
 
   async faucetStatus(owner: string): Promise<FaucetStatus> {

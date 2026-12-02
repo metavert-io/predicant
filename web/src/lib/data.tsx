@@ -15,7 +15,7 @@ import { GatewayError, gatewayHealth, GatewaySource } from "./gateway";
 import { mockSource, MockSource } from "./mock";
 import { SendProgress, Signer, signAndSend, TxTiming } from "./send";
 import type { DataSource, SourceKind } from "./source";
-import type { FaucetStatus, HealthView, StreamMessage } from "./types";
+import type { FaucetStatus, HealthView, PnlView, StreamMessage } from "./types";
 
 export type Preference = "auto" | "gateway" | "chain";
 export type GatewayState = "none" | "checking" | "up" | "down";
@@ -35,6 +35,8 @@ interface DataApi {
   faucet: ((owner: string) => Promise<{ signature: string; next_claim_at?: number }>) | null;
   /** The faucet's terms and this wallet's next claim (null without a faucet). */
   faucetStatus: ((owner: string) => Promise<FaucetStatus>) | null;
+  /** A wallet's gain or loss (needs the gateway's records; null without it). */
+  pnl: ((owner: string) => Promise<PnlView>) | null;
   /** Subscribe to live updates from whichever source is active. */
   onStream(cb: (m: StreamMessage) => void): () => void;
   /** Bumps whenever the source changes, so pages reload. */
@@ -200,6 +202,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return null;
   }, [mock, gatewaySrc, gateway]);
 
+  const pnl = useMemo(() => (!mock && gatewaySrc && gateway === "up" ? (owner: string) => gatewaySrc.pnl(owner) : null), [mock, gatewaySrc, gateway]);
+
   const faucetStatus = useMemo(() => {
     if (mock) return () => mock.faucetStatus();
     if (gatewaySrc && gateway === "up") return (owner: string) => gatewaySrc.faucetStatus(owner);
@@ -225,6 +229,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     submit,
     faucet,
     faucetStatus,
+    pnl,
     onStream,
     epoch,
     slotRef,

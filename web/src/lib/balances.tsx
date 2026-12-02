@@ -9,6 +9,7 @@ import { config } from "./config";
 import { TOKEN_PROGRAM } from "./constants";
 import { useData } from "./data";
 import * as pda from "./pda";
+import type { PnlView } from "./types";
 import { useActor } from "./wallet";
 
 export interface Balances {
@@ -16,11 +17,13 @@ export interface Balances {
   sol: number | null;
   /** pUSDC base units (6 decimals); null until the first read. */
   cash: number | null;
+  /** Gain or loss across the wallet's markets (null without the gateway). */
+  pnl: PnlView | null;
   /** Read again now (after a faucet claim or a trade). */
   reload(): void;
 }
 
-const Ctx = createContext<Balances>({ sol: null, cash: null, reload: () => undefined });
+const Ctx = createContext<Balances>({ sol: null, cash: null, pnl: null, reload: () => undefined });
 
 const EVERY_MS = 15_000;
 
@@ -31,10 +34,10 @@ function tokenAmount(data: Uint8Array): number {
 }
 
 export function BalancesProvider({ children }: { children: ReactNode }) {
-  const { chain, read, kind } = useData();
+  const { chain, read, kind, pnl: pnlOf } = useData();
   const actor = useActor();
   const owner = actor.address;
-  const [state, setState] = useState<{ owner: string | null; sol: number | null; cash: number | null }>({ owner: null, sol: null, cash: null });
+  const [state, setState] = useState<{ owner: string | null; sol: number | null; cash: number | null; pnl: PnlView | null }>({ owner: null, sol: null, cash: null, pnl: null });
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -53,11 +56,12 @@ export function BalancesProvider({ children }: { children: ReactNode }) {
         sol = acct?.lamports ?? 0;
         cash = ata ? tokenAmount(ata.data) : 0;
       }
-      if (mine === seq.current) setState({ owner, sol, cash });
+      const pnl = pnlOf ? await pnlOf(owner).catch(() => null) : null;
+      if (mine === seq.current) setState({ owner, sol, cash, pnl });
     } catch {
       /* keep the last reading; the next poll tries again */
     }
-  }, [owner, chain, read, kind]);
+  }, [owner, chain, read, kind, pnlOf]);
 
   useEffect(() => {
     if (!owner) return;
@@ -74,7 +78,7 @@ export function BalancesProvider({ children }: { children: ReactNode }) {
   }, [load]);
 
   const value = useMemo<Balances>(
-    () => (state.owner === owner && owner ? { sol: state.sol, cash: state.cash, reload } : { sol: null, cash: null, reload }),
+    () => (state.owner === owner && owner ? { sol: state.sol, cash: state.cash, pnl: state.pnl, reload } : { sol: null, cash: null, pnl: null, reload }),
     [state, owner, reload],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -115,3 +115,15 @@ export function fmtScaled(v: number | bigint, expo: number): string {
 export function solAmount(lamports: number): string {
   return (lamports / 1e9).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 }
+
+/** A signed collateral amount: "+4.20" / "−1.05" (a real minus sign). */
+export function signedUsd(base: number, decimals = 6): string {
+  const t = usd(Math.abs(base), decimals);
+  return base > 0 ? `+${t}` : base < 0 ? `−${t}` : t;
+}
+
+/** A signed ratio as a percentage: "+8.8%" / "−2.1%". */
+export function signedPct(r: number): string {
+  const t = `${(Math.abs(r) * 100).toLocaleString("en-US", { maximumFractionDigits: 1 })}%`;
+  return r > 0 ? `+${t}` : r < 0 ? `−${t}` : t;
+}

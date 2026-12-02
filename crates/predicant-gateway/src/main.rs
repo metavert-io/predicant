@@ -197,6 +197,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/events/{event_id}", get(api::event_markets))
                 .route("/v1/quote", get(api::get_quote))
                 .route("/v1/positions/{owner}", get(api::positions))
+                .route("/v1/pnl/{owner}", get(api::pnl))
                 .route("/v1/feeds", get(api::feeds_live))
                 .route("/v1/witnesses", get(api::witnesses))
                 .route("/v1/witnesses/{address}", get(api::get_witness))

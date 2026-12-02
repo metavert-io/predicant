@@ -1,6 +1,7 @@
 //! REST API (docs/API.md). Reads come from the in-memory view of the chain;
 //! writes return unsigned transactions and never touch a user's key.
 
+use std::collections::HashMap;
 use std::str::FromStr;
 
 use anchor_lang::prelude::Pubkey;
@@ -392,6 +393,129 @@ pub async fn positions(State(st): State<Shared>, Path(owner): Path<String>) -> R
         None => 0,
     };
     Ok(Json(json!({"slot": c.slot, "owner": owner, "positions": out, "unclaimed": unclaimed, "usdc": usdc})))
+}
+
+/// GET /v1/pnl/{owner}: how a wallet's trading has gone, from the chain's own records.
+///
+/// - cost: collateral spent on filled buys (amount + fee), complete sets minted and
+///   placement fees;
+/// - received: collateral from filled sells (amount − fee), sets turned back in and
+///   redemptions;
+/// - value: shares held now (wallet + filled but unclaimed) at the current price,
+///   or at the payout once settled;
+/// - pnl = value + received − cost.
+pub async fn pnl(State(st): State<Shared>, Path(owner): Path<String>) -> R {
+    use predicant_sdk::events::Event;
+    let o = key(&owner)?;
+    let markets: Vec<(Pubkey, Market)> = st.cache.read().await.markets.iter().map(|(k, m)| (*k, m.clone())).collect();
+    let mut keys = vec![];
+    for (_, m) in &markets {
+        keys.push(pda::outcome_ata(&o, &m.yes_mint));
+        keys.push(pda::outcome_ata(&o, &m.no_mint));
+    }
+    let mut bals = vec![];
+    for chunk in keys.chunks(100) {
+        for a in st.rpc.multiple_accounts(chunk).await? {
+            bals.push(a.filter(|a| a.data.len() >= 72).map(|a| u64::from_le_bytes(a.data[64..72].try_into().unwrap())).unwrap_or(0));
+        }
+    }
+    #[derive(Default)]
+    struct Acc {
+        yes: u128,
+        no: u128,
+        cost: u128,
+        received: u128,
+    }
+    let mut acc: HashMap<Pubkey, Acc> = HashMap::new();
+    for (i, (k, _)) in markets.iter().enumerate() {
+        let a = acc.entry(*k).or_default();
+        a.yes += bals[2 * i] as u128;
+        a.no += bals[2 * i + 1] as u128;
+    }
+    let c = st.cache.read().await;
+    let fee_of: HashMap<Pubkey, u64> = markets.iter().map(|(k, m)| (*k, m.order_fee)).collect();
+    for e in &c.events {
+        match &e.event {
+            Event::OrderClaimed(x) if x.owner == o && x.state == 1 => {
+                let a = acc.entry(x.market).or_default();
+                if x.is_buy {
+                    a.cost += (x.filled_amount + x.fee) as u128;
+                } else {
+                    a.received += x.filled_amount.saturating_sub(x.fee) as u128;
+                }
+            }
+            Event::OrderPlaced(x) if x.owner == o => {
+                acc.entry(x.market).or_default().cost += fee_of.get(&x.market).copied().unwrap_or(0) as u128;
+            }
+            Event::Redeemed(x) if x.owner == o => acc.entry(x.market).or_default().received += x.paid as u128,
+            Event::SetsMinted(x) if x.owner == o => {
+                let a = acc.entry(x.market).or_default();
+                if x.minted {
+                    a.cost += x.amount as u128;
+                } else {
+                    a.received += x.amount as u128;
+                }
+            }
+            _ => {}
+        }
+    }
+    // Filled orders not yet claimed: their shares belong to the owner already, and their
+    // collateral has already moved. Left-out sells hand their shares back.
+    for (mk, list) in &c.batches {
+        for (_, b) in list {
+            for ord in b.orders.iter().filter(|x| x.owner == o) {
+                let a = acc.entry(*mk).or_default();
+                let to_side = |a: &mut Acc, n: u64| if ord.side == 1 { a.yes += n as u128 } else { a.no += n as u128 };
+                match (ord.state, ord.is_buy) {
+                    (1, true) => {
+                        to_side(a, ord.shares);
+                        a.cost += (ord.amount + ord.fee) as u128;
+                    }
+                    (1, false) => a.received += ord.amount.saturating_sub(ord.fee) as u128,
+                    (2, false) => to_side(a, ord.shares),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut rows = vec![];
+    let (mut value, mut cost, mut received) = (0f64, 0u128, 0u128);
+    for (k, m) in &markets {
+        let Some(a) = acc.get(k) else { continue };
+        if a.yes == 0 && a.no == 0 && a.cost == 0 && a.received == 0 {
+            continue;
+        }
+        let v = if m.status == status::SETTLED {
+            match m.outcome {
+                outcome::YES => a.yes as f64,
+                outcome::NO => a.no as f64,
+                _ => ((a.yes + a.no) / 2) as f64,
+            }
+        } else {
+            let p = predicant_sdk::price_yes(m);
+            a.yes as f64 * p + a.no as f64 * (1.0 - p)
+        };
+        value += v;
+        cost += a.cost;
+        received += a.received;
+        rows.push(json!({
+            "market": k.to_string(), "title": render::market_title(m), "status": status_name(m.status),
+            "yes": a.yes as u64, "no": a.no as u64, "value": v.round() as u64,
+            "cost": a.cost as u64, "received": a.received as u64,
+            "pnl": (v + a.received as f64 - a.cost as f64).round() as i64,
+        }));
+    }
+    let pnl = value + received as f64 - cost as f64;
+    Ok(Json(json!({
+        "slot": c.slot,
+        "owner": owner,
+        "value": value.round() as u64,
+        "cost": cost as u64,
+        "received": received as u64,
+        "pnl": pnl.round() as i64,
+        "pnl_pct": (cost > 0).then(|| pnl / cost as f64),
+        "markets": rows,
+    })))
 }
 
 pub async fn feeds_live(State(st): State<Shared>) -> R {

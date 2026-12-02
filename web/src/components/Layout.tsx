@@ -1,9 +1,9 @@
-import { Drop, List, SignOut, Wallet, X } from "@phosphor-icons/react";
+import { Drop, List, SignOut, TrendDown, TrendUp, Wallet, X } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { config, explorerUrl } from "../lib/config";
 import { PROGRAM_ID } from "../lib/constants";
-import { shortAddr, solAmount as solText, usd } from "../lib/format";
+import { shortAddr, signedPct, signedUsd, solAmount as solText, usd } from "../lib/format";
 import { useBalances } from "../lib/balances";
 import { CASH, HAS_FAUCET } from "../lib/cash";
 import { useActor } from "../lib/wallet";
@@ -72,6 +72,32 @@ function BalancesLine({ className = "" }: { className?: string }) {
       </span>
       {item(cash === null ? "…" : usd(cash), CASH, cash === 0)}
     </div>
+  );
+}
+
+/** Header: what the wallet's positions are worth and how it has done overall, linking to Portfolio. */
+function PortfolioStat() {
+  const actor = useActor();
+  const { pnl } = useBalances();
+  if (!actor.address || !pnl || (pnl.cost === 0 && pnl.value === 0 && pnl.received === 0)) return null;
+  const up = pnl.pnl > 0;
+  const down = pnl.pnl < 0;
+  const color = up ? "var(--yes)" : down ? "var(--no)" : "var(--soft)";
+  return (
+    <Link
+      to="/portfolio"
+      className="hidden flex-col items-end gap-1.5 text-right no-underline lg:flex"
+      title="Positions at today's prices. The change is everything you got back plus what you hold now, minus everything you spent, fees included."
+    >
+      <span className="text-[12px] leading-none text-muted">
+        Positions <span className="num text-ink">{usd(pnl.value)}</span> {CASH}
+      </span>
+      <span className="num flex items-center gap-1 text-[13px] leading-none" style={{ color }}>
+        {up ? <TrendUp size={14} aria-hidden /> : down ? <TrendDown size={14} aria-hidden /> : null}
+        {signedUsd(pnl.pnl)}
+        {pnl.pnl_pct !== null && <span>({signedPct(pnl.pnl_pct)})</span>}
+      </span>
+    </Link>
   );
 }
 
@@ -166,6 +192,7 @@ export function Layout() {
             <div className="hidden xl:block">
               <SourceSwitch compact />
             </div>
+            <PortfolioStat />
             <div className="hidden flex-col items-end gap-1.5 sm:flex">
               <WalletButton compact />
               <BalancesLine />

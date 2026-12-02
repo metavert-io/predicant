@@ -3,10 +3,11 @@ import { Link } from "react-router";
 import { ErrorNote, Skeleton, Stat } from "../components/bits";
 import { useTx } from "../components/tx";
 import { useLoad } from "../lib/data";
-import { cents, shares, usd } from "../lib/format";
+import { cents, shares, signedPct, signedUsd, usd } from "../lib/format";
 import { headline } from "../lib/render";
 import type { MarketView } from "../lib/types";
 import { useActor } from "../lib/wallet";
+import { useBalances } from "../lib/balances";
 import { CASH, HAS_FAUCET } from "../lib/cash";
 
 export function PortfolioPage() {
@@ -40,7 +41,11 @@ export function PortfolioPage() {
     return a + (m ? p.yes * m.price_yes + p.no * (1 - m.price_yes) : 0);
   }, 0);
   const redeemable = settled.reduce((a, p) => a + p.redeemable, 0);
+  const { pnl, reload: reloadBalances } = useBalances();
+  const pnlBy = new Map((pnl?.markets ?? []).map((r) => [r.market, r]));
+  const pnlColor = (n: number) => (n > 0 ? "var(--yes)" : n < 0 ? "var(--no)" : "var(--soft)");
   const reload = () => {
+    reloadBalances();
     portfolio.reload();
     markets.reload();
   };
@@ -64,7 +69,7 @@ export function PortfolioPage() {
         <Skeleton className="mt-8 h-[300px]" />
       ) : (
         <>
-          <div className="card mt-8 grid grid-cols-2 gap-6 p-6 md:grid-cols-4">
+          <div className="card mt-8 grid grid-cols-2 gap-6 p-6 md:grid-cols-3 xl:grid-cols-5">
             <Stat label={`${CASH} in wallet`} value={usd(data.usdc)} />
             <Stat label="Open positions, at today's prices" value={`${usd(value)}`} sub={`${open.length} market${open.length === 1 ? "" : "s"}`} />
             <Stat label="Ready to redeem" value={usd(redeemable)} sub={(() => {
@@ -72,6 +77,18 @@ export function PortfolioPage() {
               return `${k} settled market${k === 1 ? "" : "s"}`;
             })()} />
             <Stat label="Waiting for delivery" value={String(data.unclaimed.length)} sub="Cleared orders" />
+            {pnl && (
+              <Stat
+                label="Gain or loss, all markets"
+                value={
+                  <span style={{ color: pnlColor(pnl.pnl) }}>
+                    {signedUsd(pnl.pnl)}
+                    {pnl.pnl_pct !== null && <span className="ml-1 text-[0.7em]">({signedPct(pnl.pnl_pct)})</span>}
+                  </span>
+                }
+                sub={`Spent ${usd(pnl.cost)}, got back ${usd(pnl.received)}, holding ${usd(pnl.value)}`}
+              />
+            )}
           </div>
 
           {data.unclaimed.length > 0 && (
@@ -137,6 +154,7 @@ export function PortfolioPage() {
                       <th className="px-3 py-3 font-medium">YES</th>
                       <th className="px-3 py-3 font-medium">NO</th>
                       <th className="px-3 py-3 font-medium">Now worth</th>
+                      {pnl && <th className="px-3 py-3 font-medium">Gain or loss</th>}
                       <th className="px-5 py-3 text-right font-medium"> </th>
                     </tr>
                   </thead>
@@ -161,6 +179,11 @@ export function PortfolioPage() {
                             {shares(p.no)}
                           </td>
                           <td className="num px-3 py-3.5">{usd(worth)}</td>
+                          {pnl && (
+                            <td className="num px-3 py-3.5" style={{ color: pnlColor(pnlBy.get(p.market)?.pnl ?? 0) }}>
+                              {pnlBy.has(p.market) ? signedUsd(pnlBy.get(p.market)!.pnl) : "–"}
+                            </td>
+                          )}
                           <td className="px-5 py-3.5 text-right">
                             {p.status === "settled" && p.redeemable > 0 && m ? (
                               <button
