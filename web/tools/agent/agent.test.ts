@@ -5,7 +5,7 @@ import { ATA_PROGRAM, PROGRAM_ID, SYSTEM_PROGRAM, TOKEN_PROGRAM } from "../../sr
 import type { MandateView } from "../../src/lib/mandate";
 import * as pda from "../../src/lib/pda";
 import type { MarketView } from "../../src/lib/types";
-import { checkMandate, keypairFromJson, keypairToJson, orderLimit, ordersFromUnsigned, parseArgs, PLACE_ORDER_DISCRIMINATOR } from "./lib";
+import { checkMandate, keypairFromJson, keypairToJson, orderLimit, ordersFromUnsigned, parseArgs, planBuy, PLACE_ORDER_DISCRIMINATOR } from "./lib";
 
 // No network: instruction building only.
 const chain = new ChainSource(new Connection("http://127.0.0.1:9"));
@@ -71,6 +71,22 @@ describe("orders from the gateway or MCP build_order", () => {
     const ix = await order(wallet, 4_250_000n);
     expect(Buffer.from(ix.data.subarray(0, 8))).toEqual(Buffer.from(PLACE_ORDER_DISCRIMINATOR));
     expect(orderLimit(ix)).toEqual({ isBuy: true, limit: 4_250_000n });
+  });
+});
+
+describe("quoting a budget order locally", () => {
+  const m = { ...market, b: 100_000_000, price_yes: 0.5, fee_bps: 100, next_batch_id: 3, open_batch: null } as unknown as MarketView;
+  it("opens the next batch and caps the order at the budget", () => {
+    const { batchId, quote } = planBuy(m, { batches: [] }, 1000, "yes", 5_000_000n, 100);
+    expect(batchId).toBe(3);
+    expect(quote.suggestedLimit).toBe(5_000_000n);
+    expect(quote.amount + quote.fee).toBeLessThanOrEqual(5_000_000n);
+    expect(quote.shares).toBeGreaterThan(9_000_000n); // about 10 shares at 50¢, less the fee and headroom
+  });
+  it("joins a batch that is still collecting", () => {
+    const open = { ...m, open_batch: { id: 2, close_slot: 2000, orders: 0 } } as MarketView;
+    const batch = { address: "", market: m.address, id: 2, status: "open", open_slot: 990, close_slot: 2000, cleared_slot: null, price_yes: null, price_no: null, orders: [] };
+    expect(planBuy(open, { batches: [batch] as never }, 1000, "no", 5_000_000n, 100).batchId).toBe(2);
   });
 });
 

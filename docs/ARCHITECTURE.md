@@ -149,6 +149,41 @@ self-facilitated. The gateway only co-signs a transaction that transfers the
 exact price in USDC from someone else's account to the operator, with a capped
 compute budget.
 
+## Agent mandates
+
+A person can let an AI agent trade for them without giving it their wallet. The limits are
+enforced on-chain by a [Swig](https://onswig.com) smart wallet; the Predicant program is unchanged
+and needs to know nothing about it.
+
+```
+ passkey (P-256, Face ID / Touch ID)            agent key (ed25519)
+   │ owner role: full control                       │ session key, until slot S
+   ▼                                                 ▼
+ Swig wallet ── mandate role: Predicant program only · ≤ budget of USDC · ≤ 0.05 SOL rent
+   │ funds address (holds USDC and SOL, owns the token accounts)
+   ▼ signs place_order as `owner` through Swig, only when the role allows it
+ Predicant program
+```
+
+- **Owner.** The Swig wallet's first role is the person's passkey. WebAuthn signatures are
+  checked on-chain by the secp256r1 precompile, so no server holds anything.
+- **Mandate.** One role per agent: `programLimit(Predicant)`, `tokenLimit(collateral, budget)` and
+  a small `solLimit`, because an order that opens a new batch pays the batch account's rent from
+  its owner (returned when a keeper closes the batch). The role's authority is a session whose
+  original authority is the same passkey: the passkey approves the agent's key until a slot, and
+  only the passkey can extend or replace it. Removing the role stops the agent at once.
+- **Orders.** The agent builds `place_order` with owner = the funds address (locally, or with the
+  gateway's `/v1/tx/order` or MCP `build_order`), wraps it in Swig's sign instruction under its
+  role, signs and pays the fee. Swig runs the order and then refuses the whole transaction if the
+  collateral spent exceeds what is left of the budget, if anything but Predicant was called, or if
+  the window has ended. Keepers deliver fills and refunds to the funds address as for anyone else.
+- **What the budget counts.** Each order's escrowed limit. Refunds when an order fills for less
+  come back to the wallet but do not refill the budget. Agents can buy only: selling moves outcome
+  tokens, which the role does not allow.
+
+The web app's Agents page creates the wallet, funds it, gives and stops budgets; `web/tools/agent`
+is the agent's side. A LiteSVM test runs both programs end to end (`web/README.md`).
+
 ## Solana features used
 
 | Feature | Where |
@@ -160,6 +195,7 @@ compute budget.
 | Instructions sysvar and stack height | On-chain-state observations must be alone in their transaction. |
 | Anchor 1.x | Program and IDL. LiteSVM runs every test against the compiled program. |
 | x402 V2 | Paid bulk data for agents, settled in USDC on Solana. |
+| secp256r1 precompile (passkeys) and Swig | Agent budgets owned by a passkey and enforced on-chain. |
 
 ## Known limits
 
