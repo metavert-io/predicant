@@ -217,6 +217,7 @@ pub fn observe_web<'info>(
     }
 
     let latest = recorded.iter().map(|r| r.sighting.fetched_at).max().unwrap_or(now);
+    let earliest = recorded.iter().map(|r| r.sighting.fetched_at).min().unwrap_or(now);
     let r = &mut ctx.accounts.record;
     r.market = market_key;
     r.bump = ctx.bumps.record;
@@ -228,6 +229,7 @@ pub fn observe_web<'info>(
 
     let m = &mut ctx.accounts.market;
     m.has_observation = true;
+    m.obs_first_fetched = earliest.max(1);
     m.obs_value = if claim == web_result::HOLDS { 1 } else { 2 };
     m.obs_publish_time = latest;
     m.obs_slot = clock.slot;

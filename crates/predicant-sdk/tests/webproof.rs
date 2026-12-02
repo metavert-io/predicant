@@ -493,3 +493,23 @@ fn an_order_in_the_same_transaction_as_the_evidence_is_refunded() {
     let b = h.batch(&k.market, 0);
     assert_eq!(b.orders[0].state, predicant_sdk::order_state::EXCLUDED, "the batch was still open when the result arrived");
 }
+
+#[test]
+fn orders_placed_after_the_evidence_was_fetched_are_refunded() {
+    // The result is visible on the source at T; a trader buys at T + 5, its
+    // batch closes, and only then is evidence fetched at T posted.
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let trader = h.user(100 * USDC);
+    let keeper = h.user(0);
+    let ws = witnesses(&mut h, 1);
+    let k = create(&mut h, &creator, spec(&[&ws[0]], 1, NOW + 3_600, WebMode::FinalResult));
+    h.set_time(NOW + 105);
+    h.ok(&[ix::place_order(&k, &trader.pubkey(), 0, predicant_sdk::side::YES, true, 50 * USDC, 50 * USDC)], &trader, &[]);
+    h.warp(10);
+    h.set_time(NOW + 130);
+    h.ok(&[claim(&k, &keeper, web_result::HOLDS, vec![(&ws[0], NOW + 100)])], &keeper, &[]);
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::clear_batch(&k, &keeper.pubkey(), 0)], &keeper, &[]);
+    assert_eq!(h.batch(&k.market, 0).orders[0].state, predicant_sdk::order_state::EXCLUDED);
+}

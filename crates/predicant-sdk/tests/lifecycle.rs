@@ -351,8 +351,9 @@ fn placement_fees_and_clearing_rewards() {
     let creator = h.user(1_000 * USDC);
     let alice = h.user(500 * USDC);
     let keeper = h.user(0);
-    let p = MarketParams { order_fee: USDC / 100, clear_reward: USDC / 10, clear_reserve: USDC / 10, ..params() };
+    let p = MarketParams { order_fee: USDC / 100, clear_reward: USDC / 100, clear_reserve: USDC / 100, ..params() };
     let k = create(&mut h, &creator, &price_spec(NOW + 3_600, 80), &p);
+    let supply_before = h.supply(&h.usdc.clone());
     // A buy whose limit could never be met still pays the placement fee.
     h.ok(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, 10 * USDC, USDC)], &alice, &[]);
     assert_eq!(h.usdc_of(&alice.pubkey()), 500 * USDC - USDC - USDC / 100);
@@ -360,13 +361,25 @@ fn placement_fees_and_clearing_rewards() {
     clear_and_claim(&mut h, &k, &keeper, 0);
     assert_eq!(h.usdc_of(&alice.pubkey()), 500 * USDC - USDC / 100, "the limit is refunded, the placement fee isn't");
     assert_eq!(h.usdc_of(&keeper.pubkey()), 0, "no reward for a batch that filled nothing");
-    assert_eq!(h.token_balance(&pda::fee_vault(&k.market)), USDC / 100, "the placement fee goes to the LP");
+    assert_eq!(h.token_balance(&pda::fee_vault(&k.market)), 0, "the placement fee isn't paid to anyone");
+    assert_eq!(h.supply(&h.usdc.clone()), supply_before - USDC / 100, "it is burned");
     // A batch with a fill pays the clearing reward from the reserve, once.
     h.ok(&[ix::place_order(&k, &alice.pubkey(), 1, side::YES, true, 10 * USDC, 7 * USDC)], &alice, &[]);
     h.warp(6);
     clear_and_claim(&mut h, &k, &keeper, 1);
-    assert!(h.usdc_of(&keeper.pubkey()) >= USDC / 10);
+    assert!(h.usdc_of(&keeper.pubkey()) >= USDC / 100);
     assert_eq!(h.market(&k.market).clear_budget, 0);
+}
+
+#[test]
+fn a_clearing_reward_above_the_placement_fee_is_refused() {
+    // Otherwise a keeper could place one tiny order per batch, clear it and drain the reserve.
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let p = MarketParams { order_fee: USDC / 100, clear_reward: USDC / 10, clear_reserve: USDC, ..params() };
+    let usdc = h.usdc;
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &price_spec(NOW + 3_600, 80), &p, &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.fails_with(&ixs, &creator, &[], "BadRule");
 }
 
 #[test]

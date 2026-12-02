@@ -82,7 +82,8 @@ enum Cmd {
         /// Spend up to this much collateral (fee included).
         #[arg(long)]
         budget: Option<f64>,
-        #[arg(long, default_value_t = 300)]
+        /// Price protection above the quote, in basis points (default 2%, at most 5%).
+        #[arg(long, default_value_t = 200, value_parser = clap::value_parser!(u16).range(0..=500))]
         slippage_bps: u16,
     },
     /// Sell YES or NO shares (joins the open batch).
@@ -91,7 +92,8 @@ enum Cmd {
         side: SideArg,
         #[arg(long)]
         shares: f64,
-        #[arg(long, default_value_t = 300)]
+        /// Price protection above the quote, in basis points (default 2%, at most 5%).
+        #[arg(long, default_value_t = 200, value_parser = clap::value_parser!(u16).range(0..=500))]
         slippage_bps: u16,
     },
     /// Deliver your cleared orders (keepers usually do this for you).
@@ -286,11 +288,12 @@ struct CreateParams {
     #[arg(long, global = true, default_value_t = 0.25)]
     witness_fee: f64,
     /// Paid to whoever clears a batch with a fill, from a reserve you fund.
-    #[arg(long, global = true, default_value_t = 0.02)]
+    /// At most the placement fee (otherwise a keeper could farm it with tiny orders).
+    #[arg(long, global = true, default_value_t = 0.01)]
     clear_reward: f64,
-    #[arg(long, global = true, default_value_t = 2.0)]
+    #[arg(long, global = true, default_value_t = 1.0)]
     clear_reserve: f64,
-    /// Non-refundable fee per order placed (to you, the LP): makes filling a batch with junk orders cost something.
+    /// Non-refundable fee per order placed, burned: makes filling a batch with junk orders cost something.
     #[arg(long, global = true, default_value_t = 0.01)]
     order_fee: f64,
 }

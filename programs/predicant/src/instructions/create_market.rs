@@ -94,6 +94,9 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
     );
     require!(params.challenge_slots <= MAX_CHALLENGE_SLOTS, PredicantError::BadRule);
     require!(params.clear_reward <= params.clear_reserve, PredicantError::BadRule);
+    // Otherwise a keeper could place one tiny order per batch, clear it and
+    // drain the reserve.
+    require!(params.clear_reward <= params.order_fee, PredicantError::BadRule);
     if !matches!(spec.rule, Rule::WebProof { .. }) {
         require!(params.witness_fee == 0, PredicantError::BadRule);
     }

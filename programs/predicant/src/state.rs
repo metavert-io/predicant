@@ -429,8 +429,9 @@ pub struct MarketParams {
     /// the creator funds at opening, until the reserve runs out.
     pub clear_reward: u64,
     pub clear_reserve: u64,
-    /// Non-refundable fee every order pays when placed (to the LP's fee
-    /// vault), so filling a batch with orders that can't fill isn't free.
+    /// Non-refundable fee every order pays when placed, burned at clearing,
+    /// so filling a batch with orders that can't fill isn't free (for the
+    /// creator either).
     pub order_fee: u64,
 }
 
@@ -532,6 +533,9 @@ pub struct Market {
     /// Clearing rewards not yet paid.
     pub clear_budget: u64,
     pub order_fee: u64,
+    /// Web markets: the earliest fetch time among the posted evidence's
+    /// readings. Orders placed at or after it are refunded.
+    pub obs_first_fetched: i64,
 }
 
 impl Market {
@@ -604,9 +608,12 @@ pub struct Batch {
     pub claimed: u8,
     #[max_len(32)]
     pub orders: Vec<Order>,
-    /// Placement fees paid into escrow by this batch's orders; moved to the
-    /// LP's fee vault when the batch clears (filled or not).
+    /// Placement fees paid into escrow by this batch's orders; burned when the
+    /// batch clears (filled or not), so nobody, the creator included, gets
+    /// them back.
     pub order_fees: u64,
+    /// Unix time of the latest order placed in this batch.
+    pub last_order_ts: i64,
 }
 
 impl Batch {

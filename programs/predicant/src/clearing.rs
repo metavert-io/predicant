@@ -247,6 +247,47 @@ fn check_exclusions(orders: &[Order], mask: u32) -> Result<(), ClearError> {
     Ok(())
 }
 
+/// After trimming, put back what now fits: each group's loosest left-out tier
+/// (orders with equal limits together), alone or paired with another group's
+/// tier, while every limit is still met. Without this, an order that could
+/// never fill could push a victim out and then be left out itself. At most
+/// four rounds, to bound compute.
+fn readmit(state: &lmsr::State, orders: &[Order], fee_rate_bps: u16, mut mask: u32, mut best: Clearing) -> (u32, Clearing) {
+    let groups = [(side::YES, true), (side::YES, false), (side::NO, true), (side::NO, false)];
+    for _ in 0..4 {
+        let mut tiers = [0u32; 4];
+        let mut count = 0;
+        for &(sd, buy) in groups.iter() {
+            let out = |i: usize| left_out(mask, i) && orders[i].side == sd && orders[i].is_buy == buy;
+            let Some(loosest) = (0..orders.len()).find(|&i| out(i) && !(0..orders.len()).any(|j| out(j) && stricter(&orders[i], &orders[j]))) else {
+                continue;
+            };
+            tiers[count] = (0..orders.len())
+                .filter(|&j| out(j) && !stricter(&orders[j], &orders[loosest]) && !stricter(&orders[loosest], &orders[j]))
+                .fold(0u32, |m, j| m | (1u32 << j));
+            count += 1;
+        }
+        let mut found = None;
+        'search: for i in 0..count {
+            for j in i..count {
+                let t = if i == j { tiers[i] } else { tiers[i] | tiers[j] };
+                if let Ok(c) = clear(state, orders, mask & !t, fee_rate_bps) {
+                    found = Some((t, c));
+                    break 'search;
+                }
+            }
+        }
+        match found {
+            Some((t, c)) => {
+                mask &= !t;
+                best = c;
+            }
+            None => break,
+        }
+    }
+    (mask, best)
+}
+
 /// Decide which orders cannot fill. Within a group (same side, same
 /// direction) everyone pays one price, so the orders that fill are always the
 /// ones with the loosest limits; when a group has an unmet limit, binary
@@ -258,7 +299,7 @@ pub fn find_mask(state: &lmsr::State, orders: &[Order], fee_rate_bps: u16) -> (u
     let mut mask = 0u32;
     for _ in 0..16 {
         let violators = match evaluate(state, orders, mask, fee_rate_bps) {
-            Ok((c, 0)) => return (mask, c),
+            Ok((c, 0)) => return readmit(state, orders, fee_rate_bps, mask, c),
             Ok((_, v)) => v,
             Err(_) => break,
         };
@@ -320,6 +361,27 @@ mod tests {
 
     fn order(side: u8, is_buy: bool, shares: u64, limit: u64) -> Order {
         Order { owner: Pubkey::new_unique(), side, is_buy, shares, limit, state: order_state::PENDING, amount: 0, fee: 0 }
+    }
+
+    #[test]
+    fn an_order_that_can_never_fill_cannot_push_a_victim_out() {
+        // The simulation's repro: a NO sell asking 1.0/share raises the batch
+        // price, the victim's group is trimmed first, then the attacker's.
+        let s = lmsr::State { q_yes: 0, q_no: 0, b: 1_000_000_000 };
+        let victim = order(side::YES, true, 10_000_000, 5_113_125);
+        let doomed = order(side::NO, false, 41_000_000, 41_000_000);
+        let (mask, c) = find_mask(&s, &[victim, doomed], 200);
+        assert_eq!(mask, 0b10, "the victim fills; only the order that can't fill is left out");
+        assert_eq!(c.filled, 1);
+        // And the second repro: a fillable order left out after another group's trim.
+        let s2 = lmsr::State { q_yes: 182_178_141, q_no: 0, b: 174_000_000 };
+        let orders = [
+            order(side::YES, false, 12_000_000, 7_998_908),
+            order(side::NO, true, 61_000_000, 17_506_632),
+            order(side::YES, false, 79_000_000, 49_798_100),
+        ];
+        let (m2, _) = find_mask(&s2, &orders, 0);
+        assert_eq!(m2, 0b010);
     }
 
     #[test]

@@ -558,8 +558,8 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
         keeper_bounty: pu("keeper_bounty", 1_000_000),
         max_vault: pu("max_vault", 0),
         witness_fee: if matches!(rule, Rule::WebProof { .. }) { pu("witness_fee", 250_000) } else { 0 },
-        clear_reward: pu("clear_reward", 20_000),
-        clear_reserve: pu("clear_reserve", 2_000_000),
+        clear_reward: pu("clear_reward", 10_000),
+        clear_reserve: pu("clear_reserve", 1_000_000),
         order_fee: pu("order_fee", 10_000),
     };
     if !(100..=9900).contains(&params.initial_price_bps) {

@@ -190,6 +190,7 @@ pub fn place_order(
         let b = &mut ctx.accounts.batch;
         b.order_fees = b.order_fees.checked_add(order_fee).ok_or(PredicantError::Overflow)?;
     }
+    ctx.accounts.batch.last_order_ts = clock.unix_timestamp;
     if is_buy {
         let m = &mut ctx.accounts.market;
         m.escrowed_buys = m.escrowed_buys.checked_add(limit).ok_or(PredicantError::Overflow)?;
@@ -234,6 +235,7 @@ pub struct ClearBatch<'info> {
     #[account(mut, has_one = market)]
     pub batch: Box<Account<'info, Batch>>,
 
+    #[account(mut)]
     pub collateral_mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut)]
     pub yes_mint: Box<InterfaceAccount<'info, Mint>>,
@@ -280,7 +282,11 @@ pub fn clear_batch(ctx: Context<ClearBatch>) -> Result<()> {
     // the result.
     let caught_by_result = {
         let m = &ctx.accounts.market;
-        m.has_observation && ctx.accounts.batch.close_slot > m.obs_slot
+        let b = &ctx.accounts.batch;
+        // Still collecting when the result was posted, or (web markets) took an
+        // order after the evidence's first reading was fetched.
+        m.has_observation
+            && (b.close_slot > m.obs_slot || (m.obs_first_fetched > 0 && b.last_order_ts >= m.obs_first_fetched))
     };
     let stale = caught_by_result || clock.slot > ctx.accounts.batch.close_slot + STALE_BATCH_SLOTS;
     let c = if stale {
@@ -321,12 +327,11 @@ pub fn clear_batch(ctx: Context<ClearBatch>) -> Result<()> {
             &ctx.accounts.escrow.to_account_info(), &market_ai, to_u64(sells_total - buys_total)?, decimals, signer)?;
     }
     // Fees go to the market's liquidity provider, less the keeper's share;
-    // placement fees go to the LP whole. A batch with at least one fill also
-    // earns the clearer the market's clearing reward while the reserve lasts.
+    // placement fees are burned. A batch with at least one fill also earns
+    // the clearer the market's clearing reward while the reserve lasts.
     let keeper_reward = to_u64(fees_total * KEEPER_SHARE_BPS as u128 / 10_000)?;
-    let to_fee_vault = (to_u64(fees_total)? - keeper_reward)
-        .checked_add(ctx.accounts.batch.order_fees)
-        .ok_or(PredicantError::Overflow)?;
+    let to_fee_vault = to_u64(fees_total)? - keeper_reward;
+    util::burn(&cp, &cmint, &ctx.accounts.escrow.to_account_info(), &market_ai, ctx.accounts.batch.order_fees, signer)?;
     let clear_reward = if filled > 0 && !stale { m.clear_reward.min(m.clear_budget) } else { 0 };
     let keeper_reward = keeper_reward.checked_add(clear_reward).ok_or(PredicantError::Overflow)?;
     util::transfer(&cp, &ctx.accounts.escrow.to_account_info(), &cmint,
