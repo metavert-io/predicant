@@ -1,5 +1,6 @@
 import { Info, ShieldWarning, Warning, WarningOctagon } from "@phosphor-icons/react";
 import { useMemo } from "react";
+import { config } from "../lib/config";
 import { useLoad } from "../lib/data";
 import type { MarketView, WitnessView } from "../lib/types";
 import { marketWarnings, Severity, solPriceFrom, WarningView, worst } from "../lib/warnings";
@@ -49,7 +50,9 @@ export function WarningsPanel({ m }: { m: MarketView }) {
       </div>
       <p className="mt-3 text-[16px] leading-relaxed text-soft">
         {serious > 0
-          ? `This market has ${serious === 1 ? "a serious weakness" : `${serious} serious weaknesses`}, so this app doesn't list it by default. It still trades and settles exactly by its rule.`
+          ? `This market has ${serious === 1 ? "a serious weakness" : `${serious} serious weaknesses`}, so ${
+              config.cluster === "mainnet-beta" ? "this app doesn't list it by default" : "on mainnet this app wouldn't list it by default"
+            }. It still trades and settles exactly by its rule.`
           : "What this market's design means for you. None of it changes how it settles: that follows from its rule alone."}
       </p>
       <ul className="mt-4 grid gap-3 border-t border-line pt-4">

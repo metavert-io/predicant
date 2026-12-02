@@ -6,23 +6,9 @@ import remarkGfm from "remark-gfm";
 // The paper's source of truth lives in docs/; it is read at build time, so edits there need no code change.
 import source from "../../../docs/WHITEPAPER.md?raw";
 import { parseFrontMatter, remarkPaper } from "../lib/paper";
+import { scrollToSection } from "../lib/scroll";
 
 const { meta, body } = parseFrontMatter(source);
-
-/** Scroll to an id on this page without touching the hash route. */
-export function scrollToSection(id: string, smooth = true) {
-  const el = document.getElementById(id);
-  if (!el) return false;
-  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  el.scrollIntoView({ behavior: smooth && !reduce ? "smooth" : "auto", block: "start" });
-  if (el.tagName === "LI") {
-    // A reference briefly lights up so the eye finds it.
-    el.classList.remove("flash");
-    void el.offsetWidth;
-    el.classList.add("flash");
-  }
-  return true;
-}
 
 /** The shareable route for a section; clicks scroll instead of navigating. */
 const sectionHref = (id: string) => `#/whitepaper?section=${encodeURIComponent(id)}`;

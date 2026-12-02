@@ -9,6 +9,7 @@ import { cents, usdCompact } from "../lib/format";
 import { headline, KIND_LABEL, sourcesLabel, sourcesOf } from "../lib/render";
 import type { MarketFilter, MarketView, RuleKind } from "../lib/types";
 import { listedByDefault, marketWarnings, WarningView } from "../lib/warnings";
+import { scrollToSection } from "../lib/scroll";
 
 const KINDS: Array<[RuleKind | "", string]> = [
   ["", "All kinds"],
@@ -146,7 +147,14 @@ export function MarketsPage() {
             every outcome follows from a reading fixed in the market's rule: no admin key, no discretionary adjudication.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <a href="#markets" className="btn btn--primary">
+            <a
+              href="#/"
+              className="btn btn--primary"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                if (scrollToSection("markets")) e.preventDefault();
+              }}
+            >
               See open markets
               <svg className="m-arrow" viewBox="0 0 12 12" aria-hidden>
                 <path d="M1 6h8" />

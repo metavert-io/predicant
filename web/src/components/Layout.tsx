@@ -8,6 +8,7 @@ import { shortAddr } from "../lib/format";
 import { useActor } from "../lib/wallet";
 import { useDialog } from "./Dialog";
 import { SourceSwitch } from "./SourceSwitch";
+import { scrollToSection } from "../lib/scroll";
 
 const NAV = [
   ["/", "Markets"],
@@ -107,7 +108,15 @@ export function Layout() {
     <div className="flex min-h-screen flex-col">
       <header className="fixed inset-x-0 top-0 z-20 h-[72px] border-b border-line max-sm:h-[56px]" style={{ background: "var(--p-bg)" }}>
         <div className="wrap flex h-full items-center gap-6">
-          <a href="#top" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:rounded-sm focus:bg-accent focus:px-3 focus:py-2 focus:text-ground">
+          <a
+            href="#/"
+            onClick={(e) => {
+              e.preventDefault();
+              const main = document.getElementById("top");
+              main?.focus();
+              scrollToSection("top", false);
+            }}
+            className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:rounded-sm focus:bg-accent focus:px-3 focus:py-2 focus:text-ground">
             Skip to content
           </a>
           <Logo />
@@ -163,7 +172,7 @@ export function Layout() {
         </div>
       )}
 
-      <main id="top" className="flex-1 pt-[72px] max-sm:pt-[56px]">
+      <main id="top" tabIndex={-1} className="flex-1 outline-none pt-[72px] max-sm:pt-[56px]">
         <Outlet />
       </main>
 
