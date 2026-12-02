@@ -5,9 +5,9 @@ byline: "Jon Radoff (Metavert LLC)"
 version: "Version 1.0, December 2026 (Solana devnet)"
 ---
 
-> "It constitutes, therefore, the most regrettable incident in my life."
+> "Yes, but who will watch the warders?"
 >
-> — Alfred Russel Wallace, *My Life* (1905), on the 1870 wager in which he showed that the earth is round, won the umpire's decision, and then spent years discovering that the decision had settled nothing
+> — Juvenal, *Satires* VI (early second century AD), translated by G. G. Ramsay (1918). His friends' advice was to lock your wife indoors; the trouble, he points out, is that she'll start with the guards
 
 ## Abstract
 
