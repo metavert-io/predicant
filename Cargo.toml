@@ -6,6 +6,7 @@ members = [
     "crates/predicant-gateway",
 ]
 resolver = "2"
+exclude = ["web/tools/rust-vectors"]
 
 [workspace.package]
 edition = "2021"

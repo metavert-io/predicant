@@ -104,6 +104,8 @@ pub fn market_view(key: &Pubkey, m: &Market, vault_balance: Option<u64>, open_ba
             "vote_reveal_end_slot": m.vote_reveal_end_slot,
             "votes": {"yes": m.votes[1], "no": m.votes[2], "invalid": m.votes[3]},
             "total_stake": m.total_stake,
+            "bond_totals": {"yes": m.bond_totals[1], "no": m.bond_totals[2], "invalid": m.bond_totals[3]},
+            "tied": m.tied,
         }) } else { Value::Null },
         "slot": slot,
     })
