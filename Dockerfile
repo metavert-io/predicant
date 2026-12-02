@@ -37,6 +37,13 @@ COPY --from=warp /warp/wgcf /warp/wireproxy /usr/local/bin/
 WORKDIR /app
 COPY --from=rust /src/target/server/predicant-gateway /src/target/server/predicant /src/target/server/predicant-witness /usr/local/bin/
 COPY --from=web /web/dist /app/web
+# CLI downloads served at /cli/ (install.sh picks one): the prebuilt macOS and Linux arm64
+# archives from cli-dist/ (scripts/build-cli-dist.sh), plus Linux x86_64 from this build.
+COPY cli-dist/ /app/web/cli/
+RUN cd /app/web/cli && rm -f README.md && cp /usr/local/bin/predicant predicant \
+ && tar -czf predicant-linux-x86_64.tar.gz predicant && rm predicant \
+ && sha256sum predicant-linux-x86_64.tar.gz > predicant-linux-x86_64.tar.gz.sha256 \
+ && ls -l /app/web/cli
 COPY scripts/container-start.sh /app/start.sh
 RUN chmod +x /app/start.sh && useradd -m predicant
 USER predicant

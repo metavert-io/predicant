@@ -24,16 +24,17 @@ use solana_keypair::Keypair;
 use solana_signer::Signer;
 
 #[derive(Parser)]
-#[command(name = "predicant", version, about = "Open prediction markets on Solana, settled by code")]
+#[command(name = "predicant", version, about = "Decentralized prediction markets on Solana, settled by code")]
 struct Cli {
     /// Solana JSON-RPC endpoint.
     #[arg(long, env = "PREDICANT_RPC", default_value = "https://api.devnet.solana.com", global = true)]
     rpc: String,
-    /// Keypair file that signs and pays.
+    /// Keypair file that signs and pays. Default: ~/.config/predicant/id.json (made by
+    /// `predicant wallet new`), else the Solana CLI's ~/.config/solana/id.json.
     #[arg(long, env = "PREDICANT_KEYPAIR", global = true)]
     keypair: Option<PathBuf>,
-    /// Collateral mint for new markets (devnet test USDC).
-    #[arg(long, env = "PREDICANT_COLLATERAL", global = true)]
+    /// Collateral mint for new markets. Default: pUSDC, Predicant's devnet test dollar.
+    #[arg(long, env = "PREDICANT_COLLATERAL", default_value = PUSDC_MINT, global = true)]
     collateral: Option<String>,
     /// Print machine-readable JSON.
     #[arg(long, global = true)]
@@ -41,15 +42,34 @@ struct Cli {
     /// Ask a witness at another URL than the one it registered, as 0xADDRESS=URL (repeatable).
     #[arg(long = "witness-url", global = true)]
     witness_urls: Vec<String>,
-    /// A Predicant gateway (only `stats` uses one; everything else reads the chain).
-    #[arg(long, env = "PREDICANT_GATEWAY", default_value = "http://127.0.0.1:4881", global = true)]
+    /// A Predicant gateway (only `stats` and `faucet claim` use one; everything else reads the chain).
+    #[arg(long, env = "PREDICANT_GATEWAY", default_value = "https://predicant.metavert.io", global = true)]
     gateway: String,
     #[command(subcommand)]
     cmd: Cmd,
 }
 
+/// Predicant's devnet test dollar (6 decimals), minted only by the devnet faucet.
+const PUSDC_MINT: &str = "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv";
+
+/// Where `predicant wallet new` saves a wallet.
+fn default_wallet_path() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/predicant/id.json"))
+}
+
+/// The keypair to use when none is given: Predicant's own wallet file, else the Solana CLI's.
+fn default_keypair() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    [home.join(".config/predicant/id.json"), home.join(".config/solana/id.json")].into_iter().find(|p| p.exists())
+}
+
 #[derive(Subcommand)]
 enum Cmd {
+    /// Your wallet: make one, or show its address and balances.
+    Wallet {
+        #[command(subcommand)]
+        action: WalletAction,
+    },
     /// List markets.
     Markets {
         #[arg(long)]
@@ -396,10 +416,30 @@ enum SetsAction {
     Redeem,
 }
 #[derive(Subcommand)]
+enum WalletAction {
+    /// Make a new wallet, saved to a file only you can read (default ~/.config/predicant/id.json).
+    New {
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Address, devnet SOL and pUSDC of your wallet (or of --owner).
+    Show {
+        #[arg(long)]
+        owner: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum FaucetAction {
-    /// Create a new 6-decimal test USDC mint whose authority is the keypair.
+    /// Get 100 pUSDC from the gateway's devnet faucet (once per wallet per hour).
+    Claim {
+        /// Send to this address instead of your wallet's.
+        #[arg(long)]
+        to: Option<String>,
+    },
+    /// Faucet operator: create a new 6-decimal test-dollar mint whose authority is the keypair.
     Init,
-    /// Mint test USDC to an owner.
+    /// Faucet operator: mint test dollars to an owner (needs the mint authority).
     Mint {
         to: String,
         #[arg(long, default_value_t = 1000.0)]
@@ -624,13 +664,68 @@ async fn main() -> Result<()> {
     }
     let c = Ctx {
         rpc: Rpc::new(&cli.rpc),
-        keypair: cli.keypair,
+        keypair: cli.keypair.or_else(default_keypair),
         collateral: cli.collateral,
         json: cli.json,
         witness_urls,
         http: reqwest::Client::builder().user_agent("predicant-cli").build()?,
     };
     match cli.cmd {
+        Cmd::Wallet { action } => match action {
+            WalletAction::New { out } => {
+                let out = out.or_else(default_wallet_path).ok_or_else(|| anyhow!("no home directory; pass --out"))?;
+                if out.exists() {
+                    bail!("{} already exists; not overwriting a wallet", out.display());
+                }
+                if let Some(dir) = out.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                let kp = Keypair::new();
+                {
+                    use std::io::Write;
+                    use std::os::unix::fs::OpenOptionsExt;
+                    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&out)?;
+                    writeln!(f, "{}", serde_json::to_string(&kp.to_bytes().to_vec())?)?;
+                }
+                let addr = kp.pubkey().to_string();
+                c.out(
+                    || {
+                        format!(
+                            "New wallet saved to {} (mode 600). Keep it private.\naddress {addr}\n\nNext:\n  devnet SOL for fees: https://faucet.solana.com (choose devnet, paste the address)\n  100 pUSDC to trade:  predicant faucet claim",
+                            out.display()
+                        )
+                    },
+                    json!({"address": addr, "file": out.display().to_string()}),
+                );
+            }
+            WalletAction::Show { owner } => {
+                let owner = match owner {
+                    Some(o) => parse_pubkey(&o).map_err(|e| anyhow!(e))?,
+                    None => c.signer().context("no wallet yet: run `predicant wallet new` (or pass --keypair)")?.pubkey(),
+                };
+                let lamports = c.rpc.balance(&owner).await?;
+                let mint = parse_pubkey(c.collateral.as_deref().unwrap_or(PUSDC_MINT)).map_err(|e| anyhow!(e))?;
+                let cash = client::token_balance(&c.rpc, &pda::ata(&owner, &mint, &TOKEN_PROGRAM)).await.unwrap_or(0);
+                c.out(
+                    || format!("address {owner}\nSOL     {:.4}\npUSDC   {:.2}", lamports as f64 / 1e9, cash as f64 / 1e6),
+                    json!({"address": owner.to_string(), "lamports": lamports, "pusdc": cash, "mint": mint.to_string()}),
+                );
+            }
+        },
+        Cmd::Faucet { action: FaucetAction::Claim { to } } => {
+            let to = match to {
+                Some(t) => parse_pubkey(&t).map_err(|e| anyhow!(e))?.to_string(),
+                None => c.signer().context("no wallet yet: run `predicant wallet new` (or pass --keypair or --to)")?.pubkey().to_string(),
+            };
+            let url = format!("{}/v1/faucet", cli.gateway.trim_end_matches('/'));
+            let resp = c.http.post(&url).json(&json!({"owner": to})).timeout(Duration::from_secs(60)).send().await.with_context(|| format!("no faucet at {url}"))?;
+            let status = resp.status();
+            let v: Value = resp.json().await.unwrap_or(Value::Null);
+            if !status.is_success() {
+                bail!("the faucet didn't send ({status}): {}", v.get("error").and_then(|e| e.as_str()).unwrap_or("no reason given"));
+            }
+            c.out(|| format!("100 pUSDC on its way to {to}.\nsignature {}", v.get("signature").and_then(|s| s.as_str()).unwrap_or("?")), v.clone());
+        }
         Cmd::Stats => {
             let url = format!("{}/v1/stats", cli.gateway.trim_end_matches('/'));
             let resp = c.http.get(&url).timeout(Duration::from_secs(30)).send().await.with_context(|| format!("no gateway at {url} (set --gateway or PREDICANT_GATEWAY)"))?;
@@ -1173,14 +1268,15 @@ async fn main() -> Result<()> {
                         Instruction { program_id: TOKEN_PROGRAM, accounts: vec![anchor_lang::prelude::AccountMeta::new(mint.pubkey(), false)], data },
                     ];
                     let s = c.send(ixs, &kp, &[&mint]).await?;
-                    c.out(|| format!("Test USDC mint: {}\n{}", mint.pubkey(), sent_line(&s)), json!({"mint": mint.pubkey().to_string(), "tx": sent_json(&s)}));
+                    c.out(|| format!("Test-dollar mint: {}\n{}", mint.pubkey(), sent_line(&s)), json!({"mint": mint.pubkey().to_string(), "tx": sent_json(&s)}));
                 }
                 FaucetAction::Mint { to, amount } => {
                     let mint = parse_pubkey(c.collateral.as_deref().ok_or_else(|| anyhow!("set --collateral"))?).map_err(|e| anyhow!(e))?;
                     let to = parse_pubkey(&to).map_err(|e| anyhow!(e))?;
                     let s = c.send(faucet_ixs(&kp.pubkey(), &mint, &to, units(amount, 6)), &kp, &[]).await?;
-                    c.out(|| format!("Sent {amount} test USDC to {to}.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
+                    c.out(|| format!("Sent {amount} test dollars to {to}.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
                 }
+                FaucetAction::Claim { .. } => unreachable!("handled above"),
             }
         }
     }

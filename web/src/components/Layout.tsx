@@ -9,6 +9,7 @@ import { CASH, HAS_FAUCET } from "../lib/cash";
 import { useActor } from "../lib/wallet";
 import { useDialog } from "./Dialog";
 import { SourceSwitch } from "./SourceSwitch";
+import { WelcomeModal } from "./Welcome";
 import { scrollToSection } from "../lib/scroll";
 
 const NAV = [
@@ -229,6 +230,7 @@ export function Layout() {
 
       <main id="top" tabIndex={-1} className="flex-1 outline-none pt-[72px] max-sm:pt-[56px]">
         <EmptyWalletBanner />
+        <WelcomeModal />
         <Outlet />
       </main>
 
@@ -237,7 +239,7 @@ export function Layout() {
           <div className="md:col-span-5">
             <Logo />
             <p className="mt-4 max-w-[46ch] text-soft">
-              An open prediction-market protocol on Solana. Outcomes are settled by on-chain code; the program has no admin key.
+              A decentralized prediction-market protocol on Solana. Outcomes are settled by on-chain code; the program has no admin key.
             </p>
           </div>
           <div className="md:col-span-3 md:col-start-7">

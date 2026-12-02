@@ -2,7 +2,7 @@
 
 **Prediction markets settled by code and signed evidence, with no discretionary adjudication.**
 
-Predicant is an open prediction-market protocol on Solana, built as a public
+Predicant is a decentralized prediction-market protocol on Solana, built as a public
 good. It is permissionless: anyone can create a market, trade, settle or run
 the infrastructure, and nobody needs anyone's permission or account.
 
@@ -79,19 +79,24 @@ anchor build
 cargo test --workspace
 ```
 
-Use the CLI against devnet:
+Install the CLI (macOS or Linux; the script checks the download's SHA-256):
 
 ```sh
-cargo build --release -p predicant-cli
-alias predicant=./target/release/predicant
+curl -fsSL https://predicant.metavert.io/install.sh | sh
+predicant wallet new        # a wallet of your own (~/.config/predicant/id.json)
+predicant faucet claim      # 100 pUSDC, once an hour; devnet SOL: https://faucet.solana.com
+```
+
+Or build it from source (`cargo build --release -p predicant-cli`). Use it against devnet:
+
+```sh
 predicant feeds                                   # live Pyth prices
 predicant markets                                 # every market, read from chain
 predicant show <market>                           # rule in words, price, and warnings about its design
-predicant --keypair ~/my.json --collateral <test-usdc-mint> \
-  create price --feed BTC/USD --move-up 5 --at +3d --liquidity 100 \
+predicant create price --feed BTC/USD --move-up 5 --at +3d --liquidity 100 \
   --witness 0x… --witness 0x… --witness 0x… --witness 0x…   # volume check, opening price, open
-predicant --keypair ~/my.json buy <market> yes --budget 10
-predicant --keypair ~/my.json keeper              # clear batches, post readings, settle; earns fees
+predicant buy <market> yes --budget 10
+predicant keeper              # clear batches, post readings, settle; earns fees
 ```
 
 Run a gateway (MongoDB is optional):

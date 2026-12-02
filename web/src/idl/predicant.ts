@@ -10,7 +10,7 @@ export type Predicant = {
     "name": "predicant",
     "version": "0.1.0",
     "spec": "0.1.0",
-    "description": "Predicant: an open prediction-market protocol on Solana where code settles every outcome",
+    "description": "Predicant: a decentralized prediction-market protocol on Solana where code settles every outcome",
     "repository": "https://github.com/metavert-io/predicant"
   },
   "instructions": [

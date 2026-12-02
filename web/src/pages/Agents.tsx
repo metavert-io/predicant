@@ -5,6 +5,10 @@ import { CodeBlock } from "../components/CodeBlock";
 import { config } from "../lib/config";
 import { PROGRAM_ID } from "../lib/constants";
 import { useData } from "../lib/data";
+import { CASH } from "../lib/cash";
+
+/** The one-line CLI installer, served by this site. */
+const INSTALL_URL = `${window.location.origin}/install.sh`;
 
 // The Swig SDK is only needed here, so it loads with this section.
 const AgentBudget = lazy(() => import("../components/AgentBudget").then((m) => ({ default: m.AgentBudget })));
@@ -123,9 +127,23 @@ npx tsx tools/agent/cli.ts wrap --swig <agent wallet> --tx "$tx"`}
             The <span className="num text-ink">predicant</span> CLI covers every action, prints JSON with <span className="num">--json</span>, and runs the keeper and
             market-maker bots that clear batches and post readings for a share of fees and bounties.
           </p>
+          <CodeBlock label="Install (macOS or Linux)" code={`curl -fsSL ${INSTALL_URL} | sh`} />
+          <p className="text-[14px] text-soft">
+            It downloads the build for your machine (Apple silicon or Intel Mac, Linux x86_64 or arm64), checks its SHA-256 and puts{" "}
+            <span className="num text-ink">predicant</span> in <span className="num">~/.local/bin</span>.{" "}
+            <a className="link" href={INSTALL_URL} target="_blank" rel="noopener noreferrer">
+              Read the script
+            </a>{" "}
+            before you run it.
+          </p>
           <CodeBlock
-            label="CLI examples"
-            code={`predicant markets list --json
+            label="Get started on devnet"
+            code={`predicant wallet new              # a wallet of your own (~/.config/predicant/id.json)
+predicant faucet claim            # 100 ${CASH}, once an hour
+# devnet SOL for fees: https://faucet.solana.com
+predicant wallet show             # address, SOL and ${CASH}
+predicant markets                 # what's trading
+predicant buy <market> yes --budget 5
 predicant --help`}
           />
         </Way>

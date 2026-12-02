@@ -17,3 +17,5 @@ programs/predicant/tests/fixtures/*.so
 fly.toml
 deploy.sh
 deploy.env
+cli-dist/*.tar.gz
+cli-dist/*.sha256

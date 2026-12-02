@@ -1,11 +1,13 @@
 import { Eye, Globe, UsersThree } from "@phosphor-icons/react";
 import { ReactNode } from "react";
+import { Link } from "react-router";
 import { ErrorNote, ExplorerLink, Hint, Skeleton, Stat } from "../components/bits";
 import { CopyButton } from "../components/CodeBlock";
 import { CliCommand, sol, SourceReadingsBar } from "../components/WebProof";
 import { useLoad, useSlot } from "../lib/data";
 import { duration, slotsToSeconds } from "../lib/format";
-import type { WitnessView } from "../lib/types";
+import { headline } from "../lib/render";
+import type { MarketView, WitnessView } from "../lib/types";
 
 function PageHead({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
@@ -161,60 +163,149 @@ signer    = secp256k1_recover(digest, signature)   // must be listed`}</pre>
   );
 }
 
+interface SiteUse {
+  host: string;
+  /** Web markets that settle by readings of this site. */
+  settles: MarketView[];
+  /** Price markets whose opening checks (volume, price) may read it. */
+  opens: MarketView[];
+}
+
+function hostOf(u: string): string | null {
+  try {
+    return new URL(u).host;
+  } catch {
+    return null;
+  }
+}
+
+/** Every site the listed markets read, from their rules. */
+function sitesFromMarkets(markets: MarketView[]): Map<string, SiteUse> {
+  const out = new Map<string, SiteUse>();
+  const use = (host: string | null) => {
+    if (!host) return null;
+    let u = out.get(host);
+    if (!u) out.set(host, (u = { host, settles: [], opens: [] }));
+    return u;
+  };
+  for (const m of markets) {
+    if (m.rule_kind === "web_proof") {
+      const urls = m.rule.sources?.length ? m.rule.sources.map((x) => x.url) : m.rule.url ? [m.rule.url] : [];
+      for (const host of new Set(urls.map(hostOf))) use(host)?.settles.push(m);
+    } else if (m.rule_kind === "pyth_price") {
+      for (const host of new Set((m.rule.volume_sources ?? []).map(hostOf))) use(host)?.opens.push(m);
+    }
+  }
+  return out;
+}
+
+function MarketList({ label, markets }: { label: string; markets: MarketView[] }) {
+  if (!markets.length) return null;
+  const shown = markets.slice(0, 4);
+  return (
+    <div className="mt-4">
+      <p className="label">
+        {label} ({markets.length})
+      </p>
+      <ul className="mt-1.5 grid gap-1 text-[14px]">
+        {shown.map((m) => (
+          <li key={m.address} className="truncate">
+            <Link className="link" to={`/m/${m.address}`}>
+              {headline(m)}
+            </Link>
+          </li>
+        ))}
+        {markets.length > shown.length && <li className="text-muted">and {markets.length - shown.length} more</li>}
+      </ul>
+    </div>
+  );
+}
+
 export function SourcesPage() {
   const { data, error, loading, reload } = useLoad((s) => s.sources(), [], { refreshMs: 30_000 });
-  const list = data ?? [];
+  const markets = useLoad((s) => s.listMarkets({}), [], { refreshMs: 60_000 });
+  const records = new Map((data ?? []).map((r) => [r.host, r]));
+  const uses = sitesFromMarkets(markets.data?.markets ?? []);
+  // Sites with a record first, then by how many markets rely on them.
+  const hosts = [...new Set([...records.keys(), ...uses.keys()])].sort((a, b) => {
+    const ra = records.has(a) ? 1 : 0;
+    const rb = records.has(b) ? 1 : 0;
+    const na = (uses.get(a)?.settles.length ?? 0) + (uses.get(a)?.opens.length ?? 0);
+    const nb = (uses.get(b)?.settles.length ?? 0) + (uses.get(b)?.opens.length ?? 0);
+    return rb - ra || nb - na || a.localeCompare(b);
+  });
+  const ready = !!data || !!markets.data;
   return (
     <div className="wrap pb-8 pt-10">
       <PageHead icon={<Globe size={16} aria-hidden />} title="Web sources">
-        Every site a web-proof market has read, with what registered witnesses saw there. It is an observation history, written only by witness-signed evidence: counts, not a
-        rating, and it has no effect on how any market settles.
+        Every site a market here reads, which markets rely on it, and what registered witnesses have seen there. The on-chain record is written only by witness-signed
+        evidence: counts, not a rating, and it has no effect on how any market settles.
       </PageHead>
 
       <div className="mt-10">
-        {error && !data ? (
+        {error && !ready ? (
           <ErrorNote error={error} onRetry={reload} />
-        ) : loading && !data ? (
+        ) : (loading || markets.loading) && !ready ? (
           <div className="grid gap-6 md:grid-cols-2">
             <Skeleton className="h-[220px]" />
             <Skeleton className="h-[220px]" />
           </div>
-        ) : !list.length ? (
-          <div className="card p-6 text-soft">No web source has been read as evidence on this cluster yet.</div>
+        ) : !hosts.length ? (
+          <div className="card p-6 text-soft">No market on this cluster reads a web source yet.</div>
         ) : (
           <div className="grid gap-6 md:grid-cols-2">
-            {list.map((s) => (
-              <article key={s.host} className="card p-5 sm:p-6">
-                <div className="flex items-start justify-between gap-3">
-                  <h2 className="num min-w-0 break-all text-[19px]">{s.host}</h2>
-                  <span className="shrink-0 text-[13px]">
-                    <ExplorerLink id={s.account}>record</ExplorerLink>
-                  </span>
-                </div>
-                <div className="mt-4 grid grid-cols-3 gap-4">
-                  <Stat label="Settled YES" value={s.proofs} />
-                  <Stat label="Disagreements" value={s.disagreements} sub="Claims challenged: f + 1 witnesses saw the opposite within a minute" />
-                  <Stat label="Retractions" value={s.retractions} sub="Later fetches no longer showed a claim" />
-                </div>
-                <div className="mt-5">
-                  <p className="label flex items-center gap-1.5">
-                    <Eye size={14} aria-hidden /> Witness readings
-                  </p>
-                  <div className="mt-2">
-                    <SourceReadingsBar s={s} />
+            {hosts.map((host) => {
+              const s = records.get(host);
+              const u = uses.get(host);
+              return (
+                <article key={host} className="card p-5 sm:p-6">
+                  <div className="flex items-start justify-between gap-3">
+                    <h2 className="num min-w-0 break-all text-[19px]">{host}</h2>
+                    {s && (
+                      <span className="shrink-0 text-[13px]">
+                        <ExplorerLink id={s.account}>record</ExplorerLink>
+                      </span>
+                    )}
                   </div>
-                  <p className="num mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-soft">
-                    <span style={{ color: "var(--yes)" }}>{s.sightings.holds} held</span>
-                    <span style={{ color: "var(--no)" }}>{s.sightings.does_not_hold} did not hold</span>
-                    <span style={{ color: "var(--p-accent)" }}>{s.sightings.malformed} unreadable</span>
-                    <span className="text-muted">{s.sightings.fetch_failed} fetch failed</span>
-                  </p>
-                </div>
-                <p className="mt-4 text-[13px] text-muted">
-                  First seen at slot {s.first_seen_slot.toLocaleString("en-US")}, last at slot {s.last_seen_slot.toLocaleString("en-US")}.
-                </p>
-              </article>
-            ))}
+
+                  <MarketList label="Settles these markets" markets={u?.settles ?? []} />
+                  <MarketList label="Opening checks for these price markets (volume and price)" markets={u?.opens ?? []} />
+
+                  {s ? (
+                    <>
+                      <div className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-5">
+                        <Stat label="Settled YES" value={s.proofs} />
+                        <Stat label="Disagreements" value={s.disagreements} sub="Claims challenged: f + 1 witnesses saw the opposite within a minute" />
+                        <Stat label="Retractions" value={s.retractions} sub="Later fetches no longer showed a claim" />
+                      </div>
+                      <div className="mt-5">
+                        <p className="label flex items-center gap-1.5">
+                          <Eye size={14} aria-hidden /> Witness readings
+                        </p>
+                        <div className="mt-2">
+                          <SourceReadingsBar s={s} />
+                        </div>
+                        <p className="num mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-soft">
+                          <span style={{ color: "var(--yes)" }}>{s.sightings.holds} held</span>
+                          <span style={{ color: "var(--no)" }}>{s.sightings.does_not_hold} did not hold</span>
+                          <span style={{ color: "var(--p-accent)" }}>{s.sightings.malformed} unreadable</span>
+                          <span className="text-muted">{s.sightings.fetch_failed} fetch failed</span>
+                        </p>
+                      </div>
+                      <p className="mt-4 text-[13px] text-muted">
+                        First seen at slot {s.first_seen_slot.toLocaleString("en-US")}, last at slot {s.last_seen_slot.toLocaleString("en-US")}.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="mt-5 border-t border-line pt-4 text-[14px] leading-relaxed text-soft">
+                      {u?.settles.length
+                        ? "No signed readings on record yet. Witnesses post them when a market that reads this site reaches its result; the record starts then."
+                        : "Price markets' opening checks read this site; those readings are kept with each market (its volume check and opening price), not in a site record."}
+                    </p>
+                  )}
+                </article>
+              );
+            })}
           </div>
         )}
       </div>
