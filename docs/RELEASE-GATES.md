@@ -12,7 +12,7 @@ cargo test -p predicant-sdk --test gates -- --nocapture --test-threads=1
 # the regression tests for the two bugs below:  ... --test gates _bug_
 ```
 
-Last run: 17 passed, 0 failed, 0 ignored, 125.5 s single-threaded.
+Last run: 17 passed, 0 failed, 0 ignored.
 Invariants are assertions; the tables below are copied from that run's
 `--nocapture` output. Amounts are in collateral
 units (USDC, 6 decimals); b is the LMSR liquidity parameter; every market
@@ -65,13 +65,16 @@ opens at 0.50.
    strictest of its group, or if putting it back would break a limit". G1.T's
    first row now shows the victim filling at its lone cost.
 
-   The equal-limit case remains (G1.T tie row): orders with the same
-   per-share limit are kept or left out together, so a 100-share buy at
-   exactly the victim's per-share limit, too large to fill, takes the victim
-   out with it. The victim is refunded all but its placement fee; the
-   attacker pays one placement fee. The victim's limit is public once its
-   order lands. This is the documented tie rule, and the cheapest exclusion
-   these gates found.
+   The equal-limit case (G1.T tie row) was fixed afterwards: when a tier of
+   equal per-share limits doesn't fit as a whole, `readmit` tries it again
+   in parts of equal size, smallest first (identical orders stay together,
+   so arrival order still never decides). The victim now fills.
+
+   When the search runs out of evaluations, the program now keeps the best
+   valid set it saw during the search before falling back to refunding the
+   whole batch. The "alternating YES/NO, steps of 1%" pattern still ends with
+   every order refunded: trimming one side hurts the other, and no valid set
+   is reached within 26 evaluations.
 3. **Restart hazard for witnesses.** `slash_witness` (`witness.rs`:160)
    slashes two statements with the same URL, check and second whose result
    *or* page bytes differ. G3.T confirms: a restarted witness that re-signs in
@@ -276,7 +279,7 @@ slippage; the attacker adds a 100-share YES buy.
 | attacker order | attacker fills | victim fills | victim cost vs alone | attacker cost |
 |---|---|---|---|---|
 | YES buy, looser per-share limit | no | yes | +0.000000 | 0.010000 |
-| YES buy, equal per-share limit (tie) | no | no (refunded) | n/a | 0.010000 |
+| YES buy, equal per-share limit (tie) | no | yes | +0.000000 | 0.010000 |
 | YES buy, stricter per-share limit | no | yes | +0.000000 | 0.010000 |
 | NO sell asking 1.0/share | no | yes | +0.000000 | 0.010000 |
 
@@ -295,11 +298,11 @@ clearing code off-chain gave identical results for all 40,320 orders of an
 
 | order | side | buy | shares | limit | state | amount | fee |
 |---|---|---|---|---|---|---|---|
-| 0 | YES | true | 40 | 26.400000 | filled | 22.474385 | 0.196939 |
+| 0 | YES | true | 40 | 26.400000 | filled | 23.430793 | 0.194115 |
 | 1 | YES | true | 20 | 12.000000 | excluded | 0.000000 | 0.000000 |
 | 2 | YES | true | 10 | 6.000000 | excluded | 0.000000 | 0.000000 |
-| 3 | NO | true | 15 | 6.750000 | filled | 6.572106 | 0.073853 |
-| 4 | YES | false | 10 | 5.000000 | filled | 5.618596 | 0.049235 |
+| 3 | NO | true | 15 | 6.750000 | filled | 6.213453 | 0.072794 |
+| 4 | YES | false | 10 | 5.000000 | filled | 5.857698 | 0.048529 |
 | 5 | NO | false | 10 | 0.000000 | filled | 4.381403 | 0.049235 |
 
 **The 32-order cap (G2.A).** 40 buy orders arrive for one batch in different
@@ -327,10 +330,10 @@ exactly 32 placement fees (asserted); no clearing reward is paid.
 
 | placement fee | attacker collateral cost per batch | attacker SOL per batch (lamports, after closing the batch) | victim's order | clear compute units | clearing reward paid |
 |---|---|---|---|---|---|
-| 0.000000 | 0.000000 | 160000 | rejected: BatchFull | 240850 | 0.000000 |
-| 0.001000 | 0.032000 | 160000 | rejected: BatchFull | 240421 | 0.000000 |
-| 0.010000 | 0.320000 | 160000 | rejected: BatchFull | 246421 | 0.000000 |
-| 0.100000 | 3.200000 | 160000 | rejected: BatchFull | 246491 | 0.000000 |
+| 0.000000 | 0.000000 | 160000 | rejected: BatchFull | 251570 | 0.000000 |
+| 0.001000 | 0.032000 | 160000 | rejected: BatchFull | 252626 | 0.000000 |
+| 0.010000 | 0.320000 | 160000 | rejected: BatchFull | 249556 | 0.000000 |
+| 0.100000 | 3.200000 | 160000 | rejected: BatchFull | 261556 | 0.000000 |
 
 A creator may set the placement fee to 0, which makes stuffing cost only
 transaction fees. Sustained censorship costs 32 × placement fee per batch
@@ -358,15 +361,15 @@ exceeded the limit.
 
 | pattern | normal clear | filled | stale clear after 1,501 slots |
 |---|---|---|---|
-| 32 YES buys, distinct limits, none can fill | 575757 CU | 0 | not needed |
-| 32 YES buys, limits rising, about half fill | 966289 CU | 17 | not needed |
-| alternating YES/NO, steps of 2% | 1176590 CU | 24 | not needed |
-| 16 tied pairs | 719896 CU | 8 | not needed |
-| alternating YES/NO, steps of 1% | 1120379 CU | 0 | not needed |
-| alternating YES/NO, steps of 3% | 1124702 CU | 21 | not needed |
-| alternating YES/NO, 10-share orders | 1199516 CU | 24 | not needed |
-| YES block then NO block | 1162127 CU | 24 | not needed |
-| alternating, sizes growing | 1235052 CU | 23 | not needed |
+| 32 YES buys, distinct limits, none can fill | 593028 CU | 0 | not needed |
+| 32 YES buys, limits rising, about half fill | 978818 CU | 17 | not needed |
+| alternating YES/NO, steps of 2% | 1179555 CU | 24 | not needed |
+| 16 tied pairs | 731292 CU | 8 | not needed |
+| alternating YES/NO, steps of 1% | 1124872 CU | 0 | not needed |
+| alternating YES/NO, steps of 3% | 1126334 CU | 21 | not needed |
+| alternating YES/NO, 10-share orders | 1198129 CU | 24 | not needed |
+| YES block then NO block | 1170943 CU | 24 | not needed |
+| alternating, sizes growing | 1238096 CU | 23 | not needed |
 
 Compute numbers vary by a few thousand units between runs (fresh keys and
 addresses).

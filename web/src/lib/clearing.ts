@@ -253,6 +253,29 @@ class Search {
     });
     return tiers;
   }
+  /** The orders of one tier split into parts of equal size, smallest first (identical orders stay together). */
+  tierParts(tier: number): number[] {
+    const parts: number[] = [];
+    const sizes: bigint[] = [];
+    for (const i of this.sorted) {
+      if ((tier & (1 << i)) === 0) continue;
+      const shares = this.orders[i].shares;
+      const k = sizes.indexOf(shares);
+      if (k >= 0) {
+        parts[k] = (parts[k] | (1 << i)) >>> 0;
+      } else {
+        let j = sizes.length;
+        sizes.push(shares);
+        parts.push((1 << i) >>> 0);
+        while (j > 0 && sizes[j - 1] > sizes[j]) {
+          [sizes[j - 1], sizes[j]] = [sizes[j], sizes[j - 1]];
+          [parts[j - 1], parts[j]] = [parts[j], parts[j - 1]];
+          j--;
+        }
+      }
+    }
+    return parts;
+  }
   /** null once the budget is spent, else whether every limit is met. */
   fits(mask: number): boolean | null {
     if (!this.spend()) return null;
@@ -271,13 +294,27 @@ function readmit(x: Search, mask: number): number {
   for (;;) {
     let progressed = false;
     for (const [sd, buy] of GROUPS) {
-      for (const t of x.leftOutTiers(mask, sd, buy)) {
+      tiers: for (const t of x.leftOutTiers(mask, sd, buy)) {
         const r = x.fits((mask & ~t) >>> 0);
         if (r === null) return mask;
         if (r) {
           mask = (mask & ~t) >>> 0;
           progressed = true;
           break;
+        }
+        // A tier that doesn't fit whole may fit in part: smallest orders first.
+        const parts = x.tierParts(t);
+        if (parts.length > 1) {
+          for (const part of parts) {
+            const rp = x.fits((mask & ~part) >>> 0);
+            if (rp === null) return mask;
+            if (rp) {
+              mask = (mask & ~part) >>> 0;
+              progressed = true;
+              break tiers;
+            }
+            break;
+          }
         }
       }
     }
@@ -319,6 +356,13 @@ export function findMask(state: LmsrState, orders: PendingOrder[], feeBps: numbe
   const bit = (j: number) => (1 << j) >>> 0;
   let mask = 0;
   let settled: number | null = null;
+  // The best set seen that meets every limit (fewest left out, first found).
+  let best: number | null = null;
+  const popcount = (m: number) => {
+    let c = 0;
+    for (let v = m >>> 0; v; v &= v - 1) c++;
+    return c;
+  };
   for (let round = 0; round < 16; round++) {
     if (!x.spend()) break;
     const v = x.violators(mask);
@@ -337,7 +381,9 @@ export function findMask(state: LmsrState, orders: PendingOrder[], feeBps: numbe
       const mid = Math.floor((lo + hi + 1) / 2);
       let ok = false;
       if (x.spend()) {
-        const e = x.violators((mask | dropMask(cuts[mid])) >>> 0);
+        const probe = (mask | dropMask(cuts[mid])) >>> 0;
+        const e = x.violators(probe);
+        if (e === 0 && (best === null || popcount(probe) < popcount(best))) best = probe;
         ok = members.slice(0, cuts[mid]).every((j) => (e & bit(j)) === 0);
       }
       if (ok) lo = mid;
@@ -348,6 +394,10 @@ export function findMask(state: LmsrState, orders: PendingOrder[], feeBps: numbe
   if (settled !== null) {
     const r = evaluate(state, orders, settled, feeBps);
     if (r && r.violators === 0) return { mask: settled >>> 0, clearing: r.clearing };
+  }
+  if (best !== null) {
+    const r = evaluate(state, orders, best, feeBps);
+    if (r && r.violators === 0) return { mask: best >>> 0, clearing: r.clearing };
   }
   return { mask: all >>> 0, clearing: evaluate(state, orders, all, feeBps)!.clearing };
 }

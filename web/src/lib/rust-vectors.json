@@ -110,12 +110,12 @@
           "state": 2
         },
         {
-          "amount": "0",
+          "amount": "501250",
           "fee": "0",
-          "state": 2
+          "state": 1
         }
       ],
-      "mask": 3,
+      "mask": 1,
       "name": "tie",
       "orders": [
         {
@@ -131,8 +131,8 @@
           "side": 1
         }
       ],
-      "price_no_num": "500000000000",
-      "price_yes_num": "500000000000",
+      "price_no_num": "498750005209",
+      "price_yes_num": "501249994792",
       "q_no": "0",
       "q_yes": "0"
     },
@@ -141,9 +141,9 @@
       "fee_bps": 0,
       "fills": [
         {
-          "amount": "0",
+          "amount": "501250",
           "fee": "0",
-          "state": 2
+          "state": 1
         },
         {
           "amount": "0",
@@ -151,7 +151,7 @@
           "state": 2
         }
       ],
-      "mask": 3,
+      "mask": 2,
       "name": "tie_swapped",
       "orders": [
         {
@@ -167,8 +167,8 @@
           "side": 1
         }
       ],
-      "price_no_num": "500000000000",
-      "price_yes_num": "500000000000",
+      "price_no_num": "498750005209",
+      "price_yes_num": "501249994792",
       "q_no": "0",
       "q_yes": "0"
     },
@@ -1000,18 +1000,8 @@
       "fee_bps": 100,
       "fills": [
         {
-          "amount": "0",
-          "fee": "0",
-          "state": 2
-        },
-        {
-          "amount": "0",
-          "fee": "0",
-          "state": 2
-        },
-        {
-          "amount": "7728595",
-          "fee": "27510",
+          "amount": "10278398",
+          "fee": "68705",
           "state": 1
         },
         {
@@ -1020,18 +1010,28 @@
           "state": 2
         },
         {
-          "amount": "29626282",
-          "fee": "105455",
+          "amount": "8021265",
+          "fee": "26596",
           "state": 1
         },
         {
-          "amount": "1423802",
-          "fee": "9170",
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "30748184",
+          "fee": "101950",
           "state": 1
         },
         {
-          "amount": "8542810",
-          "fee": "55020",
+          "amount": "1326245",
+          "fee": "8866",
+          "state": 1
+        },
+        {
+          "amount": "7957470",
+          "fee": "53191",
           "state": 1
         },
         {
@@ -1045,7 +1045,7 @@
           "state": 2
         }
       ],
-      "mask": 395,
+      "mask": 394,
       "name": "random_7",
       "orders": [
         {
@@ -1103,8 +1103,8 @@
           "side": 2
         }
       ],
-      "price_no_num": "644049596086",
-      "price_yes_num": "355950403915",
+      "price_no_num": "668438767221",
+      "price_yes_num": "331561232779",
       "q_no": "81266278",
       "q_yes": "0"
     },

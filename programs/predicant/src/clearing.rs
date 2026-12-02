@@ -334,6 +334,35 @@ impl<'a> Search<'a> {
         tiers
     }
 
+    /// The orders of one tier (equal per-share limits) split into parts of
+    /// equal size, smallest first: orders in one part are identical but for
+    /// their owners, so they still stand or fall together.
+    fn tier_parts(&self, tier: u32) -> Small<u32> {
+        let mut parts: Small<u32> = Small::new();
+        let mut sizes: Small<u64> = Small::new();
+        for &i in self.sorted.as_slice() {
+            if tier & (1u32 << i) == 0 {
+                continue;
+            }
+            let shares = self.orders[i].shares;
+            match sizes.as_slice().iter().position(|&s| s == shares) {
+                Some(k) => parts.items[k] |= 1u32 << i,
+                None => {
+                    // Keep parts ordered by size (insertion).
+                    let mut k = sizes.len;
+                    sizes.push(shares);
+                    parts.push(1u32 << i);
+                    while k > 0 && sizes.items[k - 1] > sizes.items[k] {
+                        sizes.items.swap(k - 1, k);
+                        parts.items.swap(k - 1, k);
+                        k -= 1;
+                    }
+                }
+            }
+        }
+        parts
+    }
+
     /// One evaluation within the budget: `None` once it is spent, else
     /// whether every limit is met.
     fn fits(&self, mask: u32, budget: &mut u32) -> Option<bool> {
@@ -439,7 +468,7 @@ fn readmit(x: &Search, mut mask: u32, budget: &mut u32) -> u32 {
     loop {
         let mut progressed = false;
         for &(sd, buy) in GROUPS.iter() {
-            for &t in x.left_out_tiers(mask, sd, buy).as_slice() {
+            'tiers: for &t in x.left_out_tiers(mask, sd, buy).as_slice() {
                 match x.fits(mask & !t, budget) {
                     None => return mask,
                     Some(true) => {
@@ -447,7 +476,26 @@ fn readmit(x: &Search, mut mask: u32, budget: &mut u32) -> u32 {
                         progressed = true;
                         break;
                     }
-                    Some(false) => continue,
+                    Some(false) => {
+                        // A tier that doesn't fit whole may fit in part:
+                        // its smallest orders first, so one oversized order at
+                        // the same limit can't keep the others out. A part
+                        // that doesn't fit means the bigger ones won't either.
+                        let parts = x.tier_parts(t);
+                        if parts.len > 1 {
+                            for &part in parts.as_slice() {
+                                match x.fits(mask & !part, budget) {
+                                    None => return mask,
+                                    Some(true) => {
+                                        mask &= !part;
+                                        progressed = true;
+                                        break 'tiers;
+                                    }
+                                    Some(false) => break,
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -493,6 +541,14 @@ pub fn find_mask(state: &lmsr::State, orders: &[Order], fee_rate_bps: u16) -> (u
     let mut budget = MAX_EVALUATIONS;
     let mut mask = 0u32;
     let mut settled = None;
+    // The best set seen that meets every limit (fewest left out, first found),
+    // used if the budget runs out before the search settles.
+    let mut best: Option<u32> = None;
+    let consider = |best: &mut Option<u32>, m: u32| {
+        if best.is_none_or(|b| m.count_ones() < b.count_ones()) {
+            *best = Some(m);
+        }
+    };
     for _ in 0..16 {
         if !spend(&mut budget) {
             break;
@@ -532,7 +588,12 @@ pub fn find_mask(state: &lmsr::State, orders: &[Order], fee_rate_bps: u16) -> (u
                 false
             } else {
                 match x.violators(mask | drop_mask(cuts[mid])) {
-                    Ok(v) => members[..cuts[mid]].iter().all(|&j| v & (1u32 << j) == 0),
+                    Ok(v) => {
+                        if v == 0 {
+                            consider(&mut best, mask | drop_mask(cuts[mid]));
+                        }
+                        members[..cuts[mid]].iter().all(|&j| v & (1u32 << j) == 0)
+                    }
                     Err(_) => false,
                 }
             };
@@ -549,8 +610,14 @@ pub fn find_mask(state: &lmsr::State, orders: &[Order], fee_rate_bps: u16) -> (u
             return (m, c);
         }
     }
-    // Could not settle on a set within the budget: leave everything out
-    // (always clears; every order is refunded).
+    // Ran out of budget before settling: the best set already seen, if any.
+    if let Some(m) = best {
+        if let Ok((c, 0)) = evaluate(state, orders, m, fee_rate_bps) {
+            return (m, c);
+        }
+    }
+    // Nothing found: leave everything out (always clears; every order is
+    // refunded).
     let (c, _) = evaluate(state, orders, all, fee_rate_bps).expect("an empty batch always clears");
     (all, c)
 }
@@ -575,6 +642,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_oversized_order_at_the_same_limit_cannot_push_out_a_smaller_one() {
+        // Equal per-share limits are one tier; the big one can't fill at the
+        // price its own size creates. The victim still fills.
+        let s = lmsr::State { q_yes: 0, q_no: 0, b: 20_000_000 };
+        let alone = clear(&s, &[order(side::YES, true, 2_000_000, u64::MAX / 4)], 0, 200).unwrap();
+        let victim_limit = (alone.fills[0].amount + alone.fills[0].fee) * 102 / 100;
+        let victim = order(side::YES, true, 2_000_000, victim_limit);
+        let attacker = order(side::YES, true, 20_000_000, victim_limit * 10);
+        for orders in [[victim, attacker], [attacker, victim]] {
+            let (mask, c) = find_mask(&s, &orders, 200);
+            let v = if orders[0].shares == 2_000_000 { 0 } else { 1 };
+            assert_eq!(mask, 1u32 << (1 - v));
+            assert_eq!(c.fills[v].state, order_state::FILLED);
+            assert!(clear(&s, &orders, mask, 200).is_ok());
+        }
+    }
+
+    #[test]
+    fn running_out_of_evaluations_still_gives_a_valid_clearing() {
+        // 32 orders alternating sides with limits 1% apart: trimming one side
+        // hurts the other, and the search runs out of budget. Whatever it
+        // returns (the best valid set it saw, else everyone refunded) clears.
+        let u = 1_000_000u64;
+        let s = lmsr::State { q_yes: 0, q_no: 0, b: 20 * u };
+        let orders: Vec<Order> = (0..32u64)
+            .map(|i| {
+                let sh = 3 * u;
+                let l = (3 * u * (40 + i) / 100).min(sh + sh / 50 + 1);
+                order(if i % 2 == 0 { side::YES } else { side::NO }, true, sh, l)
+            })
+            .collect();
+        let (mask, _) = find_mask(&s, &orders, 200);
+        assert!(clear(&s, &orders, mask, 200).is_ok());
     }
 
     #[test]
