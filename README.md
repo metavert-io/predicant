@@ -20,6 +20,18 @@ The most the creator can lose is fixed before the market opens: b·ln(1/min(p, 1
 > **Status:** built for the Solana Foundation *Perps and Prediction Markets*
 > hackathon (December 2026). Unaudited. Devnet only.
 
+## How it compares
+
+Checked against public documentation and reporting as of December 2026.
+
+| | Who decides the outcome | Who can create markets | How orders fill | Open API for bots and agents |
+|---|---|---|---|---|
+| **Predicant** | Code: Pyth readings verified on-chain or SPL token state, posted by anyone, with a challenge window. Questions in words use bonds, doubling disputes and a staked vote. No admin key. | Anyone | Fair batches on-chain: one price per side per batch | REST, WebSocket, MCP, unsigned transactions; also works with no server at all |
+| Polymarket | UMA token-holder votes on disputes ([Oxford Business Law Blog, Nov 2026](https://blogs.law.ox.ac.uk/oblb/blog-post/2026/11/illusion-justice-dispute-resolution-polymarket)) | Its markets team | Off-chain order book, on-chain settlement | Yes, rate-limited |
+| Jupiter Predict | Defers to Polymarket or Kalshi ([docs](https://docs.jup.ag/user-docs/trade/predict/faq)) | No creation flow | Routed to those venues | REST (beta) |
+| World | Chainlink automation, no dispute window ([crypto.news, Sep 2026](https://crypto.news/world-prediction-market-third-resolution-model/)) | Not disclosed | Liquidity providers quote orders | None found |
+| PREDICT pm-AMM | The market creator's key ([repo](https://github.com/sparkfun-labs/pm-amm)) | Anyone | One AMM swap at a time | SDK |
+
 ## What's in the repository
 
 | Path | What it is |

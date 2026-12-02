@@ -18,6 +18,7 @@ repository = "https://github.com/metavert-io/predicant"
 overflow-checks = true
 lto = "fat"
 codegen-units = 1
+opt-level = "z"
 
 [profile.release.build-override]
 opt-level = 3
@@ -27,5 +28,6 @@ codegen-units = 1
 # Off-chain binaries (gateway, CLI): faster builds than the on-chain profile.
 [profile.server]
 inherits = "release"
+opt-level = 3
 lto = "thin"
 codegen-units = 16

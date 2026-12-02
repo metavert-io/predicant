@@ -14,3 +14,6 @@ programs/predicant/tests/fixtures/*.so
 .claude/skills/
 .claude/settings.local.json
 .claude/worktrees/
+fly.toml
+deploy.sh
+deploy.env
