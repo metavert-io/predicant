@@ -1,0 +1,263 @@
+import { ArrowLeft, Timer, UsersThree } from "@phosphor-icons/react";
+import { useEffect, useRef, useState } from "react";
+import { Link, useParams } from "react-router";
+import { closesLine, ErrorNote, Hint, PriceChart, Skeleton, Stat, StatusBadge, YesNoBar } from "../components/bits";
+import { OrderTicket } from "../components/OrderTicket";
+import { ClaimList, CompleteSets, HowItSettles, SettlePanel } from "../components/Resolution";
+import { useLoad, useSlot } from "../lib/data";
+import { cents, duration, pct, slotsToSeconds, usd, usdCompact, utcDate } from "../lib/format";
+import { worstCaseLoss } from "../lib/lmsr";
+import { headline, KIND_LABEL } from "../lib/render";
+import type { BatchView, MarketView, PortfolioView } from "../lib/types";
+import { useActor } from "../lib/wallet";
+
+function OpenBatch({ m, batches }: { m: MarketView; batches: BatchView[] }) {
+  const slot = useSlot(200);
+  const open = m.open_batch;
+  const closed = m.close_ts <= Date.now() / 1000 || m.status !== "trading";
+  if (closed) return null;
+  const left = open ? open.close_slot - slot : 0;
+  const live = open && left > 0;
+  const total = m.batch_slots;
+  const frac = live ? Math.max(0, Math.min(1, left / Math.max(total, left))) : 0;
+  const batch = open ? batches.find((b) => b.id === open.id) : undefined;
+  const yes = batch?.orders.filter((o) => o.side === "yes").length ?? 0;
+  const no = batch?.orders.filter((o) => o.side === "no").length ?? 0;
+  return (
+    <div className="card p-5">
+      <div className="flex items-center justify-between gap-3">
+        <p className="flex items-center gap-2 text-[18px]">
+          <Timer size={20} aria-hidden /> {live ? `Batch #${open!.id} is collecting orders` : open ? `Batch #${open.id} is clearing` : "No batch open"}
+        </p>
+        {live && (
+          <span className="num shrink-0 whitespace-nowrap text-[20px]" title={`${left} slots`}>
+            {duration(slotsToSeconds(left))}
+          </span>
+        )}
+      </div>
+      {live ? (
+        <>
+          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10" aria-hidden>
+            <div className="h-full rounded-full transition-[width] duration-200 ease-linear" style={{ width: `${frac * 100}%`, background: "var(--p-accent)" }} />
+          </div>
+          <p className="mt-3 text-[15px] text-soft">
+            <span className="num text-ink">{open!.orders}</span> order{open!.orders === 1 ? "" : "s"} so far ({yes} YES, {no} NO) · closes at slot{" "}
+            <span className="num">{open!.close_slot.toLocaleString("en-US")}</span>, about <span className="num">{left}</span> slots from now. Then anyone can clear it and every
+            order on a side fills at one price.
+          </p>
+        </>
+      ) : open ? (
+        <p className="mt-2 text-[15px] text-soft">It closed for new orders. A keeper clears it in the next few slots; a new order opens the next batch.</p>
+      ) : (
+        <p className="mt-2 text-[15px] text-soft">
+          The next order opens batch #{m.next_batch_id}, which collects orders for {duration(slotsToSeconds(m.batch_slots))} ({m.batch_slots} slots).
+        </p>
+      )}
+    </div>
+  );
+}
+
+function RecentBatches({ batches }: { batches: BatchView[] }) {
+  const cleared = batches.filter((b) => b.status === "cleared").slice(0, 6);
+  if (!cleared.length) return null;
+  return (
+    <section className="card p-5 sm:p-6" aria-labelledby="batches">
+      <h2 id="batches" className="flex items-center gap-2 text-[24px]">
+        <UsersThree size={22} aria-hidden /> Recent batches
+        <Hint>Each row is one batch. Everyone buying or selling YES in it paid the YES price shown, and the same for NO.</Hint>
+      </h2>
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full min-w-[420px] text-left text-[15px]">
+          <thead>
+            <tr className="text-[13px] text-muted">
+              <th className="pb-2 font-medium">Batch</th>
+              <th className="pb-2 font-medium">Orders</th>
+              <th className="pb-2 font-medium">YES price</th>
+              <th className="pb-2 font-medium">NO price</th>
+              <th className="pb-2 text-right font-medium">Moved</th>
+            </tr>
+          </thead>
+          <tbody>
+            {cleared.map((b) => {
+              const filled = b.orders.filter((o) => o.state !== "excluded").length;
+              const vol = b.orders.reduce((a, o) => a + o.amount, 0);
+              return (
+                <tr key={b.id} className="border-t border-line">
+                  <td className="num py-2.5">#{b.id}</td>
+                  <td className="py-2.5">
+                    {filled}
+                    {filled !== b.orders.length && <span className="text-muted"> ({b.orders.length - filled} left out)</span>}
+                  </td>
+                  <td className="num py-2.5" style={{ color: b.price_yes !== null ? "var(--yes)" : "var(--p-muted)" }}>
+                    {b.price_yes !== null ? cents(b.price_yes) : "–"}
+                  </td>
+                  <td className="num py-2.5" style={{ color: b.price_no !== null ? "var(--no)" : "var(--p-muted)" }}>
+                    {b.price_no !== null ? cents(b.price_no) : "–"}
+                  </td>
+                  <td className="num py-2.5 text-right">{usd(vol)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+export function MarketPage() {
+  const { address = "" } = useParams();
+  const actor = useActor();
+  const detail = useLoad((s) => s.getMarket(address), [address], { market: address });
+  const history = useLoad((s) => s.history(address), [address], { market: address });
+  const portfolio = useLoad(actor.address ? (s) => s.portfolio(actor.address!) : null, [actor.address], { market: address });
+  const wide = useWide();
+  const priceRef = useRef<HTMLSpanElement>(null);
+  const [lastPrice, setLastPrice] = useState<number | null>(null);
+
+  const m = detail.data?.market;
+  useEffect(() => {
+    if (!m) return;
+    if (lastPrice !== null && Math.abs(lastPrice - m.price_yes) > 1e-9 && priceRef.current) {
+      priceRef.current.classList.remove("flash");
+      void priceRef.current.offsetWidth;
+      priceRef.current.classList.add("flash");
+    }
+    setLastPrice(m.price_yes);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m?.price_yes]);
+
+  if (detail.error && !m) {
+    return (
+      <div className="wrap py-16">
+        <ErrorNote error={detail.error} onRetry={detail.reload} />
+      </div>
+    );
+  }
+  if (!m) {
+    return (
+      <div className="wrap grid gap-6 py-12 lg:grid-cols-12">
+        <Skeleton className="h-[420px] lg:col-span-8" />
+        <Skeleton className="h-[420px] lg:col-span-4" />
+      </div>
+    );
+  }
+
+  const reload = () => {
+    detail.reload();
+    portfolio.reload();
+    history.reload();
+  };
+  const batches = detail.data!.batches;
+  const pos = portfolio.data?.positions.find((p) => p.market === m.address) ?? null;
+  const holdings = pos ? { yes: pos.yes, no: pos.no } : actor.address && portfolio.data ? { yes: 0, no: 0 } : null;
+  const first = history.data?.[0]?.price_yes ?? m.initial_price_bps / 10_000;
+  const change = m.price_yes - first;
+  const settled = m.status === "settled";
+  const trade = (
+    <TradeColumn m={m} batches={batches} pos={pos} holdings={holdings} usdc={portfolio.data?.usdc ?? null} unclaimed={portfolio.data?.unclaimed ?? null} reload={reload} />
+  );
+
+  return (
+    <div className="wrap pb-8 pt-8">
+      <Link to="/" className="link inline-flex items-center gap-1.5 text-[14px]">
+        <ArrowLeft size={14} aria-hidden /> All markets
+      </Link>
+
+      <header className="enter mt-5 max-w-[980px]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span className="label">{KIND_LABEL[m.rule_kind]} market</span>
+          <StatusBadge m={m} />
+          <span className="text-[13px] text-muted">
+            {closesLine(m)} · {utcDate(m.close_ts)}
+          </span>
+        </div>
+        <h1 className="mt-3 text-[30px] leading-[1.12] sm:text-[44px]">{headline(m)}</h1>
+      </header>
+
+      <div className="mt-8 grid items-start gap-6 lg:grid-cols-12">
+        <div className="grid min-w-0 grid-cols-1 gap-6 lg:col-span-8">
+          <section className="card min-w-0 p-5 sm:p-6" aria-label="Probability">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="label">{settled ? "Last price before settlement" : "Chance of YES, from the last cleared batch"}</p>
+                <p className="mt-1 flex items-baseline gap-3">
+                  <span ref={priceRef} className="num rounded-sm px-1 text-[56px] leading-none sm:text-[72px]">
+                    {pct(m.price_yes)}
+                  </span>
+                  {history.data && history.data.length > 1 && (
+                    <span className="num text-[16px]" style={{ color: change >= 0 ? "var(--yes)" : "var(--no)" }}>
+                      {change >= 0 ? "+" : "−"}
+                      {Math.abs(change * 100).toFixed(1)} pts
+                    </span>
+                  )}
+                </p>
+              </div>
+              <div className="grid min-w-[220px] gap-2">
+                <div className="flex justify-between text-[14px]">
+                  <span style={{ color: "var(--yes)" }}>YES {cents(m.price_yes)}</span>
+                  <span style={{ color: "var(--no)" }}>NO {cents(1 - m.price_yes)}</span>
+                </div>
+                <YesNoBar p={m.price_yes} height={8} />
+              </div>
+            </div>
+            <div className="mt-5">{history.data ? <PriceChart points={history.data} current={m.price_yes} /> : <Skeleton className="h-[200px]" />}</div>
+            <div className="mt-5 grid grid-cols-2 gap-5 border-t border-line pt-5 sm:grid-cols-4">
+              <Stat label="Traded" value={`${usdCompact(m.volume)} USDC`} sub={`${m.trades} fills`} />
+              <Stat label="Liquidity (b)" value={`${usdCompact(m.b)} USDC`} sub="Depth of the market maker" />
+              <Stat label="Creator's most loss" value={`${usd(worstCaseLoss(m.b, m.initial_price_bps / 10_000))} USDC`} sub="Fixed before it opened" />
+              <Stat label="Batch length" value={`${m.batch_slots} slots`} sub={`About ${duration(slotsToSeconds(m.batch_slots))}`} />
+            </div>
+          </section>
+          {!wide && trade}
+          <OpenBatch m={m} batches={batches} />
+          <HowItSettles m={m} />
+          <RecentBatches batches={batches} />
+        </div>
+        {wide && trade}
+      </div>
+    </div>
+  );
+}
+
+function TradeColumn({ m, batches, pos, holdings, usdc, unclaimed, reload }: {
+  m: MarketView;
+  batches: BatchView[];
+  pos: PortfolioView["positions"][number] | null;
+  holdings: { yes: number; no: number } | null;
+  usdc: number | null;
+  unclaimed: PortfolioView["unclaimed"] | null;
+  reload: () => void;
+}) {
+  const settled = m.status === "settled";
+  return (
+        <aside className="grid min-w-0 grid-cols-1 gap-6 lg:col-span-4" aria-label="Trade">
+          <SettlePanel m={m} position={pos} onDone={reload} />
+          <OrderTicket m={m} batches={batches} holdings={holdings} usdc={usdc} onPlaced={reload} />
+          {unclaimed && <ClaimList m={m} unclaimed={unclaimed} onDone={reload} />}
+          {pos && !settled && (pos.yes > 0 || pos.no > 0) && (
+            <div className="card p-5">
+              <p className="label">Your position</p>
+              <p className="num mt-2 text-[18px]">
+                <span style={{ color: "var(--yes)" }}>{(pos.yes / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 })} YES</span>
+                <span className="text-muted"> · </span>
+                <span style={{ color: "var(--no)" }}>{(pos.no / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 })} NO</span>
+              </p>
+              <p className="mt-1 text-[14px] text-muted">Worth about {usd(pos.yes * m.price_yes + pos.no * (1 - m.price_yes))} USDC at today's price.</p>
+            </div>
+          )}
+          <CompleteSets m={m} position={holdings} onDone={reload} />
+        </aside>
+  );
+}
+
+function useWide(query = "(min-width: 1024px)") {
+  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setWide(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [query]);
+  return wide;
+}

@@ -1,0 +1,243 @@
+import { MagnifyingGlass, Plus } from "@phosphor-icons/react";
+import { useMemo, useState } from "react";
+import { Link } from "react-router";
+import { closesLine, ErrorNote, PriceChart, Skeleton, StatusBadge, YesNoBar } from "../components/bits";
+import { useLoad } from "../lib/data";
+import { pct, usdCompact } from "../lib/format";
+import { headline, KIND_LABEL } from "../lib/render";
+import type { MarketFilter, MarketView, RuleKind } from "../lib/types";
+
+const KINDS: Array<[RuleKind | "", string]> = [
+  ["", "All kinds"],
+  ["pyth_price", "Price"],
+  ["token_balance", "Wallet balance"],
+  ["token_supply", "Token supply"],
+  ["question", "Question"],
+];
+
+function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string }) {
+  const i = Math.max(0, options.findIndex(([v]) => v === value));
+  return (
+    <div className="seg" role="group" aria-label={label}>
+      <span className="seg__pill" style={{ width: `calc((100% - 6px) / ${options.length})`, transform: `translateX(${i * 100}%)` }} aria-hidden />
+      {options.map(([v, l]) => (
+        <button key={v} type="button" aria-pressed={v === value} onClick={() => onChange(v)}>
+          {l}
+        </button>
+      ))}
+    </div>
+  );
+}
+export { Seg };
+
+function MarketCard({ m }: { m: MarketView }) {
+  const settled = m.status === "settled";
+  return (
+    <Link to={`/m/${m.address}`} className="card flex h-full flex-col p-5">
+      <div className="flex items-center justify-between gap-3">
+        <span className="label">{KIND_LABEL[m.rule_kind]}</span>
+        <StatusBadge m={m} />
+      </div>
+      <h3 className="mt-3 line-clamp-3 min-h-[3.9em] text-[20px] leading-[1.3]" style={{ letterSpacing: "-0.01em" }}>
+        {headline(m)}
+      </h3>
+      <div className="mt-auto pt-5">
+        {settled ? (
+          <p className="text-[15px] text-soft">
+            {m.outcome === "invalid" ? "Settled INVALID: every token pays half." : `${m.outcome.toUpperCase()} won. Winning tokens pay 1 USDC each.`}
+          </p>
+        ) : (
+          <>
+            <div className="flex items-end justify-between">
+              <p>
+                <span className="num text-[32px] leading-none">{pct(m.price_yes)}</span>
+                <span className="ml-2 text-[14px] text-muted">chance of YES</span>
+              </p>
+              {m.open_batch && (
+                <span className="flex items-center gap-1.5 text-[13px] text-soft">
+                  <span className="live-dot" aria-hidden /> batch open
+                </span>
+              )}
+            </div>
+            <div className="mt-3">
+              <YesNoBar p={m.price_yes} />
+            </div>
+          </>
+        )}
+        <div className="mt-4 flex items-center justify-between text-[13px] text-muted">
+          <span>{closesLine(m)}</span>
+          <span className="num">{usdCompact(m.volume)} USDC traded</span>
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+function Featured({ m }: { m: MarketView }) {
+  const { data: history } = useLoad((s) => s.history(m.address), [m.address], { market: m.address });
+  return (
+    <Link to={`/m/${m.address}`} className="card block p-5 sm:p-6">
+      <div className="flex items-center justify-between gap-3">
+        <span className="label">{KIND_LABEL[m.rule_kind]} market</span>
+        <StatusBadge m={m} />
+      </div>
+      <p className="mt-2 text-[18px] leading-snug">{headline(m)}</p>
+      <div className="mt-4 flex items-baseline gap-3">
+        <span className="num text-[44px] leading-none">{pct(m.price_yes)}</span>
+        <span className="text-muted">chance of YES</span>
+      </div>
+      <div className="mt-2">{history ? <PriceChart points={history} current={m.price_yes} height={170} /> : <Skeleton className="h-[150px]" />}</div>
+    </Link>
+  );
+}
+
+export function MarketsPage() {
+  const [status, setStatus] = useState<"open" | "settled" | "">("open");
+  const [kind, setKind] = useState<RuleKind | "">("");
+  const [q, setQ] = useState("");
+  const filter: MarketFilter = { status, kind, q };
+  const { data, error, loading, reload } = useLoad((s) => s.listMarkets(filter), [status, kind, q], { market: "*" });
+  const all = useLoad((s) => s.listMarkets({}), [], { market: "*" });
+
+  const featured = useMemo(() => {
+    const list = all.data?.markets ?? [];
+    return list.filter((m) => m.status === "trading" && m.close_ts > Date.now() / 1000).sort((a, b) => (b.open_batch ? 1 : 0) - (a.open_batch ? 1 : 0) || b.volume - a.volume)[0];
+  }, [all.data]);
+  const openCount = (all.data?.markets ?? []).filter((m) => m.status !== "settled").length;
+  const volume = (all.data?.markets ?? []).reduce((a, m) => a + m.volume, 0);
+
+  return (
+    <>
+      <section className="wrap grid items-start gap-10 pb-14 pt-12 lg:grid-cols-12 lg:pt-16">
+        <div className="enter lg:col-span-6">
+          <h1 className="text-[44px] leading-[1.05] sm:text-[60px]">Prediction markets on Solana, settled by code</h1>
+          <p className="mt-6 max-w-[54ch] text-[18px] leading-relaxed text-soft">
+            Buy YES or NO on prices, wallet balances and plain questions. Orders clear in batches every few seconds, everyone on a side pays one price,
+            and no one holds a key that decides an outcome.
+          </p>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <a href="#markets" className="btn btn--primary">
+              See open markets
+              <svg className="m-arrow" viewBox="0 0 12 12" aria-hidden>
+                <path d="M1 6h8" />
+                <path d="M4.5 2.5 8 6l-3.5 3.5" />
+              </svg>
+            </a>
+            <Link to="/create" className="btn btn--secondary">
+              <Plus size={16} aria-hidden /> Create a market
+            </Link>
+          </div>
+          <dl className="mt-10 grid max-w-[520px] grid-cols-3 gap-6 border-t border-line pt-6">
+            <div>
+              <dt className="label">Open markets</dt>
+              <dd className="num m-0 mt-1 text-[24px]">{all.data ? openCount : "…"}</dd>
+            </div>
+            <div>
+              <dt className="label">Traded, all time</dt>
+              <dd className="num m-0 mt-1 text-[24px]">{all.data ? usdCompact(volume) : "…"}</dd>
+            </div>
+            <div>
+              <dt className="label">Admin keys</dt>
+              <dd className="num m-0 mt-1 text-[24px]">0</dd>
+            </div>
+          </dl>
+        </div>
+        <div className="min-w-0 lg:col-span-6">
+          {featured ? (
+            <Featured m={featured} />
+          ) : all.data || all.error ? (
+            <div className="card p-6">
+              <p className="label">How a trade works</p>
+              <ol className="mt-4 grid gap-4">
+                {[
+                  ["Your order joins a batch", "Orders collect for a few seconds, usually 10 slots, and nobody sees a better place in line."],
+                  ["Everyone on a side pays one price", "When the batch closes, all YES orders fill at one price and all NO orders at another."],
+                  ["Code settles the market", "A Pyth price, a token balance or a bonded answer decides it. No admin key exists."],
+                ].map(([t, d], i) => (
+                  <li key={t} className="grid grid-cols-[32px_1fr] gap-3">
+                    <span className="num grid h-8 w-8 place-items-center rounded-sm text-[14px]" style={{ background: "rgb(255 255 255 / .08)" }}>
+                      {i + 1}
+                    </span>
+                    <span>
+                      <span className="block text-[17px]">{t}</span>
+                      <span className="mt-0.5 block text-[15px] text-soft">{d}</span>
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ) : (
+            <Skeleton className="h-[360px] w-full" />
+          )}
+        </div>
+      </section>
+
+      <section id="markets" className="wrap scroll-mt-24 pt-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <h2 className="text-[34px] sm:text-[44px]">Markets</h2>
+          <label className="relative block w-full sm:w-[300px]">
+            <span className="sr-only">Search markets</span>
+            <MagnifyingGlass size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden />
+            <input className="input pl-10" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+          </label>
+        </div>
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <Seg
+            label="Status"
+            value={status}
+            onChange={setStatus}
+            options={[
+              ["open", "Open"],
+              ["settled", "Settled"],
+              ["", "All"],
+            ]}
+          />
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Kind">
+            {KINDS.map(([k, l]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={kind === k}
+                onClick={() => setKind(k)}
+                className="h-10 rounded-md border px-3.5 text-[14px] font-medium transition-colors"
+                style={{
+                  borderColor: kind === k ? "var(--p-ink)" : "var(--line)",
+                  color: kind === k ? "var(--p-ink)" : "var(--soft)",
+                  background: kind === k ? "rgb(255 255 255 / .06)" : "transparent",
+                }}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-6">
+          {error && !data ? (
+            <ErrorNote error={error} onRetry={reload} />
+          ) : loading && !data ? (
+            <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} className="h-[260px]" />
+              ))}
+            </div>
+          ) : data && data.markets.length === 0 ? (
+            <div className="card p-8">
+              <p className="text-[18px]">No markets match these filters.</p>
+              <p className="mt-2 text-soft">Try another kind, or create the first one: it takes two transactions and a few USDC of liquidity.</p>
+              <Link to="/create" className="btn btn--secondary mt-5">
+                Create a market
+              </Link>
+            </div>
+          ) : (
+            <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+              {data?.markets.map((m) => (
+                <MarketCard key={m.address} m={m} />
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+    </>
+  );
+}

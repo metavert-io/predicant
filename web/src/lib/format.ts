@@ -1,0 +1,112 @@
+import { SLOT_MS } from "./constants";
+
+/** Collateral base units → dollars-style string ("1,234.50"). */
+export function usd(base: number | bigint, decimals = 6, digits = 2): string {
+  const n = Number(base) / 10 ** decimals;
+  return n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+/** Compact amount for tables: 12.3k, 1.2M. */
+export function usdCompact(base: number, decimals = 6): string {
+  const n = base / 10 ** decimals;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 10_000) return `${(n / 1000).toFixed(1)}k`;
+  return n.toLocaleString("en-US", { maximumFractionDigits: n < 100 ? 2 : 0 });
+}
+
+export function shares(base: number | bigint, decimals = 6): string {
+  const n = Number(base) / 10 ** decimals;
+  return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
+/** 0.6234 → "62%" (or "62.3%" with digits = 1). */
+export function pct(p: number, digits = 0): string {
+  return `${(p * 100).toFixed(digits)}%`;
+}
+
+/** Price per share in cents: 0.623 → "62.3¢". */
+export function cents(p: number): string {
+  return `${(p * 100).toFixed(1)}¢`;
+}
+
+export function shortAddr(a: string): string {
+  return a.length > 10 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a;
+}
+
+export function utcDate(ts: number): string {
+  const d = new Date(ts * 1000);
+  return d.toLocaleString("en-GB", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }) + " UTC";
+}
+
+export function localDate(ts: number): string {
+  return new Date(ts * 1000).toLocaleString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** "in 3 days", "in 4 h 10 min", "2 h ago". */
+export function relative(ts: number, now = Date.now() / 1000): string {
+  const d = ts - now;
+  const a = Math.abs(d);
+  let s: string;
+  if (a < 60) s = `${Math.round(a)} s`;
+  else if (a < 3600) s = `${Math.round(a / 60)} min`;
+  else if (a < 86_400) {
+    const h = Math.floor(a / 3600);
+    const m = Math.round((a % 3600) / 60);
+    s = m ? `${h} h ${m} min` : `${h} h`;
+  } else {
+    const days = Math.round(a / 86_400);
+    s = `${days} day${days === 1 ? "" : "s"}`;
+  }
+  return d >= 0 ? `in ${s}` : `${s} ago`;
+}
+
+export function slotsToSeconds(slots: number): number {
+  return (slots * SLOT_MS) / 1000;
+}
+
+export function duration(seconds: number): string {
+  if (seconds < 1) return `${Math.round(seconds * 1000)} ms`;
+  if (seconds < 90) return `${seconds.toFixed(seconds < 10 ? 1 : 0)} s`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
+  return `${(seconds / 3600).toFixed(1)} h`;
+}
+
+export function ms(n: number): string {
+  return n < 1000 ? `${Math.round(n)} ms` : `${(n / 1000).toFixed(2)} s`;
+}
+
+/** Parse "12.5" into base units (bigint) with `decimals`; null when not a positive number. */
+export function parseAmount(text: string, decimals = 6): bigint | null {
+  const t = text.replace(/,/g, "").trim();
+  if (!/^\d*(\.\d*)?$/.test(t) || t === "" || t === ".") return null;
+  const [whole, frac = ""] = t.split(".");
+  const f = (frac + "0".repeat(decimals)).slice(0, decimals);
+  const v = BigInt(whole || "0") * 10n ** BigInt(decimals) + BigInt(f || "0");
+  return v;
+}
+
+/** A scaled integer with exponent: (8000000000, -8) → "80.00". Same as render::fmt_scaled. */
+export function fmtScaled(v: number | bigint, expo: number): string {
+  const big = BigInt(v);
+  if (expo >= 0) return (big * 10n ** BigInt(expo)).toString();
+  const d = -expo;
+  const base = 10n ** BigInt(d);
+  const neg = big < 0n;
+  const a = neg ? -big : big;
+  let s = `${neg ? "-" : ""}${a / base}.${(a % base).toString().padStart(d, "0")}`;
+  while (s.endsWith("0") && s.length - s.indexOf(".") - 1 > 2) s = s.slice(0, -1);
+  return s;
+}
