@@ -59,6 +59,8 @@ import type {
   CheckJson,
   CmpName,
   EvidenceView,
+  PriceReadingView,
+  PriceReadingsView,
   ExplainerView,
   FeedView,
   HistoryPoint,
@@ -160,7 +162,7 @@ function readU64(data: Buffer | Uint8Array, offset: number): number {
   return b.length >= offset + 8 ? Number(b.readBigUInt64LE(offset)) : 0;
 }
 
-export function parsePriceUpdate(data: Uint8Array): { feedId: string; price: bigint; conf: bigint; expo: number; publishTime: number } | null {
+export function parsePriceUpdate(data: Uint8Array): { feedId: string; price: bigint; conf: bigint; expo: number; publishTime: number; prevPublishTime: number } | null {
   const b = Buffer.from(data);
   if (b.length < 8 + 32 + 1 + 60) return null;
   for (let i = 0; i < 8; i++) if (b[i] !== PRICE_UPDATE_V2_DISCRIMINATOR[i]) return null;
@@ -177,7 +179,29 @@ export function parsePriceUpdate(data: Uint8Array): { feedId: string; price: big
   const expo = b.readInt32LE(o);
   o += 4;
   const publishTime = Number(b.readBigInt64LE(o));
-  return { feedId, price, conf, expo, publishTime };
+  const prevPublishTime = Number(b.readBigInt64LE(o + 8));
+  return { feedId, price, conf, expo, publishTime, prevPublishTime };
+}
+
+/** A price market's reading times: close, +30 s, +60 s (state::PRICE_SPACING_SECS). */
+export const PRICE_SPACING_SECS = 30;
+
+/**
+ * The reading slots a Pyth update can fill now (as the program checks them):
+ * each slot takes the feed's first update at or after its time; a posted one
+ * is replaced only by an earlier update while its window is open.
+ */
+export function postableSlots(m: MarketView, rd: PriceReadingsView | null | undefined, publishTime: number, prevPublishTime: number, now: number, slot: number): number[] {
+  const end = m.close_ts + Number(m.rule.max_delay_secs);
+  const out: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const at = m.close_ts + i * PRICE_SPACING_SECS;
+    if (now < at || publishTime < at || publishTime > end) continue;
+    const a = rd?.readings[i];
+    if (!a || !a.posted) out.push(i);
+    else if (slot < a.end_slot && (publishTime < a.publish_time || (prevPublishTime < at && !a.canonical && publishTime === a.publish_time))) out.push(i);
+  }
+  return out;
 }
 
 export function newProgram(connection: Connection): Program<Predicant> {
@@ -475,8 +499,13 @@ export class ChainSource implements DataSource {
     if (!res.value) throw new Error("No market at this address on this cluster.");
     const [market] = await this.decodeMany([{ pubkey: key, account: res.value }], res.context.slot);
     if (!market) throw new Error("This account can't be read as a market by this version of the app.");
-    const [batches, evidence] = await Promise.all([this.batchesFor(key), market.rule_kind === "web_proof" ? this.evidence(market) : Promise.resolve(undefined)]);
+    const [batches, evidence, readings] = await Promise.all([
+      this.batchesFor(key),
+      market.rule_kind === "web_proof" ? this.evidence(market) : Promise.resolve(undefined),
+      market.rule_kind === "pyth_price" ? this.priceReadings(market) : Promise.resolve(undefined),
+    ]);
     if (evidence !== undefined) market.evidence = evidence;
+    if (readings !== undefined) market.price_readings = readings;
     if (market.open_batch) {
       const open = batches.find((b) => b.id === market.open_batch!.id);
       if (open) market.open_batch.orders = open.orders.length;
@@ -635,6 +664,33 @@ export class ChainSource implements DataSource {
     const receipts = witnesses.map((w) => pda.witnessPayReceiptPda(market, w));
     const infos = await this.connection.getMultipleAccountsInfo(receipts);
     return witnesses.map((w, i) => ({ address: w, receipt: receipts[i].toBase58(), paid: !!infos[i] }));
+  }
+
+  /** A price market's readings account, decoded (null before the first reading). */
+  async priceReadings(m: MarketView): Promise<PriceReadingsView | null> {
+    const info = await this.connection.getAccountInfo(pda.priceReadingsPda(new PublicKey(m.address)));
+    if (!info) return null;
+    const r: Decoded = this.program.coder.accounts.decode("priceReadings", info.data);
+    const expo = Number(m.rule.expo);
+    const readings: PriceReadingView[] = (r.anchors as Decoded[]).map((a, i) => ({
+      at: m.close_ts + i * PRICE_SPACING_SECS,
+      posted: !!a.posted,
+      canonical: !!a.canonical,
+      price: s(a.price),
+      price_display: a.posted ? fmtScaled(BigInt(s(a.price)), expo) : null,
+      publish_time: n(a.publishTime),
+      end_slot: n(a.endSlot),
+      by: a.posted ? a.by.toBase58() : null,
+    }));
+    let median: number | null = null;
+    if (readings.every((x) => x.posted)) {
+      const idx = [0, 1, 2].sort((x, y) => {
+        const d = BigInt(readings[x].price) - BigInt(readings[y].price);
+        return d < 0n ? -1 : d > 0n ? 1 : x - y;
+      });
+      median = idx[1];
+    }
+    return { readings, median_index: median };
   }
 
   async evidence(m: MarketView): Promise<EvidenceView | null> {
@@ -877,8 +933,21 @@ export class ChainSource implements DataSource {
         if (a.market.rule_kind === "pyth_price") {
           const feed = a.market.rule.feed_account ?? feedById(String(a.market.rule.feed_id))?.account;
           if (!feed) throw new Error("This market's Pyth feed has no known price account.");
-          const ix = await methods.observePyth().accountsStrict({ observer, market, priceUpdate: new PublicKey(String(feed)) }).instruction();
-          return [[ix]];
+          const priceUpdate = new PublicKey(String(feed));
+          const [info, rd, slot] = await Promise.all([this.connection.getAccountInfo(priceUpdate), this.priceReadings(a.market), this.connection.getSlot("confirmed")]);
+          const u = info ? parsePriceUpdate(info.data) : null;
+          if (!u) throw new Error("Couldn't read the feed's Pyth price account.");
+          const due = postableSlots(a.market, rd, u.publishTime, u.prevPublishTime, Math.floor(Date.now() / 1000), slot);
+          if (!due.length) throw new Error("Pyth's latest update can't be posted now: each reading is the first update at or after close, +30 s or +60 s. Try again in a few seconds.");
+          const ixs = await Promise.all(
+            due.map((i) =>
+              methods
+                .observePyth(i)
+                .accountsStrict({ observer, market, readings: pda.priceReadingsPda(market), priceUpdate, systemProgram: SYSTEM_PROGRAM })
+                .instruction(),
+            ),
+          );
+          return [ixs];
         }
         const target = new PublicKey(String(a.market.rule_kind === "token_supply" ? a.market.rule.mint : a.market.rule.account));
         // The program checks the transaction holds only compute-budget instructions and this one.
@@ -894,6 +963,14 @@ export class ChainSource implements DataSource {
         // because too few sources showed the claim in time (resolve::settle).
         let bountyOwner = a.market.observation ? new PublicKey(a.market.observation.by) : settler;
         let webRecord: PublicKey | null = null;
+        let priceReadings: PublicKey | null = null;
+        if (a.market.rule_kind === "pyth_price" && a.market.observation) {
+          // Price markets settle on the median reading; its poster earns the bounty.
+          priceReadings = pda.priceReadingsPda(k.market);
+          const rd = a.market.price_readings ?? (await this.priceReadings(a.market));
+          const med = rd?.median_index;
+          bountyOwner = rd && med !== null && med !== undefined && rd.readings[med].by ? new PublicKey(rd.readings[med].by!) : settler;
+        }
         if (a.market.rule_kind === "web_proof" && a.market.observation) {
           webRecord = pda.webProofPda(k.market);
           const e = a.market.evidence ?? (await this.evidence(a.market));
@@ -910,6 +987,7 @@ export class ChainSource implements DataSource {
             bountyTo: k.collateralAta(bountyOwner),
             collateralProgram: k.collateralProgram,
             webRecord,
+            priceReadings,
           })
           .instruction();
         return [[ensureAta(settler, bountyOwner, k.collateralMint, k.collateralProgram), ix]];

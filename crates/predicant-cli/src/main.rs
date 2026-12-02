@@ -1085,8 +1085,16 @@ async fn main() -> Result<()> {
                 (Rule::Question { .. }, _) => bail!("question markets are retired; they settle INVALID after close"),
                 (Rule::WebProof { .. }, _) => bail!("web-proof markets settle from witness evidence, not a reading"),
             };
-            let ixx = if matches!(m.rule, Rule::PythPrice { .. }) { ix::observe_pyth(&key, &kp.pubkey(), &target) } else { ix::observe_account(&key, &kp.pubkey(), &target) };
-            let s = c.send(vec![ixx], &kp, &[]).await?;
+            let ixs = if matches!(m.rule, Rule::PythPrice { .. }) {
+                let ixs = client::price_observe_ixs(&c.rpc, &key, &m, &kp.pubkey(), &target).await?;
+                if ixs.is_empty() {
+                    bail!("this Pyth update can't be posted now: readings are taken at close, +30 s and +60 s, each the first update at or after its time, and an earlier one only replaces a later one while its challenge window is open");
+                }
+                ixs
+            } else {
+                vec![ix::observe_account(&key, &kp.pubkey(), &target)]
+            };
+            let s = c.send(ixs, &kp, &[]).await?;
             c.out(|| format!("Reading posted.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
         }
         Cmd::Settle { market } => {
@@ -1099,6 +1107,10 @@ async fn main() -> Result<()> {
                 let rec = rec.ok_or_else(|| anyhow!("web evidence record not found"))?;
                 let owner = predicant::instructions::web::web_settlement(&rec).bounty_owner;
                 vec![ix::create_ata_idempotent(&me, &owner, &k.collateral_mint, &k.collateral_program), ix::settle_web(&k, &me, &owner)]
+            } else if matches!(m.rule, Rule::PythPrice { .. }) {
+                client::price_settle_ixs(&c.rpc, &k, &m, &me)
+                    .await?
+                    .ok_or_else(|| anyhow!("not yet: a price market settles once all three readings (close, +30 s, +60 s) are posted and final, or INVALID if one is still missing {} s after its window", predicant::instructions::resolve::INVALID_GRACE_SECS))?
             } else {
                 let owner = if m.has_observation { m.obs_by } else { me };
                 vec![ix::create_ata_idempotent(&me, &owner, &k.collateral_mint, &k.collateral_program), ix::settle(&k, &me, &owner)]

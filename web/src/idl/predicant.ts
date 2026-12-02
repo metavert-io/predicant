@@ -919,7 +919,7 @@ export type Predicant = {
     {
       "name": "observePyth",
       "docs": [
-        "Post a verified Pyth reading for a price market."
+        "Post a verified Pyth reading for one of a price market's three reading times."
       ],
       "discriminator": [
         129,
@@ -934,6 +934,7 @@ export type Predicant = {
       "accounts": [
         {
           "name": "observer",
+          "writable": true,
           "signer": true
         },
         {
@@ -941,10 +942,47 @@ export type Predicant = {
           "writable": true
         },
         {
+          "name": "readings",
+          "docs": [
+            "The market's readings; created by whoever posts the first one."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  97,
+                  100,
+                  105,
+                  110,
+                  103,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
           "name": "priceUpdate"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
-      "args": []
+      "args": [
+        {
+          "name": "slotIndex",
+          "type": "u8"
+        }
+      ]
     },
     {
       "name": "observeWeb",
@@ -2299,6 +2337,34 @@ export type Predicant = {
               }
             ]
           }
+        },
+        {
+          "name": "priceReadings",
+          "docs": [
+            "Price markets with a posted reading: their readings."
+          ],
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  97,
+                  100,
+                  105,
+                  110,
+                  103,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
         }
       ],
       "args": []
@@ -2481,6 +2547,19 @@ export type Predicant = {
       ]
     },
     {
+      "name": "priceReadings",
+      "discriminator": [
+        46,
+        51,
+        238,
+        156,
+        233,
+        184,
+        227,
+        17
+      ]
+    },
+    {
       "name": "receipt",
       "discriminator": [
         39,
@@ -2610,6 +2689,19 @@ export type Predicant = {
         219,
         216,
         227
+      ]
+    },
+    {
+      "name": "priceReadingPosted",
+      "discriminator": [
+        73,
+        91,
+        123,
+        219,
+        19,
+        158,
+        195,
+        114
       ]
     },
     {
@@ -3099,6 +3191,16 @@ export type Predicant = {
       "code": 6065,
       "name": "openPriceMissing",
       "msg": "a price market opens only with a fresh verified opening price"
+    },
+    {
+      "code": 6066,
+      "name": "feedNotForMint",
+      "msg": "price markets list only feeds whose token the program knows; this feed isn't paired with that mint"
+    },
+    {
+      "code": 6067,
+      "name": "badReadingSlot",
+      "msg": "no such reading time: price markets take readings at close, +30 s and +60 s"
     }
   ],
   "types": [
@@ -4086,6 +4188,126 @@ export type Predicant = {
           {
             "name": "closeSlot",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "priceAnchor",
+      "docs": [
+        "One reading time of a price market: the feed's first update at or after",
+        "`close_ts + i * PRICE_SPACING_SECS`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "posted",
+            "type": "bool"
+          },
+          {
+            "name": "canonical",
+            "docs": [
+              "The update's previous publish time is before this reading time, so it is",
+              "the feed's first update at or after it: no earlier one can replace it."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "price",
+            "type": "i64"
+          },
+          {
+            "name": "publishTime",
+            "type": "i64"
+          },
+          {
+            "name": "endSlot",
+            "docs": [
+              "Until this slot an earlier update may replace the reading; set once,",
+              "when the first reading for this time is posted (never restarts), or to",
+              "the posting slot for a canonical update."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "by",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "priceReadingPosted",
+      "docs": [
+        "One of a price market's three readings (close, +30 s, +60 s) was posted."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "slotIndex",
+            "type": "u8"
+          },
+          {
+            "name": "price",
+            "type": "i64"
+          },
+          {
+            "name": "publishTime",
+            "type": "i64"
+          },
+          {
+            "name": "canonical",
+            "type": "bool"
+          },
+          {
+            "name": "by",
+            "type": "pubkey"
+          },
+          {
+            "name": "endSlot",
+            "type": "u64"
+          },
+          {
+            "name": "replaced",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "priceReadings",
+      "docs": [
+        "A price market's readings, one per reading time (seeds: \"readings\", market)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "anchors",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "priceAnchor"
+                  }
+                },
+                3
+              ]
+            }
           }
         ]
       }

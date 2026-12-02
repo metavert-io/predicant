@@ -171,6 +171,12 @@ pub async fn get_market(State(st): State<Shared>, Path(addr): Path<String>) -> R
     if mv["rule_kind"] == "web_proof" {
         mv["evidence"] = web_record(&st, &k).await?.map(|r| web_record_view(&r)).unwrap_or(Value::Null);
     }
+    if mv["rule_kind"] == "pyth_price" {
+        let m = st.cache.read().await.markets.get(&k).cloned();
+        if let Some(m) = m {
+            mv["price_readings"] = client::price_readings(&st.rpc, &k).await?.map(|rd| view::price_readings_view(&m, &rd)).unwrap_or(Value::Null);
+        }
+    }
     let c = st.cache.read().await;
     let batches: Vec<Value> = c
         .batches
@@ -901,7 +907,11 @@ pub async fn tx_observe(State(st): State<Shared>, Json(b): Json<ObserveBody>) ->
                 Some(s) => key(s)?,
                 None => client::pyth_account_for(&m.rule).ok_or_else(|| bad("pass price_update"))?,
             };
-            ix::observe_pyth(&mk, &obs, &acct)
+            let ixs = client::price_observe_ixs(&st.rpc, &mk, &m, &obs, &acct).await?;
+            if ixs.is_empty() {
+                return Err(bad("this Pyth update can't be posted now: readings are taken at close, +30 s and +60 s, each the first update at or after its time; an earlier update replaces a later one only while its challenge window is open"));
+            }
+            return unsigned(&st, vec![ixs], &obs, "Post the Pyth readings this update can fill.".into(), json!({})).await;
         }
         Rule::TokenSupply { mint, .. } => ix::observe_account(&mk, &obs, mint),
         Rule::TokenBalance { account, .. } => ix::observe_account(&mk, &obs, account),
@@ -1145,11 +1155,15 @@ pub async fn build_settle(st: &Shared, b: SettleBody) -> R {
         let r = web_record(st, &mk).await?.ok_or_else(|| not_found("the market's evidence record is missing"))?;
         let owner = predicant::instructions::web::web_settlement(&r).bounty_owner;
         vec![ix::create_ata_idempotent(&s, &owner, &k.collateral_mint, &k.collateral_program), ix::settle_web(&k, &s, &owner)]
+    } else if matches!(m.rule, Rule::PythPrice { .. }) {
+        client::price_settle_ixs(&st.rpc, &k, &m, &s)
+            .await?
+            .ok_or_else(|| bad("not yet: a price market settles once all three readings (close, +30 s, +60 s) are posted and final, or INVALID if one is still missing after its window and grace period"))?
     } else {
         let owner = if m.has_observation { m.obs_by } else { s };
         vec![ix::create_ata_idempotent(&s, &owner, &k.collateral_mint, &k.collateral_program), ix::settle(&k, &s, &owner)]
     };
-    unsigned(st, vec![ixs], &s, "Settle the market from its posted reading.".into(), json!({})).await
+    unsigned(st, vec![ixs], &s, "Settle the market from its posted readings.".into(), json!({})).await
 }
 
 pub async fn tx_settle(State(st): State<Shared>, Json(b): Json<SettleBody>) -> R {

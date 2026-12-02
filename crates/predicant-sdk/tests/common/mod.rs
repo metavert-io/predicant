@@ -206,7 +206,7 @@ pub fn sol_price_rule(test: predicant_sdk::PriceTest) -> predicant_sdk::Rule {
         mint: f.mint(),
         test,
         max_conf_bps: 100,
-        max_delay_secs: 60,
+        max_delay_secs: 120,
         witnesses: vec![price_witness_addr()],
         threshold: 1,
     }

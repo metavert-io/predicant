@@ -7,10 +7,14 @@
 //!    sources (CoinGecko or GeckoTerminal), and
 //! 2. its price agrees with the market's Pyth feed to within
 //!    `MAX_PRICE_GAP_BPS`, at a verified Pyth reading recorded as the market's
-//!    opening price (`record_open_price`). That ties the feed to the mint: a
-//!    liquid token can't stand in for a thin feed.
+//!    opening price (`record_open_price`). That is a plausibility check on the
+//!    opening price, not what ties the feed to the token.
 //!
-//! The minimum is a protocol constant, so nobody can change it for one market.
+//! The feed and the token are tied by `PRICE_FEEDS`, a table in the program:
+//! a market can only pair a feed with the token listed next to it, so a liquid
+//! token can't vouch for a thin or unrelated feed. The volume minimum is an
+//! eligibility screen, not an estimate of what moving the price would cost.
+//! Both are protocol constants, so nobody can change them for one market.
 
 use anchor_lang::prelude::*;
 
@@ -19,6 +23,35 @@ use crate::events::*;
 use crate::instructions::web::{verify_sightings, WebRule, CLOCK_SKEW_SECS};
 use crate::pyth;
 use crate::state::*;
+
+/// The Pyth feeds price markets may use, each with the one Solana token
+/// (mainnet mint) it prices and the feed's exponent. Adding a feed means
+/// upgrading the program, which is the point: the pairing isn't up to a creator.
+pub const PRICE_FEEDS: &[([u8; 32], Pubkey, i32)] = &[
+    // SOL/USD: wrapped SOL
+    (
+        [0xef, 0x0d, 0x8b, 0x6f, 0xda, 0x2c, 0xeb, 0xa4, 0x1d, 0xa1, 0x5d, 0x40, 0x95, 0xd1, 0xda, 0x39, 0x2a, 0x0d, 0x2f, 0x8e, 0xd0, 0xc6, 0xc7, 0xbc, 0x0f, 0x4c, 0xfa, 0xc8, 0xc2, 0x80, 0xb5, 0x6d],
+        pubkey!("So11111111111111111111111111111111111111112"),
+        -8,
+    ),
+    // BTC/USD: Coinbase Wrapped BTC (cbBTC)
+    (
+        [0xe6, 0x2d, 0xf6, 0xc8, 0xb4, 0xa8, 0x5f, 0xe1, 0xa6, 0x7d, 0xb4, 0x4d, 0xc1, 0x2d, 0xe5, 0xdb, 0x33, 0x0f, 0x7a, 0xc6, 0x6b, 0x72, 0xdc, 0x65, 0x8a, 0xfe, 0xdf, 0x0f, 0x4a, 0x41, 0x5b, 0x43],
+        pubkey!("cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"),
+        -8,
+    ),
+    // ETH/USD: Wormhole-bridged ETH
+    (
+        [0xff, 0x61, 0x49, 0x1a, 0x93, 0x11, 0x12, 0xdd, 0xf1, 0xbd, 0x81, 0x47, 0xcd, 0x1b, 0x64, 0x13, 0x75, 0xf7, 0x9f, 0x58, 0x25, 0x12, 0x6d, 0x66, 0x54, 0x80, 0x87, 0x46, 0x34, 0xfd, 0x0a, 0xce],
+        pubkey!("7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs"),
+        -8,
+    ),
+];
+
+/// The feed is in `PRICE_FEEDS`, paired with this mint and exponent.
+pub fn feed_matches_mint(feed_id: &[u8; 32], mint: &Pubkey, expo: i32) -> bool {
+    PRICE_FEEDS.iter().any(|(f, m, e)| f == feed_id && m == mint && *e == expo)
+}
 
 /// A token qualifies for price markets if it trades at least this much a day (USD).
 pub const MIN_DAILY_VOLUME_USD: i64 = 50_000_000;
@@ -244,6 +277,16 @@ mod tests {
         for bad in ["", "-1", "1e5", "1.2.3", ".5", "abc", "1,000"] {
             assert_eq!(decimal_in_expo(bad, -8), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn feeds_pair_only_with_their_own_token() {
+        let (sol, wsol, e) = PRICE_FEEDS[0];
+        let (_, cbbtc, _) = PRICE_FEEDS[1];
+        assert!(feed_matches_mint(&sol, &wsol, e));
+        assert!(!feed_matches_mint(&sol, &cbbtc, e));
+        assert!(!feed_matches_mint(&sol, &wsol, -6));
+        assert!(!feed_matches_mint(&[7u8; 32], &wsol, e));
     }
 
     #[test]

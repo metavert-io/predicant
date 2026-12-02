@@ -46,7 +46,7 @@ the rule doesn't do.
 
 | Rule | Decided by |
 |---|---|
-| `PythPrice` | A token that trades on Solana (its mint), priced by a Pyth feed. Three questions about the price at close: above/below a level, a move of at least ±X% from the opening price, or within a range [low, high). Decided by the first Pyth reading published at or after close, verified on-chain by the Pyth receiver program. A reading whose previous update was before close is final at once; otherwise an earlier reading can replace a later one during a challenge window that never restarts. Readings with a wide confidence band are refused. Before opening, the market's witnesses must show the token trades at least $50M a day and that its price agrees with Pyth (see below). |
+| `PythPrice` | A token that trades on Solana (its mint), priced by a Pyth feed. Three questions about the price at close: above/below a level, a move of at least ±X% from the opening price, or within a range [low, high). Decided by the median of three Pyth readings, each the feed's first update at or after close, close + 30 s and close + 60 s, verified on-chain by the Pyth receiver program. A reading whose previous update was before its time is final at once; otherwise an earlier update can replace it during that reading's own challenge window, which never restarts. The feed must be paired with the mint in the program's `PRICE_FEEDS` table. Readings with a wide confidence band are refused. Before opening, the market's witnesses must show the token trades at least $50M a day and that its price agrees with Pyth (see below). |
 | `WebProof` | Public web data (JSON or page text) from 1–3 listed sources, each with its own check, read by the market's listed witnesses: n witnesses tolerating f faulty ones (n ≥ 3f + 1). A claim needs n − f signed readings on each of `sources_needed` sources (posted source by source; the challenge window starts once enough agree); f + 1 same-minute opposite readings on any listed source settle INVALID. The creator vouches for the sources' independence; the market shows every source, its check and its on-chain record. |
 | `TokenBalance`, `TokenSupply` | Retired for new markets: a balance or supply can be staged around the reading inside one bundle. |
 | `Question` | Retired: markets decided by votes. Existing ones settle INVALID. |
@@ -113,11 +113,15 @@ quote from the API is computed by the same code that will clear the order.
 
 There is no admin key, no oracle committee, no vote and no resolver role.
 
-- **Price markets.** Anyone may post a Pyth `PriceUpdateV2` account. The
-  program checks that the receiver program owns it and it is fully verified,
-  that the feed id and exponent match, that it was published at or after close
-  and inside the window, and that its confidence is within bounds. The poster
-  of the deciding reading earns the keeper bounty. If no reading arrives, the
+- **Price markets.** A price market takes three readings, at close, +30 s and
+  +60 s (`observe_pyth(slot_index)`, stored in a `PriceReadings` account,
+  seeds `["readings", market]`), and settles on their median. Anyone may post
+  a Pyth `PriceUpdateV2` account for a reading. The program checks that the
+  receiver program owns it and it is fully verified, that the feed id and
+  exponent match, that it was published at or after the reading's time and
+  inside the window (`max_delay_secs` ≥ 90), and that its confidence is
+  within bounds. One update may fill several readings. The poster of the
+  median reading earns the keeper bounty. If a reading never arrives, the
   market settles INVALID (every token redeems for half), but only after a
   grace period, so an in-time reading can always be posted first.
 - **Qualifying a price market.** A program can't see trading volume, so before a
@@ -126,8 +130,9 @@ There is no admin key, no oracle committee, no vote and no resolver role.
   the last 10 minutes, that the token's 24-hour volume is at least
   `MIN_DAILY_VOLUME_USD` ($50M, a program constant) (`check_volume`). Then the same
   witnesses read the token's price, each within 2% of a verified Pyth reading at most
-  a minute old, which becomes the market's opening price (`record_open_price`). That
-  ties the feed to the token, and move markets are measured from it. `open_market`
+  a minute old, which becomes the market's opening price (`record_open_price`), a
+  plausibility check; move markets are measured from it. The feed itself is tied to
+  the token by the program's `PRICE_FEEDS` table, checked at creation. `open_market`
   refuses until both are done (the volume reading at most 10 minutes old).
 - **Web-proof markets.** The creator lists 1–5 registered witnesses and the
   claim threshold k = n − f, with n ≥ 3f + 1 (1–3 witnesses must all sign; 4

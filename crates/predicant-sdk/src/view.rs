@@ -501,3 +501,31 @@ pub fn cmp_from_name(s: Option<&str>) -> Result<crate::Cmp, String> {
         other => return Err(format!("unknown cmp {other}")),
     })
 }
+
+/// A price market's three readings (close, +30 s, +60 s) as JSON, with the
+/// median once all three are in.
+pub fn price_readings_view(m: &Market, rd: &crate::PriceReadings) -> Value {
+    let expo = match &m.rule {
+        Rule::PythPrice { expo, .. } => *expo,
+        _ => 0,
+    };
+    let rows: Vec<Value> = rd
+        .anchors
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            json!({
+                "at": crate::readings::reading_time(m, i),
+                "posted": a.posted,
+                "canonical": a.canonical,
+                "price": a.price.to_string(),
+                "price_display": if a.posted { Some(render::fmt_scaled(a.price as i128, expo)) } else { None },
+                "publish_time": a.publish_time,
+                "end_slot": a.end_slot,
+                "by": if a.posted { Some(a.by.to_string()) } else { None },
+            })
+        })
+        .collect();
+    let median = if rd.all_posted() { Some(rd.median_index()) } else { None };
+    json!({ "readings": rows, "median_index": median })
+}

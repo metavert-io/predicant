@@ -25,6 +25,9 @@ pub const MAX_CHALLENGE_SLOTS: u32 = 864_000; // ~48 hours at 200 ms
 
 /// Price markets need a real window for an earlier reading to replace a later one.
 pub const MIN_PRICE_CHALLENGE_SLOTS: u32 = 10;
+/// A price market's readings are taken at close, +30 s and +60 s; the last
+/// one needs at least 30 s to find an update.
+pub const MIN_PRICE_DELAY_SECS: u32 = (PRICE_SPACING_SECS as u32) * (PRICE_READINGS as u32);
 
 #[derive(Accounts)]
 #[instruction(event_id: [u8; 32])]
@@ -101,12 +104,14 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
         require!(params.witness_fee == 0, PredicantError::BadRule);
     }
     match &spec.rule {
-        Rule::PythPrice { max_conf_bps, max_delay_secs, expo, mint, test, witnesses, threshold, .. } => {
+        Rule::PythPrice { feed_id, max_conf_bps, max_delay_secs, expo, mint, test, witnesses, threshold } => {
             require!(*max_conf_bps > 0 && *max_conf_bps <= 10_000, PredicantError::BadRule);
-            require!(*max_delay_secs >= 1 && *max_delay_secs <= 86_400, PredicantError::BadRule);
+            // Room for the last reading time (close + 60 s) plus 30 s to find an update.
+            require!(*max_delay_secs >= MIN_PRICE_DELAY_SECS && *max_delay_secs <= 86_400, PredicantError::BadRule);
             require!((-18..=0).contains(expo), PredicantError::BadRule);
             require!(params.challenge_slots >= MIN_PRICE_CHALLENGE_SLOTS, PredicantError::BadRule);
             require!(*mint != Pubkey::default(), PredicantError::BadRule);
+            require!(crate::instructions::price::feed_matches_mint(feed_id, mint, *expo), PredicantError::FeedNotForMint);
             match *test {
                 PriceTest::Level { .. } => {}
                 PriceTest::Move { bps } => require!(bps != 0 && bps >= -9_999 && bps <= 100_000, PredicantError::BadRule),

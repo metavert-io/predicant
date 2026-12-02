@@ -51,6 +51,11 @@ pub fn witness(address: &[u8; 20]) -> Pubkey {
     Pubkey::find_program_address(&[b"witness", address], &PROGRAM_ID).0
 }
 
+/// A price market's three Pyth readings.
+pub fn price_readings(market: &Pubkey) -> Pubkey {
+    by_market(b"readings", market)
+}
+
 pub fn web_proof(market: &Pubkey) -> Pubkey {
     by_market(b"webproof", market)
 }

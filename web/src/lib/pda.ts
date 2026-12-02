@@ -40,6 +40,7 @@ export function batchPda(market: PublicKey, id: bigint | number): PublicKey {
 
 /** A web-proof market's evidence record. */
 export const webProofPda = byMarket("webproof");
+export const priceReadingsPda = byMarket("readings");
 
 /** A registered witness, by its 20-byte (Ethereum-style) address. */
 export function witnessPda(address: string | Uint8Array): PublicKey {

@@ -57,6 +57,10 @@ Prices are floats in [0, 1].
   // within 10 minutes of both; a Move test is measured from open_price.
   "volume_checked_ts": 1795990000, "open_price": "7990000000", "open_price_display": "79.90", "open_publish_time": 1795990030,
   "observation": null | { "value": 8123000000, "value_display": "81.23", "publish_time": 1796000002, "by": "base58", "challenge_end_slot": 412345900 },
+  // Only in GET /v1/markets/{address}, for pyth_price markets: the three readings (null until the first is posted);
+  // "observation" shows the median once all three are in
+  "price_readings": null | { "median_index": null | 0 | 1 | 2, "readings": [{ "at": 1796000000, "posted": true, "canonical": false,
+    "price": "8123000000", "price_display": "81.23", "publish_time": 1796000002, "end_slot": 412345900, "by": "base58" }] },
   // Only in GET /v1/markets/{address}, for web_proof markets: the posted evidence (null until someone posts it)
   "evidence": null | { "claim": "holds" | "does_not_hold", "claim_outcome": "yes" | "no",
     "sightings": [{ "witness": "0x…", "fetched_at": 1796000000, "http_status": 200, "content_sha256": "hex64", "extracted": "true" }],
@@ -193,8 +197,8 @@ answer 422 with each witness's reading.
 | POST `/v1/tx/order` | `{ owner, market, side, action, shares? , budget?, limit?, slippage_bps? }`. Every order also pays the market's non-refundable `order_fee`; a `budget` includes it | `batch_id, quote, limit, order_fee, max_spend` |
 | POST `/v1/tx/claim` | `{ payer, market, batch_id, index }` | |
 | POST `/v1/tx/sets` | `{ owner, market, amount, mint: bool }` | |
-| POST `/v1/tx/observe` | `{ observer, market, price_update? }` (Pyth markets, and token markets created before they were retired; web-proof evidence is posted with the CLI or SDK) | |
-| POST `/v1/tx/settle` | `{ settler, market }` (web-proof markets settle from their evidence record: YES/NO, or INVALID if challenged) | |
+| POST `/v1/tx/observe` | `{ observer, market, price_update? }` (Pyth markets: posts the update as every reading it can fill now, at close, +30 s and +60 s; 400 if it can fill none. Web-proof evidence is posted with the CLI or SDK) | |
+| POST `/v1/tx/settle` | `{ settler, market }` (price markets settle on the median of their three readings once all are final, or INVALID if one is missing after the grace period; web-proof markets settle from their evidence record: YES/NO, or INVALID if challenged) | |
 | POST `/v1/tx/redeem` | `{ owner, market }` (redeems everything the owner holds) | `paid` |
 | POST `/v1/faucet` | `{ owner }` devnet only: the gateway mints 100 pUSDC (the devnet test dollar) and sends it; one claim per wallet per hour (429 otherwise) | `signature`, `amount`, `mint`, `next_claim_at` |
 | GET `/v1/pnl/{owner}` | A wallet's gain or loss from the chain's records: shares held now (wallet + filled, unclaimed) at the current price or settled payout, plus collateral received (sells, sets, redemptions), minus collateral spent (buys with fees, sets, placement fees) | `value`, `cost`, `received`, `pnl`, `pnl_pct`, `markets[]` (base units) |

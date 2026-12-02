@@ -76,6 +76,20 @@ pub struct Observed {
     pub replaced: bool,
 }
 
+/// One of a price market's three readings (close, +30 s, +60 s) was posted.
+#[event]
+#[derive(Debug, Clone)]
+pub struct PriceReadingPosted {
+    pub market: Pubkey,
+    pub slot_index: u8,
+    pub price: i64,
+    pub publish_time: i64,
+    pub canonical: bool,
+    pub by: Pubkey,
+    pub end_slot: u64,
+    pub replaced: bool,
+}
+
 #[event]
 #[derive(Debug, Clone)]
 pub struct Settled {

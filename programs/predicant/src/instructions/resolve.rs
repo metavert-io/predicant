@@ -19,33 +19,51 @@ pub const INVALID_GRACE_SECS: i64 = 600;
 // ---------------------------------------------------------------- observe_pyth
 
 #[derive(Accounts)]
+#[instruction(slot_index: u8)]
 pub struct ObservePyth<'info> {
+    #[account(mut)]
     pub observer: Signer<'info>,
     #[account(mut)]
     pub market: Box<Account<'info, Market>>,
+    /// The market's readings; created by whoever posts the first one.
+    #[account(
+        init_if_needed,
+        payer = observer,
+        space = 8 + PriceReadings::INIT_SPACE,
+        seeds = [PriceReadings::SEED, market.key().as_ref()],
+        bump,
+    )]
+    pub readings: Box<Account<'info, PriceReadings>>,
     /// CHECK: owner and layout are verified by `pyth::read_price_update`.
     pub price_update: UncheckedAccount<'info>,
+    pub system_program: Program<'info, System>,
 }
 
-/// Record the first Pyth reading published at or after close. During the
-/// challenge window anyone may replace it with a reading published earlier
-/// (still at or after close), or with the feed's canonical first update after
-/// close; the window never restarts, and the canonical update closes it.
-pub fn observe_pyth(ctx: Context<ObservePyth>) -> Result<()> {
+/// Record a Pyth reading for one of the market's reading times (close, +30 s,
+/// +60 s): the feed's first update at or after that time. During that
+/// reading's challenge window anyone may replace it with an update published
+/// earlier (still at or after the reading time), or with the canonical first
+/// update, which can't be beaten and closes the window at once. Each window
+/// opens when its first reading is posted and never restarts. The market
+/// settles on the median of the three.
+pub fn observe_pyth(ctx: Context<ObservePyth>, slot_index: u8) -> Result<()> {
     let clock = Clock::get()?;
+    let observer = ctx.accounts.observer.key();
     let m = &mut ctx.accounts.market;
     require!(m.status == status::TRADING || m.status == status::OBSERVED, PredicantError::AlreadySettled);
-    require!(clock.unix_timestamp >= m.close_ts, PredicantError::NotClosed);
+    require!((slot_index as usize) < PRICE_READINGS, PredicantError::BadReadingSlot);
     let (feed_id, expo, max_conf_bps, max_delay_secs) = match &m.rule {
         Rule::PythPrice { feed_id, expo, max_conf_bps, max_delay_secs, .. } => {
             (*feed_id, *expo, *max_conf_bps, *max_delay_secs)
         }
         _ => return err!(PredicantError::WrongRule),
     };
+    let at = m.close_ts + slot_index as i64 * PRICE_SPACING_SECS;
+    require!(clock.unix_timestamp >= at, PredicantError::NotClosed);
     let r = pyth::read_price_update(&ctx.accounts.price_update.to_account_info())?;
     require!(r.feed_id == feed_id, PredicantError::WrongFeed);
     require!(r.expo == expo, PredicantError::WrongExponent);
-    require!(r.publish_time >= m.close_ts, PredicantError::PublishedBeforeClose);
+    require!(r.publish_time >= at, PredicantError::PublishedBeforeClose);
     require!(
         r.publish_time <= m.close_ts + max_delay_secs as i64,
         PredicantError::PublishedTooLate
@@ -55,41 +73,65 @@ pub fn observe_pyth(ctx: Context<ObservePyth>) -> Result<()> {
         (r.conf as u128) * 10_000 <= (max_conf_bps as u128) * (r.price.unsigned_abs() as u128),
         PredicantError::ConfidenceTooWide
     );
-    let replaced = m.has_observation;
-    if m.has_observation {
-        // An earlier reading may replace a later one during the window, but
-        // the window itself never restarts (no endless delay by stepping back).
-        require!(clock.slot < m.challenge_end_slot, PredicantError::AlreadySettled);
+
+    let rd = &mut ctx.accounts.readings;
+    if rd.market == Pubkey::default() {
+        rd.market = m.key();
+        rd.bump = ctx.bumps.readings;
     }
-    // The feed's first update at or after close can't be beaten by an earlier
-    // one: it settles the reading at once. It also replaces a non-canonical
-    // reading published in the same second (several updates share a second).
-    let canonical = r.prev_publish_time < m.close_ts;
-    if m.has_observation {
+    let canonical = r.prev_publish_time < at;
+    let a = &mut rd.anchors[slot_index as usize];
+    let replaced = a.posted;
+    if replaced {
+        // An earlier update may replace a later one during the window, but
+        // the window itself never restarts (no endless delay by stepping back).
+        require!(clock.slot < a.end_slot, PredicantError::AlreadySettled);
+        // The canonical update also replaces a non-canonical one published in
+        // the same second (several updates share a second).
         require!(
-            r.publish_time < m.obs_publish_time || (canonical && r.publish_time == m.obs_publish_time),
+            r.publish_time < a.publish_time || (canonical && r.publish_time == a.publish_time),
             PredicantError::NotEarlier
         );
     }
-    m.has_observation = true;
-    m.obs_value = r.price as i128;
-    m.obs_publish_time = r.publish_time;
-    if !replaced {
+    a.posted = true;
+    a.canonical = canonical;
+    a.price = r.price;
+    a.publish_time = r.publish_time;
+    a.by = observer;
+    if canonical {
+        a.end_slot = clock.slot;
+    } else if !replaced {
+        a.end_slot = clock.slot + m.challenge_slots as u64;
+    }
+    let end_slot = a.end_slot;
+
+    if !m.has_observation {
         // Batches still collecting when the first reading arrived are
-        // refunded; a later replacement doesn't move that line.
+        // refunded; later readings don't move that line.
+        m.has_observation = true;
         m.obs_slot = clock.slot;
     }
-    m.obs_by = ctx.accounts.observer.key();
-    if canonical {
-        m.challenge_end_slot = clock.slot;
-    } else if !replaced {
-        m.challenge_end_slot = clock.slot + m.challenge_slots as u64;
-    }
+    // The market shows the median once all three are in, else the latest.
+    let shown = if rd.all_posted() { rd.anchors[rd.median_index()] } else { rd.anchors[slot_index as usize] };
+    m.obs_value = shown.price as i128;
+    m.obs_publish_time = shown.publish_time;
+    m.obs_by = shown.by;
+    m.challenge_end_slot = rd.anchors.iter().filter(|a| a.posted).map(|a| a.end_slot).max().unwrap_or(end_slot);
     m.status = status::OBSERVED;
+    emit!(PriceReadingPosted {
+        market: m.key(),
+        slot_index,
+        price: r.price,
+        publish_time: r.publish_time,
+        canonical,
+        by: observer,
+        end_slot,
+        replaced,
+    });
     emit!(Observed {
         market: m.key(),
-        value: r.price as i128,
-        publish_time: r.publish_time,
+        value: m.obs_value,
+        publish_time: m.obs_publish_time,
         by: m.obs_by,
         challenge_end_slot: m.challenge_end_slot,
         replaced,
@@ -170,6 +212,9 @@ pub struct Settle<'info> {
     /// Web-proof markets with a posted claim: the claim's record.
     #[account(seeds = [WebProofRecord::SEED, market.key().as_ref()], bump = web_record.bump)]
     pub web_record: Option<Box<Account<'info, WebProofRecord>>>,
+    /// Price markets with a posted reading: their readings.
+    #[account(seeds = [PriceReadings::SEED, market.key().as_ref()], bump = price_readings.bump)]
+    pub price_readings: Option<Box<Account<'info, PriceReadings>>>,
 }
 
 pub fn settle(ctx: Context<Settle>) -> Result<()> {
@@ -192,12 +237,35 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
         }
         let w = crate::instructions::web::web_settlement(r);
         (w.outcome, if w.bounty_owner == Pubkey::default() { settler } else { w.bounty_owner })
+    } else if let Some((test, max_delay_secs)) = match &m.rule {
+        Rule::PythPrice { test, max_delay_secs, .. } => Some((*test, *max_delay_secs)),
+        _ => None,
+    } {
+        // The median of the three readings decides. If one is missing once
+        // the window and its grace period are over, nobody decides: INVALID.
+        // Readings published in the window may still be posted during the
+        // grace period, so nobody can rush INVALID through.
+        let deadline = m.close_ts + max_delay_secs as i64 + INVALID_GRACE_SECS;
+        match ctx.accounts.price_readings.as_ref() {
+            Some(rd) if rd.all_posted() => {
+                require!(rd.final_at(clock.slot), PredicantError::ChallengeWindowOpen);
+                let med = rd.anchors[rd.median_index()];
+                m.obs_value = med.price as i128;
+                m.obs_publish_time = med.publish_time;
+                m.obs_by = med.by;
+                let result = if test.holds(med.price as i128, m.open_price as i128) { outcome::YES } else { outcome::NO };
+                (result, med.by)
+            }
+            None if m.has_observation => return err!(PredicantError::WrongPhase),
+            _ => {
+                require!(clock.unix_timestamp > deadline, PredicantError::NothingToSettle);
+                (outcome::INVALID, settler)
+            }
+        }
     } else if m.has_observation && m.status == status::OBSERVED {
         require!(clock.slot >= m.challenge_end_slot, PredicantError::ChallengeWindowOpen);
         let result = match &m.rule {
-            Rule::PythPrice { test, .. } => {
-                if test.holds(m.obs_value, m.open_price as i128) { outcome::YES } else { outcome::NO }
-            }
+            Rule::PythPrice { .. } => return err!(PredicantError::WrongRule),
             Rule::TokenSupply { cmp, threshold, .. } | Rule::TokenBalance { cmp, threshold, .. } => {
                 if cmp.holds(m.obs_value, *threshold as i128) { outcome::YES } else { outcome::NO }
             }
@@ -206,15 +274,6 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
         (result, m.obs_by)
     } else {
         match &m.rule {
-            Rule::PythPrice { max_delay_secs, .. } => {
-                // Readings published in the window may still be posted for a
-                // grace period after it, so nobody can rush INVALID through.
-                require!(
-                    clock.unix_timestamp > m.close_ts + *max_delay_secs as i64 + INVALID_GRACE_SECS,
-                    PredicantError::NothingToSettle
-                );
-                (outcome::INVALID, settler)
-            }
             // No readable evidence either way by the end of the grace period
             // (e.g. the source was down): nobody decides; every token pays half.
             Rule::WebProof { grace_secs, .. } => {

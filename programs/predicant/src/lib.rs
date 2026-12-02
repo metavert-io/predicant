@@ -88,9 +88,9 @@ pub mod predicant {
         trade::sets(ctx, amount, mint)
     }
 
-    /// Post a verified Pyth reading for a price market.
-    pub fn observe_pyth(ctx: Context<ObservePyth>) -> Result<()> {
-        resolve::observe_pyth(ctx)
+    /// Post a verified Pyth reading for one of a price market's three reading times.
+    pub fn observe_pyth(ctx: Context<ObservePyth>, slot_index: u8) -> Result<()> {
+        resolve::observe_pyth(ctx, slot_index)
     }
 
     /// Read the rule's mint supply or token balance for an on-chain-state market.

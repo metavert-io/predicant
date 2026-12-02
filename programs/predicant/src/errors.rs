@@ -134,4 +134,8 @@ pub enum PredicantError {
     PriceMismatch,
     #[msg("a price market opens only with a fresh verified opening price")]
     OpenPriceMissing,
+    #[msg("price markets list only feeds whose token the program knows; this feed isn't paired with that mint")]
+    FeedNotForMint,
+    #[msg("no such reading time: price markets take readings at close, +30 s and +60 s")]
+    BadReadingSlot,
 }

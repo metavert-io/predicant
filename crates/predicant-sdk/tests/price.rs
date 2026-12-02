@@ -61,19 +61,20 @@ fn open_price(h: &mut H, market: &anchor_lang::prelude::Pubkey, by: &Keypair, py
     ix::record_open_price(market, &by.pubkey(), &acct, 0, vec![s], &[price_witness_addr()])
 }
 
-/// Close the market with `price` as the feed's first update after close, and settle it.
+/// Close the market with `price` as the feed's only update after close (the
+/// first one after each reading time, so all three are final), and settle it.
 fn settle_at(h: &mut H, k: &MarketKeys, price: i64) -> u8 {
     let close = h.market(&k.market).close_ts;
     let keeper = h.user(0);
-    h.set_time(close + 5);
+    h.set_time(close + 65);
     let acct = anchor_lang::prelude::Pubkey::new_unique();
-    h.set_pyth(&acct, reading(price, close + 1, close - 1));
-    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &acct)], &keeper, &[]);
+    h.set_pyth(&acct, reading(price, close + 61, close - 1));
+    h.ok(&(0..3).map(|i| ix::observe_pyth(&k.market, &keeper.pubkey(), &acct, i)).collect::<Vec<_>>(), &keeper, &[]);
     let usdc = h.usdc;
     h.ok(
         &[
             ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM),
-            ix::settle(k, &keeper.pubkey(), &keeper.pubkey()),
+            ix::settle_price(k, &keeper.pubkey(), &keeper.pubkey()),
         ],
         &keeper,
         &[],
@@ -185,6 +186,33 @@ fn price_rules_are_validated() {
     if let Rule::PythPrice { witnesses, .. } = &mut s.rule {
         witnesses.clear();
     }
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &s, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.fails_with(&ixs[..1], &creator, &[], "BadRule");
+}
+
+#[test]
+fn a_feed_only_pairs_with_its_own_token() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let mut s = spec(PriceTest::Level { cmp: Cmp::Gte, level: 80 * E8 }, NOW + 3_600);
+    // SOL/USD named on cbBTC: a liquid token can't vouch for another feed.
+    if let Rule::PythPrice { mint, .. } = &mut s.rule {
+        *mint = feeds::by_symbol("BTC/USD").unwrap().mint();
+    }
+    let usdc = h.usdc;
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &s, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.fails_with(&ixs[..1], &creator, &[], "FeedNotForMint");
+}
+
+#[test]
+fn price_markets_leave_room_for_three_readings() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let mut s = spec(PriceTest::Level { cmp: Cmp::Gte, level: 80 * E8 }, NOW + 3_600);
+    if let Rule::PythPrice { max_delay_secs, .. } = &mut s.rule {
+        *max_delay_secs = 60;
+    }
+    let usdc = h.usdc;
     let (_, ixs) = ix::create_and_open(&creator.pubkey(), &s, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
     h.fails_with(&ixs[..1], &creator, &[], "BadRule");
 }

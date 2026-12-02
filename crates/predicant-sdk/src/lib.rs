@@ -13,6 +13,7 @@ pub mod feeds;
 pub mod ix;
 pub mod pda;
 pub mod quote;
+pub mod readings;
 pub mod render;
 pub mod rpc;
 pub mod tx;
@@ -25,6 +26,7 @@ pub use predicant::lmsr;
 pub use predicant::state::{
     batch_status, order_state, outcome, side, status, Batch, Cmp, EventSpec, Market, MarketParams, Order, PriceTest, Rule, SourceSpec, SourceEvidence, WebCheck,
     web_result, JsonGuard, JsonSelect, JsonTest, Sighting, WebMode, WebSource, WitnessSighting, WebProofRecord, WebStatement, Witness,
+    PriceAnchor, PriceReadings, PRICE_READINGS, PRICE_SPACING_SECS,
 };
 pub use predicant::ID as PROGRAM_ID;
 pub use predicant::instructions::web::{challenge_threshold, fault_tolerance};
@@ -60,6 +62,11 @@ pub fn decode_witness(data: &[u8]) -> Option<Witness> {
 pub fn decode_web_proof(data: &[u8]) -> Option<WebProofRecord> {
     let mut d = data;
     WebProofRecord::try_deserialize(&mut d).ok()
+}
+
+pub fn decode_price_readings(data: &[u8]) -> Option<PriceReadings> {
+    let mut d = data;
+    PriceReadings::try_deserialize(&mut d).ok()
 }
 
 pub fn decode_web_source(data: &[u8]) -> Option<WebSource> {

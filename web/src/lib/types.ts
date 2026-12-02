@@ -130,6 +130,24 @@ export interface ObservationView {
   challenge_end_slot: number;
 }
 
+/** One of a price market's three readings (close, +30 s, +60 s). */
+export interface PriceReadingView {
+  at: number;
+  posted: boolean;
+  canonical: boolean;
+  price: string;
+  price_display: string | null;
+  publish_time: number;
+  end_slot: number;
+  by: string | null;
+}
+
+export interface PriceReadingsView {
+  readings: PriceReadingView[];
+  /** Index of the median reading once all three are posted. */
+  median_index: number | null;
+}
+
 export type WebResultName = "holds" | "does_not_hold" | "malformed" | "fetch_failed" | "unknown";
 
 /** One witness's own fetch, as recorded with the evidence. */
@@ -258,6 +276,8 @@ export interface MarketView {
   observation: ObservationView | null;
   /** Web-proof markets, in a market detail: the posted evidence (null until someone posts it). */
   evidence?: EvidenceView | null;
+  /** Price markets: the readings posted so far (null before the first). */
+  price_readings?: PriceReadingsView | null;
   /** A retired question market (settles INVALID after close). */
   retired?: boolean;
   slot: number;

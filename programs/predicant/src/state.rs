@@ -337,6 +337,58 @@ pub struct WitnessSighting {
     pub sighting: Sighting,
 }
 
+/// How many Pyth readings settle a price market, and how far apart (seconds
+/// after close) they are taken. The market settles on their median, so one
+/// unusual print at close can't decide it alone.
+pub const PRICE_READINGS: usize = 3;
+pub const PRICE_SPACING_SECS: i64 = 30;
+
+/// One reading time of a price market: the feed's first update at or after
+/// `close_ts + i * PRICE_SPACING_SECS`.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, PartialEq, Debug, InitSpace)]
+pub struct PriceAnchor {
+    pub posted: bool,
+    /// The update's previous publish time is before this reading time, so it is
+    /// the feed's first update at or after it: no earlier one can replace it.
+    pub canonical: bool,
+    pub price: i64,
+    pub publish_time: i64,
+    /// Until this slot an earlier update may replace the reading; set once,
+    /// when the first reading for this time is posted (never restarts), or to
+    /// the posting slot for a canonical update.
+    pub end_slot: u64,
+    pub by: Pubkey,
+}
+
+/// A price market's readings, one per reading time (seeds: "readings", market).
+#[account]
+#[derive(InitSpace)]
+pub struct PriceReadings {
+    pub market: Pubkey,
+    pub bump: u8,
+    pub anchors: [PriceAnchor; PRICE_READINGS],
+}
+
+impl PriceReadings {
+    pub const SEED: &'static [u8] = b"readings";
+
+    pub fn all_posted(&self) -> bool {
+        self.anchors.iter().all(|a| a.posted)
+    }
+
+    /// Every reading is posted and none can still be replaced.
+    pub fn final_at(&self, slot: u64) -> bool {
+        self.anchors.iter().all(|a| a.posted && (a.canonical || slot >= a.end_slot))
+    }
+
+    /// Index of the median reading (ties broken by reading time).
+    pub fn median_index(&self) -> usize {
+        let mut idx = [0usize, 1, 2];
+        idx.sort_by_key(|&i| (self.anchors[i].price, i));
+        idx[PRICE_READINGS / 2]
+    }
+}
+
 /// The proof that settled a web-proof market, kept on-chain for anyone to check.
 #[account]
 #[derive(InitSpace)]

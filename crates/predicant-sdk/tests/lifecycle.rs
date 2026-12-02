@@ -114,29 +114,48 @@ fn price_market_full_lifecycle() {
     h.set_time(close);
     h.fails_with(&[ix::place_order(&k, &bob.pubkey(), 2, side::NO, true, USDC, USDC)], &bob, &[], "TradingClosed");
 
-    // Observations: one published before close is refused; a late one is accepted,
-    // then replaced by an earlier one during the challenge window.
+    // Readings: at close, +30 s and +60 s, each the feed's first update at or
+    // after its time. One published before close is refused; a late one is
+    // accepted, then replaced by an earlier one during its challenge window.
     let feed_acct = Keypair::new().pubkey();
     let early_acct = Keypair::new().pubkey();
     h.set_pyth(&feed_acct, reading(79 * 100_000_000, close - 1));
-    h.fails_with(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &feed_acct)], &keeper, &[], "PublishedBeforeClose");
+    h.fails_with(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &feed_acct, 0)], &keeper, &[], "PublishedBeforeClose");
+    h.fails_with(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &feed_acct, 3)], &keeper, &[], "BadReadingSlot");
     h.set_time(close + 30);
     h.set_pyth(&feed_acct, reading(79 * 100_000_000, close + 20));
-    h.ok(&[ix::observe_pyth(&k.market, &bob.pubkey(), &feed_acct)], &bob, &[]);
+    h.ok(&[ix::observe_pyth(&k.market, &bob.pubkey(), &feed_acct, 0)], &bob, &[]);
     h.set_pyth(&early_acct, reading(81 * 100_000_000, close + 2));
-    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &early_acct)], &keeper, &[]);
-    h.fails_with(&[ix::observe_pyth(&k.market, &bob.pubkey(), &feed_acct)], &bob, &[], "NotEarlier");
-    let m = h.market(&k.market);
-    assert_eq!(m.obs_publish_time, close + 2);
-    assert_eq!(m.status, status::OBSERVED);
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &early_acct, 0)], &keeper, &[]);
+    h.fails_with(&[ix::observe_pyth(&k.market, &bob.pubkey(), &feed_acct, 0)], &bob, &[], "NotEarlier");
+    // An update from before +30 s can't stand for the second reading, and the
+    // third reading time hasn't come yet.
+    h.fails_with(&[ix::observe_pyth(&k.market, &bob.pubkey(), &feed_acct, 1)], &bob, &[], "PublishedBeforeClose");
+    h.fails_with(&[ix::observe_pyth(&k.market, &bob.pubkey(), &feed_acct, 2)], &bob, &[], "NotClosed");
+    assert_eq!(h.market(&k.market).status, status::OBSERVED);
 
-    h.fails_with(&[ix::settle(&k, &alice.pubkey(), &keeper.pubkey())], &alice, &[], "ChallengeWindowOpen");
+    // A spike at +60 s alone doesn't decide: the median of 81, 83 and 60 is 81.
+    h.set_time(close + 70);
+    let second = Keypair::new().pubkey();
+    let third = Keypair::new().pubkey();
+    h.set_pyth(&second, reading(83 * 100_000_000, close + 31));
+    h.set_pyth(&third, reading(60 * 100_000_000, close + 61));
+    h.ok(&[ix::observe_pyth(&k.market, &bob.pubkey(), &second, 1), ix::observe_pyth(&k.market, &bob.pubkey(), &third, 2)], &bob, &[]);
+    let m = h.market(&k.market);
+    assert_eq!(m.obs_value, 81 * 100_000_000, "the market shows the median");
+    assert_eq!(m.obs_publish_time, close + 2);
+
+    h.fails_with(&[ix::settle_price(&k, &alice.pubkey(), &keeper.pubkey())], &alice, &[], "ChallengeWindowOpen");
+    // Leaving the readings out can't skip them.
+    h.fails_with(&[ix::settle(&k, &alice.pubkey(), &keeper.pubkey())], &alice, &[], "WrongPhase");
     h.warp(20);
+    // The bounty goes to whoever posted the median reading.
+    h.fails_with(&[ix::settle_price(&k, &alice.pubkey(), &bob.pubkey())], &alice, &[], "WrongOwner");
     let keeper_before = h.usdc_of(&keeper.pubkey());
-    h.ok(&[ix::settle(&k, &alice.pubkey(), &keeper.pubkey())], &alice, &[]);
+    h.ok(&[ix::settle_price(&k, &alice.pubkey(), &keeper.pubkey())], &alice, &[]);
     let m = h.market(&k.market);
     assert_eq!(m.status, status::SETTLED);
-    assert_eq!(m.outcome, outcome::YES, "81 ≥ 80");
+    assert_eq!(m.outcome, outcome::YES, "median 81 ≥ 80");
     assert_eq!(h.usdc_of(&keeper.pubkey()) - keeper_before, 2 * USDC, "bounty goes to the deciding observer");
 
     // Redeem: YES pays 1, NO pays 0.
@@ -170,9 +189,9 @@ fn no_reading_in_time_settles_invalid_and_pays_half() {
     h.set_time(close + 30);
     h.fails_with(&[ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[], "NothingToSettle");
     // Past the reading window but inside the grace period: still too early for INVALID.
-    h.set_time(close + 61);
+    h.set_time(close + 121);
     h.fails_with(&[ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[], "NothingToSettle");
-    h.set_time(close + 60 + 601);
+    h.set_time(close + 120 + 601);
     h.ok(&[ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
     assert_eq!(h.market(&k.market).outcome, outcome::INVALID);
     let a0 = h.usdc_of(&alice.pubkey());
@@ -203,10 +222,42 @@ fn the_first_reading_after_close_is_final_at_once() {
     // Its previous update was before close: no earlier valid reading can exist.
     let first = Keypair::new().pubkey();
     h.set_pyth(&first, PriceReading { prev_publish_time: close - 1, ..reading(81 * 100_000_000, close + 1) });
-    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &first)], &keeper, &[]);
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &first, 0)], &keeper, &[]);
+    // Two of three readings: not yet.
+    h.set_time(close + 35);
+    let second = Keypair::new().pubkey();
+    h.set_pyth(&second, PriceReading { prev_publish_time: close + 29, ..reading(82 * 100_000_000, close + 31) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &second, 1)], &keeper, &[]);
     let usdc = h.usdc;
-    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
+    let settle = [ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle_price(&k, &keeper.pubkey(), &keeper.pubkey())];
+    h.fails_with(&settle, &keeper, &[], "NothingToSettle");
+    h.set_time(close + 65);
+    let third = Keypair::new().pubkey();
+    h.set_pyth(&third, PriceReading { prev_publish_time: close + 59, ..reading(80 * 100_000_000, close + 61) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &third, 2)], &keeper, &[]);
+    // All three canonical: final at once, no challenge window.
+    h.ok(&settle, &keeper, &[]);
     assert_eq!(h.market(&k.market).outcome, outcome::YES);
+}
+
+#[test]
+fn a_missing_reading_settles_invalid_after_the_grace_period() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let keeper = h.user(0);
+    let close = NOW + 600;
+    let k = create(&mut h, &creator, &price_spec(close, 80), &params());
+    h.set_time(close + 5);
+    let first = Keypair::new().pubkey();
+    h.set_pyth(&first, PriceReading { prev_publish_time: close - 1, ..reading(81 * 100_000_000, close + 1) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &first, 0)], &keeper, &[]);
+    let usdc = h.usdc;
+    let settle = [ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle_price(&k, &keeper.pubkey(), &keeper.pubkey())];
+    h.set_time(close + 120 + 600);
+    h.fails_with(&settle, &keeper, &[], "NothingToSettle");
+    h.set_time(close + 120 + 601);
+    h.ok(&settle, &keeper, &[]);
+    assert_eq!(h.market(&k.market).outcome, outcome::INVALID);
 }
 
 #[test]
@@ -219,12 +270,12 @@ fn replacing_a_reading_does_not_restart_the_window() {
     h.set_time(close + 50);
     let late = Keypair::new().pubkey();
     h.set_pyth(&late, reading(79 * 100_000_000, close + 40));
-    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &late)], &keeper, &[]);
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &late, 0)], &keeper, &[]);
     let end = h.market(&k.market).challenge_end_slot;
     h.warp(10);
     let earlier = Keypair::new().pubkey();
     h.set_pyth(&earlier, reading(81 * 100_000_000, close + 20));
-    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &earlier)], &keeper, &[]);
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &earlier, 0)], &keeper, &[]);
     assert_eq!(h.market(&k.market).challenge_end_slot, end, "no endless delay by stepping back a second at a time");
 }
 
@@ -395,16 +446,21 @@ fn the_canonical_reading_replaces_a_same_second_one() {
     // Two updates published in the same second: the later one goes first.
     let later = Keypair::new().pubkey();
     h.set_pyth(&later, PriceReading { prev_publish_time: close + 1, ..reading(79 * 100_000_000, close + 1) });
-    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &later)], &keeper, &[]);
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &later, 0)], &keeper, &[]);
     let first_slot = h.market(&k.market).obs_slot;
     h.warp(5);
     let canonical = Keypair::new().pubkey();
     h.set_pyth(&canonical, PriceReading { prev_publish_time: close - 1, ..reading(81 * 100_000_000, close + 1) });
-    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &canonical)], &keeper, &[]);
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &canonical, 0)], &keeper, &[]);
     let m = h.market(&k.market);
     assert_eq!(m.obs_slot, first_slot, "a replacement doesn't move the line for refunds");
+    h.set_time(close + 65);
+    let (second, third) = (Keypair::new().pubkey(), Keypair::new().pubkey());
+    h.set_pyth(&second, PriceReading { prev_publish_time: close + 29, ..reading(82 * 100_000_000, close + 31) });
+    h.set_pyth(&third, PriceReading { prev_publish_time: close + 59, ..reading(80 * 100_000_000, close + 61) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &second, 1), ix::observe_pyth(&k.market, &keeper.pubkey(), &third, 2)], &keeper, &[]);
     let usdc = h.usdc;
-    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle_price(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
     assert_eq!(h.market(&k.market).outcome, outcome::YES, "settled on the canonical update, at once");
 }
 

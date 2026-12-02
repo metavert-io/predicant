@@ -248,9 +248,11 @@ describe("client-built transactions", () => {
   it("settle on a web-proof market passes the evidence record and pays the bounty to the claimant", async () => {
     const settler = Keypair.generate().publicKey;
     const [[, ix]] = await chain.instructions({ type: "settle", settler: settler.toBase58(), market: { ...web, evidence: evidence({}) } });
-    expect(ix.keys).toHaveLength(7);
+    expect(ix.keys).toHaveLength(8);
     expect(ix.keys[4].pubkey.equals(pda.ata(claimant, collateral, TOKEN_PROGRAM))).toBe(true);
     expect(ix.keys[6].pubkey.equals(pda.webProofPda(market))).toBe(true);
+    // No price readings on a web-proof market: Anchor's "none" placeholder is the program id.
+    expect(ix.keys[7].pubkey.toBase58()).toBe("9eStGuv98oXBk3oLQv3SAJ5JacNh5ET5NVLAWtWUBhjy");
   });
 
   it("a challenged claim (INVALID) pays the bounty to the challenger", async () => {

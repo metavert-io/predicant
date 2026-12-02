@@ -289,7 +289,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
             {m.outcome === "invalid"
               ? `The rule's conditions for a YES or NO result weren't met. Every YES and every NO token redeems for 0.50 ${CASH}.`
               : `Each ${m.outcome.toUpperCase()} token redeems for 1 ${CASH}. ${m.outcome === "yes" ? "NO" : "YES"} tokens are worth nothing.`}
-            {m.observation && m.rule_kind === "pyth_price" && ` Deciding reading: ${m.observation.value_display ?? m.observation.value}, published ${utcDate(m.observation.publish_time)}.`}
+            {m.observation && m.rule_kind === "pyth_price" && m.outcome !== "invalid" && ` Decided on the median of three Pyth readings: ${m.observation.value_display ?? m.observation.value}, published ${utcDate(m.observation.publish_time)}.`}
             {m.rule_kind === "web_proof" &&
               m.evidence &&
               (m.evidence.challenged
@@ -350,10 +350,14 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
 
   // Price and token markets after close.
   const obs = m.observation;
-  const windowOpen = obs ? slot < obs.challenge_end_slot : false;
+  const rd = m.rule_kind === "pyth_price" ? m.price_readings ?? null : null;
+  const allPosted = !!rd && rd.readings.every((r) => r.posted);
+  // A price market waits for all three readings and every one of their windows.
+  const windowOpen = rd ? !allPosted || rd.readings.some((r) => !r.canonical && slot < r.end_slot) : obs ? slot < obs.challenge_end_slot : false;
   // The program allows INVALID only after the reading window plus a 600 s grace period to post one.
   const invalidAt = m.rule_kind === "pyth_price" ? m.close_ts + Number(m.rule.max_delay_secs) + 600 : Infinity;
-  const canInvalid = !obs && now > invalidAt;
+  const canInvalid = (!obs || (!!rd && !allPosted)) && now > invalidAt;
+  const lastWindow = rd ? Math.max(...rd.readings.filter((r) => r.posted && !r.canonical).map((r) => r.end_slot), 0) : 0;
   const value = obs
     ? m.rule_kind === "pyth_price"
       ? obs.value_display ?? fmtScaled(obs.value, Number(m.rule.expo))
@@ -363,7 +367,30 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
   return (
     <div className="card p-5">
       <p className="label">After close</p>
-      {obs ? (
+      {rd ? (
+        <>
+          <p className="mt-1 text-[20px]">{allPosted ? `Median of three readings: ${rd.readings[rd.median_index ?? 0].price_display}` : "Readings at close, +30 s and +60 s"}</p>
+          <ol className="mt-3 grid gap-1 text-[15px]">
+            {rd.readings.map((r, i) => (
+              <li key={i} className="flex justify-between gap-3">
+                <span className="text-soft">{["At close", "+30 s", "+60 s"][i]}</span>
+                <span className="num" style={{ color: allPosted && rd.median_index === i ? "var(--p-ink)" : undefined }}>
+                  {r.posted ? `${r.price_display} · ${utcDate(r.publish_time)}${r.canonical ? " · final" : slot < r.end_slot ? " · can be replaced" : " · final"}` : now >= r.at ? "waiting for a keeper" : "not yet"}
+                </span>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-3 text-soft">
+            {canInvalid
+              ? "A reading never arrived in time. Anyone can settle the market as INVALID."
+              : !allPosted
+                ? "Each reading is Pyth's first update at or after its time; the market settles on the middle one, so one odd print can't decide it. Anyone can post them: the program checks them, not the sender."
+                : windowOpen
+                  ? <>An earlier update can still replace a reading for <SlotCountdown until={lastWindow} />.</>
+                  : "Every reading is final. Anyone can settle now."}
+          </p>
+        </>
+      ) : obs ? (
         <>
           <p className="mt-1 text-[20px]">Reading posted: {value}</p>
           <p className="mt-2 text-soft">
@@ -388,7 +415,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
         </>
       )}
       <div className="mt-4 grid gap-2">
-        {!obs && !canInvalid && (
+        {(!obs || (rd && !allPosted)) && !canInvalid && (
           <button
             type="button"
             className="btn btn--primary btn--block"
@@ -398,7 +425,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
               if (await run({ type: "observe", observer: actor.address, market: m }, { success: "Reading posted" })) onDone();
             }}
           >
-            Post the reading
+            {rd ? "Post the next reading" : "Post the reading"}
           </button>
         )}
         {(canInvalid || (obs && !windowOpen)) && <SettleButton m={m} onDone={onDone} />}

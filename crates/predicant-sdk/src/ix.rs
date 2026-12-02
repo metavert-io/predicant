@@ -233,10 +233,20 @@ pub fn sets(k: &MarketKeys, owner: &Pubkey, amount: u64, mint: bool) -> Instruct
     )
 }
 
-pub fn observe_pyth(market: &Pubkey, observer: &Pubkey, price_update: &Pubkey) -> Instruction {
+/// Post a Pyth update as one of a price market's readings (`slot_index` 0, 1
+/// or 2: close, +30 s, +60 s). The first one also creates the readings account,
+/// paid by `observer`.
+pub fn observe_pyth(market: &Pubkey, observer: &Pubkey, price_update: &Pubkey, slot_index: u8) -> Instruction {
     ix(
-        acc::ObservePyth { observer: *observer, market: *market, price_update: *price_update }.to_account_metas(None),
-        data::ObservePyth {}.data(),
+        acc::ObservePyth {
+            observer: *observer,
+            market: *market,
+            readings: pda::price_readings(market),
+            price_update: *price_update,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data::ObservePyth { slot_index }.data(),
     )
 }
 
@@ -260,6 +270,27 @@ pub fn settle(k: &MarketKeys, settler: &Pubkey, bounty_owner: &Pubkey) -> Instru
             bounty_to: k.collateral_ata(bounty_owner),
             collateral_program: k.collateral_program,
             web_record: None,
+            price_readings: None,
+        }
+        .to_account_metas(None),
+        data::Settle {}.data(),
+    )
+}
+
+/// Settle a price market that has readings posted: on their median once all
+/// three are final, or INVALID if one is still missing after the deadline.
+/// `bounty_owner`: see `readings::settle_state`.
+pub fn settle_price(k: &MarketKeys, settler: &Pubkey, bounty_owner: &Pubkey) -> Instruction {
+    ix(
+        acc::Settle {
+            settler: *settler,
+            market: k.market,
+            collateral_mint: k.collateral_mint,
+            escrow: pda::escrow(&k.market),
+            bounty_to: k.collateral_ata(bounty_owner),
+            collateral_program: k.collateral_program,
+            web_record: None,
+            price_readings: Some(pda::price_readings(&k.market)),
         }
         .to_account_metas(None),
         data::Settle {}.data(),
@@ -278,6 +309,7 @@ pub fn settle_web(k: &MarketKeys, settler: &Pubkey, bounty_owner: &Pubkey) -> In
             bounty_to: k.collateral_ata(bounty_owner),
             collateral_program: k.collateral_program,
             web_record: Some(pda::web_proof(&k.market)),
+            price_readings: None,
         }
         .to_account_metas(None),
         data::Settle {}.data(),

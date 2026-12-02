@@ -38,7 +38,9 @@ before a price market opens, n − f of its listed witnesses (n ≥ 3f + 1) show
 source the program fixes (CoinGecko's price endpoint for the token's Solana mint), and
 the same witnesses' price for the token must be within 2% of a fresh verified Pyth
 reading, which is recorded on-chain as the opening price. The minimum is a constant in
-the program; nobody can lower it for one market.
+the program; nobody can lower it for one market. Each feed is paired with its token in a
+table in the program, and at close the market settles on the median of three Pyth
+readings (close, +30 s, +60 s), so one print can't decide it.
 
 > **Status:** built for the Solana Foundation *Perps and Prediction Markets*
 > hackathon (December 2026). Unaudited research prototype. Devnet only. On
