@@ -2,7 +2,6 @@
 
 use anchor_lang::prelude::Pubkey;
 use anchor_lang::solana_program::instruction::Instruction;
-use anchor_lang::Discriminator;
 use std::str::FromStr;
 
 use crate::ix::{self, MarketKeys};
@@ -129,8 +128,9 @@ pub async fn keeper_actions(
         }
     }
 
-    // 2. Observe and settle after close.
-    if now >= m.close_ts && m.status != status::SETTLED {
+    // 2. Observe and settle (web proofs can settle YES before close).
+    let web_ready = matches!(m.rule, Rule::WebProof { .. }) && m.has_observation;
+    if (now >= m.close_ts || web_ready) && m.status != status::SETTLED {
         match &m.rule {
             Rule::PythPrice { max_delay_secs, .. } => {
                 if let Some(acct) = pyth_account_for(&m.rule) {
@@ -189,50 +189,22 @@ pub async fn keeper_actions(
                     });
                 }
             }
-            Rule::Question { .. } => {
-                let ready = (m.status == status::PROPOSED && slot >= m.challenge_end_slot)
-                    || (m.status == status::VOTING && slot >= m.vote_reveal_end_slot);
+            // Retired question markets: nobody decides; INVALID after close.
+            Rule::Question { .. } | Rule::WebProof { .. } => {
+                let ready = m.next_to_clear == m.next_batch_id && (m.has_observation || now >= m.close_ts);
                 if ready {
+                    let bounty_owner = if m.has_observation { m.obs_by } else { *keeper };
+                    let what = match (&m.rule, m.has_observation) {
+                        (Rule::WebProof { .. }, true) => "settle YES from the posted web proof",
+                        (Rule::WebProof { .. }, false) => "settle NO (no web proof before close)",
+                        _ => "settle a retired question market as INVALID",
+                    };
                     out.push(KeeperAction {
                         market: *market_key,
-                        what: "settle the question".into(),
+                        what: what.into(),
                         ixs: vec![
-                            ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
-                            ix::settle_question(&k, keeper),
-                        ],
-                    });
-                }
-            }
-        }
-    }
-    // 3. After a question settles, pay every bond and vote to its owner.
-    if m.status == status::SETTLED && matches!(m.rule, Rule::Question { .. }) {
-        let f = |d: &[u8]| vec![(0usize, d.to_vec()), (8usize, market_key.as_ref().to_vec())];
-        let bonds = rpc.program_accounts(&PROGRAM_ID, &f(predicant::state::Bond::DISCRIMINATOR)).await?;
-        for (_, a) in bonds {
-            if let Some(b) = crate::decode_bond(&a.data) {
-                if !b.claimed {
-                    out.push(KeeperAction {
-                        market: *market_key,
-                        what: format!("pay bond of round {}", b.round),
-                        ixs: vec![
-                            ix::create_ata_idempotent(keeper, &b.poster, &k.collateral_mint, &k.collateral_program),
-                            ix::claim_bond(&k, &b.poster, b.round),
-                        ],
-                    });
-                }
-            }
-        }
-        let votes = rpc.program_accounts(&PROGRAM_ID, &f(predicant::state::Vote::DISCRIMINATOR)).await?;
-        for (_, a) in votes {
-            if let Some(v) = crate::decode_vote(&a.data) {
-                if !v.claimed {
-                    out.push(KeeperAction {
-                        market: *market_key,
-                        what: "pay a vote".into(),
-                        ixs: vec![
-                            ix::create_ata_idempotent(keeper, &v.voter, &k.collateral_mint, &k.collateral_program),
-                            ix::claim_vote(&k, &v.voter),
+                            ix::create_ata_idempotent(keeper, &bounty_owner, &k.collateral_mint, &k.collateral_program),
+                            ix::settle(&k, keeper, &bounty_owner),
                         ],
                     });
                 }

@@ -7,6 +7,8 @@ pub enum Cmp {
     Gt,
     Lte,
     Lt,
+    Eq,
+    Ne,
 }
 
 impl Cmp {
@@ -16,6 +18,8 @@ impl Cmp {
             Cmp::Gt => observed > threshold,
             Cmp::Lte => observed <= threshold,
             Cmp::Lt => observed < threshold,
+            Cmp::Eq => observed == threshold,
+            Cmp::Ne => observed != threshold,
         }
     }
 }
@@ -42,8 +46,8 @@ pub enum Rule {
     TokenSupply { mint: Pubkey, cmp: Cmp, threshold: u64 },
     /// YES if the token account's balance, read on-chain at or after close, satisfies the comparison.
     TokenBalance { account: Pubkey, cmp: Cmp, threshold: u64 },
-    /// A question in words, settled by bonded proposals, escalating disputes and,
-    /// if disputes continue, a staked commit–reveal vote.
+    /// Retired: questions in words decided by votes. No new ones can be
+    /// created; any that exist settle INVALID after close (every token pays half).
     Question {
         #[max_len(280)]
         text: String,
@@ -51,6 +55,140 @@ pub enum Rule {
         source: String,
         proposal_bond: u64,
     },
+    /// YES if, before close, a statement that `threshold` of the listed
+    /// registered witnesses signed shows that fetching `url` satisfied `check`
+    /// (and was fetched at most `max_age_secs` before it was posted). NO at
+    /// close otherwise. No votes, no judges: the witnesses are fixed up front.
+    WebProof {
+        #[max_len(200)]
+        url: String,
+        check: WebCheck,
+        /// Ethereum-style secp256k1 addresses of registered witnesses.
+        #[max_len(5)]
+        witnesses: Vec<[u8; 20]>,
+        threshold: u8,
+        max_age_secs: u32,
+    },
+}
+
+/// What a witness checks in the fetched page. Deterministic: the same bytes
+/// always give the same answer.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub enum WebCheck {
+    /// The response body contains this exact text (case-sensitive, UTF-8).
+    TextContains {
+        #[max_len(96)]
+        text: String,
+    },
+    /// The body is JSON and the value at `pointer` (RFC 6901) equals `value`,
+    /// itself a JSON literal: `"announced"`, `true`, `3`, `null`.
+    JsonEquals {
+        #[max_len(96)]
+        pointer: String,
+        #[max_len(96)]
+        value: String,
+    },
+    /// The body is JSON and the number at `pointer`, read as a fixed-point
+    /// value with `decimals` digits, satisfies `cmp` against `value`.
+    JsonNumber {
+        #[max_len(96)]
+        pointer: String,
+        cmp: Cmp,
+        value: i64,
+        decimals: u8,
+    },
+}
+
+/// What a witness signs: the exact request, what it found and when.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub struct WebStatement {
+    pub version: u8,
+    #[max_len(200)]
+    pub url: String,
+    pub check: WebCheck,
+    /// Unix time the witness fetched the page.
+    pub fetched_at: i64,
+    pub http_status: u16,
+    /// SHA-256 of the response body.
+    pub content_sha256: [u8; 32],
+    /// The value found (JSON checks) or the matched text (text checks).
+    #[max_len(96)]
+    pub extracted: String,
+    /// Whether the check held.
+    pub holds: bool,
+}
+
+impl WebStatement {
+    pub const DOMAIN: &'static [u8] = b"predicant-witness-statement-v1";
+}
+
+/// A registered witness: anyone can run one. Its record is public reputation.
+#[account]
+#[derive(InitSpace)]
+pub struct Witness {
+    pub address: [u8; 20],
+    pub operator: Pubkey,
+    pub bump: u8,
+    #[max_len(48)]
+    pub name: String,
+    #[max_len(120)]
+    pub endpoint: String,
+    /// Lamports staked (held by this account on top of its rent).
+    pub stake: u64,
+    pub registered_slot: u64,
+    /// Non-zero once the operator asked to withdraw: the witness can no longer
+    /// attest, and the stake unlocks at this slot.
+    pub unbond_at_slot: u64,
+    pub slashed: bool,
+    /// Proofs it signed that settled a market.
+    pub attestations: u64,
+    pub last_attested_slot: u64,
+}
+
+impl Witness {
+    pub const SEED: &'static [u8] = b"witness";
+    pub const REGISTER_DOMAIN: &'static [u8] = b"predicant-witness-register-v1";
+    pub fn active(&self) -> bool {
+        !self.slashed && self.unbond_at_slot == 0
+    }
+}
+
+/// One witness's own fetch, as submitted with a proof. With the market's URL
+/// and check and the shared extracted value, it rebuilds the exact statement
+/// that witness signed.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub struct Sighting {
+    pub fetched_at: i64,
+    pub http_status: u16,
+    pub content_sha256: [u8; 32],
+    pub signature: [u8; 65],
+}
+
+/// One witness's part of a settled proof (stored without the signature bytes'
+/// interpretation: anyone can re-verify them from the market's rule).
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub struct WitnessSighting {
+    pub address: [u8; 20],
+    pub sighting: Sighting,
+}
+
+/// The proof that settled a web-proof market, kept on-chain for anyone to check.
+#[account]
+#[derive(InitSpace)]
+pub struct WebProofRecord {
+    pub market: Pubkey,
+    pub bump: u8,
+    #[max_len(96)]
+    pub extracted: String,
+    #[max_len(5)]
+    pub sightings: Vec<WitnessSighting>,
+    pub posted_by: Pubkey,
+    pub posted_slot: u64,
+    pub posted_ts: i64,
+}
+
+impl WebProofRecord {
+    pub const SEED: &'static [u8] = b"webproof";
 }
 
 /// The part of a market that defines *what is being predicted*. Its hash is the
@@ -160,7 +298,8 @@ pub struct Market {
     pub challenge_end_slot: u64,
     pub settled_slot: u64,
 
-    // Question markets
+    // Legacy fields from retired Question markets (unused; kept so existing
+    // accounts keep their layout).
     pub dispute_round: u8,
     pub proposed_outcome: u8,
     pub current_bond: u64,
@@ -249,46 +388,3 @@ impl Batch {
     pub const SEED: &'static [u8] = b"batch";
 }
 
-/// A staked vote on a Question market (commit, then reveal).
-#[account]
-#[derive(InitSpace)]
-pub struct Vote {
-    pub market: Pubkey,
-    pub voter: Pubkey,
-    pub bump: u8,
-    pub stake: u64,
-    pub commitment: [u8; 32],
-    pub revealed: bool,
-    pub choice: u8,
-    pub claimed: bool,
-    /// YES and NO tokens the voter's wallet held in this market when committing
-    /// (disclosed so conflicts of interest are visible).
-    pub yes_held: u64,
-    pub no_held: u64,
-}
-
-impl Vote {
-    pub const SEED: &'static [u8] = b"vote";
-}
-
-/// A bond posted by a proposer or disputer on a Question market.
-#[account]
-#[derive(InitSpace)]
-pub struct Bond {
-    pub market: Pubkey,
-    pub poster: Pubkey,
-    pub bump: u8,
-    pub round: u8,
-    pub outcome: u8,
-    pub amount: u64,
-    pub claimed: bool,
-    /// Where the evidence for this outcome can be read (e.g. an archived web page).
-    #[max_len(200)]
-    pub evidence_uri: String,
-    /// SHA-256 of the evidence content, so a later change to the page shows.
-    pub evidence_hash: [u8; 32],
-}
-
-impl Bond {
-    pub const SEED: &'static [u8] = b"bond";
-}

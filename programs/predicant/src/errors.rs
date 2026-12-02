@@ -98,6 +98,22 @@ pub enum PredicantError {
     ObservationNotAlone,
     #[msg("Collateral must be a classic SPL token mint")]
     UnsupportedCollateral,
-    #[msg("Evidence is required: a link of at most 200 characters")]
-    BadEvidence,
+    #[msg("A witness signature is malformed or does not verify")]
+    BadSignature,
+    #[msg("This witness is not registered, is unbonding, or was slashed")]
+    WitnessInactive,
+    #[msg("The statement does not match the market's rule")]
+    StatementMismatch,
+    #[msg("The statement's check did not hold")]
+    CheckDidNotHold,
+    #[msg("The statement was fetched outside the allowed window")]
+    StatementTooOld,
+    #[msg("Not enough distinct listed witnesses signed")]
+    NotEnoughWitnesses,
+    #[msg("The two statements do not contradict each other")]
+    NoEquivocation,
+    #[msg("The stake is still locked")]
+    StakeLocked,
+    #[msg("Questions decided by votes are retired; use a web-proof market")]
+    QuestionsRetired,
 }

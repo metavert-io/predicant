@@ -108,31 +108,31 @@ pub struct SetsMinted {
 
 #[event]
 #[derive(Debug, Clone)]
-pub struct Proposed {
-    pub market: Pubkey,
-    pub by: Pubkey,
-    pub outcome: u8,
-    pub bond: u64,
-    pub round: u8,
-    pub challenge_end_slot: u64,
-    pub evidence_uri: String,
-    pub evidence_hash: [u8; 32],
-}
-
-#[event]
-#[derive(Debug, Clone)]
-pub struct VoteCommitted {
-    pub market: Pubkey,
-    pub voter: Pubkey,
+pub struct WitnessRegistered {
+    pub witness: Pubkey,
+    pub address: [u8; 20],
+    pub operator: Pubkey,
     pub stake: u64,
-    pub yes_held: u64,
-    pub no_held: u64,
 }
 
 #[event]
 #[derive(Debug, Clone)]
-pub struct VotingStarted {
+pub struct WitnessSlashed {
+    pub witness: Pubkey,
+    pub address: [u8; 20],
+    pub reporter: Pubkey,
+    pub reward: u64,
+    pub burned: u64,
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct WebProven {
     pub market: Pubkey,
-    pub commit_end_slot: u64,
-    pub reveal_end_slot: u64,
+    pub url: String,
+    pub fetched_at: i64,
+    pub content_sha256: [u8; 32],
+    pub extracted: String,
+    pub signers: Vec<[u8; 20]>,
+    pub by: Pubkey,
 }

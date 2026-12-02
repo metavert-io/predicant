@@ -13,12 +13,9 @@ use crate::state::*;
 use crate::util;
 
 pub const MAX_CHALLENGE_SLOTS: u32 = 864_000; // ~48 hours at 200 ms
-/// Questions in words need time for someone to notice and dispute a wrong
-/// proposal: at least about an hour (24 hours is recommended).
-pub const MIN_QUESTION_CHALLENGE_SLOTS: u32 = 18_000;
+
 /// Price markets need a real window for an earlier reading to replace a later one.
 pub const MIN_PRICE_CHALLENGE_SLOTS: u32 = 10;
-pub const QUESTION_BUDGET_MULTIPLE: u64 = 25;
 
 #[derive(Accounts)]
 #[instruction(event_id: [u8; 32])]
@@ -95,22 +92,36 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
             require!(params.challenge_slots >= MIN_PRICE_CHALLENGE_SLOTS, PredicantError::BadRule);
         }
         Rule::TokenSupply { .. } | Rule::TokenBalance { .. } => {}
-        Rule::Question { text, proposal_bond, .. } => {
-            require!(!text.is_empty() && text.len() <= 280, PredicantError::BadRule);
-            require!(*proposal_bond > 0, PredicantError::BadRule);
+        Rule::Question { .. } => return err!(PredicantError::QuestionsRetired),
+        Rule::WebProof { url, check, witnesses, threshold, max_age_secs } => {
             require!(
-                params.max_vault > 0
-                    && params.max_vault <= proposal_bond.saturating_mul(QUESTION_BUDGET_MULTIPLE),
+                url.starts_with("https://") && url.len() <= 200 && !url.chars().any(|c| c.is_whitespace()),
                 PredicantError::BadRule
             );
-            require!(params.challenge_slots >= MIN_QUESTION_CHALLENGE_SLOTS, PredicantError::BadRule);
+            match check {
+                WebCheck::TextContains { text } => require!(!text.is_empty() && text.len() <= 96, PredicantError::BadRule),
+                WebCheck::JsonEquals { pointer, value } => {
+                    require!(pointer.is_empty() || pointer.starts_with('/'), PredicantError::BadRule);
+                    require!(!value.is_empty() && value.len() <= 96, PredicantError::BadRule);
+                }
+                WebCheck::JsonNumber { pointer, decimals, .. } => {
+                    require!(pointer.is_empty() || pointer.starts_with('/'), PredicantError::BadRule);
+                    require!(*decimals <= 18, PredicantError::BadRule);
+                }
+            }
+            require!(!witnesses.is_empty() && witnesses.len() <= 5, PredicantError::BadRule);
+            for (i, w) in witnesses.iter().enumerate() {
+                require!(!witnesses[..i].contains(w), PredicantError::BadRule);
+            }
+            require!(*threshold >= 1 && (*threshold as usize) <= witnesses.len(), PredicantError::BadRule);
+            require!((30..=600).contains(max_age_secs), PredicantError::BadRule);
         }
     }
     Ok(())
 }
 
-pub fn handler(
-    ctx: Context<CreateMarket>,
+pub fn handler<'info>(
+    ctx: Context<'info, CreateMarket<'info>>,
     event_id: [u8; 32],
     spec: EventSpec,
     params: MarketParams,
@@ -125,9 +136,19 @@ pub fn handler(
         PredicantError::UnsupportedCollateral
     );
     validate(&spec, &params, clock.unix_timestamp)?;
+    // Every listed witness must be registered and active when the market opens
+    // (their Witness accounts are passed as remaining accounts, in order).
+    if let Rule::WebProof { witnesses, .. } = &spec.rule {
+        require!(ctx.remaining_accounts.len() == witnesses.len(), PredicantError::WitnessInactive);
+        for (address, info) in witnesses.iter().zip(ctx.remaining_accounts.iter()) {
+            let (want, _) = Pubkey::find_program_address(&[Witness::SEED, address.as_ref()], ctx.program_id);
+            require_keys_eq!(info.key(), want, PredicantError::WitnessInactive);
+            let w: Account<Witness> = Account::try_from(info)?;
+            require!(w.active(), PredicantError::WitnessInactive);
+        }
+    }
 
     let (q_yes, q_no, subsidy) = lmsr::opening(params.b, params.initial_price_bps);
-    let is_question = matches!(spec.rule, Rule::Question { .. });
 
     let m = &mut ctx.accounts.market;
     m.version = 1;
@@ -153,7 +174,7 @@ pub fn handler(
     m.batch_slots = params.batch_slots;
     m.challenge_slots = params.challenge_slots;
     m.keeper_bounty = params.keeper_bounty;
-    m.max_vault = if is_question { params.max_vault } else { u64::MAX };
+    m.max_vault = if params.max_vault == 0 { u64::MAX } else { params.max_vault };
     m.status = status::TRADING;
     m.outcome = outcome::NONE;
 

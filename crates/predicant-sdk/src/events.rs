@@ -14,9 +14,9 @@ pub enum Event {
     Settled(ev::Settled),
     Redeemed(ev::Redeemed),
     SetsMinted(ev::SetsMinted),
-    Proposed(ev::Proposed),
-    VotingStarted(ev::VotingStarted),
-    VoteCommitted(ev::VoteCommitted),
+    WitnessRegistered(ev::WitnessRegistered),
+    WitnessSlashed(ev::WitnessSlashed),
+    WebProven(ev::WebProven),
 }
 
 fn decode<T: AnchorDeserialize + Discriminator>(data: &[u8]) -> Option<T> {
@@ -36,9 +36,9 @@ pub fn decode_event(data: &[u8]) -> Option<Event> {
         .or_else(|| decode::<ev::Settled>(data).map(Event::Settled))
         .or_else(|| decode::<ev::Redeemed>(data).map(Event::Redeemed))
         .or_else(|| decode::<ev::SetsMinted>(data).map(Event::SetsMinted))
-        .or_else(|| decode::<ev::Proposed>(data).map(Event::Proposed))
-        .or_else(|| decode::<ev::VotingStarted>(data).map(Event::VotingStarted))
-        .or_else(|| decode::<ev::VoteCommitted>(data).map(Event::VoteCommitted))
+        .or_else(|| decode::<ev::WitnessRegistered>(data).map(Event::WitnessRegistered))
+        .or_else(|| decode::<ev::WitnessSlashed>(data).map(Event::WitnessSlashed))
+        .or_else(|| decode::<ev::WebProven>(data).map(Event::WebProven))
 }
 
 /// Every Predicant event in a transaction's logs, in order. Only "Program

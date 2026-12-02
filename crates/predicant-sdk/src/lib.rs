@@ -15,11 +15,13 @@ pub mod render;
 pub mod rpc;
 pub mod tx;
 pub mod view;
+pub mod witness;
 
 pub use predicant::clearing;
 pub use predicant::lmsr;
 pub use predicant::state::{
-    batch_status, order_state, outcome, side, status, Batch, Cmp, EventSpec, Market, MarketParams, Order, Rule,
+    batch_status, order_state, outcome, side, status, Batch, Cmp, EventSpec, Market, MarketParams, Order, Rule, WebCheck,
+    Sighting, WebProofRecord, WebStatement, Witness,
 };
 pub use predicant::ID as PROGRAM_ID;
 
@@ -41,14 +43,14 @@ pub fn decode_batch(data: &[u8]) -> Option<Batch> {
     Batch::try_deserialize(&mut d).ok()
 }
 
-pub fn decode_bond(data: &[u8]) -> Option<predicant::state::Bond> {
+pub fn decode_witness(data: &[u8]) -> Option<Witness> {
     let mut d = data;
-    predicant::state::Bond::try_deserialize(&mut d).ok()
+    Witness::try_deserialize(&mut d).ok()
 }
 
-pub fn decode_vote(data: &[u8]) -> Option<predicant::state::Vote> {
+pub fn decode_web_proof(data: &[u8]) -> Option<WebProofRecord> {
     let mut d = data;
-    predicant::state::Vote::try_deserialize(&mut d).ok()
+    WebProofRecord::try_deserialize(&mut d).ok()
 }
 
 pub fn market_discriminator() -> &'static [u8] {

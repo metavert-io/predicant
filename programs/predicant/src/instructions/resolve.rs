@@ -163,6 +163,7 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
             Rule::TokenSupply { cmp, threshold, .. } | Rule::TokenBalance { cmp, threshold, .. } => {
                 cmp.holds(m.obs_value, *threshold as i128)
             }
+            Rule::WebProof { .. } => m.obs_value == 1,
             Rule::Question { .. } => return err!(PredicantError::WrongRule),
         };
         (if yes { outcome::YES } else { outcome::NO }, m.obs_by)
@@ -175,6 +176,16 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
                     clock.unix_timestamp > m.close_ts + *max_delay_secs as i64 + INVALID_GRACE_SECS,
                     PredicantError::NothingToSettle
                 );
+                (outcome::INVALID, settler)
+            }
+            // No statement was shown before close: the page never said it in time.
+            Rule::WebProof { .. } => {
+                require!(clock.unix_timestamp >= m.close_ts, PredicantError::NothingToSettle);
+                (outcome::NO, settler)
+            }
+            // Retired question markets: nobody decides; every token pays half.
+            Rule::Question { .. } => {
+                require!(clock.unix_timestamp >= m.close_ts, PredicantError::NothingToSettle);
                 (outcome::INVALID, settler)
             }
             _ => return err!(PredicantError::NothingToSettle),

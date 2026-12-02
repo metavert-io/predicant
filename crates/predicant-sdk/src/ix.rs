@@ -82,6 +82,13 @@ pub fn create_and_open(
         .to_account_metas(None),
         data::CreateMarket { event_id, spec: spec.clone(), params: params.clone() }.data(),
     );
+    let mut create = create;
+    // Web-proof markets check that every listed witness is registered.
+    if let crate::Rule::WebProof { witnesses, .. } = &spec.rule {
+        for w in witnesses {
+            create.accounts.push(AccountMeta::new_readonly(pda::witness(w), false));
+        }
+    }
     let open = ix(
         acc::OpenMarket {
             creator: *creator,
@@ -315,94 +322,72 @@ pub fn compute_limit(units: u32) -> Instruction {
     }
 }
 
-// ---------------------------------------------------------------- Question markets
+// ---------------------------------------------------------------- witnesses and web proofs
 
-pub use predicant::instructions::question::vote_commitment;
+pub fn register_witness(operator: &Pubkey, address: [u8; 20], proof: [u8; 65], name: &str, endpoint: &str, stake: u64) -> Instruction {
+    ix(
+        acc::RegisterWitness { operator: *operator, witness: pda::witness(&address), system_program: system_program::ID }
+            .to_account_metas(None),
+        data::RegisterWitness { address, proof, name: name.into(), endpoint: endpoint.into(), stake }.data(),
+    )
+}
 
-/// Propose (round 0) or dispute (round = current + 1) a Question market's
-/// outcome, with a link to the evidence and its SHA-256 (zeros if not hashed).
-pub fn post_bond(
-    k: &MarketKeys,
-    poster: &Pubkey,
-    round: u8,
-    choice: u8,
-    evidence_uri: &str,
-    evidence_hash: [u8; 32],
+fn manage(operator: &Pubkey, address: &[u8; 20]) -> Vec<AccountMeta> {
+    acc::ManageWitness { operator: *operator, witness: pda::witness(address), system_program: system_program::ID }
+        .to_account_metas(None)
+}
+
+pub fn add_stake(operator: &Pubkey, address: &[u8; 20], amount: u64) -> Instruction {
+    ix(manage(operator, address), data::AddStake { amount }.data())
+}
+
+pub fn update_witness(operator: &Pubkey, address: &[u8; 20], name: &str, endpoint: &str) -> Instruction {
+    ix(manage(operator, address), data::UpdateWitness { name: name.into(), endpoint: endpoint.into() }.data())
+}
+
+pub fn request_unbond(operator: &Pubkey, address: &[u8; 20]) -> Instruction {
+    ix(manage(operator, address), data::RequestUnbond {}.data())
+}
+
+pub fn withdraw_stake(operator: &Pubkey, address: &[u8; 20]) -> Instruction {
+    ix(manage(operator, address), data::WithdrawStake {}.data())
+}
+
+pub const INCINERATOR: Pubkey = Pubkey::from_str_const("1nc1nerator11111111111111111111111111111111");
+
+pub fn slash_witness(
+    reporter: &Pubkey,
+    address: &[u8; 20],
+    a: crate::WebStatement,
+    sig_a: [u8; 65],
+    b: crate::WebStatement,
+    sig_b: [u8; 65],
 ) -> Instruction {
     ix(
-        acc::PostBond {
-            poster: *poster,
-            market: k.market,
-            bond: pda::bond(&k.market, round),
-            collateral_mint: k.collateral_mint,
-            poster_collateral: k.collateral_ata(poster),
-            escrow: pda::escrow(&k.market),
-            collateral_program: k.collateral_program,
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
-        data::PostBond { round, choice, evidence_uri: evidence_uri.to_string(), evidence_hash }.data(),
+        acc::SlashWitness { reporter: *reporter, witness: pda::witness(address), incinerator: INCINERATOR }
+            .to_account_metas(None),
+        data::SlashWitness { a, sig_a, b, sig_b }.data(),
     )
 }
 
-pub fn commit_vote(k: &MarketKeys, voter: &Pubkey, commitment: [u8; 32], stake: u64) -> Instruction {
-    ix(
-        acc::CommitVote {
-            voter: *voter,
-            market: k.market,
-            vote: pda::vote(&k.market, voter),
-            collateral_mint: k.collateral_mint,
-            voter_collateral: k.collateral_ata(voter),
-            escrow: pda::escrow(&k.market),
-            voter_yes: pda::outcome_ata(voter, &k.yes_mint),
-            voter_no: pda::outcome_ata(voter, &k.no_mint),
-            collateral_program: k.collateral_program,
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
-        data::CommitVote { commitment, stake }.data(),
-    )
-}
-
-pub fn reveal_vote(k: &MarketKeys, voter: &Pubkey, choice: u8, salt: [u8; 32]) -> Instruction {
-    ix(
-        acc::RevealVote { voter: *voter, market: k.market, vote: pda::vote(&k.market, voter) }.to_account_metas(None),
-        data::RevealVote { choice, salt }.data(),
-    )
-}
-
-pub fn settle_question(k: &MarketKeys, settler: &Pubkey) -> Instruction {
-    ix(
-        acc::SettleQuestion {
-            settler: *settler,
-            market: k.market,
-            collateral_mint: k.collateral_mint,
-            escrow: pda::escrow(&k.market),
-            bounty_to: k.collateral_ata(settler),
-            collateral_program: k.collateral_program,
-        }
-        .to_account_metas(None),
-        data::SettleQuestion {}.data(),
-    )
-}
-
-fn claim_stake_accounts(k: &MarketKeys, to_owner: &Pubkey, extra: Pubkey) -> Vec<AccountMeta> {
-    let mut metas = acc::ClaimStake {
-        market: k.market,
-        collateral_mint: k.collateral_mint,
-        escrow: pda::escrow(&k.market),
-        to: k.collateral_ata(to_owner),
-        collateral_program: k.collateral_program,
+/// Post witnesses' sightings for a web-proof market. `signers` are the witness
+/// addresses in the same order as `sightings`.
+pub fn observe_web(
+    market: &Pubkey,
+    observer: &Pubkey,
+    extracted: &str,
+    sightings: Vec<predicant::state::Sighting>,
+    signers: &[[u8; 20]],
+) -> Instruction {
+    let mut metas = acc::ObserveWeb {
+        observer: *observer,
+        market: *market,
+        record: pda::web_proof(market),
+        system_program: system_program::ID,
     }
     .to_account_metas(None);
-    metas.push(AccountMeta::new(extra, false));
-    metas
-}
-
-pub fn claim_bond(k: &MarketKeys, poster: &Pubkey, round: u8) -> Instruction {
-    ix(claim_stake_accounts(k, poster, pda::bond(&k.market, round)), data::ClaimBond { round }.data())
-}
-
-pub fn claim_vote(k: &MarketKeys, voter: &Pubkey) -> Instruction {
-    ix(claim_stake_accounts(k, voter, pda::vote(&k.market, voter)), data::ClaimVote { voter: *voter }.data())
+    for s in signers {
+        metas.push(AccountMeta::new(pda::witness(s), false));
+    }
+    ix(metas, data::ObserveWeb { extracted: extracted.into(), sightings }.data())
 }

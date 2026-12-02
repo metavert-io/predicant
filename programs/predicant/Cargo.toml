@@ -28,6 +28,8 @@ fixed = "1"
 solana-sha256-hasher = "3"
 solana-security-txt = "1"
 solana-instructions-sysvar = "3"
+solana-secp256k1-recover = "3"
+solana-keccak-hasher = "3"
 
 [dev-dependencies]
 litesvm = "0.15.0"

@@ -12,6 +12,8 @@ fn cmp_name(c: Cmp) -> &'static str {
         Cmp::Gt => "gt",
         Cmp::Lte => "lte",
         Cmp::Lt => "lt",
+        Cmp::Eq => "eq",
+        Cmp::Ne => "ne",
     }
 }
 
@@ -39,7 +41,66 @@ pub fn rule_json(rule: &Rule) -> Value {
             json!({"kind": "token_balance", "account": account.to_string(), "cmp": cmp_name(*cmp), "threshold": threshold})
         }
         Rule::Question { text, source, proposal_bond } => {
-            json!({"kind": "question", "text": text, "source": source, "proposal_bond": proposal_bond})
+            json!({"kind": "question", "text": text, "source": source, "proposal_bond": proposal_bond, "retired": true})
+        }
+        Rule::WebProof { url, check, witnesses, threshold, max_age_secs } => json!({
+            "kind": "web_proof",
+            "url": url,
+            "host": render::host_of(url),
+            "check": check_json(check),
+            "check_text": render::check_text(check),
+            "witnesses": witnesses.iter().map(crate::witness::address_hex).collect::<Vec<_>>(),
+            "threshold": threshold,
+            "max_age_secs": max_age_secs,
+        }),
+    }
+}
+
+pub fn check_json(c: &crate::WebCheck) -> Value {
+    match c {
+        crate::WebCheck::TextContains { text } => json!({"type": "text_contains", "text": text}),
+        crate::WebCheck::JsonEquals { pointer, value } => json!({"type": "json_equals", "pointer": pointer, "value": value}),
+        crate::WebCheck::JsonNumber { pointer, cmp, value, decimals } => {
+            json!({"type": "json_number", "pointer": pointer, "cmp": cmp_name(*cmp), "value": value, "decimals": decimals})
+        }
+    }
+}
+
+/// The rule as a deterministic, symbolic listing: exactly what code checks.
+pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
+    let close = render::fmt_time(close_ts);
+    match rule {
+        Rule::PythPrice { feed_id, cmp, threshold, expo, max_conf_bps, max_delay_secs } => format!(
+            "rule        pyth_price\nfeed        {}\nreading     first PriceUpdateV2 with publish_time >= {close}\n            and publish_time <= close + {max_delay_secs}s, verified by the Pyth receiver\n            conf <= {:.2}% of price; earliest valid reading replaces later ones\nYES  iff    price {} {}\nINVALID     if no valid reading is posted by close + {max_delay_secs}s + 600s",
+            crate::feeds::by_id(feed_id).map(|f| f.symbol.to_string()).unwrap_or_else(|| hex::encode(feed_id)),
+            *max_conf_bps as f64 / 100.0,
+            render::cmp_symbol(*cmp),
+            render::fmt_scaled(*threshold as i128, *expo),
+        ),
+        Rule::TokenSupply { mint, cmp, threshold } => format!(
+            "rule        token_supply\nmint        {mint}\nreading     supply at the first observation at or after {close}\n            (observation must be alone in its transaction; closed mint reads 0)\nYES  iff    supply {} {threshold}",
+            render::cmp_symbol(*cmp)
+        ),
+        Rule::TokenBalance { account, cmp, threshold } => format!(
+            "rule        token_balance\naccount     {account}\nreading     amount at the first observation at or after {close}\n            (observation must be alone in its transaction; closed account reads 0)\nYES  iff    amount {} {threshold}",
+            render::cmp_symbol(*cmp)
+        ),
+        Rule::Question { .. } => format!("rule        retired_question\nresult      INVALID after {close} (every token pays 0.5)"),
+        Rule::WebProof { url, check, witnesses, threshold, max_age_secs } => {
+            let check_line = match check {
+                crate::WebCheck::TextContains { text } => format!("body contains {:?}", text),
+                crate::WebCheck::JsonEquals { pointer, value } => format!("json_pointer({pointer:?}) == {value}"),
+                crate::WebCheck::JsonNumber { pointer, cmp, value, decimals } => format!(
+                    "fixed_point(json_pointer({pointer:?}), {decimals}) {} {value}",
+                    render::cmp_symbol(*cmp)
+                ),
+            };
+            format!(
+                "rule        web_proof\nrequest     GET {url}  (no cookies, no redirects)\ncheck       http_status in 200..299 and {check_line}\nwitnesses   {threshold} of {}:\n{}\nwindow      fetched_at >= {}, posted before {close},\n            posted_at - fetched_at <= {max_age_secs}s\nYES  iff    a statement satisfying check is signed by >= {threshold} listed witnesses\n            that are registered, staked and not unbonding when it is posted\nNO          otherwise, at {close}",
+                witnesses.len(),
+                witnesses.iter().map(|w| format!("              {}", crate::witness::address_hex(w))).collect::<Vec<_>>().join("\n"),
+                render::fmt_time(created_ts),
+            )
         }
     }
 }
@@ -61,6 +122,7 @@ pub fn market_view(key: &Pubkey, m: &Market, vault_balance: Option<u64>, open_ba
         "rule_kind": render::rule_kind(&m.rule),
         "rule": rule_json(&m.rule),
         "rule_text": render::rule_text(&m.rule, m.close_ts),
+        "rule_symbolic": rule_symbolic(&m.rule, m.close_ts, m.created_ts),
         "close_ts": m.close_ts,
         "created_ts": m.created_ts,
         "status": status_name(m.status),
@@ -95,18 +157,7 @@ pub fn market_view(key: &Pubkey, m: &Market, vault_balance: Option<u64>, open_ba
             "by": m.obs_by.to_string(),
             "challenge_end_slot": m.challenge_end_slot,
         }) } else { Value::Null },
-        "question": if is_question { json!({
-            "proposed_outcome": outcome_name(m.proposed_outcome),
-            "current_bond": m.current_bond,
-            "dispute_round": m.dispute_round,
-            "challenge_end_slot": m.challenge_end_slot,
-            "vote_commit_end_slot": m.vote_commit_end_slot,
-            "vote_reveal_end_slot": m.vote_reveal_end_slot,
-            "votes": {"yes": m.votes[1], "no": m.votes[2], "invalid": m.votes[3]},
-            "total_stake": m.total_stake,
-            "bond_totals": {"yes": m.bond_totals[1], "no": m.bond_totals[2], "invalid": m.bond_totals[3]},
-            "tied": m.tied,
-        }) } else { Value::Null },
+        "retired": is_question,
         "slot": slot,
     })
 }

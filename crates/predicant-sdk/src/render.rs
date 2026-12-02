@@ -13,6 +13,8 @@ pub fn cmp_symbol(c: Cmp) -> &'static str {
         Cmp::Gt => ">",
         Cmp::Lte => "≤",
         Cmp::Lt => "<",
+        Cmp::Eq => "=",
+        Cmp::Ne => "≠",
     }
 }
 
@@ -22,6 +24,8 @@ pub fn cmp_words(c: Cmp) -> &'static str {
         Cmp::Gt => "above",
         Cmp::Lte => "at or below",
         Cmp::Lt => "below",
+        Cmp::Eq => "exactly",
+        Cmp::Ne => "anything but",
     }
 }
 
@@ -88,6 +92,36 @@ pub fn title(rule: &Rule, close_ts: i64, collateral_decimals: u8) -> String {
             let _ = collateral_decimals;
             text.clone()
         }
+        Rule::WebProof { url, check, .. } => format!("{} — {} by {}", host_of(url), check_short(check), when),
+    }
+}
+
+pub fn host_of(url: &str) -> String {
+    url.trim_start_matches("https://").split(['/', '?', '#']).next().unwrap_or(url).to_string()
+}
+
+pub fn check_short(c: &crate::WebCheck) -> String {
+    match c {
+        crate::WebCheck::TextContains { text } => format!("page shows \"{text}\""),
+        crate::WebCheck::JsonEquals { pointer, value } => format!("{pointer} = {value}"),
+        crate::WebCheck::JsonNumber { pointer, cmp, value, decimals } => {
+            format!("{pointer} {} {}", cmp_symbol(*cmp), fmt_scaled(*value as i128, -(*decimals as i32)))
+        }
+    }
+}
+
+/// The check in words.
+pub fn check_text(c: &crate::WebCheck) -> String {
+    match c {
+        crate::WebCheck::TextContains { text } => format!("the page contains the exact text \"{text}\" (case-sensitive)"),
+        crate::WebCheck::JsonEquals { pointer, value } => {
+            format!("the response is JSON and the value at {pointer} is exactly {value}")
+        }
+        crate::WebCheck::JsonNumber { pointer, cmp, value, decimals } => format!(
+            "the response is JSON and the number at {pointer} is {} {}",
+            cmp_words(*cmp),
+            fmt_scaled(*value as i128, -(*decimals as i32))
+        ),
     }
 }
 
@@ -118,10 +152,18 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
              at or after {when}. Anyone can post the reading; the first one is final.",
             cmp_words(*cmp)
         ),
-        Rule::Question { text, source, proposal_bond } => format!(
-            "\"{text}\" Source named by the creator: {source}. After {when}, anyone may propose an outcome with a bond of \
-             {proposal_bond} base units. Anyone may dispute by doubling the bond; after two disputes the outcome goes to a \
-             staked commit–reveal vote in which INVALID is also a choice."
+        Rule::Question { text, .. } => format!(
+            "\"{text}\" This kind of market (decided by votes) is retired. Nobody decides it: after {when} it settles \
+             INVALID and every YES and NO token redeems for half."
+        ),
+        Rule::WebProof { url, check, witnesses, threshold, max_age_secs } => format!(
+            "YES if, before {when}, someone posts a statement signed by at least {threshold} of these {n} registered \
+             witnesses showing that fetching {url} (plain GET, no login) returned a successful response where {check}, \
+             fetched no more than {max_age_secs} seconds before it was posted. Otherwise the market settles NO at {when}. \
+             Nobody votes or judges: the witnesses were fixed when the market was created. Witnesses: {list}.",
+            n = witnesses.len(),
+            check = check_text(check),
+            list = witnesses.iter().map(crate::witness::address_hex).collect::<Vec<_>>().join(", "),
         ),
     }
 }
@@ -136,6 +178,7 @@ pub fn rule_kind(rule: &Rule) -> &'static str {
         Rule::TokenSupply { .. } => "token_supply",
         Rule::TokenBalance { .. } => "token_balance",
         Rule::Question { .. } => "question",
+        Rule::WebProof { .. } => "web_proof",
     }
 }
 

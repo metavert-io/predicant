@@ -13,6 +13,7 @@
 use anchor_lang::prelude::*;
 
 pub mod clearing;
+pub mod crypto;
 pub mod errors;
 pub mod events;
 pub mod instructions;
@@ -40,8 +41,8 @@ pub mod predicant {
     use super::*;
 
     /// Create a market for an event. `event_id` must equal sha256(borsh(spec)).
-    pub fn create_market(
-        ctx: Context<CreateMarket>,
+    pub fn create_market<'info>(
+        ctx: Context<'info, CreateMarket<'info>>,
         event_id: [u8; 32],
         spec: EventSpec,
         params: MarketParams,
@@ -108,41 +109,55 @@ pub mod predicant {
     }
 
     /// Question markets: propose an outcome (round 0) or dispute with twice the bond (later rounds).
-    /// Every proposal and dispute carries a link to its evidence and the
-    /// evidence's SHA-256, stored on-chain with the bond.
-    pub fn post_bond(
-        ctx: Context<PostBond>,
-        round: u8,
-        choice: u8,
-        evidence_uri: String,
-        evidence_hash: [u8; 32],
+    /// Register a witness key (with proof that the caller holds it) and its SOL stake.
+    pub fn register_witness(
+        ctx: Context<RegisterWitness>,
+        address: [u8; 20],
+        proof: [u8; 65],
+        name: String,
+        endpoint: String,
+        stake: u64,
     ) -> Result<()> {
-        question::post_bond(ctx, round, choice, evidence_uri, evidence_hash)
+        witness::register_witness(ctx, address, proof, name, endpoint, stake)
     }
 
-    /// Question markets: commit a staked vote, sha256(choice || salt || voter).
-    pub fn commit_vote(ctx: Context<CommitVote>, commitment: [u8; 32], stake: u64) -> Result<()> {
-        question::commit_vote(ctx, commitment, stake)
+    pub fn add_stake(ctx: Context<ManageWitness>, amount: u64) -> Result<()> {
+        witness::add_stake(ctx, amount)
     }
 
-    /// Question markets: reveal a committed vote.
-    pub fn reveal_vote(ctx: Context<RevealVote>, choice: u8, salt: [u8; 32]) -> Result<()> {
-        question::reveal_vote(ctx, choice, salt)
+    pub fn update_witness(ctx: Context<ManageWitness>, name: String, endpoint: String) -> Result<()> {
+        witness::update_witness(ctx, name, endpoint)
     }
 
-    /// Question markets: settle an undisputed proposal or a finished vote.
-    pub fn settle_question(ctx: Context<SettleQuestion>) -> Result<()> {
-        question::settle_question(ctx)
+    /// Stop attesting; the stake unlocks after the unbonding period.
+    pub fn request_unbond(ctx: Context<ManageWitness>) -> Result<()> {
+        witness::request_unbond(ctx)
     }
 
-    /// Question markets: pay a bond its share (bond account in remaining accounts).
-    pub fn claim_bond<'info>(ctx: Context<'info, ClaimStake<'info>>, round: u8) -> Result<()> {
-        question::claim_bond(ctx, round)
+    pub fn withdraw_stake(ctx: Context<ManageWitness>) -> Result<()> {
+        witness::withdraw_stake(ctx)
     }
 
-    /// Question markets: pay a vote its share (vote account in remaining accounts).
-    pub fn claim_vote<'info>(ctx: Context<'info, ClaimStake<'info>>, voter: Pubkey) -> Result<()> {
-        question::claim_vote(ctx, voter)
+    /// Anyone may submit two contradictory statements a witness signed about the
+    /// same fetch: the witness loses its stake (half to the reporter, half burned).
+    pub fn slash_witness(
+        ctx: Context<SlashWitness>,
+        a: state::WebStatement,
+        sig_a: [u8; 65],
+        b: state::WebStatement,
+        sig_b: [u8; 65],
+    ) -> Result<()> {
+        witness::slash_witness(ctx, a, sig_a, b, sig_b)
+    }
+
+    /// Show, before close, that the market's web check held: a statement signed
+    /// by enough of its listed witnesses. The market then settles YES.
+    pub fn observe_web<'info>(
+        ctx: Context<'info, ObserveWeb<'info>>,
+        extracted: String,
+        sightings: Vec<state::Sighting>,
+    ) -> Result<()> {
+        web::observe_web(ctx, extracted, sightings)
     }
 
     /// Creator takes fees, and after settlement any collateral beyond what winners can claim.
