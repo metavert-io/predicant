@@ -7,7 +7,7 @@ version: "Version 1.0, December 2026 (Solana devnet)"
 
 > "Yes, but who will watch the warders?"
 >
-> — Juvenal, *Satires* VI (early second century AD), translated by G. G. Ramsay (1918). His friends' advice was to lock your wife indoors; the trouble, he points out, is that she'll start with the guards
+> — Juvenal, *Satires* VI
 
 ## Abstract
 
