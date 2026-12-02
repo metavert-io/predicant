@@ -45,6 +45,9 @@ That's the core idea of this paper. Instead of hiding trust inside a decider, Pr
 
 To be precise about what zero-trust settlement is not: it is not "trustless." A web-proof market still trusts that its sources publish the truth (and that they really are independent of each other) and that no more than f of its witnesses are faulty. A price market still trusts Pyth's publishers. What changes is that those assumptions are written into the market, visible to you before you trade, and enforced by code rather than by somebody's judgment after the fact.
 
+![Two columns. Left, a decider settles it: the event happens, someone decides (a token vote, an admin key or a committee), shares pay 1 or 0. Right, zero-trust settlement: the event happens, public sources named in the rule show it, witnesses fetch and sign (n ≥ 3f + 1, any f may lie), the program checks every signature, threshold and time, and shares pay 1, 0 or 0.5.](figures/fig-trust.svg)
+*Figure 1. Where the trust sits. A decider is one point of control over the money; zero-trust settlement spreads it across declared sources and witnesses, and lets the program check the rest.*
+
 In this paper, I will cover:
 
 - **What** Predicant is: the market model, the pricing, the batches and the two kinds of evidence.
@@ -99,6 +102,9 @@ These are the rules I set before writing any code, and the ones the code still e
 
 ## 4. The protocol
 
+![A timeline of a market: create (the creator funds the subsidy), opening checks (price markets only: daily volume and an opening price bound to Pyth), trading in batches, close (orders stop 15 seconds before), evidence (a Pyth reading or n − f witness readings for each source), the challenge window, settlement as YES, NO or INVALID, and redemption.](figures/fig-lifecycle.svg)
+*Figure 2. A market's life. Every step after trading is open to anyone: posting the evidence, challenging it, settling and redeeming.*
+
 ### 4.1 Markets and rules
 
 A market is made from an event (a rule plus a close time) and parameters chosen by its creator. The SHA-256 hash of the event is its event id, so two markets on the same question share an id no matter who created them.
@@ -132,6 +138,9 @@ Clearing nets every YES order and every NO order, then prices the whole batch at
 
 Orders carry limits, and a batch's price can break some of them. The program decides which orders are left out—not whoever clears the batch, and not arrival order. It takes the groups (YES buys, YES sells, NO buys, NO sells) in a fixed order. Within a group the loosest limits fill first and orders with equal limits stand or fall together, and a binary search finds the fewest strict orders to leave out. Then it puts back whatever fits, trying each group's left-out orders from the loosest down, so an order too big to fill at the price its own size creates can't keep a smaller, fillable one out.
 
+![Six orders arrive at different moments during one batch window. Clearing nets YES against NO and prices the whole batch at one YES price p: every YES order fills at p = 47 cents, every NO order at 1 − p = 53 cents, and a YES buy with a 45-cent limit is left out and refunded in full.](figures/fig-batch.svg)
+*Figure 3. One batch, one price. The numbers are illustrative; what matters is that arrival order changes nothing and the program, not the person clearing, chooses who is left out.*
+
 A batch holds at most 32 orders, and each order pays a small placement fee that is burned, so filling a batch with orders that can never fill isn't free. Orders stop 15 seconds before close, and a batch still collecting when the deciding evidence or reading arrives is refunded whole, so nobody can trade in the same transaction as the result.
 
 The search is bounded, too: at most 26 price evaluations and at most 10⁹ base units of shares per order (1,000 shares of a six-decimal stablecoin), which keeps the worst batch I could construct at about 1.24 million of Solana's 1.4 million compute units. If the search runs out before it settles, the batch is refunded. A batch nobody clears in time can be cleared by anyone with every order refunded, so a market can never get stuck.
@@ -144,6 +153,9 @@ There is no protocol cut.
 
 I thought about one, and about a protocol wallet to fund future development, and decided against both. A wallet with an owner is a decider by another name, and the whole point is that there isn't one.
 
+![Three lanes of payments. Traders: 80% of the trading fee to the market's liquidity provider, 20% to whoever clears the batch, and the placement fee burned. The creator: the subsidy to the market maker, n times the witness fee to the listed witnesses, the keeper bounty to whoever posts the deciding reading, and a clearing reserve for clearing rewards. A witness that signed two answers: half its stake to whoever reports it, half burned.](figures/fig-fees.svg)
+*Figure 4. Where the money goes. Every payment ends with a participant or is burned; none of it reaches the protocol.*
+
 ### 4.5 Settlement by price
 
 Anyone can post a Pyth `PriceUpdateV2` account to a price market. The program checks that the receiver program owns it and fully verified it, that the feed id and exponent match, that it was published at or after close and inside the allowed delay, and that its confidence band is narrow enough.
@@ -153,6 +165,9 @@ The first update the feed published after close settles the market at once—the
 Before a price market can open, it has to show that its token is worth trading on. Thin assets are cheap to push around at the moment of settlement, so the program sets a minimum: the token must trade at least $50 million a day. A Solana program can't see trading volume, so this is the one place a price market borrows the witness machinery from section 4.6. The market lists its own panel of witnesses (n ≥ 3f + 1), and before opening, anyone posts n − f of their readings, fetched in the previous ten minutes, of the token's 24-hour volume from one of two public market-data sources the program fixes (CoinGecko's price endpoint for that Solana mint, or GeckoTerminal's, which counts volume in Solana's on-chain pools). Either one is enough, so a source that is down or rate-limiting the witnesses doesn't stop a market from opening. The program writes the source address and the check itself, so a creator can't point it at a friendlier one, and the minimum is a constant in the program, so nobody can lower it for one market.
 
 The same witnesses then read the token's price from that source, and the program requires each reading to be within 2% of a verified Pyth price published in the last minute, which it records as the market's opening price. That ties the feed to the token: a liquid token can't stand in for a thin feed, because their prices wouldn't match. A move market ("SOL up 5% by Friday") is measured from that recorded price, so the starting point is on-chain evidence rather than anyone's screenshot.
+
+![Two checks before a price market opens. First, n − f witnesses read 24-hour volume from CoinGecko or GeckoTerminal, at most ten minutes old, and it must be at least $50 million a day. Second, a verified Pyth price at most 60 seconds old and n − f witness price readings must agree within 2%, and that price is recorded as the opening price. Then the market opens, and at close the first Pyth update after close settles it.](figures/fig-price-open.svg)
+*Figure 5. Before a price market opens. The volume floor keeps thin tokens out, and the price check ties the Pyth feed to the token the market names.*
 
 ### 4.6 Settlement by web witnesses
 
@@ -168,6 +183,9 @@ A market's creator lists n registered witnesses (one to five) and a threshold. T
 
 Why n ≥ 3f + 1? It isn't Lamport's result, because with unforgeable signatures the generals can agree despite any number of traitors [21]. It's the quorum arithmetic from PBFT [22]. A claim needs n − f readings, which with n ≥ 3f + 1 is at least 2f + 1, so every claim includes at least f + 1 honest witnesses—and the f + 1 needed to challenge can't be reached by the f faulty witnesses alone.
 
+![Three panels with four witnesses, W4 faulty. A claim needs three readings, so at least two of them are honest even if W4 is among them. A challenge needs two opposite readings, so at least one is honest. W4 alone can reach neither number.](figures/fig-quorum.svg)
+*Figure 6. The thresholds with four witnesses and one allowed fault. The same arithmetic holds for any n ≥ 3f + 1.*
+
 I learned this the hard way. An earlier version used a simple majority, and a design review turned up a counterexample where two colluding witnesses out of three could post a false claim that the honest third couldn't challenge. The current thresholds came out of that.
 
 Witnesses are paid for showing up, not for agreeing. The creator funds n times the witness fee when the market opens, and each listed witness is paid once for any timely signed reading, including a failed fetch, submitted by anyone.
@@ -182,6 +200,9 @@ Witnesses protect against dishonest readers. They don't protect against a source
 
 When every source has to agree, a claim isn't complete until n − f witnesses have shown the same result on each of them. The readings are posted source by source, since one Solana transaction can't carry them all, and the challenge window starts only when the last one lands; if the deadline passes first, the market settles INVALID. When any one source is enough, a second source can stand in while the first is down or blocking the witnesses. Either way, f + 1 witnesses who saw the opposite on any listed source, within a minute of the claim's readings, void the market—a source that disagrees can't be outvoted, only shown.
 
+![A grid of four witnesses against two sources that must both agree. All four witnesses saw the result on source A and three on source B, which meets n − f = 3 on each, so the claim is complete, the challenge window starts and the market settles YES. A box below lists what voids it: f + 1 opposite readings on any listed source within a minute of the claim, or too few sources shown by the deadline.](figures/fig-sources.svg)
+*Figure 7. An agreement of sources. Each source has to clear the witness threshold on its own, and one source showing the opposite is enough to void the market.*
+
 The protocol can't tell whether two sources are really independent. A sports site and a league's own feed might both resell the same supplier's data, and nothing on-chain can see that. So that judgment belongs to the market's creator, and the market's job is to make it visible: every source's address, exactly what is checked there, how many must agree, and each source's on-chain record of sightings, disagreements and retractions sit on the market page before you trade. Over time, that record becomes a source's reputation, built from evidence rather than from anyone's opinion of it.
 
 This is where zero-trust settlement ends up. People don't decide what happened. An agreement of verifiable online sources does, read by a panel of witnesses that tolerates some of its members lying, under rules anyone can read before the first trade.
@@ -191,6 +212,9 @@ This is where zero-trust settlement ends up. People don't decide what happened. 
 INVALID pays 0.5 for every YES and every NO token. Augur did the same [10], and it preserves the value of a complete set. It also changes what a price means.
 
 If YES, NO and INVALID are the possible settlements, a YES token is worth P(YES) + ½ · P(INVALID), not P(YES). A market price therefore isn't the probability of the event, or even of a YES settlement, so the app labels it a market price and spells out the INVALID payout under it. It also means that anyone holding cheap losing tokens gains if a market goes INVALID—and the market page says that too.
+
+![A bar split into P(YES) 0.60, P(INVALID) 0.10 and P(NO) 0.30. A bracket covers all of YES and half of INVALID: a YES token is worth 0.60 + 0.05 = 0.65.](figures/fig-invalid.svg)
+*Figure 8. Why a price isn't a probability here. A YES token collects half of the INVALID case, so it trades above the chance of YES alone.*
 
 ## 5. Security and economic analysis
 

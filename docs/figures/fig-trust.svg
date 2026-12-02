@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 480" width="720" height="480" role="img" aria-label="Where the trust sits: a decider versus zero-trust settlement">
+<title>Where the trust sits: a decider versus zero-trust settlement</title>
+<defs>
+<marker id="a-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#8f8a84"/></marker>
+<marker id="a-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#c9a45a"/></marker>
+<marker id="a-y" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#63c792"/></marker>
+<marker id="a-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#ec8a76"/></marker>
+<marker id="a-s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#cdc9c4"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="719" height="479" rx="14" fill="#181512" stroke="#3a3530"/>
+<text x="24" y="40" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="600" fill="#ffffff" text-anchor="start">Where the trust sits</text>
+<text x="24" y="78" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ec8a76" text-anchor="start">A decider settles it</text>
+<text x="388" y="78" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#c9a45a" text-anchor="start">Zero-trust settlement</text>
+<rect x="24" y="96" width="318" height="58" rx="10" fill="#201c18" stroke="#57514a" stroke-width="1.3"/>
+<text x="183.0" y="130.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">The event happens</text>
+<line x1="183.0" y1="154" x2="183.0" y2="222" stroke="#8f8a84" stroke-width="1.5" marker-end="url(#a-m)"/>
+<rect x="24" y="226" width="318" height="58" rx="10" fill="#201c18" stroke="#ec8a76" stroke-width="1.3"/>
+<text x="183.0" y="242.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Someone decides</text>
+<text x="183.0" y="262.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">a token vote, an admin key</text>
+<text x="183.0" y="280.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">or a committee</text>
+<line x1="183.0" y1="284" x2="183.0" y2="352" stroke="#8f8a84" stroke-width="1.5" marker-end="url(#a-m)"/>
+<rect x="24" y="356" width="318" height="58" rx="10" fill="#201c18" stroke="#57514a" stroke-width="1.3"/>
+<text x="183.0" y="390.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Shares pay 1 or 0</text>
+<text x="24" y="446" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#8f8a84" text-anchor="start">Whoever controls the decision</text>
+<text x="24" y="464" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#8f8a84" text-anchor="start">controls the money.</text>
+<rect x="388" y="96" width="318" height="50" rx="10" fill="#201c18" stroke="#57514a" stroke-width="1.3"/>
+<text x="547.0" y="126.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">The event happens</text>
+<line x1="547.0" y1="146" x2="547.0" y2="157" stroke="#c9a45a" stroke-width="1.5" marker-end="url(#a-a)"/>
+<rect x="388" y="161" width="318" height="50" rx="10" fill="#201c18" stroke="#c9a45a" stroke-width="1.3"/>
+<text x="547.0" y="182.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Public sources show it</text>
+<text x="547.0" y="202.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">named in the rule before trading</text>
+<line x1="547.0" y1="211" x2="547.0" y2="222" stroke="#c9a45a" stroke-width="1.5" marker-end="url(#a-a)"/>
+<rect x="388" y="226" width="318" height="50" rx="10" fill="#201c18" stroke="#c9a45a" stroke-width="1.3"/>
+<text x="547.0" y="247.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Witnesses fetch and sign</text>
+<text x="547.0" y="267.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">n ≥ 3f + 1; any f of them may lie</text>
+<line x1="547.0" y1="276" x2="547.0" y2="287" stroke="#c9a45a" stroke-width="1.5" marker-end="url(#a-a)"/>
+<rect x="388" y="291" width="318" height="50" rx="10" fill="#201c18" stroke="#c9a45a" stroke-width="1.3"/>
+<text x="547.0" y="312.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">The program checks it all</text>
+<text x="547.0" y="332.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">every signature, threshold and time</text>
+<line x1="547.0" y1="341" x2="547.0" y2="352" stroke="#c9a45a" stroke-width="1.5" marker-end="url(#a-a)"/>
+<rect x="388" y="356" width="318" height="50" rx="10" fill="#201c18" stroke="#57514a" stroke-width="1.3"/>
+<text x="547.0" y="377.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Shares pay 1, 0 or 0.5</text>
+<text x="547.0" y="397.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">0.5 each when the evidence fails</text>
+<text x="388" y="446" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#8f8a84" text-anchor="start">Anyone can post the evidence.</text>
+<text x="388" y="464" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#8f8a84" text-anchor="start">Anyone can challenge it.</text>
+<line x1="365.0" y1="64" x2="365.0" y2="460" stroke="#3a3530"/>
+</svg>

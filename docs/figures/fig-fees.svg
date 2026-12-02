@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 686" width="720" height="686" role="img" aria-label="Where the money goes: every fee and payment and who receives it">
+<title>Where the money goes: every fee and payment and who receives it</title>
+<defs>
+<marker id="a-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#8f8a84"/></marker>
+<marker id="a-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#c9a45a"/></marker>
+<marker id="a-y" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#63c792"/></marker>
+<marker id="a-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#ec8a76"/></marker>
+<marker id="a-s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#cdc9c4"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="719" height="685" rx="14" fill="#181512" stroke="#3a3530"/>
+<text x="24" y="40" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="600" fill="#ffffff" text-anchor="start">Where the money goes</text>
+<text x="696" y="40" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#c9a45a" text-anchor="end">There is no protocol cut and no protocol wallet.</text>
+<rect x="24" y="122.0" width="160" height="64" rx="10" fill="#201c18" stroke="#57514a" stroke-width="1.3"/>
+<text x="104.0" y="150.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Traders</text>
+<text x="104.0" y="170.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">each filled order</text>
+<rect x="428" y="70" width="268" height="48" rx="10" fill="#201c18" stroke="#63c792" stroke-width="1.3"/>
+<text x="442" y="90.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="start">Liquidity provider</text>
+<text x="442" y="110.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="start">the market's fee vault</text>
+<path d="M 184 154.0 C 254 154.0, 338 94.0, 424 94.0" fill="none" stroke="#63c792" stroke-width="1.5" marker-end="url(#a-y)"/>
+<text x="320.0" y="86.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#cdc9c4" text-anchor="middle" stroke="#181512" stroke-width="6" stroke-linejoin="round" paint-order="stroke">80% of the trading fee</text>
+<rect x="428" y="130" width="268" height="48" rx="10" fill="#201c18" stroke="#c9a45a" stroke-width="1.3"/>
+<text x="442" y="159.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="start">Whoever clears the batch</text>
+<path d="M 184 154.0 C 254 154.0, 338 154.0, 424 154.0" fill="none" stroke="#c9a45a" stroke-width="1.5" marker-end="url(#a-a)"/>
+<text x="320.0" y="146.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#cdc9c4" text-anchor="middle" stroke="#181512" stroke-width="6" stroke-linejoin="round" paint-order="stroke">20% of the trading fee</text>
+<rect x="428" y="190" width="268" height="48" rx="10" fill="#201c18" stroke="#ec8a76" stroke-width="1.3"/>
+<text x="442" y="210.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="start">Burned</text>
+<text x="442" y="230.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="start">paid by every order, filled or not</text>
+<path d="M 184 154.0 C 254 154.0, 338 214.0, 424 214.0" fill="none" stroke="#ec8a76" stroke-width="1.5" marker-end="url(#a-n)"/>
+<text x="320.0" y="206.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#cdc9c4" text-anchor="middle" stroke="#181512" stroke-width="6" stroke-linejoin="round" paint-order="stroke">placement fee</text>
+<rect x="24" y="350.0" width="160" height="64" rx="10" fill="#201c18" stroke="#57514a" stroke-width="1.3"/>
+<text x="104.0" y="378.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">The creator</text>
+<text x="104.0" y="398.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">funds it all up front</text>
+<rect x="428" y="268" width="268" height="48" rx="10" fill="#201c18" stroke="#57514a" stroke-width="1.3"/>
+<text x="442" y="288.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="start">The market maker</text>
+<text x="442" y="308.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="start">the most the creator can lose</text>
+<path d="M 184 382.0 C 254 382.0, 338 292.0, 424 292.0" fill="none" stroke="#8f8a84" stroke-width="1.5" marker-end="url(#a-m)"/>
+<text x="320.0" y="284.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#cdc9c4" text-anchor="middle" stroke="#181512" stroke-width="6" stroke-linejoin="round" paint-order="stroke">subsidy b · ln(1 / min(p, 1 − p))</text>
+<rect x="428" y="328" width="268" height="48" rx="10" fill="#201c18" stroke="#c9a45a" stroke-width="1.3"/>
+<text x="442" y="348.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="start">Each listed witness, once</text>
+<text x="442" y="368.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="start">for any timely signed reading</text>
+<path d="M 184 382.0 C 254 382.0, 338 352.0, 424 352.0" fill="none" stroke="#c9a45a" stroke-width="1.5" marker-end="url(#a-a)"/>
+<text x="320.0" y="344.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#cdc9c4" text-anchor="middle" stroke="#181512" stroke-width="6" stroke-linejoin="round" paint-order="stroke">n × witness fee</text>
+<rect x="428" y="388" width="268" height="48" rx="10" fill="#201c18" stroke="#c9a45a" stroke-width="1.3"/>
+<text x="442" y="408.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="start">Whoever posts the deciding reading</text>
+<text x="442" y="428.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="start">or shows a claim is in doubt</text>
+<path d="M 184 382.0 C 254 382.0, 338 412.0, 424 412.0" fill="none" stroke="#c9a45a" stroke-width="1.5" marker-end="url(#a-a)"/>
+<text x="320.0" y="404.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#cdc9c4" text-anchor="middle" stroke="#181512" stroke-width="6" stroke-linejoin="round" paint-order="stroke">keeper bounty</text>
+<rect x="428" y="448" width="268" height="48" rx="10" fill="#201c18" stroke="#c9a45a" stroke-width="1.3"/>
+<text x="442" y="468.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="start">Clearing rewards</text>
+<text x="442" y="488.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="start">per batch with at least one fill</text>
+<path d="M 184 382.0 C 254 382.0, 338 472.0, 424 472.0" fill="none" stroke="#c9a45a" stroke-width="1.5" marker-end="url(#a-a)"/>
+<text x="320.0" y="464.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#cdc9c4" text-anchor="middle" stroke="#181512" stroke-width="6" stroke-linejoin="round" paint-order="stroke">clearing reserve</text>
+<rect x="24" y="548.0" width="160" height="64" rx="10" fill="#201c18" stroke="#57514a" stroke-width="1.3"/>
+<text x="104.0" y="576.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">A witness that</text>
+<text x="104.0" y="596.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">signed two answers</text>
+<rect x="428" y="526" width="268" height="48" rx="10" fill="#201c18" stroke="#63c792" stroke-width="1.3"/>
+<text x="442" y="555.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="start">Whoever reports it</text>
+<path d="M 184 580.0 C 254 580.0, 338 550.0, 424 550.0" fill="none" stroke="#63c792" stroke-width="1.5" marker-end="url(#a-y)"/>
+<text x="320.0" y="542.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#cdc9c4" text-anchor="middle" stroke="#181512" stroke-width="6" stroke-linejoin="round" paint-order="stroke">half of its stake</text>
+<rect x="428" y="586" width="268" height="48" rx="10" fill="#201c18" stroke="#ec8a76" stroke-width="1.3"/>
+<text x="442" y="615.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="start">Burned</text>
+<path d="M 184 580.0 C 254 580.0, 338 610.0, 424 610.0" fill="none" stroke="#ec8a76" stroke-width="1.5" marker-end="url(#a-n)"/>
+<text x="320.0" y="602.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#cdc9c4" text-anchor="middle" stroke="#181512" stroke-width="6" stroke-linejoin="round" paint-order="stroke">half of its stake</text>
+<text x="24" y="666" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#8f8a84" text-anchor="start">Trading fee = rate × shares × p × (1 − p): largest at 50/50. The creator picks the rate (2% default, 7% at most).</text>
+</svg>

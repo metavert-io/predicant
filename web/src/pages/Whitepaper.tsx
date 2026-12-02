@@ -38,8 +38,26 @@ function PaperLink({ href = "", children, className, ...rest }: AnchorHTMLAttrib
   );
 }
 
+// Figures live next to the paper (docs/figures) so they also show on GitHub; Vite bundles them here.
+const FIGURES = import.meta.glob("../../../docs/figures/*.svg", { query: "?url", import: "default", eager: true }) as Record<string, string>;
+const figureUrl = (src = "") => FIGURES[`../../../docs/figures/${src.replace(/^\.?\/?figures\//, "")}`] ?? src;
+
 const components: Components = {
   a: ({ node: _node, ...props }) => <PaperLink {...props} />,
+  // A paragraph that starts with an image is a figure; the italic line after it is the caption.
+  p: ({ node, children, ...props }) => {
+    const first = node?.children.find((c) => c.type !== "text" || c.value.trim() !== "");
+    if (first && first.type === "element" && first.tagName === "img") return <figure className="paper-figure">{children}</figure>;
+    return <p {...props}>{children}</p>;
+  },
+  img: ({ node: _node, src, alt, ...props }) => {
+    const url = figureUrl(typeof src === "string" ? src : "");
+    return (
+      <a href={url} target="_blank" rel="noopener noreferrer" className="paper-figure__img" aria-label={`${alt ?? "Figure"} (opens full size)`}>
+        <img {...props} src={url} alt={alt ?? ""} loading="lazy" decoding="async" />
+      </a>
+    );
+  },
   table: ({ node: _node, ...props }) => (
     <div className="paper-table" role="region" aria-label="Table" tabIndex={0}>
       <table {...props} />

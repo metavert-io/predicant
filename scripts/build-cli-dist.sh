@@ -23,9 +23,11 @@ done
 pack target/aarch64-apple-darwin/server/predicant macos-arm64
 pack target/x86_64-apple-darwin/server/predicant macos-x86_64
 
-# Linux arm64, in the same Rust image the Dockerfile uses (glibc of Debian bookworm).
-docker run --rm --platform linux/arm64 -v "$PWD":/src -v predicant-cli-target:/target -w /src \
-  -e CARGO_TARGET_DIR=/target rust:1.99-bookworm \
-  sh -c 'cargo build --profile server -p predicant-cli && cp /target/server/predicant /src/cli-dist/predicant-linux-arm64.bin'
+# Linux arm64, in the same Rust image the Dockerfile uses (glibc of Debian bookworm). The source goes in
+# as a build context, so this works without sharing folders with the Docker VM.
+docker build --platform linux/arm64 -f scripts/cli-arm64.Dockerfile -t predicant-cli-arm64 .
+cid=$(docker create --platform linux/arm64 predicant-cli-arm64)
+docker cp "$cid:/predicant" cli-dist/predicant-linux-arm64.bin
+docker rm "$cid" >/dev/null
 pack cli-dist/predicant-linux-arm64.bin linux-arm64
 rm -f cli-dist/predicant-linux-arm64.bin

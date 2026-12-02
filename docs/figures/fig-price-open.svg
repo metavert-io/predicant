@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 518" width="720" height="518" role="img" aria-label="Before a price market opens: the volume check and the opening price">
+<title>Before a price market opens: the volume check and the opening price</title>
+<defs>
+<marker id="a-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#8f8a84"/></marker>
+<marker id="a-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#c9a45a"/></marker>
+<marker id="a-y" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#63c792"/></marker>
+<marker id="a-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#ec8a76"/></marker>
+<marker id="a-s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#cdc9c4"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="719" height="517" rx="14" fill="#181512" stroke="#3a3530"/>
+<text x="24" y="40" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="600" fill="#ffffff" text-anchor="start">Before a price market opens</text>
+<text x="24" y="76" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#c9a45a" text-anchor="start">1 · Is the token worth trading on?</text>
+<text x="378" y="76" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#c9a45a" text-anchor="start">2 · What is the opening price?</text>
+<rect x="24" y="92" width="318" height="58" rx="10" fill="#201c18" stroke="#57514a" stroke-width="1.3"/>
+<text x="183.0" y="117.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">CoinGecko or GeckoTerminal</text>
+<text x="183.0" y="137.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">the program fixes the address; either is enough</text>
+<line x1="183.0" y1="150" x2="183.0" y2="172" stroke="#8f8a84" stroke-width="1.5" marker-end="url(#a-m)"/>
+<rect x="24" y="176" width="318" height="58" rx="10" fill="#201c18" stroke="#c9a45a" stroke-width="1.3"/>
+<text x="183.0" y="201.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">n − f witness readings</text>
+<text x="183.0" y="221.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">of 24-hour volume, at most 10 minutes old</text>
+<line x1="183.0" y1="234" x2="183.0" y2="256" stroke="#8f8a84" stroke-width="1.5" marker-end="url(#a-m)"/>
+<rect x="24" y="260" width="318" height="58" rx="10" fill="#201c18" stroke="#63c792" stroke-width="1.3"/>
+<text x="183.0" y="285.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#63c792" text-anchor="middle">≥ $50 million a day</text>
+<text x="183.0" y="305.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">a constant in the program, the same for all</text>
+<rect x="378" y="92" width="150" height="58" rx="10" fill="#201c18" stroke="#57514a" stroke-width="1.3"/>
+<text x="453.0" y="117.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Pyth price</text>
+<text x="453.0" y="137.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">verified, ≤ 60 s old</text>
+<rect x="546" y="92" width="150" height="58" rx="10" fill="#201c18" stroke="#c9a45a" stroke-width="1.3"/>
+<text x="621.0" y="117.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">n − f witnesses</text>
+<text x="621.0" y="137.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">read the token's price</text>
+<line x1="453" y1="150" x2="508" y2="172" stroke="#8f8a84" stroke-width="1.5" marker-end="url(#a-m)"/>
+<line x1="621" y1="150" x2="568" y2="172" stroke="#8f8a84" stroke-width="1.5" marker-end="url(#a-m)"/>
+<rect x="378" y="176" width="318" height="58" rx="10" fill="#201c18" stroke="#c9a45a" stroke-width="1.3"/>
+<text x="537.0" y="201.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Each within 2% of Pyth</text>
+<text x="537.0" y="221.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">ties the feed to the token's mint</text>
+<line x1="537.0" y1="234" x2="537.0" y2="256" stroke="#8f8a84" stroke-width="1.5" marker-end="url(#a-m)"/>
+<rect x="378" y="260" width="318" height="58" rx="10" fill="#201c18" stroke="#63c792" stroke-width="1.3"/>
+<text x="537.0" y="285.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#63c792" text-anchor="middle">Opening price recorded</text>
+<text x="537.0" y="305.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">a “move” market measures from it</text>
+<path d="M 183.0 318 L 183.0 344 L 340 344 L 352 360" fill="none" stroke="#63c792" stroke-width="1.5" marker-end="url(#a-y)"/>
+<path d="M 537.0 318 L 537.0 344 L 380 344 L 368 360" fill="none" stroke="#63c792" stroke-width="1.5" marker-end="url(#a-y)"/>
+<rect x="250" y="364" width="220" height="48" rx="10" fill="#201c18" stroke="#63c792" stroke-width="1.3"/>
+<text x="360.0" y="393.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#63c792" text-anchor="middle">Market opens</text>
+<line x1="360" y1="412" x2="360" y2="436" stroke="#8f8a84" stroke-width="1.5" marker-end="url(#a-m)"/>
+<rect x="130" y="440" width="460" height="58" rx="10" fill="#201c18" stroke="#57514a" stroke-width="1.3"/>
+<text x="360.0" y="465.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">At close</text>
+<text x="360.0" y="485.0" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#cdc9c4" text-anchor="middle">the first Pyth update published after close settles it at once</text>
+</svg>

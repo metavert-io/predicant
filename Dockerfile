@@ -13,6 +13,7 @@ RUN npm ci
 COPY web/ ./
 # The white paper page imports ../docs/WHITEPAPER.md at build time; keep the same relative path (/web -> /docs).
 COPY docs/WHITEPAPER.md /docs/WHITEPAPER.md
+COPY docs/figures /docs/figures
 ARG VITE_GATEWAY_URL=""
 ARG VITE_RPC_URL="https://api.devnet.solana.com"
 ARG VITE_CLUSTER="devnet"

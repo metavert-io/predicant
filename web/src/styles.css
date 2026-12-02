@@ -205,6 +205,12 @@ input[type="range"] { width: 100%; accent-color: var(--p-accent); height: 28px; 
 .paper blockquote.epigraph em { color: var(--soft); }
 
 /* tables scroll sideways on a phone instead of widening the page */
+/* figures: an SVG card, full width of the column, caption under it */
+.paper figure.paper-figure { margin: 2em 0 2.2em; }
+.paper .paper-figure__img { display: block; border-radius: 14px; }
+.paper .paper-figure__img img { display: block; width: 100%; height: auto; border-radius: 14px; }
+.paper figure.paper-figure > em { display: block; margin-top: 0.7em; font-size: 14px; line-height: 1.55; font-style: normal; color: var(--p-muted); }
+.paper figure.paper-figure > em strong { color: var(--soft); font-weight: 600; }
 .paper-table { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--p-surface); }
 .paper-table table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 15px; line-height: 1.5; }
 .paper-table th, .paper-table td { padding: 10px 14px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }

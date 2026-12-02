@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 222" width="720" height="222" role="img" aria-label="What a YES price means when INVALID is possible">
+<title>What a YES price means when INVALID is possible</title>
+<defs>
+<marker id="a-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#8f8a84"/></marker>
+<marker id="a-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#c9a45a"/></marker>
+<marker id="a-y" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#63c792"/></marker>
+<marker id="a-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#ec8a76"/></marker>
+<marker id="a-s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#cdc9c4"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="719" height="221" rx="14" fill="#181512" stroke="#3a3530"/>
+<text x="24" y="40" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="600" fill="#ffffff" text-anchor="start">What a YES price means when INVALID is possible</text>
+<text x="696" y="40" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#8f8a84" text-anchor="end" font-style="italic">illustrative</text>
+<rect x="24" y="92" width="403.2" height="40" fill="#63c792" fill-opacity="0.22" stroke="#63c792" stroke-width="1.2"/>
+<text x="225.6" y="117" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#63c792" text-anchor="middle">P(YES) = 0.60</text>
+<rect x="427.2" y="92" width="67.2" height="40" fill="#c9a45a" fill-opacity="0.22" stroke="#c9a45a" stroke-width="1.2"/>
+<line x1="460.8" y1="88" x2="460.8" y2="80" stroke="#c9a45a"/>
+<text x="460.8" y="75" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#c9a45a" text-anchor="middle">P(INVALID) = 0.10</text>
+<rect x="494.4" y="92" width="201.6" height="40" fill="#ec8a76" fill-opacity="0.22" stroke="#ec8a76" stroke-width="1.2"/>
+<text x="595.1999999999999" y="117" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#ec8a76" text-anchor="middle">P(NO) = 0.30</text>
+<path d="M 24 142 L 24 150 L 460.8 150 L 460.8 142" fill="none" stroke="#ffffff" stroke-width="1.4"/>
+<text x="242.4" y="172" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="middle">A YES token is worth P(YES) + ½ · P(INVALID) = 0.60 + 0.05 = 0.65</text>
+<text x="360" y="198" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#8f8a84" text-anchor="middle">INVALID pays 0.5 for every YES and every NO token, so a price is a market price, not the probability of YES.</text>
+</svg>
