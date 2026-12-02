@@ -166,6 +166,8 @@ pub struct Market {
     pub vote_reveal_end_slot: u64,
     pub votes: [u64; 4],
     pub total_stake: u64,
+    /// Bonds posted on each outcome (indexed by outcome::*).
+    pub bond_totals: [u64; 4],
 
     // Stats
     pub volume: u64,

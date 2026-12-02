@@ -107,6 +107,36 @@ pub mod predicant {
         resolve::redeem(ctx, yes, no)
     }
 
+    /// Question markets: propose an outcome (round 0) or dispute with twice the bond (later rounds).
+    pub fn post_bond(ctx: Context<PostBond>, round: u8, choice: u8) -> Result<()> {
+        question::post_bond(ctx, round, choice)
+    }
+
+    /// Question markets: commit a staked vote, sha256(choice || salt || voter).
+    pub fn commit_vote(ctx: Context<CommitVote>, commitment: [u8; 32], stake: u64) -> Result<()> {
+        question::commit_vote(ctx, commitment, stake)
+    }
+
+    /// Question markets: reveal a committed vote.
+    pub fn reveal_vote(ctx: Context<RevealVote>, choice: u8, salt: [u8; 32]) -> Result<()> {
+        question::reveal_vote(ctx, choice, salt)
+    }
+
+    /// Question markets: settle an undisputed proposal or a finished vote.
+    pub fn settle_question(ctx: Context<SettleQuestion>) -> Result<()> {
+        question::settle_question(ctx)
+    }
+
+    /// Question markets: pay a bond its share (bond account in remaining accounts).
+    pub fn claim_bond<'info>(ctx: Context<'info, ClaimStake<'info>>, round: u8) -> Result<()> {
+        question::claim_bond(ctx, round)
+    }
+
+    /// Question markets: pay a vote its share (vote account in remaining accounts).
+    pub fn claim_vote<'info>(ctx: Context<'info, ClaimStake<'info>>, voter: Pubkey) -> Result<()> {
+        question::claim_vote(ctx, voter)
+    }
+
     /// Creator takes fees, and after settlement any collateral beyond what winners can claim.
     pub fn creator_withdraw(ctx: Context<CreatorWithdraw>) -> Result<()> {
         resolve::creator_withdraw(ctx)

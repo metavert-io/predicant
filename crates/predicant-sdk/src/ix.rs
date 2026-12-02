@@ -311,3 +311,85 @@ pub fn compute_limit(units: u32) -> Instruction {
         data: d,
     }
 }
+
+// ---------------------------------------------------------------- Question markets
+
+pub use predicant::instructions::question::vote_commitment;
+
+/// Propose (round 0) or dispute (round = current + 1) a Question market's outcome.
+pub fn post_bond(k: &MarketKeys, poster: &Pubkey, round: u8, choice: u8) -> Instruction {
+    ix(
+        acc::PostBond {
+            poster: *poster,
+            market: k.market,
+            bond: pda::bond(&k.market, round),
+            collateral_mint: k.collateral_mint,
+            poster_collateral: k.collateral_ata(poster),
+            escrow: pda::escrow(&k.market),
+            collateral_program: k.collateral_program,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data::PostBond { round, choice }.data(),
+    )
+}
+
+pub fn commit_vote(k: &MarketKeys, voter: &Pubkey, commitment: [u8; 32], stake: u64) -> Instruction {
+    ix(
+        acc::CommitVote {
+            voter: *voter,
+            market: k.market,
+            vote: pda::vote(&k.market, voter),
+            collateral_mint: k.collateral_mint,
+            voter_collateral: k.collateral_ata(voter),
+            escrow: pda::escrow(&k.market),
+            collateral_program: k.collateral_program,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data::CommitVote { commitment, stake }.data(),
+    )
+}
+
+pub fn reveal_vote(k: &MarketKeys, voter: &Pubkey, choice: u8, salt: [u8; 32]) -> Instruction {
+    ix(
+        acc::RevealVote { voter: *voter, market: k.market, vote: pda::vote(&k.market, voter) }.to_account_metas(None),
+        data::RevealVote { choice, salt }.data(),
+    )
+}
+
+pub fn settle_question(k: &MarketKeys, settler: &Pubkey) -> Instruction {
+    ix(
+        acc::SettleQuestion {
+            settler: *settler,
+            market: k.market,
+            collateral_mint: k.collateral_mint,
+            escrow: pda::escrow(&k.market),
+            bounty_to: k.collateral_ata(settler),
+            collateral_program: k.collateral_program,
+        }
+        .to_account_metas(None),
+        data::SettleQuestion {}.data(),
+    )
+}
+
+fn claim_stake_accounts(k: &MarketKeys, to_owner: &Pubkey, extra: Pubkey) -> Vec<AccountMeta> {
+    let mut metas = acc::ClaimStake {
+        market: k.market,
+        collateral_mint: k.collateral_mint,
+        escrow: pda::escrow(&k.market),
+        to: k.collateral_ata(to_owner),
+        collateral_program: k.collateral_program,
+    }
+    .to_account_metas(None);
+    metas.push(AccountMeta::new(extra, false));
+    metas
+}
+
+pub fn claim_bond(k: &MarketKeys, poster: &Pubkey, round: u8) -> Instruction {
+    ix(claim_stake_accounts(k, poster, pda::bond(&k.market, round)), data::ClaimBond { round }.data())
+}
+
+pub fn claim_vote(k: &MarketKeys, voter: &Pubkey) -> Instruction {
+    ix(claim_stake_accounts(k, voter, pda::vote(&k.market, voter)), data::ClaimVote { voter: *voter }.data())
+}
