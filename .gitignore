@@ -1,0 +1,15 @@
+/target
+node_modules/
+dist/
+.env
+.env.*
+*.keypair.json
+**/*-keypair.json
+.anchor/
+.DS_Store
+.taste-skill/
+web/.vite/
+programs/predicant/tests/fixtures/*.so
+.agents/
+.claude/skills/
+.claude/settings.local.json

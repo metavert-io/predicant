@@ -1,0 +1,30 @@
+[workspace]
+members = [
+    "programs/predicant",
+    "crates/predicant-sdk",
+    "crates/predicant-cli",
+    "crates/predicant-gateway",
+]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.95.0"
+license = "MIT"
+repository = "https://github.com/metavert-io/predicant"
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
+
+[profile.release.build-override]
+opt-level = 3
+incremental = false
+codegen-units = 1
+
+# Off-chain binaries (gateway, CLI): faster builds than the on-chain profile.
+[profile.server]
+inherits = "release"
+lto = "thin"
+codegen-units = 16

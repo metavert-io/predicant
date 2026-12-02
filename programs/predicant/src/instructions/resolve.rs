@@ -1,0 +1,317 @@
+//! Settlement by code: Pyth readings verified on-chain, or SPL token state read
+//! on-chain. Anyone can post an observation and anyone can settle; nobody holds
+//! a key that decides an outcome.
+
+use anchor_lang::prelude::*;
+use anchor_spl::token_2022::Token2022;
+use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
+
+use crate::errors::PredicantError;
+use crate::events::*;
+use crate::pyth;
+use crate::state::*;
+use crate::util;
+
+// ---------------------------------------------------------------- observe_pyth
+
+#[derive(Accounts)]
+pub struct ObservePyth<'info> {
+    pub observer: Signer<'info>,
+    #[account(mut)]
+    pub market: Box<Account<'info, Market>>,
+    /// CHECK: owner and layout are verified by `pyth::read_price_update`.
+    pub price_update: UncheckedAccount<'info>,
+}
+
+/// Record the first Pyth reading published at or after close. During the
+/// challenge window anyone may replace it with a reading published earlier
+/// (still at or after close); the window restarts each time.
+pub fn observe_pyth(ctx: Context<ObservePyth>) -> Result<()> {
+    let clock = Clock::get()?;
+    let m = &mut ctx.accounts.market;
+    require!(m.status == status::TRADING || m.status == status::OBSERVED, PredicantError::AlreadySettled);
+    require!(clock.unix_timestamp >= m.close_ts, PredicantError::NotClosed);
+    let (feed_id, expo, max_conf_bps, max_delay_secs) = match &m.rule {
+        Rule::PythPrice { feed_id, expo, max_conf_bps, max_delay_secs, .. } => {
+            (*feed_id, *expo, *max_conf_bps, *max_delay_secs)
+        }
+        _ => return err!(PredicantError::WrongRule),
+    };
+    let r = pyth::read_price_update(&ctx.accounts.price_update.to_account_info())?;
+    require!(r.feed_id == feed_id, PredicantError::WrongFeed);
+    require!(r.expo == expo, PredicantError::WrongExponent);
+    require!(r.publish_time >= m.close_ts, PredicantError::PublishedBeforeClose);
+    require!(
+        r.publish_time <= m.close_ts + max_delay_secs as i64,
+        PredicantError::PublishedTooLate
+    );
+    require!(r.price != 0, PredicantError::ConfidenceTooWide);
+    require!(
+        (r.conf as u128) * 10_000 <= (max_conf_bps as u128) * (r.price.unsigned_abs() as u128),
+        PredicantError::ConfidenceTooWide
+    );
+    let replaced = m.has_observation;
+    if m.has_observation {
+        require!(clock.slot < m.challenge_end_slot, PredicantError::AlreadySettled);
+        require!(r.publish_time < m.obs_publish_time, PredicantError::NotEarlier);
+    }
+    m.has_observation = true;
+    m.obs_value = r.price as i128;
+    m.obs_publish_time = r.publish_time;
+    m.obs_slot = clock.slot;
+    m.obs_by = ctx.accounts.observer.key();
+    m.challenge_end_slot = clock.slot + m.challenge_slots as u64;
+    m.status = status::OBSERVED;
+    emit!(Observed {
+        market: m.key(),
+        value: r.price,
+        publish_time: r.publish_time,
+        by: m.obs_by,
+        challenge_end_slot: m.challenge_end_slot,
+        replaced,
+    });
+    Ok(())
+}
+
+// ---------------------------------------------------------------- observe_account
+
+#[derive(Accounts)]
+pub struct ObserveAccount<'info> {
+    pub observer: Signer<'info>,
+    #[account(mut)]
+    pub market: Box<Account<'info, Market>>,
+    /// CHECK: must be the mint or token account named in the rule; owner checked in handler.
+    pub target: UncheckedAccount<'info>,
+}
+
+/// Read the rule's mint supply or token balance at the first moment anyone
+/// observes it after close. That reading is final.
+pub fn observe_account(ctx: Context<ObserveAccount>) -> Result<()> {
+    let clock = Clock::get()?;
+    let m = &mut ctx.accounts.market;
+    require!(m.status == status::TRADING, PredicantError::AlreadySettled);
+    require!(!m.has_observation, PredicantError::NotEarlier);
+    require!(clock.unix_timestamp >= m.close_ts, PredicantError::NotClosed);
+    let target = ctx.accounts.target.to_account_info();
+    let value = match &m.rule {
+        Rule::TokenSupply { mint, .. } => {
+            require_keys_eq!(target.key(), *mint, PredicantError::WrongObservedAccount);
+            util::read_token_u64(&target, util::MINT_SUPPLY_OFFSET)?
+        }
+        Rule::TokenBalance { account, .. } => {
+            require_keys_eq!(target.key(), *account, PredicantError::WrongObservedAccount);
+            util::read_token_u64(&target, util::TOKEN_AMOUNT_OFFSET)?
+        }
+        _ => return err!(PredicantError::WrongRule),
+    };
+    m.has_observation = true;
+    m.obs_value = value as i128;
+    m.obs_publish_time = clock.unix_timestamp;
+    m.obs_slot = clock.slot;
+    m.obs_by = ctx.accounts.observer.key();
+    m.challenge_end_slot = clock.slot;
+    m.status = status::OBSERVED;
+    emit!(Observed {
+        market: m.key(),
+        value: value as i64,
+        publish_time: clock.unix_timestamp,
+        by: m.obs_by,
+        challenge_end_slot: clock.slot,
+        replaced: false,
+    });
+    Ok(())
+}
+
+// ---------------------------------------------------------------- settle
+
+#[derive(Accounts)]
+pub struct Settle<'info> {
+    pub settler: Signer<'info>,
+    #[account(mut, has_one = collateral_mint)]
+    pub market: Box<Account<'info, Market>>,
+    pub collateral_mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(mut, seeds = [b"escrow", market.key().as_ref()], bump)]
+    pub escrow: Box<InterfaceAccount<'info, TokenAccount>>,
+    /// Receives the keeper bounty: owned by the observer whose reading decided
+    /// the market, or by the settler when the market settles INVALID for lack of one.
+    #[account(mut, token::mint = collateral_mint)]
+    pub bounty_to: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub collateral_program: Interface<'info, TokenInterface>,
+}
+
+pub fn settle(ctx: Context<Settle>) -> Result<()> {
+    let clock = Clock::get()?;
+    let settler = ctx.accounts.settler.key();
+    let m = &mut ctx.accounts.market;
+    require!(m.status != status::SETTLED, PredicantError::AlreadySettled);
+    require!(m.next_to_clear == m.next_batch_id, PredicantError::BatchesOutstanding);
+
+    let (result, bounty_owner) = if m.has_observation && m.status == status::OBSERVED {
+        require!(clock.slot >= m.challenge_end_slot, PredicantError::ChallengeWindowOpen);
+        let yes = match &m.rule {
+            Rule::PythPrice { cmp, threshold, .. } => cmp.holds(m.obs_value, *threshold as i128),
+            Rule::TokenSupply { cmp, threshold, .. } | Rule::TokenBalance { cmp, threshold, .. } => {
+                cmp.holds(m.obs_value, *threshold as i128)
+            }
+            Rule::Question { .. } => return err!(PredicantError::WrongRule),
+        };
+        (if yes { outcome::YES } else { outcome::NO }, m.obs_by)
+    } else {
+        match &m.rule {
+            Rule::PythPrice { max_delay_secs, .. } => {
+                require!(
+                    clock.unix_timestamp > m.close_ts + *max_delay_secs as i64,
+                    PredicantError::NothingToSettle
+                );
+                (outcome::INVALID, settler)
+            }
+            _ => return err!(PredicantError::NothingToSettle),
+        }
+    };
+    require_keys_eq!(ctx.accounts.bounty_to.owner, bounty_owner, PredicantError::WrongOwner);
+
+    let bounty = m.keeper_bounty.min(m.escrow_reserved);
+    m.escrow_reserved -= bounty;
+    m.status = status::SETTLED;
+    m.outcome = result;
+    m.settled_slot = clock.slot;
+    let value = m.obs_value as i64;
+
+    let m = &ctx.accounts.market;
+    let bump = [m.bump];
+    let seeds = m.signer_seeds(&bump);
+    let signer: &[&[&[u8]]] = &[&seeds];
+    util::transfer(
+        &ctx.accounts.collateral_program.to_account_info(),
+        &ctx.accounts.escrow.to_account_info(),
+        &ctx.accounts.collateral_mint.to_account_info(),
+        &ctx.accounts.bounty_to.to_account_info(),
+        &ctx.accounts.market.to_account_info(),
+        bounty,
+        ctx.accounts.collateral_mint.decimals,
+        signer,
+    )?;
+    emit!(Settled {
+        market: m.key(),
+        outcome: result,
+        value,
+        settled_by: settler,
+        bounty_to: bounty_owner,
+        bounty,
+    });
+    Ok(())
+}
+
+// ---------------------------------------------------------------- redeem
+
+#[derive(Accounts)]
+pub struct Redeem<'info> {
+    pub owner: Signer<'info>,
+    #[account(mut, has_one = collateral_mint, has_one = yes_mint, has_one = no_mint)]
+    pub market: Box<Account<'info, Market>>,
+    pub collateral_mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(mut)]
+    pub yes_mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(mut)]
+    pub no_mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(mut, seeds = [b"vault", market.key().as_ref()], bump)]
+    pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(mut, token::mint = collateral_mint)]
+    pub owner_collateral: Box<InterfaceAccount<'info, TokenAccount>>,
+    /// Only needed when redeeming YES.
+    #[account(mut, token::mint = yes_mint, token::authority = owner)]
+    pub owner_yes: Option<Box<InterfaceAccount<'info, TokenAccount>>>,
+    /// Only needed when redeeming NO.
+    #[account(mut, token::mint = no_mint, token::authority = owner)]
+    pub owner_no: Option<Box<InterfaceAccount<'info, TokenAccount>>>,
+    pub collateral_program: Interface<'info, TokenInterface>,
+    pub outcome_program: Program<'info, Token2022>,
+}
+
+/// Burn outcome tokens after settlement: a winning token pays 1 unit of
+/// collateral, a losing one nothing, and every token pays half if INVALID.
+pub fn redeem(ctx: Context<Redeem>, yes: u64, no: u64) -> Result<()> {
+    let m = &ctx.accounts.market;
+    require!(m.status == status::SETTLED, PredicantError::NotSettled);
+    require!(yes > 0 || no > 0, PredicantError::ZeroAmount);
+    let paid = match m.outcome {
+        outcome::YES => yes,
+        outcome::NO => no,
+        outcome::INVALID => ((yes as u128 + no as u128) / 2) as u64,
+        _ => return err!(PredicantError::NotSettled),
+    };
+    let bump = [m.bump];
+    let seeds = m.signer_seeds(&bump);
+    let signer: &[&[&[u8]]] = &[&seeds];
+    let op = ctx.accounts.outcome_program.to_account_info();
+    let owner = ctx.accounts.owner.to_account_info();
+    if yes > 0 {
+        let acct = ctx.accounts.owner_yes.as_ref().ok_or(PredicantError::InsufficientTokens)?;
+        util::burn(&op, &ctx.accounts.yes_mint.to_account_info(), &acct.to_account_info(), &owner, yes, &[])?;
+    }
+    if no > 0 {
+        let acct = ctx.accounts.owner_no.as_ref().ok_or(PredicantError::InsufficientTokens)?;
+        util::burn(&op, &ctx.accounts.no_mint.to_account_info(), &acct.to_account_info(), &owner, no, &[])?;
+    }
+    util::transfer(
+        &ctx.accounts.collateral_program.to_account_info(),
+        &ctx.accounts.vault.to_account_info(),
+        &ctx.accounts.collateral_mint.to_account_info(),
+        &ctx.accounts.owner_collateral.to_account_info(),
+        &ctx.accounts.market.to_account_info(),
+        paid,
+        ctx.accounts.collateral_mint.decimals,
+        signer,
+    )?;
+    emit!(Redeemed { market: m.key(), owner: owner.key(), yes, no, paid });
+    Ok(())
+}
+
+// ---------------------------------------------------------------- creator withdrawals
+
+#[derive(Accounts)]
+pub struct CreatorWithdraw<'info> {
+    pub creator: Signer<'info>,
+    #[account(mut, has_one = creator, has_one = collateral_mint, has_one = yes_mint, has_one = no_mint)]
+    pub market: Box<Account<'info, Market>>,
+    pub collateral_mint: Box<InterfaceAccount<'info, Mint>>,
+    pub yes_mint: Box<InterfaceAccount<'info, Mint>>,
+    pub no_mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(mut, seeds = [b"vault", market.key().as_ref()], bump)]
+    pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(mut, seeds = [b"fees", market.key().as_ref()], bump)]
+    pub fee_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(mut, token::mint = collateral_mint)]
+    pub creator_collateral: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub collateral_program: Interface<'info, TokenInterface>,
+}
+
+/// Fees can be withdrawn at any time. After settlement the creator also takes
+/// back whatever the vault holds beyond what winning tokens can still claim.
+pub fn creator_withdraw(ctx: Context<CreatorWithdraw>) -> Result<()> {
+    let m = &ctx.accounts.market;
+    let fees = ctx.accounts.fee_vault.amount;
+    let mut residual = 0u64;
+    if m.status == status::SETTLED {
+        let yes = ctx.accounts.yes_mint.supply as u128 + m.pending_yes as u128;
+        let no = ctx.accounts.no_mint.supply as u128 + m.pending_no as u128;
+        let liability = match m.outcome {
+            outcome::YES => yes,
+            outcome::NO => no,
+            _ => (yes + no).div_ceil(2),
+        };
+        residual = (ctx.accounts.vault.amount as u128).saturating_sub(liability) as u64;
+    }
+    require!(fees > 0 || residual > 0, PredicantError::NothingToClaim);
+    let bump = [m.bump];
+    let seeds = m.signer_seeds(&bump);
+    let signer: &[&[&[u8]]] = &[&seeds];
+    let cp = ctx.accounts.collateral_program.to_account_info();
+    let cmint = ctx.accounts.collateral_mint.to_account_info();
+    let to = ctx.accounts.creator_collateral.to_account_info();
+    let market_ai = ctx.accounts.market.to_account_info();
+    let d = ctx.accounts.collateral_mint.decimals;
+    util::transfer(&cp, &ctx.accounts.fee_vault.to_account_info(), &cmint, &to, &market_ai, fees, d, signer)?;
+    util::transfer(&cp, &ctx.accounts.vault.to_account_info(), &cmint, &to, &market_ai, residual, d, signer)?;
+    Ok(())
+}

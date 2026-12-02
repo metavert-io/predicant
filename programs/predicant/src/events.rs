@@ -1,0 +1,110 @@
+use anchor_lang::prelude::*;
+
+#[event]
+pub struct MarketCreated {
+    pub market: Pubkey,
+    pub event_id: [u8; 32],
+    pub creator: Pubkey,
+    pub close_ts: i64,
+    pub b: u64,
+    pub subsidy: u64,
+    pub initial_price_bps: u16,
+}
+
+#[event]
+pub struct OrderPlaced {
+    pub market: Pubkey,
+    pub batch: Pubkey,
+    pub batch_id: u64,
+    pub index: u8,
+    pub owner: Pubkey,
+    pub side: u8,
+    pub is_buy: bool,
+    pub shares: u64,
+    pub limit: u64,
+    pub close_slot: u64,
+}
+
+#[event]
+pub struct BatchCleared {
+    pub market: Pubkey,
+    pub batch: Pubkey,
+    pub batch_id: u64,
+    pub filled: u8,
+    pub excluded: u8,
+    pub net_yes: i64,
+    pub net_no: i64,
+    pub price_yes_e12: u64,
+    pub price_no_e12: u64,
+    pub marginal_yes_e12: u64,
+    pub volume: u64,
+    pub fees: u64,
+    pub keeper: Pubkey,
+    pub keeper_reward: u64,
+}
+
+#[event]
+pub struct OrderClaimed {
+    pub market: Pubkey,
+    pub batch_id: u64,
+    pub index: u8,
+    pub owner: Pubkey,
+    pub state: u8,
+    pub shares: u64,
+    pub amount: u64,
+    pub fee: u64,
+}
+
+#[event]
+pub struct Observed {
+    pub market: Pubkey,
+    pub value: i64,
+    pub publish_time: i64,
+    pub by: Pubkey,
+    pub challenge_end_slot: u64,
+    pub replaced: bool,
+}
+
+#[event]
+pub struct Settled {
+    pub market: Pubkey,
+    pub outcome: u8,
+    pub value: i64,
+    pub settled_by: Pubkey,
+    pub bounty_to: Pubkey,
+    pub bounty: u64,
+}
+
+#[event]
+pub struct Redeemed {
+    pub market: Pubkey,
+    pub owner: Pubkey,
+    pub yes: u64,
+    pub no: u64,
+    pub paid: u64,
+}
+
+#[event]
+pub struct SetsMinted {
+    pub market: Pubkey,
+    pub owner: Pubkey,
+    pub amount: u64,
+    pub minted: bool,
+}
+
+#[event]
+pub struct Proposed {
+    pub market: Pubkey,
+    pub by: Pubkey,
+    pub outcome: u8,
+    pub bond: u64,
+    pub round: u8,
+    pub challenge_end_slot: u64,
+}
+
+#[event]
+pub struct VotingStarted {
+    pub market: Pubkey,
+    pub commit_end_slot: u64,
+    pub reveal_end_slot: u64,
+}

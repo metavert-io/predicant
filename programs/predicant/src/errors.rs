@@ -1,0 +1,97 @@
+use anchor_lang::prelude::*;
+
+#[error_code]
+pub enum PredicantError {
+    #[msg("The event spec does not hash to this market's event id")]
+    EventIdMismatch,
+    #[msg("Close time must be at least 60 seconds in the future and within 5 years")]
+    BadCloseTime,
+    #[msg("Liquidity parameter b is too small")]
+    LiquidityTooSmall,
+    #[msg("Opening price must be between 100 and 9900 basis points")]
+    BadOpeningPrice,
+    #[msg("Fee must be at most 200 basis points")]
+    FeeTooHigh,
+    #[msg("Batch length must be between 1 and 150 slots")]
+    BadBatchLength,
+    #[msg("Rule parameters are invalid")]
+    BadRule,
+    #[msg("Trading has closed for this market")]
+    TradingClosed,
+    #[msg("This is not the batch that is open for orders")]
+    WrongBatch,
+    #[msg("The batch is full; wait for the next one")]
+    BatchFull,
+    #[msg("Order size must be positive")]
+    ZeroAmount,
+    #[msg("The batch is still collecting orders")]
+    BatchStillOpen,
+    #[msg("Batches must be cleared in order")]
+    ClearOutOfOrder,
+    #[msg("The batch was already cleared")]
+    AlreadyCleared,
+    #[msg("An included order's limit is not met at the clearing price")]
+    LimitNotMet,
+    #[msg("Only the orders with the strictest limits may be left out of a batch")]
+    BadExclusion,
+    #[msg("The market would not be able to pay every winning share")]
+    Insolvent,
+    #[msg("The batch has not been cleared yet")]
+    NotCleared,
+    #[msg("This order was already claimed")]
+    AlreadyClaimed,
+    #[msg("Account does not belong to the order's owner")]
+    WrongOwner,
+    #[msg("Not every order has been claimed")]
+    ClaimsOutstanding,
+    #[msg("The market has not closed yet")]
+    NotClosed,
+    #[msg("This rule is settled by a different instruction")]
+    WrongRule,
+    #[msg("Not a verified Pyth price update")]
+    BadPriceUpdate,
+    #[msg("Price update is for a different feed")]
+    WrongFeed,
+    #[msg("Price update exponent does not match the rule")]
+    WrongExponent,
+    #[msg("Price update was published before close")]
+    PublishedBeforeClose,
+    #[msg("Price update was published after the observation window")]
+    PublishedTooLate,
+    #[msg("Price confidence interval is too wide")]
+    ConfidenceTooWide,
+    #[msg("An observation published earlier (or at the same time) already exists")]
+    NotEarlier,
+    #[msg("Observed account does not match the rule")]
+    WrongObservedAccount,
+    #[msg("Observed account is not an SPL token account or mint")]
+    NotTokenAccount,
+    #[msg("The market is already settled")]
+    AlreadySettled,
+    #[msg("The market is not settled yet")]
+    NotSettled,
+    #[msg("The challenge window is still open")]
+    ChallengeWindowOpen,
+    #[msg("There is no observation yet, and the observation window has not passed")]
+    NothingToSettle,
+    #[msg("Every batch must be cleared before settlement")]
+    BatchesOutstanding,
+    #[msg("Only the market creator may do this")]
+    NotCreator,
+    #[msg("Not enough tokens")]
+    InsufficientTokens,
+    #[msg("Arithmetic overflow")]
+    Overflow,
+    #[msg("Wrong phase for this action")]
+    WrongPhase,
+    #[msg("Bond is too small")]
+    BondTooSmall,
+    #[msg("The vote does not match its commitment")]
+    BadReveal,
+    #[msg("Invalid outcome")]
+    BadOutcome,
+    #[msg("The market's security budget is full")]
+    SecurityBudgetFull,
+    #[msg("Nothing to claim")]
+    NothingToClaim,
+}

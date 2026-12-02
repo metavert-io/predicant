@@ -1,0 +1,257 @@
+//! Logarithmic market scoring rule (Hanson, 2002) in deterministic fixed point,
+//! plus the batch cost split used by Predicant's fair batches.
+//!
+//! Cost function for a binary market with liquidity parameter `b`:
+//!
+//!   C(qY, qN) = b · ln(e^(qY/b) + e^(qN/b))
+//!             = max(qY, qN) + b · ln(1 + e^(-|qY - qN| / b))      (stable form)
+//!
+//! Buying Δ shares moves the state from q to q + Δ and costs C(q + Δ) − C(q).
+//! The cost depends only on the start and end states, not on the path. That is
+//! what makes an exact, order-independent split of one batch possible: the YES
+//! group pays the average of "YES trades first" and "YES trades second" (its
+//! Shapley value in a two-player game), the NO group pays the rest, and the two
+//! shares always add up to the batch's total cost.
+//!
+//! Every value that leaves this module is rounded in the market's favour by the
+//! caller, and the caller re-checks solvency against real token supplies.
+
+use fixed::types::I80F48;
+
+pub type Fx = I80F48;
+
+const LN2: Fx = Fx::LN_2;
+
+/// e^(-x) for x >= 0. Returns 0 for x > 40 (e^-40 ≈ 4e-18, below resolution).
+pub fn exp_neg(x: Fx) -> Fx {
+    debug_assert!(x >= Fx::ZERO);
+    if x > Fx::from_num(40) {
+        return Fx::ZERO;
+    }
+    // x = k·ln2 + r with r in [0, ln2)
+    let k = (x / LN2).floor();
+    let r = x - k * LN2;
+    // Taylor series of e^(-r); r < 0.7 so 20 terms is far beyond resolution.
+    let mut term = Fx::ONE;
+    let mut sum = Fx::ONE;
+    for n in 1..=20i32 {
+        term = -term * r / Fx::from_num(n);
+        sum += term;
+        if term.abs() == Fx::ZERO {
+            break;
+        }
+    }
+    let shift: u32 = k.to_num::<i64>() as u32;
+    if shift >= 79 {
+        return Fx::ZERO;
+    }
+    sum >> shift
+}
+
+/// ln(1 + y) for y in [0, 1], via 2·atanh(y / (2 + y)).
+pub fn ln1p(y: Fx) -> Fx {
+    debug_assert!(y >= Fx::ZERO && y <= Fx::ONE);
+    let z = y / (Fx::from_num(2) + y);
+    let z2 = z * z;
+    let mut power = z;
+    let mut sum = Fx::ZERO;
+    let mut n = 1i32;
+    while n < 60 {
+        let term = power / Fx::from_num(n);
+        if term == Fx::ZERO {
+            break;
+        }
+        sum += term;
+        power *= z2;
+        n += 2;
+    }
+    sum * Fx::from_num(2)
+}
+
+/// Natural log of x > 0.
+pub fn ln(x: Fx) -> Fx {
+    assert!(x > Fx::ZERO);
+    // Bring x into [1, 2): x = m · 2^k
+    let mut m = x;
+    let mut k: i32 = 0;
+    while m >= Fx::from_num(2) {
+        m >>= 1;
+        k += 1;
+    }
+    while m < Fx::ONE {
+        m <<= 1;
+        k -= 1;
+    }
+    Fx::from_num(k) * LN2 + ln1p(m - Fx::ONE)
+}
+
+/// Market state in share units (collateral base units). `q_*` include the
+/// virtual offset that sets the opening price.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct State {
+    pub q_yes: i128,
+    pub q_no: i128,
+    pub b: u64,
+}
+
+impl State {
+    pub fn shifted(&self, d_yes: i128, d_no: i128) -> State {
+        State { q_yes: self.q_yes + d_yes, q_no: self.q_no + d_no, b: self.b }
+    }
+}
+
+/// C(q) in collateral base units, as fixed point.
+pub fn cost(s: &State) -> Fx {
+    let b = Fx::from_num(s.b);
+    let hi = s.q_yes.max(s.q_no);
+    let d = (s.q_yes - s.q_no).unsigned_abs();
+    let x = Fx::from_num(d) / b;
+    Fx::from_num(hi) + b * ln1p(exp_neg(x))
+}
+
+/// Marginal price of YES at state `s`, in [0, 1].
+pub fn price_yes(s: &State) -> Fx {
+    let b = Fx::from_num(s.b);
+    let d = s.q_yes - s.q_no;
+    let e = exp_neg(Fx::from_num(d.unsigned_abs()) / b);
+    if d >= 0 {
+        Fx::ONE / (Fx::ONE + e)
+    } else {
+        e / (Fx::ONE + e)
+    }
+}
+
+/// Virtual offsets that open the market at YES price `p_bps` (100..=9900), and
+/// the subsidy the creator must deposit: b · ln(1 / min(p, 1 − p)), which is the
+/// most the market maker can ever lose.
+pub fn opening(b: u64, p_bps: u16) -> (i128, i128, u64) {
+    let p = Fx::from_num(p_bps) / Fx::from_num(10_000);
+    let bf = Fx::from_num(b);
+    let (q_yes, q_no) = if p_bps == 5000 {
+        (0i128, 0i128)
+    } else if p > Fx::from_num(0.5) {
+        // e^(qY/b) / (e^(qY/b) + 1) = p  =>  qY = b · ln(p / (1 − p))
+        let v = bf * ln(p / (Fx::ONE - p));
+        (v.to_num::<i128>(), 0)
+    } else {
+        let v = bf * ln((Fx::ONE - p) / p);
+        (0, v.to_num::<i128>())
+    };
+    let pmin = if p < Fx::ONE - p { p } else { Fx::ONE - p };
+    let worst = bf * ln(Fx::ONE / pmin);
+    // +2 base units of margin over the fixed-point bound
+    let subsidy = worst.ceil().to_num::<u64>().saturating_add(2);
+    (q_yes, q_no, subsidy)
+}
+
+/// How one batch's total cost splits between the YES group and the NO group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Split {
+    /// What the YES group pays the market (negative: the market pays them).
+    pub yes: Fx,
+    /// What the NO group pays the market (negative: the market pays them).
+    pub no: Fx,
+    /// Marginal YES price after the batch.
+    pub price_yes_after: Fx,
+    /// Marginal YES price at the batch midpoint (used to price a group whose net is zero).
+    pub mid_price_yes: Fx,
+}
+
+/// Shapley split of a batch that moves YES by `d_yes` and NO by `d_no` shares.
+pub fn split(s: &State, d_yes: i128, d_no: i128) -> Split {
+    let c0 = cost(s);
+    let total = cost(&s.shifted(d_yes, d_no)) - c0;
+    let yes_first = cost(&s.shifted(d_yes, 0)) - c0;
+    let yes_second = cost(&s.shifted(d_yes, d_no)) - cost(&s.shifted(0, d_no));
+    let yes = (yes_first + yes_second) / Fx::from_num(2);
+    let no = total - yes;
+    Split {
+        yes,
+        no,
+        price_yes_after: price_yes(&s.shifted(d_yes, d_no)),
+        mid_price_yes: price_yes(&s.shifted(d_yes / 2, d_no / 2)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn f(x: Fx) -> f64 {
+        x.to_num::<f64>()
+    }
+
+    fn cost_f64(qy: f64, qn: f64, b: f64) -> f64 {
+        let hi = qy.max(qn);
+        hi + b * (1.0 + (-(qy - qn).abs() / b).exp()).ln()
+    }
+
+    #[test]
+    fn exp_and_logs_match_f64() {
+        for i in 0..400 {
+            let x = i as f64 * 0.1;
+            let got = f(exp_neg(Fx::from_num(x)));
+            assert!((got - (-x).exp()).abs() < 1e-12, "exp_neg({x}) = {got}");
+        }
+        for i in 0..=100 {
+            let y = i as f64 / 100.0;
+            let got = f(ln1p(Fx::from_num(y)));
+            assert!((got - (1.0 + y).ln()).abs() < 1e-12, "ln1p({y}) = {got}");
+        }
+        for x in [0.01f64, 0.5, 1.0, 1.5, 2.0, 7.3, 99.0, 12345.0] {
+            let got = f(ln(Fx::from_num(x)));
+            assert!((got - x.ln()).abs() < 1e-11, "ln({x}) = {got}");
+        }
+    }
+
+    #[test]
+    fn cost_matches_f64() {
+        let b = 1_000_000_000u64;
+        for (qy, qn) in [(0i128, 0i128), (5_000_000_000, 0), (0, 3_000_000_000), (-2_000_000_000, 7_000_000_000), (90_000_000_000, 0)] {
+            let s = State { q_yes: qy, q_no: qn, b };
+            let got = f(cost(&s));
+            let want = cost_f64(qy as f64, qn as f64, b as f64);
+            assert!((got - want).abs() < 1e-3, "C({qy},{qn}) = {got}, want {want}");
+        }
+    }
+
+    #[test]
+    fn opening_price_and_subsidy() {
+        let b = 100_000_000u64;
+        for bps in [100u16, 2500, 5000, 7300, 9900] {
+            let (qy, qn, sub) = opening(b, bps);
+            let p = f(price_yes(&State { q_yes: qy, q_no: qn, b }));
+            assert!((p - bps as f64 / 10_000.0).abs() < 1e-6, "bps {bps}: price {p}");
+            let pm = (bps as f64 / 10_000.0).min(1.0 - bps as f64 / 10_000.0);
+            let worst = b as f64 * (1.0 / pm).ln();
+            assert!(sub as f64 >= worst && (sub as f64) < worst + 4.0, "subsidy {sub} vs {worst}");
+        }
+    }
+
+    #[test]
+    fn split_adds_up_and_is_symmetric() {
+        let s = State { q_yes: 0, q_no: 0, b: 50_000_000 };
+        let sp = split(&s, 20_000_000, 20_000_000);
+        // Equal buys of YES and NO from 50/50: each pays the same, total = cost of 20M complete sets = 20M
+        assert!((f(sp.yes) - f(sp.no)).abs() < 1e-6);
+        assert!((f(sp.yes + sp.no) - 20_000_000.0).abs() < 1e-3);
+        let sp2 = split(&s, 30_000_000, -10_000_000);
+        let total = f(cost(&s.shifted(30_000_000, -10_000_000)) - cost(&s));
+        assert!((f(sp2.yes + sp2.no) - total).abs() < 1e-6);
+        assert!(f(sp2.no) < 0.0, "a NO sell is paid by the market");
+    }
+
+    #[test]
+    fn bounded_loss_holds() {
+        // Whatever traders do, collateral in the vault covers every outcome.
+        let b = 10_000_000u64;
+        let (qy0, qn0, subsidy) = opening(b, 6400);
+        let s0 = State { q_yes: qy0, q_no: qn0, b };
+        for (dy, dn) in [(1_000_000_000i128, 0i128), (0, 1_000_000_000), (3_000_000, 9_000_000), (77_000_000, 76_000_000)] {
+            let paid = f(cost(&s0.shifted(dy, dn)) - cost(&s0)).ceil();
+            let vault = subsidy as f64 + paid;
+            let liability = dy.max(dn) as f64;
+            assert!(vault + 1.0 >= liability, "vault {vault} < liability {liability}");
+        }
+    }
+}

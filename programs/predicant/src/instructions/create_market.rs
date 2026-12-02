@@ -1,0 +1,292 @@
+use anchor_lang::prelude::*;
+use anchor_lang::system_program;
+use anchor_spl::token_2022::Token2022;
+use anchor_spl::token_2022_extensions::spl_token_metadata_interface::state::TokenMetadata;
+use anchor_spl::token_interface::{
+    token_metadata_initialize, Mint, TokenAccount, TokenInterface, TokenMetadataInitialize,
+};
+
+use crate::errors::PredicantError;
+use crate::events::MarketCreated;
+use crate::lmsr;
+use crate::state::*;
+use crate::util;
+
+pub const MAX_CHALLENGE_SLOTS: u32 = 216_000; // ~12 hours at 200 ms
+pub const QUESTION_BUDGET_MULTIPLE: u64 = 25;
+
+#[derive(Accounts)]
+#[instruction(event_id: [u8; 32])]
+pub struct CreateMarket<'info> {
+    #[account(mut)]
+    pub creator: Signer<'info>,
+
+    #[account(
+        init,
+        payer = creator,
+        space = 8 + Market::INIT_SPACE,
+        seeds = [Market::SEED, event_id.as_ref(), creator.key().as_ref()],
+        bump,
+    )]
+    pub market: Box<Account<'info, Market>>,
+
+    #[account(mint::token_program = collateral_program)]
+    pub collateral_mint: Box<InterfaceAccount<'info, Mint>>,
+
+    #[account(
+        init,
+        payer = creator,
+        seeds = [b"yes", market.key().as_ref()],
+        bump,
+        mint::decimals = collateral_mint.decimals,
+        mint::authority = market,
+        mint::token_program = outcome_program,
+        extensions::metadata_pointer::authority = market,
+        extensions::metadata_pointer::metadata_address = yes_mint,
+    )]
+    pub yes_mint: Box<InterfaceAccount<'info, Mint>>,
+
+    #[account(
+        init,
+        payer = creator,
+        seeds = [b"no", market.key().as_ref()],
+        bump,
+        mint::decimals = collateral_mint.decimals,
+        mint::authority = market,
+        mint::token_program = outcome_program,
+        extensions::metadata_pointer::authority = market,
+        extensions::metadata_pointer::metadata_address = no_mint,
+    )]
+    pub no_mint: Box<InterfaceAccount<'info, Mint>>,
+
+    pub collateral_program: Interface<'info, TokenInterface>,
+    pub outcome_program: Program<'info, Token2022>,
+    pub system_program: Program<'info, System>,
+}
+
+fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
+    require!(spec.version == 1, PredicantError::BadRule);
+    require!(
+        spec.close_ts >= now + 60 && spec.close_ts <= now + 5 * 365 * 86_400,
+        PredicantError::BadCloseTime
+    );
+    require!(params.b >= 1_000, PredicantError::LiquidityTooSmall);
+    require!(
+        (100..=9900).contains(&params.initial_price_bps),
+        PredicantError::BadOpeningPrice
+    );
+    require!(params.fee_bps <= 200, PredicantError::FeeTooHigh);
+    require!(
+        (1..=150).contains(&params.batch_slots),
+        PredicantError::BadBatchLength
+    );
+    require!(params.challenge_slots <= MAX_CHALLENGE_SLOTS, PredicantError::BadRule);
+    match &spec.rule {
+        Rule::PythPrice { max_conf_bps, max_delay_secs, .. } => {
+            require!(*max_conf_bps > 0 && *max_conf_bps <= 10_000, PredicantError::BadRule);
+            require!(*max_delay_secs >= 1 && *max_delay_secs <= 86_400, PredicantError::BadRule);
+        }
+        Rule::TokenSupply { .. } | Rule::TokenBalance { .. } => {}
+        Rule::Question { text, proposal_bond, .. } => {
+            require!(!text.is_empty() && text.len() <= 280, PredicantError::BadRule);
+            require!(*proposal_bond > 0, PredicantError::BadRule);
+            require!(
+                params.max_vault > 0
+                    && params.max_vault <= proposal_bond.saturating_mul(QUESTION_BUDGET_MULTIPLE),
+                PredicantError::BadRule
+            );
+            require!(params.challenge_slots >= 10, PredicantError::BadRule);
+        }
+    }
+    Ok(())
+}
+
+pub fn handler(
+    ctx: Context<CreateMarket>,
+    event_id: [u8; 32],
+    spec: EventSpec,
+    params: MarketParams,
+) -> Result<()> {
+    let clock = Clock::get()?;
+    require!(spec.event_id() == event_id, PredicantError::EventIdMismatch);
+    validate(&spec, &params, clock.unix_timestamp)?;
+
+    let (q_yes, q_no, subsidy) = lmsr::opening(params.b, params.initial_price_bps);
+    let is_question = matches!(spec.rule, Rule::Question { .. });
+
+    let m = &mut ctx.accounts.market;
+    m.version = 1;
+    m.bump = ctx.bumps.market;
+    m.event_id = event_id;
+    m.creator = ctx.accounts.creator.key();
+    m.rule = spec.rule;
+    m.close_ts = spec.close_ts;
+    m.created_ts = clock.unix_timestamp;
+    m.created_slot = clock.slot;
+    m.opened = false;
+    m.collateral_mint = ctx.accounts.collateral_mint.key();
+    m.collateral_decimals = ctx.accounts.collateral_mint.decimals;
+    m.collateral_program = ctx.accounts.collateral_program.key();
+    m.yes_mint = ctx.accounts.yes_mint.key();
+    m.no_mint = ctx.accounts.no_mint.key();
+    m.b = params.b;
+    m.q_yes = q_yes;
+    m.q_no = q_no;
+    m.subsidy = subsidy;
+    m.initial_price_bps = params.initial_price_bps;
+    m.fee_bps = params.fee_bps;
+    m.batch_slots = params.batch_slots;
+    m.challenge_slots = params.challenge_slots;
+    m.keeper_bounty = params.keeper_bounty;
+    m.max_vault = if is_question { params.max_vault } else { u64::MAX };
+    m.status = status::TRADING;
+    m.outcome = outcome::NONE;
+
+    // Token-2022 metadata on each outcome mint, held in the mint itself.
+    // The name carries the event id so wallets can't be shown a misleading label.
+    let short: String = event_id[..4].iter().map(|b| format!("{b:02x}")).collect();
+    let bump = [m.bump];
+    let creator_key = m.creator;
+    let seeds: [&[u8]; 4] = [Market::SEED, event_id.as_ref(), creator_key.as_ref(), &bump];
+    let signer: &[&[&[u8]]] = &[&seeds];
+
+    for (mint, name, symbol) in [
+        (ctx.accounts.yes_mint.to_account_info(), format!("Predicant YES {short}"), "pYES"),
+        (ctx.accounts.no_mint.to_account_info(), format!("Predicant NO {short}"), "pNO"),
+    ] {
+        let meta = TokenMetadata {
+            name: name.clone(),
+            symbol: symbol.to_string(),
+            uri: String::new(),
+            ..Default::default()
+        };
+        let extra = meta.tlv_size_of().map_err(|_| PredicantError::Overflow)?;
+        let new_len = mint.data_len() + extra;
+        let need = Rent::get()?.minimum_balance(new_len).saturating_sub(mint.lamports());
+        if need > 0 {
+            system_program::transfer(
+                CpiContext::new(
+                    ctx.accounts.system_program.key(),
+                    system_program::Transfer {
+                        from: ctx.accounts.creator.to_account_info(),
+                        to: mint.clone(),
+                    },
+                ),
+                need,
+            )?;
+        }
+        token_metadata_initialize(
+            CpiContext::new_with_signer(
+                ctx.accounts.outcome_program.key(),
+                TokenMetadataInitialize {
+                    program_id: ctx.accounts.outcome_program.to_account_info(),
+                    mint: mint.clone(),
+                    metadata: mint.clone(),
+                    mint_authority: ctx.accounts.market.to_account_info(),
+                    update_authority: ctx.accounts.market.to_account_info(),
+                },
+                signer,
+            ),
+            name,
+            symbol.to_string(),
+            String::new(),
+        )?;
+    }
+
+    let m = &ctx.accounts.market;
+    emit!(MarketCreated {
+        market: m.key(),
+        event_id,
+        creator: m.creator,
+        close_ts: m.close_ts,
+        b: m.b,
+        subsidy: m.subsidy,
+        initial_price_bps: m.initial_price_bps,
+    });
+    let _ = util::MINT_SUPPLY_OFFSET;
+    Ok(())
+}
+
+/// Second step: create the market's token accounts and fund the subsidy and
+/// keeper bounty. Trading is possible once this has run.
+#[derive(Accounts)]
+pub struct OpenMarket<'info> {
+    #[account(mut)]
+    pub creator: Signer<'info>,
+
+    #[account(mut, has_one = creator, has_one = collateral_mint, has_one = yes_mint, has_one = no_mint)]
+    pub market: Box<Account<'info, Market>>,
+
+    #[account(mint::token_program = collateral_program)]
+    pub collateral_mint: Box<InterfaceAccount<'info, Mint>>,
+    pub yes_mint: Box<InterfaceAccount<'info, Mint>>,
+    pub no_mint: Box<InterfaceAccount<'info, Mint>>,
+
+    #[account(
+        init, payer = creator, seeds = [b"vault", market.key().as_ref()], bump,
+        token::mint = collateral_mint, token::authority = market, token::token_program = collateral_program,
+    )]
+    pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
+
+    #[account(
+        init, payer = creator, seeds = [b"fees", market.key().as_ref()], bump,
+        token::mint = collateral_mint, token::authority = market, token::token_program = collateral_program,
+    )]
+    pub fee_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+
+    #[account(
+        init, payer = creator, seeds = [b"escrow", market.key().as_ref()], bump,
+        token::mint = collateral_mint, token::authority = market, token::token_program = collateral_program,
+    )]
+    pub escrow: Box<InterfaceAccount<'info, TokenAccount>>,
+
+    #[account(
+        init, payer = creator, seeds = [b"escrow_yes", market.key().as_ref()], bump,
+        token::mint = yes_mint, token::authority = market, token::token_program = outcome_program,
+    )]
+    pub escrow_yes: Box<InterfaceAccount<'info, TokenAccount>>,
+
+    #[account(
+        init, payer = creator, seeds = [b"escrow_no", market.key().as_ref()], bump,
+        token::mint = no_mint, token::authority = market, token::token_program = outcome_program,
+    )]
+    pub escrow_no: Box<InterfaceAccount<'info, TokenAccount>>,
+
+    #[account(mut, token::mint = collateral_mint, token::authority = creator, token::token_program = collateral_program)]
+    pub creator_collateral: Box<InterfaceAccount<'info, TokenAccount>>,
+
+    pub collateral_program: Interface<'info, TokenInterface>,
+    pub outcome_program: Program<'info, Token2022>,
+    pub system_program: Program<'info, System>,
+}
+
+pub fn open_handler(ctx: Context<OpenMarket>) -> Result<()> {
+    require!(!ctx.accounts.market.opened, PredicantError::WrongPhase);
+    let decimals = ctx.accounts.collateral_mint.decimals;
+    let subsidy = ctx.accounts.market.subsidy;
+    let bounty = ctx.accounts.market.keeper_bounty;
+    util::transfer(
+        &ctx.accounts.collateral_program.to_account_info(),
+        &ctx.accounts.creator_collateral.to_account_info(),
+        &ctx.accounts.collateral_mint.to_account_info(),
+        &ctx.accounts.vault.to_account_info(),
+        &ctx.accounts.creator.to_account_info(),
+        subsidy,
+        decimals,
+        &[],
+    )?;
+    util::transfer(
+        &ctx.accounts.collateral_program.to_account_info(),
+        &ctx.accounts.creator_collateral.to_account_info(),
+        &ctx.accounts.collateral_mint.to_account_info(),
+        &ctx.accounts.escrow.to_account_info(),
+        &ctx.accounts.creator.to_account_info(),
+        bounty,
+        decimals,
+        &[],
+    )?;
+    let m = &mut ctx.accounts.market;
+    m.escrow_reserved = bounty;
+    m.opened = true;
+    Ok(())
+}

@@ -1,0 +1,74 @@
+//! Rust SDK for Predicant.
+//!
+//! Everything a client needs without trusting anyone's server: derive every
+//! address, build every instruction, decode every account, quote a batch with
+//! the same code the program runs, and render a market's rule in plain words.
+
+pub mod feeds;
+pub mod ix;
+pub mod pda;
+pub mod quote;
+pub mod render;
+
+pub use predicant::clearing;
+pub use predicant::lmsr;
+pub use predicant::state::{
+    batch_status, order_state, outcome, side, status, Batch, Cmp, EventSpec, Market, MarketParams, Order, Rule,
+};
+pub use predicant::ID as PROGRAM_ID;
+
+use anchor_lang::prelude::Pubkey;
+use anchor_lang::{AccountDeserialize, Discriminator};
+
+pub const TOKEN_PROGRAM: Pubkey = anchor_spl::token::ID;
+pub const TOKEN_2022_PROGRAM: Pubkey = anchor_spl::token_2022::ID;
+pub const ATA_PROGRAM: Pubkey = anchor_spl::associated_token::ID;
+pub const PYTH_RECEIVER: Pubkey = predicant::pyth::RECEIVER_PROGRAM;
+
+pub fn decode_market(data: &[u8]) -> Option<Market> {
+    let mut d = data;
+    Market::try_deserialize(&mut d).ok()
+}
+
+pub fn decode_batch(data: &[u8]) -> Option<Batch> {
+    let mut d = data;
+    Batch::try_deserialize(&mut d).ok()
+}
+
+pub fn market_discriminator() -> &'static [u8] {
+    Market::DISCRIMINATOR
+}
+
+pub fn batch_discriminator() -> &'static [u8] {
+    Batch::DISCRIMINATOR
+}
+
+/// Event id of a spec: sha256(borsh(spec)), hex encoded.
+pub fn event_id_hex(spec: &EventSpec) -> String {
+    hex::encode(spec.event_id())
+}
+
+/// Current marginal YES price of a market, 0..1.
+pub fn price_yes(m: &Market) -> f64 {
+    lmsr::price_yes(&m.lmsr()).to_num::<f64>()
+}
+
+pub fn status_name(s: u8) -> &'static str {
+    match s {
+        status::TRADING => "trading",
+        status::OBSERVED => "observed",
+        status::PROPOSED => "proposed",
+        status::VOTING => "voting",
+        status::SETTLED => "settled",
+        _ => "unknown",
+    }
+}
+
+pub fn outcome_name(o: u8) -> &'static str {
+    match o {
+        outcome::YES => "yes",
+        outcome::NO => "no",
+        outcome::INVALID => "invalid",
+        _ => "none",
+    }
+}

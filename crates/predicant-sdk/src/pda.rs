@@ -1,0 +1,48 @@
+//! Every Predicant address, derived locally.
+
+use anchor_lang::prelude::Pubkey;
+
+use crate::{ATA_PROGRAM, PROGRAM_ID, TOKEN_2022_PROGRAM};
+
+pub fn market(event_id: &[u8; 32], creator: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[b"market", event_id, creator.as_ref()], &PROGRAM_ID).0
+}
+
+fn by_market(seed: &[u8], market: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[seed, market.as_ref()], &PROGRAM_ID).0
+}
+
+pub fn yes_mint(market: &Pubkey) -> Pubkey {
+    by_market(b"yes", market)
+}
+pub fn no_mint(market: &Pubkey) -> Pubkey {
+    by_market(b"no", market)
+}
+pub fn vault(market: &Pubkey) -> Pubkey {
+    by_market(b"vault", market)
+}
+pub fn fee_vault(market: &Pubkey) -> Pubkey {
+    by_market(b"fees", market)
+}
+pub fn escrow(market: &Pubkey) -> Pubkey {
+    by_market(b"escrow", market)
+}
+pub fn escrow_yes(market: &Pubkey) -> Pubkey {
+    by_market(b"escrow_yes", market)
+}
+pub fn escrow_no(market: &Pubkey) -> Pubkey {
+    by_market(b"escrow_no", market)
+}
+
+pub fn batch(market: &Pubkey, id: u64) -> Pubkey {
+    Pubkey::find_program_address(&[b"batch", market.as_ref(), &id.to_le_bytes()], &PROGRAM_ID).0
+}
+
+pub fn ata(owner: &Pubkey, mint: &Pubkey, token_program: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[owner.as_ref(), token_program.as_ref(), mint.as_ref()], &ATA_PROGRAM).0
+}
+
+/// An owner's YES or NO token account (outcome tokens are Token-2022).
+pub fn outcome_ata(owner: &Pubkey, outcome_mint: &Pubkey) -> Pubkey {
+    ata(owner, outcome_mint, &TOKEN_2022_PROGRAM)
+}
