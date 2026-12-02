@@ -3,10 +3,11 @@ import { useEffect, useMemo, useState } from "react";
 import { MAX_ORDER_SHARES, maxBuyLimit, minShares, quote, sharesForBudget } from "../lib/clearing";
 import { PRE_CLOSE_HALT_SECS } from "../lib/constants";
 import { useSlot } from "../lib/data";
-import { cents, duration, parseAmount, shares as fmtShares, slotsToSeconds, usd } from "../lib/format";
+import { cents, duration, parseAmount, shares as fmtShares, shortAddr, slotsToSeconds, usd } from "../lib/format";
 import { lmsrState, pendingOrders } from "../lib/orderplan";
 import type { BatchView, MarketView } from "../lib/types";
 import { Hint } from "./bits";
+import { FaucetButton } from "./Layout";
 import { FinalityTimer, useTx } from "./tx";
 import { useClock } from "./WebProof";
 
@@ -21,6 +22,9 @@ interface Placed {
   shares: number;
   owner: string;
 }
+
+/** Predicant's devnet test USDC: the faucet mints it. */
+const TEST_USDC = "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv";
 
 export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: MarketView; batches: BatchView[]; holdings: { yes: number; no: number } | null; usdc: number | null; onPlaced: () => void }) {
   const slot = useSlot(400);
@@ -272,6 +276,16 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
                     : "Not enough USDC"
                   : `${action === "buy" ? "Buy" : "Sell"} ${side.toUpperCase()}`}
       </button>
+      {actor.address && tooMuch && !(action === "sell" && amount !== null && Number(amount) > held) && (
+        <div className="mt-3 text-[14px] leading-relaxed text-soft">
+          <p>
+            {m.collateral_mint === TEST_USDC
+              ? <>This market pays in Predicant's devnet test USDC ({shortAddr(TEST_USDC)}), not Circle's devnet USDC. Your wallet has {usd(usdc ?? 0, m.collateral_decimals)} of it.</>
+              : <>This market pays in the token {shortAddr(m.collateral_mint)}. Your wallet has {usd(usdc ?? 0, m.collateral_decimals)} of it.</>}
+          </p>
+          {m.collateral_mint === TEST_USDC && <FaucetButton className="btn btn--secondary btn--sm mt-2" />}
+        </div>
+      )}
       {q && action === "buy" && (
         <p className="mt-2 text-center text-[13px] text-muted">YES price after this batch: about {cents(q.priceYesAfter)}</p>
       )}
