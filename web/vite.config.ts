@@ -14,5 +14,5 @@ export default defineConfig({
   server: { host: "127.0.0.1", port, strictPort: true },
   preview: { host: "127.0.0.1", port, strictPort: true },
   build: { chunkSizeWarningLimit: 2000 },
-  test: { include: ["src/**/*.test.ts"], environment: "node" },
+  test: { include: ["src/**/*.test.ts", "tools/agent/**/*.test.ts"], environment: "node", testTimeout: 60_000 },
 });

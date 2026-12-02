@@ -4,7 +4,9 @@
  * Anchor discriminator), decodes them with @anchor-lang/core, and builds
  * every transaction client-side with the Anchor program client.
  */
-import { BN, Program } from "@anchor-lang/core";
+import { Program } from "@anchor-lang/core";
+// bn.js directly: under Node (the agent tool) the CommonJS build of @anchor-lang/core does not expose BN as a named export.
+import BN from "bn.js";
 import {
   AccountInfo,
   ComputeBudgetProgram,
