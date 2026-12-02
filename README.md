@@ -10,12 +10,35 @@ The protocol fixes three problems prediction markets keep having:
 
 | Problem | What happens elsewhere | What Predicant does |
 |---|---|---|
-| **Who decides the outcome** | Token-weighted oracle votes and admin keys decide disputed markets, and the voters often hold positions. | Every market has a typed rule, fixed at creation and hashed into its event id. Price markets settle from Pyth readings verified on-chain. Real-world markets settle from public web data signed by staked **witnesses** listed in the rule: n witnesses tolerate f faulty ones (n ≥ 3f + 1), a claim needs n − f signatures, and f + 1 same-minute dissents settle the market INVALID. Nobody votes or judges; the trust assumption is printed on every market. **The program has no admin key.** |
+| **Who decides the outcome** | Token-weighted oracle votes and admin keys decide disputed markets, and the voters often hold positions. | Every market has a typed rule, fixed at creation and hashed into its event id. Price markets on Solana tokens (SOL, BTC and any token trading at least $50M a day: above or below a level, a move from the opening price, or a range) settle from Pyth readings verified on-chain. Real-world markets settle from public web data signed by staked **witnesses** listed in the rule: n witnesses tolerate f faulty ones (n ≥ 3f + 1), a claim needs n − f signatures, and f + 1 same-minute dissents settle the market INVALID. Nobody votes or judges; the trust assumption is printed on every market. **The program has no admin key.** |
 | **Ambiguous wording** | Rules get "clarified" after people have traded. | The English description is generated from the rule, so it can't promise anything the rule doesn't do. If no reading arrives in time, the market settles INVALID and every token pays half. |
 | **Unfair trading** | Speed races, sandwiching, off-chain matching that later fails on-chain. | **Fair batches.** Orders collect for a few seconds and clear together at one price: YES at p, NO at 1 − p. The program itself decides which orders can't fill, independent of arrival order. A batch still open when the result arrives is refunded, and orders stop 15 s before close. |
 
 Liquidity comes from an LMSR market maker funded by each market's creator.
 The most the creator can lose is fixed before the market opens: b·ln(1/min(p, 1−p)).
+
+Markets pay out in a token their creator chooses (any classic SPL token). The reference
+app uses USDC (a test USDC on devnet) and warns when a market is settled in anything
+that isn't a known dollar stablecoin.
+
+## Price markets
+
+Three questions about a token's price at a set time, settled by the first verified
+Pyth reading after close:
+
+| Kind | Example | YES if |
+|---|---|---|
+| Level | BTC ≥ $60,000 on Monday | the price is above (or below) the level |
+| Move | SOL up 5% by Monday | the price is at least X% above (or below) the market's opening price |
+| Range | SOL between $70 and $75 on Saturday | low ≤ price < high |
+
+Thin assets are cheap to push around at the moment of settlement, so a token qualifies
+only if it trades at least **$50M a day**. A Solana program can't see trading volume, so
+before a price market opens, n − f of its listed witnesses (n ≥ 3f + 1) show it from a
+source the program fixes (CoinGecko's price endpoint for the token's Solana mint), and
+the same witnesses' price for the token must be within 2% of a fresh verified Pyth
+reading, which is recorded on-chain as the opening price. The minimum is a constant in
+the program; nobody can lower it for one market.
 
 > **Status:** built for the Solana Foundation *Perps and Prediction Markets*
 > hackathon (December 2026). Unaudited research prototype. Devnet only. On
@@ -44,7 +67,7 @@ Checked against public documentation and reporting as of December 2026.
 | [`crates/predicant-witness`](crates/predicant-witness) | A witness service: fetches a public URL (https, public addresses only), applies the market's check and signs what it saw. Anyone can run one. |
 | [`crates/predicant-gateway`](crates/predicant-gateway) | An optional gateway: indexer, REST, WebSocket, unsigned transactions, an MCP server for AI agents and x402 paid data. |
 | [`web`](web) | React app. It reads through a gateway when one is up and directly from Solana when not. |
-| [`docs`](docs) | [How it works](docs/ARCHITECTURE.md) · [Gateway API](docs/API.md) · [Market policy](docs/MARKET-POLICY.md) |
+| [`docs`](docs) | [White paper](docs/WHITEPAPER.md) · [How it works](docs/ARCHITECTURE.md) · [Gateway API](docs/API.md) · [Market policy](docs/MARKET-POLICY.md) · [Release gates](docs/RELEASE-GATES.md) |
 
 ## Try it
 
@@ -65,7 +88,8 @@ predicant feeds                                   # live Pyth prices
 predicant markets                                 # every market, read from chain
 predicant show <market>                           # rule in words, price, and warnings about its design
 predicant --keypair ~/my.json --collateral <test-usdc-mint> \
-  create price --feed SOL/USD --above 80 --at +1h --liquidity 100
+  create price --feed BTC/USD --move-up 5 --at +3d --liquidity 100 \
+  --witness 0x… --witness 0x… --witness 0x… --witness 0x…   # volume check, opening price, open
 predicant --keypair ~/my.json buy <market> yes --budget 10
 predicant --keypair ~/my.json keeper              # clear batches, post readings, settle; earns fees
 ```
@@ -114,7 +138,8 @@ a date ([how it works](docs/ARCHITECTURE.md#agent-mandates)).
 - Hanson, *Logarithmic Market Scoring Rules* (2002), for the market maker.
 - Budish, Cramton & Shim, *Frequent Batch Auctions* (QJE 2015), for batch clearing.
 - Augur, for an honest Invalid outcome; Kleros and UMA, studied as the decider designs we chose not to build.
-- Lamport, Shostak & Pease (1982) and Castro & Liskov (1999), for the n ≥ 3f + 1 thresholds witnesses use.
+- Lamport, Shostak & Pease (1982), for the Byzantine fault model; Castro & Liskov's PBFT (1999), for the
+  quorum arithmetic (n ≥ 3f + 1, n − f to decide, f + 1 to show doubt) witnesses use.
 - PREDICT's pm-AMM on Solana ([sparkfun-labs/pm-amm](https://github.com/sparkfun-labs/pm-amm),
   MIT) showed where creator-resolved markets need a trustless settlement
   layer. Predicant's code is its own.
