@@ -16,17 +16,25 @@
  *
  * Works in the browser and in Node (the agent tool imports it).
  */
-import { Connection, PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { Connection, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
 import {
   Actions,
+  createSecp256r1AuthorityInfo,
+  createSecp256r1SessionAuthorityInfo,
   findSwigPda,
   findSwigSystemAddressPdaRaw,
+  getAddAuthorityInstructions,
+  getCreateSessionInstructions,
+  getCreateSwigInstruction,
+  getRemoveAuthorityInstructions,
   getSignInstructions,
   getSwigWalletAddress,
   Swig,
   type Role,
+  type SigningFn,
 } from "@swig-wallet/classic";
-import { PROGRAM_ID } from "./constants";
+import { ATA_PROGRAM, PROGRAM_ID, SYSTEM_PROGRAM, TOKEN_PROGRAM } from "./constants";
+import { ata } from "./pda";
 
 export const SWIG_PROGRAM_ID = new PublicKey("swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB");
 
@@ -152,6 +160,104 @@ export function isActive(m: MandateView, slot: bigint, sessionBased = true): boo
 /** The role an agent key acts through: as a session key, or as a plain ed25519 authority. */
 export function roleForAgent(swig: Swig, agent: PublicKey): Role | null {
   return swig.findRoleBySessionKey(agent) ?? swig.findRolesByEd25519SignerPk(agent).find((r) => r.id !== OWNER_ROLE_ID) ?? null;
+}
+
+// ------------------------------------------------------------------ owner actions
+//
+// Each takes the owner's SigningFn (a passkey in the browser, a P-256 key in
+// tests) and returns instructions for one transaction the payer signs. The
+// payer is any wallet that pays the network fee; it gains no control.
+
+/** Compute for Swig's P-256 signature check (Swig's guidance for passkey owners). */
+export const OWNER_COMPUTE_UNITS = 600_000;
+
+/** Create an associated token account if it is missing (payer pays the rent). */
+export function ensureAtaIx(payer: PublicKey, owner: PublicKey, mint: PublicKey, tokenProgram: PublicKey = TOKEN_PROGRAM): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: ATA_PROGRAM,
+    keys: [
+      { pubkey: payer, isSigner: true, isWritable: true },
+      { pubkey: ata(owner, mint, tokenProgram), isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: false, isWritable: false },
+      { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: SYSTEM_PROGRAM, isSigner: false, isWritable: false },
+      { pubkey: tokenProgram, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from([1]),
+  });
+}
+
+/** SPL TransferChecked between two owners' associated accounts. */
+export function transferCheckedIx(from: PublicKey, to: PublicKey, mint: PublicKey, amount: bigint, decimals: number, tokenProgram: PublicKey = TOKEN_PROGRAM): TransactionInstruction {
+  const data = Buffer.alloc(10);
+  data[0] = 12;
+  data.writeBigUInt64LE(amount, 1);
+  data[9] = decimals;
+  return new TransactionInstruction({
+    programId: tokenProgram,
+    keys: [
+      { pubkey: ata(from, mint, tokenProgram), isSigner: false, isWritable: true },
+      { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: ata(to, mint, tokenProgram), isSigner: false, isWritable: true },
+      { pubkey: from, isSigner: true, isWritable: false },
+    ],
+    data,
+  });
+}
+
+/**
+ * A new wallet owned by a P-256 key, with its collateral account and a small
+ * SOL deposit, in one transaction. No owner signature is needed to create it.
+ */
+export async function createWalletIxs(args: { payer: PublicKey; id: Uint8Array; ownerPublicKey: Uint8Array; mint: PublicKey; solDeposit?: bigint }) {
+  const configAddress = configAddressFor(args.id);
+  const walletAddress = await predictedWalletAddress(configAddress);
+  const ixs = [
+    await getCreateSwigInstruction({ payer: args.payer, id: args.id, actions: Actions.set().all().get(), authorityInfo: createSecp256r1AuthorityInfo(args.ownerPublicKey) }),
+    SystemProgram.transfer({ fromPubkey: args.payer, toPubkey: walletAddress, lamports: args.solDeposit ?? SOL_DEPOSIT }),
+    ensureAtaIx(args.payer, walletAddress, args.mint),
+  ];
+  return { ixs, configAddress, walletAddress };
+}
+
+interface OwnerSig {
+  payer: PublicKey;
+  signingFn: SigningFn;
+  currentSlot: bigint;
+}
+
+/** Add a mandate role (owner approves once). The agent's key is approved next, with approveAgentIxs. */
+export async function addMandateIxs(swig: Swig, args: OwnerSig & { ownerPublicKey: Uint8Array; mint: PublicKey; budget: bigint; maxDurationSlots: bigint }) {
+  return getAddAuthorityInstructions(swig, OWNER_ROLE_ID, createSecp256r1SessionAuthorityInfo(args.ownerPublicKey, args.maxDurationSlots), mandateActions({ mint: args.mint, budget: args.budget }), {
+    payer: args.payer,
+    signingFn: args.signingFn,
+    currentSlot: args.currentSlot,
+  });
+}
+
+/** Approve (or extend, or replace) the agent's key on a mandate role for `durationSlots`. */
+export async function approveAgentIxs(swig: Swig, roleId: number, agent: PublicKey, durationSlots: bigint, args: OwnerSig) {
+  return getCreateSessionInstructions(swig, roleId, agent, durationSlots, { payer: args.payer, signingFn: args.signingFn, currentSlot: args.currentSlot });
+}
+
+/** Remove a mandate role: the agent can do nothing more. */
+export async function revokeIxs(swig: Swig, roleId: number, args: OwnerSig) {
+  return getRemoveAuthorityInstructions(swig, OWNER_ROLE_ID, roleId, { payer: args.payer, signingFn: args.signingFn, currentSlot: args.currentSlot });
+}
+
+/** Move collateral from the agent wallet back to `to` (the owner role signs). */
+export async function withdrawIxs(swig: Swig, args: OwnerSig & { to: PublicKey; mint: PublicKey; amount: bigint; decimals: number }) {
+  const wallet = await walletAddressOf(swig);
+  const inner = [transferCheckedIx(wallet, args.to, args.mint, args.amount, args.decimals)];
+  return [
+    ensureAtaIx(args.payer, args.to, args.mint),
+    ...(await getSignInstructions(swig, OWNER_ROLE_ID, inner, false, { payer: args.payer, signingFn: args.signingFn, currentSlot: args.currentSlot })),
+  ];
+}
+
+/** The newest role on a Swig (the one an add-authority just created). */
+export function newestRoleId(swig: Swig): number {
+  return Math.max(...swig.roles.map((r) => r.id));
 }
 
 // ------------------------------------------------------------------ acting
