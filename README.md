@@ -2,19 +2,98 @@
 
 **Prediction markets where code, not a committee, decides the outcome.**
 
-Predicant is an open prediction-market protocol on Solana, built as a public good:
+Predicant is an open prediction-market protocol on Solana, built as a public
+good. It is permissionless: anyone can create a market, trade, settle or run
+the infrastructure, and nobody needs anyone's permission or account.
 
-- **Outcomes settled by code.** Every market's rule is fixed at creation and hashed into its event id.
-  Price markets settle from Pyth readings verified on-chain; on-chain markets settle from SPL token
-  state. Anyone can post the reading and anyone can settle. There is no admin key.
-- **Fair batches.** Orders collect for a few slots and clear together. Everyone buying or selling YES
-  in a batch pays the same price, and the YES and NO sides split the batch's cost by their Shapley
-  values, so being first or faster earns nothing.
-- **Known worst case for liquidity.** An LMSR market maker funded by the market's creator. The most
-  the creator can lose is fixed before the market opens: b·ln(1/min(p, 1−p)).
-- **API-first.** Every action is a Solana instruction, and an open gateway offers REST, WebSocket,
-  unsigned transactions and an MCP server for AI agents. Anyone can run the gateway.
+The protocol fixes three problems prediction markets keep having:
 
-> Status: hackathon build, unaudited, devnet only.
+| Problem | What happens elsewhere | What Predicant does |
+|---|---|---|
+| **Who decides the outcome** | Token-weighted oracle votes and admin keys decide disputed markets, and the voters often hold positions. | Every market has a typed rule, fixed at creation and hashed into its event id. Price markets settle from Pyth readings verified on-chain; account markets settle from SPL token state; anyone can post the reading and settle. Questions in words use bonded proposals, doubling disputes and a staked commit–reveal vote. **The program has no admin key.** |
+| **Ambiguous wording** | Rules get "clarified" after people have traded. | The English description is generated from the rule, so it can't promise anything the rule doesn't do. If no reading arrives in time, the market settles INVALID and every token pays half. |
+| **Unfair trading** | Speed races, sandwiching, off-chain matching that later fails on-chain. | **Fair batches.** Orders collect for a couple of seconds and clear together. Everyone on a side pays one price, and the YES and NO sides split the cost by their Shapley values. The program itself decides which orders can't fill. |
 
-More documentation is on the way.
+Liquidity comes from an LMSR market maker funded by each market's creator.
+The most the creator can lose is fixed before the market opens: b·ln(1/min(p, 1−p)).
+
+> **Status:** built for the Solana Foundation *Perps and Prediction Markets*
+> hackathon (December 2026). Unaudited. Devnet only.
+
+## What's in the repository
+
+| Path | What it is |
+|---|---|
+| [`programs/predicant`](programs/predicant) | The Anchor program: markets, LMSR, fair batches, settlement, bonds and votes. |
+| [`crates/predicant-sdk`](crates/predicant-sdk) | Rust SDK: addresses, instruction builders, decoding, quotes from the program's own clearing code, plain-language rules. Its tests run the compiled program in LiteSVM. |
+| [`crates/predicant-cli`](crates/predicant-cli) | The `predicant` CLI. Every action has a `--json` option. It also runs a keeper and a market-maker bot. |
+| [`crates/predicant-gateway`](crates/predicant-gateway) | An optional gateway: indexer, REST, WebSocket, unsigned transactions, an MCP server for AI agents and x402 paid data. |
+| [`web`](web) | React app. It reads through a gateway when one is up and directly from Solana when not. |
+| [`docs`](docs) | [How it works](docs/ARCHITECTURE.md) · [Gateway API](docs/API.md) |
+
+## Try it
+
+Build the program and run the tests:
+
+```sh
+export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+anchor build
+cargo test --workspace
+```
+
+Use the CLI against devnet:
+
+```sh
+cargo build --release -p predicant-cli
+alias predicant=./target/release/predicant
+predicant feeds                                   # live Pyth prices
+predicant markets                                 # every market, read from chain
+predicant --keypair ~/my.json --collateral <test-usdc-mint> \
+  create price --feed SOL/USD --above 80 --at +1h --liquidity 100
+predicant --keypair ~/my.json buy <market> yes --budget 10
+predicant --keypair ~/my.json keeper              # clear batches, post readings, settle; earns fees
+```
+
+Run a gateway (MongoDB is optional):
+
+```sh
+cargo run --release -p predicant-gateway -- serve      # http://127.0.0.1:4881
+curl -s 127.0.0.1:4881/v1/markets | jq
+```
+
+Connect an AI agent over MCP, using an MCP client config like this:
+
+```json
+{ "mcpServers": { "predicant": { "type": "http", "url": "http://127.0.0.1:4881/mcp" } } }
+```
+
+The MCP tools are `find_markets`, `describe_market`, `quote`, `build_order`,
+`build_create_market`, `build_settle`, `positions` and `live_prices`. Build
+tools return unsigned transactions, which the agent signs with its own key.
+
+## Why it belongs on Solana
+
+- **Sub-second finality.** Alpenglow (live on mainnet since 21 October 2026)
+  with 200 ms slots makes two-second batches feel instant. The apps measure and
+  show each transaction's time to finality rather than claim a number.
+- **On-chain verified prices.** Settlement reads Pyth readings verified by
+  the Pyth receiver program, so no committee is involved.
+- **Fees cheap enough for everything to be on-chain.** Every order, clearing,
+  delivery and observation is a Solana instruction. Nothing is matched off-chain.
+- **Token-2022.** YES/NO tokens carry their own metadata and can be traded,
+  lent or used anywhere on Solana.
+
+## Learned from, credited
+
+- Hanson, *Logarithmic Market Scoring Rules* (2002), for the market maker.
+- Budish, Cramton & Shim, *Frequent Batch Auctions* (QJE 2015), for batch clearing.
+- Augur and Kleros, for escalating bonds and Schelling-point votes.
+- PREDICT's pm-AMM on Solana ([sparkfun-labs/pm-amm](https://github.com/sparkfun-labs/pm-amm),
+  MIT) showed where creator-resolved markets need a trustless settlement
+  layer. Predicant's code is its own.
+- The RPC client is adapted from Sunlit Market (MIT).
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). Report security issues through
+[GitHub security advisories](https://github.com/metavert-io/predicant/security/advisories/new).
