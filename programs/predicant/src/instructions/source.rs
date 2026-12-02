@@ -122,7 +122,8 @@ pub fn report_disagreement<'info>(
     // Only readable pages count: a failed fetch isn't the source contradicting itself.
     let readable = |r: u8| r == web_result::HOLDS || r == web_result::DOES_NOT_HOLD;
     require!(readable(a.result) && readable(b.result), PredicantError::NoEquivocation);
-    require!(a.result != b.result || a.extracted != b.extracted, PredicantError::NoEquivocation);
+    // A live value that moved between fetches is not a disagreement; opposite results are.
+    require!(a.result != b.result, PredicantError::NoEquivocation);
     let (da, db) = (statement_digest(&a)?, statement_digest(&b)?);
     let (lo, hi) = if da <= db { (da, db) } else { (db, da) };
     require!(crypto::keccak(&[&lo, &hi]) == pair_arg, PredicantError::StatementMismatch);
@@ -169,21 +170,24 @@ pub fn report_retraction<'info>(
     statement: WebStatement,
     sig: [u8; 65],
 ) -> Result<()> {
-    let (url, check) = match &ctx.accounts.market.rule {
-        Rule::WebProof { url, check, .. } => (url.clone(), check.clone()),
+    let (url, check, witnesses) = match &ctx.accounts.market.rule {
+        Rule::WebProof { url, check, witnesses, .. } => (url.clone(), check.clone(), witnesses.clone()),
         _ => return err!(PredicantError::WrongRule),
     };
+    // Only a market that settled YES on this evidence can be retracted.
+    let m = &ctx.accounts.market;
+    require!(m.status == status::SETTLED && m.outcome == outcome::YES, PredicantError::NotSettled);
     let (host, hh) = source_key(&url)?;
     require!(hh == host_hash_arg, PredicantError::StatementMismatch);
     require!(statement.url == url && statement.check == check, PredicantError::StatementMismatch);
     require!(statement.fetched_at > ctx.accounts.record.posted_ts, PredicantError::StatementTooOld);
     let readable = statement.result == web_result::HOLDS || statement.result == web_result::DOES_NOT_HOLD;
     require!(readable, PredicantError::NoEquivocation);
-    require!(
-        statement.result != web_result::HOLDS || statement.extracted != ctx.accounts.record.extracted,
-        PredicantError::NoEquivocation
-    );
+    // The check no longer holds on the page that settled the market YES.
+    require!(statement.result == web_result::DOES_NOT_HOLD, PredicantError::NoEquivocation);
     let address = signer_of(&statement, &sig, &ctx.accounts.witness.to_account_info(), ctx.program_id)?;
+    // Reported by one of the market's own witnesses.
+    require!(witnesses.contains(&address), PredicantError::NotEnoughWitnesses);
     let clock = Clock::get()?;
     ctx.accounts.receipt.bump = ctx.bumps.receipt;
     let s = &mut ctx.accounts.source;

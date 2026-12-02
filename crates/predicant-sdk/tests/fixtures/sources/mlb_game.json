@@ -1,0 +1,41 @@
+{
+  "gamePk": 822679,
+  "gameData": {
+    "status": {
+      "abstractGameState": "Final",
+      "codedGameState": "F",
+      "detailedState": "Final",
+      "statusCode": "F",
+      "startTimeTBD": false,
+      "abstractGameCode": "F"
+    },
+    "teams": {
+      "away": {
+        "id": 121,
+        "abbreviation": "NYM"
+      },
+      "home": {
+        "id": 120,
+        "abbreviation": "WSH"
+      }
+    }
+  },
+  "liveData": {
+    "linescore": {
+      "teams": {
+        "home": {
+          "runs": 6,
+          "hits": 9,
+          "errors": 1,
+          "leftOnBase": 6
+        },
+        "away": {
+          "runs": 4,
+          "hits": 9,
+          "errors": 0,
+          "leftOnBase": 9
+        }
+      }
+    }
+  }
+}

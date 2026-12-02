@@ -1,0 +1,13 @@
+{
+  "data": [
+    {
+      "record_date": "2026-11-30",
+      "debt_held_public_amt": "33083222601776.69",
+      "intragov_hold_amt": "7822821325750.39",
+      "tot_pub_debt_out_amt": "40906043927527.08"
+    }
+  ],
+  "meta": {
+    "count": 1
+  }
+}

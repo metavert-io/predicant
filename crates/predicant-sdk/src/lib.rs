@@ -22,13 +22,14 @@ pub use predicant::clearing;
 pub use predicant::lmsr;
 pub use predicant::state::{
     batch_status, order_state, outcome, side, status, Batch, Cmp, EventSpec, Market, MarketParams, Order, Rule, WebCheck,
-    Sighting, WebProofRecord, WebStatement, Witness,
+    web_result, JsonGuard, JsonSelect, JsonTest, Sighting, WebMode, WebSource, WitnessSighting, WebProofRecord, WebStatement, Witness,
 };
 pub use predicant::ID as PROGRAM_ID;
+pub use predicant::instructions::web::challenge_threshold;
 
 /// Web-proof types the check engine uses.
 pub mod state_web {
-    pub use predicant::state::{web_result, Cmp, WebCheck};
+    pub use predicant::state::{web_result, Cmp, JsonGuard, JsonSelect, JsonTest, WebCheck, WebMode};
 }
 
 use anchor_lang::prelude::Pubkey;
@@ -57,6 +58,11 @@ pub fn decode_witness(data: &[u8]) -> Option<Witness> {
 pub fn decode_web_proof(data: &[u8]) -> Option<WebProofRecord> {
     let mut d = data;
     WebProofRecord::try_deserialize(&mut d).ok()
+}
+
+pub fn decode_web_source(data: &[u8]) -> Option<WebSource> {
+    let mut d = data;
+    WebSource::try_deserialize(&mut d).ok()
 }
 
 pub fn market_discriminator() -> &'static [u8] {

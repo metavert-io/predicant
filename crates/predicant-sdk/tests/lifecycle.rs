@@ -338,3 +338,22 @@ fn worst_case_batch_fits_the_compute_budget() {
     let b = h.batch(&k.market, 0);
     assert!(b.orders.iter().all(|o| o.state == order_state::EXCLUDED));
 }
+
+#[test]
+fn dust_orders_are_refused_and_a_stale_batch_refunds_everyone() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let alice = h.user(500 * USDC);
+    let keeper = h.user(0);
+    let k = create(&mut h, &creator, &price_spec(NOW + 3_600, 80), &params());
+    // Less than one whole share can't take one of the batch's 32 places.
+    h.fails_with(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, USDC - 1, USDC)], &alice, &[], "ZeroAmount");
+    h.ok(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, 50 * USDC, 40 * USDC)], &alice, &[]);
+    // Nobody cleared it for ten minutes (say the search kept running out of
+    // compute): anyone can then clear it with every order refunded.
+    h.warp(5 + 1_500 + 1);
+    let left_out = clear_and_claim(&mut h, &k, &keeper, 0);
+    assert_eq!(left_out, vec![0]);
+    assert_eq!(h.usdc_of(&alice.pubkey()), 500 * USDC, "refunded in full");
+    assert_eq!(h.market(&k.market).next_to_clear, 1, "the market moves on");
+}

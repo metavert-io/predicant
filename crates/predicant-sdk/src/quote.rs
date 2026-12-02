@@ -50,7 +50,7 @@ pub fn quote(m: &Market, open_batch: Option<&Batch>, side: u8, is_buy: bool, sha
         fee: 0,
     });
     let state = m.lmsr();
-    let (mask, c) = clearing::find_mask(&state, &orders, m.fee_bps);
+    let (mask, c) = clearing::find_mask(&state, &orders, m.fee_rate_bps());
     let me = orders.len() - 1;
     if mask & (1u32 << me) != 0 {
         return None;

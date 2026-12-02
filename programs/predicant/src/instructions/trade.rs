@@ -17,6 +17,8 @@ use crate::state::*;
 use crate::util::{self, to_u64};
 
 pub const KEEPER_SHARE_BPS: u64 = 2_000;
+/// After a batch's close, how long a keeper has to clear it normally (~10 minutes).
+pub const STALE_BATCH_SLOTS: u64 = 1_500;
 use crate::clearing::E12;
 
 // ---------------------------------------------------------------- place_order
@@ -78,7 +80,8 @@ pub fn place_order(
         require!(m.opened && m.status == status::TRADING, PredicantError::TradingClosed);
         require!(clock.unix_timestamp < m.close_ts, PredicantError::TradingClosed);
         require!(side == side::YES || side == side::NO, PredicantError::BadOutcome);
-        require!(shares > 0, PredicantError::ZeroAmount);
+        // At least one whole share, so a batch can't be filled with dust.
+        require!(shares >= 10u64.saturating_pow(m.collateral_decimals as u32), PredicantError::ZeroAmount);
         require!(!is_buy || limit > 0, PredicantError::ZeroAmount);
         require_keys_eq!(ctx.accounts.collateral_program.key(), m.collateral_program);
     }
@@ -244,7 +247,18 @@ pub fn clear_batch(ctx: Context<ClearBatch>) -> Result<()> {
     // order, it repeatedly leaves out the order with the strictest limit in a
     // group whose limit fails, until the rest clear. No keeper chooses.
     let state = ctx.accounts.market.lmsr();
-    let (_mask, c) = clearing::find_mask(&state, &ctx.accounts.batch.orders, ctx.accounts.market.fee_bps);
+    let fee_rate = ctx.accounts.market.fee_rate_bps();
+    let orders = &ctx.accounts.batch.orders;
+    let stale = clock.slot > ctx.accounts.batch.close_slot + STALE_BATCH_SLOTS;
+    let c = if stale {
+        // A batch nobody could clear in time (say its search ran out of
+        // compute) is cleared with every order left out and refunded, so a
+        // market can never be stuck behind it.
+        let all = if orders.len() >= 32 { u32::MAX } else { (1u32 << orders.len()) - 1 };
+        clearing::clear(&state, orders, all, fee_rate).map_err(|_| error!(PredicantError::Overflow))?
+    } else {
+        clearing::find_mask(&state, orders, fee_rate).1
+    };
     for (o, f) in ctx.accounts.batch.orders.iter_mut().zip(c.fills.iter()) {
         o.state = f.state;
         o.amount = f.amount;
@@ -273,6 +287,7 @@ pub fn clear_batch(ctx: Context<ClearBatch>) -> Result<()> {
         util::transfer(&cp, &ctx.accounts.vault.to_account_info(), &cmint,
             &ctx.accounts.escrow.to_account_info(), &market_ai, to_u64(sells_total - buys_total)?, decimals, signer)?;
     }
+    // Fees go to the market's liquidity provider, less the keeper's share.
     let keeper_reward = to_u64(fees_total * KEEPER_SHARE_BPS as u128 / 10_000)?;
     let to_fee_vault = to_u64(fees_total)? - keeper_reward;
     util::transfer(&cp, &ctx.accounts.escrow.to_account_info(), &cmint,

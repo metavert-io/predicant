@@ -68,41 +68,103 @@ pub enum Rule {
         witnesses: Vec<[u8; 20]>,
         threshold: u8,
         max_age_secs: u32,
+        /// After close, how long readable evidence may still be posted before
+        /// the market settles INVALID (e.g. the source was down).
+        grace_secs: u32,
+        /// What the check describes: a final record, or something that must
+        /// happen before close.
+        mode: WebMode,
     },
 }
 
+/// How a web-proof market reads its source over time.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub enum WebMode {
+    /// The source publishes a final record (a game result, a dated release).
+    /// Evidence either way counts whenever it is fetched, from creation until
+    /// close + grace; the check's guard (JSON) or marker (text) must hold, so a
+    /// page that isn't final yet is never evidence. The first evidence posted
+    /// stops trading.
+    FinalResult,
+    /// YES if the check holds at some moment before close: YES evidence is
+    /// fetched before close; NO evidence is fetched after close + max_age (so
+    /// every YES reading had its chance) and before close + grace.
+    BeforeDeadline,
+}
+
 /// What a witness checks in the fetched page. Deterministic: the same bytes
-/// always give the same answer.
+/// always give the same answer (check spec v1, implemented once in the SDK).
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
 pub enum WebCheck {
     /// The response contains `text`. `visible`: match against the page as a
     /// reader sees it (scripts and styles removed, tags stripped, entities
     /// decoded, whitespace collapsed); otherwise against the raw body. Both are
-    /// Unicode-NFC normalised. `case_insensitive`: compare after Unicode
-    /// lowercasing.
+    /// Unicode-NFC normalised. `case_insensitive`: compare after lowercasing.
     TextContains {
         #[max_len(96)]
         text: String,
+        /// Text that must be on the page for it to count at all (e.g. the
+        /// site's own heading), so an error or bot-check page is unreadable
+        /// rather than "the text isn't there".
+        #[max_len(64)]
+        marker: String,
         visible: bool,
         case_insensitive: bool,
     },
-    /// The body is JSON and the value at `pointer` (RFC 6901) equals `value`,
-    /// itself a JSON literal: `"announced"`, `true`, `3`, `null`.
-    JsonEquals {
+    /// The body is strict JSON; `select` picks one value and `test` checks it.
+    /// With a `guard`, the page only counts when the guard holds (e.g. the
+    /// game's status is "Final"); otherwise it is unreadable, never NO.
+    Json { guard: Option<JsonGuard>, select: JsonSelect, test: JsonTest },
+}
+
+/// A precondition for a JSON page to count as evidence.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub struct JsonGuard {
+    pub select: JsonSelect,
+    /// A JSON literal the selected value must equal.
+    #[max_len(64)]
+    pub value: String,
+}
+
+/// How a JSON check picks the value it tests.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub enum JsonSelect {
+    /// The value at an RFC 6901 pointer, e.g. `/gameData/status/abstractGameState`.
+    Pointer {
         #[max_len(96)]
         pointer: String,
+    },
+    /// In the array at `array`, the one item whose value at pointer `key`
+    /// (relative to the item) equals `key_value` (a JSON literal); then the
+    /// value at pointer `field` inside it (empty: the item itself).
+    /// No match, or more than one, is MALFORMED. Immune to list reordering.
+    Find {
+        #[max_len(96)]
+        array: String,
+        #[max_len(64)]
+        key: String,
+        #[max_len(64)]
+        key_value: String,
+        #[max_len(96)]
+        field: String,
+    },
+}
+
+/// How a JSON check tests the value it picked.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub enum JsonTest {
+    /// Equal to `value`, a JSON literal (`"Final"`, `true`, `3`, `null`).
+    /// Numbers compare by exact decimal value.
+    Equals {
         #[max_len(96)]
         value: String,
     },
-    /// The body is JSON and the number at `pointer`, read as a fixed-point
-    /// value with `decimals` digits, satisfies `cmp` against `value`.
-    JsonNumber {
-        #[max_len(96)]
-        pointer: String,
+    /// A number, read exactly as fixed point with `decimals` digits, compared with `value`.
+    Number {
         cmp: Cmp,
         value: i64,
         decimals: u8,
-        /// Also accept a JSON string holding a plain decimal number ("12.50").
+        /// Also accept a JSON string holding a plain decimal ("12.50").
         allow_string: bool,
     },
 }
@@ -140,7 +202,7 @@ pub struct WebStatement {
 }
 
 impl WebStatement {
-    pub const DOMAIN: &'static [u8] = b"predicant-witness-statement-v1";
+    pub const DOMAIN: &'static [u8] = b"predicant-witness-statement-v2";
 }
 
 /// A registered witness: anyone can run one. Its record is public reputation.
@@ -157,37 +219,52 @@ pub struct Witness {
     /// Lamports staked (held by this account on top of its rent).
     pub stake: u64,
     pub registered_slot: u64,
-    /// Non-zero once the operator asked to withdraw: the witness can no longer
-    /// attest, and the stake unlocks at this slot.
+    /// Non-zero once the operator asked to withdraw: the witness can't be
+    /// listed in new markets, and the stake unlocks at this slot (and not
+    /// before `obligations_until`).
     pub unbond_at_slot: u64,
     pub slashed: bool,
     /// Proofs it signed that settled a market.
     pub attestations: u64,
     pub last_attested_slot: u64,
+    /// The latest moment a market listing this witness may still need its
+    /// evidence (close + grace + re-check). Its stake can't be withdrawn
+    /// before then, and it keeps counting as a witness for those markets
+    /// even while unbonding.
+    pub obligations_until: i64,
 }
 
 impl Witness {
     pub const SEED: &'static [u8] = b"witness";
     pub const REGISTER_DOMAIN: &'static [u8] = b"predicant-witness-register-v1";
+    /// Can be listed in a new market.
     pub fn active(&self) -> bool {
         !self.slashed && self.unbond_at_slot == 0
     }
+    /// Its signatures count as evidence (for markets that listed it): not
+    /// slashed and its stake still locked, even while unbonding.
+    pub fn can_attest(&self) -> bool {
+        !self.slashed && self.stake > 0
+    }
 }
 
-/// One witness's own fetch, as submitted with a proof. With the market's URL
-/// and check and the shared extracted value, it rebuilds the exact statement
-/// that witness signed.
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+/// One witness's own fetch, as submitted with evidence. With the market's URL
+/// and check, it rebuilds the exact statement that witness signed. Each
+/// witness reports the value it saw (a live number may differ between
+/// fetches); only the result has to agree.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
 pub struct Sighting {
     pub fetched_at: i64,
     pub http_status: u16,
     pub content_sha256: [u8; 32],
+    #[max_len(96)]
+    pub extracted: String,
     pub signature: [u8; 65],
 }
 
 /// One witness's part of a settled proof (stored without the signature bytes'
 /// interpretation: anyone can re-verify them from the market's rule).
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
 pub struct WitnessSighting {
     pub address: [u8; 20],
     pub sighting: Sighting,
@@ -199,8 +276,26 @@ pub struct WitnessSighting {
 pub struct WebProofRecord {
     pub market: Pubkey,
     pub bump: u8,
-    #[max_len(96)]
-    pub extracted: String,
+    /// web_result::HOLDS (claims YES) or web_result::DOES_NOT_HOLD (claims NO).
+    pub claim: u8,
+    /// Collateral the claimant locked with the claim.
+    pub claim_bond: u64,
+    /// A challenger posted opposite evidence from the same moment (signed by
+    /// enough listed witnesses to outvote a colluding quorum), with a matching
+    /// bond: a re-check period decides what happens to the bonds.
+    pub challenged: bool,
+    pub challenger: Pubkey,
+    pub challenge_bond: u64,
+    pub challenged_ts: i64,
+    pub recheck_end_ts: i64,
+    #[max_len(5)]
+    pub challenge_sightings: Vec<WitnessSighting>,
+    /// Fresh evidence (fetched after the challenge) agreeing with the claim / the challenge.
+    pub recheck_claim: bool,
+    pub recheck_challenge: bool,
+    /// Set at settlement; paid out by `collect_bond`.
+    pub owed_claimant: u64,
+    pub owed_challenger: u64,
     #[max_len(5)]
     pub sightings: Vec<WitnessSighting>,
     pub posted_by: Pubkey,
@@ -285,7 +380,10 @@ pub struct MarketParams {
     pub b: u64,
     /// Opening YES price in basis points (100..=9900).
     pub initial_price_bps: u16,
-    /// Trading fee in basis points on the collateral moved (0..=200).
+    /// Trading fee rate in basis points, prediction-market style: a fill of
+    /// `shares` at price p pays rate × shares × p × (1 − p) (0..=700; 200 = 0.02).
+    /// It goes to the market's liquidity provider (the creator, who funds the
+    /// subsidy), less the keeper's share.
     pub fee_bps: u16,
     /// Slots each batch collects orders for before it can be cleared (1..=150).
     pub batch_slots: u16,
@@ -386,6 +484,7 @@ pub struct Market {
     // Stats
     pub volume: u64,
     pub trades: u64,
+
 }
 
 impl Market {
@@ -397,6 +496,11 @@ impl Market {
 
     pub fn lmsr(&self) -> crate::lmsr::State {
         crate::lmsr::State { q_yes: self.q_yes, q_no: self.q_no, b: self.b }
+    }
+
+    /// The market's trading fee rate (see `clearing::fee`), paid to its liquidity provider.
+    pub fn fee_rate_bps(&self) -> u16 {
+        self.fee_bps
     }
 }
 

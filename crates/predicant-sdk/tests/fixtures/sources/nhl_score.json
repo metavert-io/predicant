@@ -1,0 +1,42 @@
+{
+  "currentDate": "2026-11-29",
+  "games": [
+    {
+      "id": 2026020428,
+      "gameState": "OFF",
+      "gameScheduleState": "OK",
+      "homeTeam": {
+        "id": 16,
+        "abbrev": "CHI",
+        "score": 3
+      },
+      "awayTeam": {
+        "id": 30,
+        "abbrev": "MIN",
+        "score": 2
+      },
+      "gameOutcome": {
+        "lastPeriodType": "REG"
+      }
+    },
+    {
+      "id": 2026020429,
+      "gameState": "OFF",
+      "gameScheduleState": "OK",
+      "homeTeam": {
+        "id": 6,
+        "abbrev": "BOS",
+        "score": 4
+      },
+      "awayTeam": {
+        "id": 23,
+        "abbrev": "VAN",
+        "score": 3
+      },
+      "gameOutcome": {
+        "lastPeriodType": "OT",
+        "otPeriods": 1
+      }
+    }
+  ]
+}

@@ -15,13 +15,13 @@ const PROTOCOL: &str = "2025-06-18";
 
 fn tools() -> Value {
     json!([
-        {"name": "find_markets", "description": "List Predicant prediction markets on Solana. Each has a rule settled by code (Pyth price, on-chain token state, or a bonded question), a live YES probability and status.",
+        {"name": "find_markets", "description": "List Predicant prediction markets on Solana. Each has a rule settled by code (Pyth price, on-chain token state, or a public web page or API read by staked witnesses), a live YES probability and status.",
          "inputSchema": {"type": "object", "properties": {
-            "status": {"type": "string", "enum": ["open", "trading", "observed", "proposed", "voting", "settled"]},
-            "kind": {"type": "string", "enum": ["pyth_price", "token_balance", "token_supply", "question"]},
+            "status": {"type": "string", "enum": ["open", "trading", "observed", "settled"]},
+            "kind": {"type": "string", "enum": ["pyth_price", "token_balance", "token_supply", "web_proof"]},
             "query": {"type": "string", "description": "Words to find in the title"},
             "limit": {"type": "integer", "default": 20}}}},
-        {"name": "describe_market", "description": "Everything about one market: the rule in words, how it settles, price, open batch, recent batches and observation.",
+        {"name": "describe_market", "description": "Everything about one market: the rule in words and as code checks it (rule_symbolic), price, open batch, recent batches and observation. Web-proof markets also include the posted evidence: claim, witness sightings, bonds, any challenge and re-check.",
          "inputSchema": {"type": "object", "required": ["market"], "properties": {"market": {"type": "string", "description": "Market address"}}}},
         {"name": "quote", "description": "Price an order exactly as the program will clear it in the open batch (same code).",
          "inputSchema": {"type": "object", "required": ["market", "side"], "properties": {
@@ -34,12 +34,18 @@ fn tools() -> Value {
             "owner": {"type": "string"}, "market": {"type": "string"}, "side": {"type": "string", "enum": ["yes", "no"]},
             "action": {"type": "string", "enum": ["buy", "sell"], "default": "buy"},
             "shares": {"type": "integer"}, "budget": {"type": "integer"}, "slippage_bps": {"type": "integer", "default": 300}}}},
-        {"name": "build_create_market", "description": "Unsigned transactions (send in order) that create a market. Rule kinds: pyth_price {feed_symbol:'SOL/USD', cmp:'gte'|'lt', price}, token_balance {account, cmp, threshold}, token_supply {mint, cmp, threshold}, question {text, source, proposal_bond}.",
+        {"name": "build_create_market", "description": "Unsigned transactions (send in order) that create a market. Rule kinds: pyth_price {feed_symbol:'SOL/USD', cmp:'gte'|'lt', price}, token_balance {account, cmp, threshold}, token_supply {mint, cmp, threshold}, web_proof {url (https), check, witnesses: ['0x…' registered witness addresses, 1-5], threshold, max_age_secs (30-600, default 300), grace_secs (60-604800, default 86400)}. check is {type:'text_contains', text, visible, case_insensitive} or {type:'json', select:{type:'pointer', pointer} | {type:'find', array, key, key_value, field}, test:{type:'equals', value} | {type:'number', cmp, value, decimals, allow_string}}. cmp is gte, gt, lte, lt, eq or ne.",
          "inputSchema": {"type": "object", "required": ["creator", "rule", "close_ts"], "properties": {
             "creator": {"type": "string"}, "rule": {"type": "object"}, "close_ts": {"type": "integer", "description": "Unix seconds"},
             "params": {"type": "object", "description": "b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault"}}}},
-        {"name": "build_settle", "description": "Unsigned transaction that settles a market whose deciding reading is final.",
+        {"name": "build_settle", "description": "Unsigned transaction that settles a market whose deciding reading or evidence is final (after any challenge window and re-check).",
          "inputSchema": {"type": "object", "required": ["settler", "market"], "properties": {"settler": {"type": "string"}, "market": {"type": "string"}}}},
+        {"name": "build_collect_bond", "description": "Unsigned transaction that pays out a claim or challenge bond owed to an address after a web-proof market settled.",
+         "inputSchema": {"type": "object", "required": ["owner", "market"], "properties": {"owner": {"type": "string"}, "market": {"type": "string"}}}},
+        {"name": "witnesses", "description": "Registered web witnesses (staked services that fetch public URLs and sign what they saw): address, operator, endpoint, stake, attestations, whether slashed or unbonding. Give address for one.",
+         "inputSchema": {"type": "object", "properties": {"address": {"type": "string", "description": "0x witness address"}}}},
+        {"name": "web_sources", "description": "Public integrity records of web sources used as evidence (one per host): proofs, sightings by result, disagreements between witnesses, retractions. Give host for one.",
+         "inputSchema": {"type": "object", "properties": {"host": {"type": "string", "description": "e.g. statsapi.mlb.com"}}}},
         {"name": "positions", "description": "An address's YES/NO holdings, unclaimed orders, redeemable winnings and USDC.",
          "inputSchema": {"type": "object", "required": ["owner"], "properties": {"owner": {"type": "string"}}}},
         {"name": "live_prices", "description": "Live Pyth prices for the feeds markets can settle on.",
@@ -68,6 +74,15 @@ async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
         "build_order" => api::build_order(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
         "build_create_market" => api::build_create(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
         "build_settle" => api::build_settle(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
+        "build_collect_bond" => api::build_collect_bond(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
+        "witnesses" => match s(a, "address") {
+            Some(addr) => api::get_witness(State(st.clone()), axum::extract::Path(addr)).await,
+            None => api::witnesses(State(st.clone())).await,
+        },
+        "web_sources" => match s(a, "host") {
+            Some(host) => api::get_source(State(st.clone()), axum::extract::Path(host)).await,
+            None => api::sources(State(st.clone())).await,
+        },
         "positions" => api::positions(State(st.clone()), axum::extract::Path(s(a, "owner").ok_or("owner is required")?)).await,
         "live_prices" => api::feeds_live(State(st.clone())).await,
         other => return Err(format!("unknown tool {other}")),

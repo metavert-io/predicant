@@ -12,6 +12,12 @@ use crate::lmsr;
 use crate::state::*;
 use crate::util;
 
+/// The highest trading fee rate: 0.07 (see `clearing::fee`).
+pub const MAX_FEE_RATE_BPS: u16 = 700;
+/// After close + grace, how long a market may still need its witnesses
+/// (a challenge window and a re-check).
+pub const OBLIGATION_MARGIN_SECS: i64 = 4 * 3_600;
+pub const MIN_WEB_CHALLENGE_SLOTS: u32 = 300;
 pub const MAX_CHALLENGE_SLOTS: u32 = 864_000; // ~48 hours at 200 ms
 
 /// Price markets need a real window for an earlier reading to replace a later one.
@@ -78,7 +84,7 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
         (100..=9900).contains(&params.initial_price_bps),
         PredicantError::BadOpeningPrice
     );
-    require!(params.fee_bps <= 200, PredicantError::FeeTooHigh);
+    require!(params.fee_bps <= MAX_FEE_RATE_BPS, PredicantError::FeeTooHigh);
     require!(
         (1..=150).contains(&params.batch_slots),
         PredicantError::BadBatchLength
@@ -93,27 +99,53 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
         }
         Rule::TokenSupply { .. } | Rule::TokenBalance { .. } => {}
         Rule::Question { .. } => return err!(PredicantError::QuestionsRetired),
-        Rule::WebProof { url, check, witnesses, threshold, max_age_secs } => {
+        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode } => {
             require!(
                 url.len() <= 200 && !url.chars().any(|c| c.is_whitespace()) && url_host(url).is_some(),
                 PredicantError::BadRule
             );
-            match check {
-                WebCheck::TextContains { text, .. } => require!(!text.trim().is_empty() && text.len() <= 96, PredicantError::BadRule),
-                WebCheck::JsonEquals { pointer, value } => {
-                    require!(pointer.is_empty() || pointer.starts_with('/'), PredicantError::BadRule);
-                    require!(!value.is_empty() && value.len() <= 96, PredicantError::BadRule);
+            let pointer_ok = |p: &str| p.is_empty() || p.starts_with('/');
+            let select_ok = |sel: &JsonSelect| match sel {
+                JsonSelect::Pointer { pointer } => pointer_ok(pointer),
+                JsonSelect::Find { array, key, key_value, field } => {
+                    pointer_ok(array) && pointer_ok(field) && key.starts_with('/') && key.len() <= 64
+                        && !key_value.is_empty() && key_value.len() <= 64
                 }
-                WebCheck::JsonNumber { pointer, decimals, .. } => {
-                    require!(pointer.is_empty() || pointer.starts_with('/'), PredicantError::BadRule);
-                    require!(*decimals <= 18, PredicantError::BadRule);
+            };
+            match check {
+                WebCheck::TextContains { text, marker, .. } => {
+                    require!(!text.trim().is_empty() && text.len() <= 96, PredicantError::BadRule);
+                    // An error or bot-check page must never read as "the text isn't there".
+                    require!(!marker.trim().is_empty() && marker.len() <= 64, PredicantError::BadRule);
+                }
+                WebCheck::Json { guard, select, test } => {
+                    require!(select_ok(select), PredicantError::BadRule);
+                    match test {
+                        JsonTest::Equals { value } => require!(!value.is_empty() && value.len() <= 96, PredicantError::BadRule),
+                        JsonTest::Number { decimals, .. } => require!(*decimals <= 18, PredicantError::BadRule),
+                    }
+                    match guard {
+                        Some(g) => require!(select_ok(&g.select) && !g.value.is_empty() && g.value.len() <= 64, PredicantError::BadRule),
+                        // A final-result market reads evidence at any time, so the page
+                        // must say when it is final.
+                        None => require!(*mode != WebMode::FinalResult, PredicantError::BadRule),
+                    }
                 }
             }
+            // Evidence may arrive up to a week after close; after that, INVALID.
+            require!((60..=604_800).contains(grace_secs), PredicantError::BadRule);
+            require!(*grace_secs >= *max_age_secs, PredicantError::BadRule);
+            // Long enough for a contradiction to be posted (~2 minutes at 400 ms slots).
+            require!(params.challenge_slots >= MIN_WEB_CHALLENGE_SLOTS, PredicantError::BadRule);
             require!(!witnesses.is_empty() && witnesses.len() <= 5, PredicantError::BadRule);
             for (i, w) in witnesses.iter().enumerate() {
                 require!(!witnesses[..i].contains(w), PredicantError::BadRule);
             }
-            require!(*threshold >= 1 && (*threshold as usize) <= witnesses.len(), PredicantError::BadRule);
+            // A supermajority (k ≥ ⌈2n/3⌉): the n − k + 1 witnesses needed to
+            // challenge are then never more than k.
+            let n = witnesses.len();
+            require!(*threshold >= 1 && (*threshold as usize) <= n, PredicantError::BadRule);
+            require!(3 * (*threshold as usize) >= 2 * n, PredicantError::BadRule);
             require!((30..=600).contains(max_age_secs), PredicantError::BadRule);
         }
     }
@@ -137,14 +169,19 @@ pub fn handler<'info>(
     );
     validate(&spec, &params, clock.unix_timestamp)?;
     // Every listed witness must be registered and active when the market opens
-    // (their Witness accounts are passed as remaining accounts, in order).
-    if let Rule::WebProof { witnesses, .. } = &spec.rule {
+    // (their Witness accounts are passed as remaining accounts, in order,
+    // writable), and each takes on this market: its stake stays locked until
+    // the market can no longer need its evidence.
+    if let Rule::WebProof { witnesses, grace_secs, .. } = &spec.rule {
         require!(ctx.remaining_accounts.len() == witnesses.len(), PredicantError::WitnessInactive);
+        let until = spec.close_ts + *grace_secs as i64 + OBLIGATION_MARGIN_SECS;
         for (address, info) in witnesses.iter().zip(ctx.remaining_accounts.iter()) {
             let (want, _) = Pubkey::find_program_address(&[Witness::SEED, address.as_ref()], ctx.program_id);
             require_keys_eq!(info.key(), want, PredicantError::WitnessInactive);
-            let w: Account<Witness> = Account::try_from(info)?;
+            let mut w: Account<Witness> = Account::try_from(info)?;
             require!(w.active(), PredicantError::WitnessInactive);
+            w.obligations_until = w.obligations_until.max(until);
+            w.exit(ctx.program_id)?;
         }
     }
 

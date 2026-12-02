@@ -147,6 +147,9 @@ pub struct Settle<'info> {
     #[account(mut, token::mint = collateral_mint)]
     pub bounty_to: Box<InterfaceAccount<'info, TokenAccount>>,
     pub collateral_program: Interface<'info, TokenInterface>,
+    /// Web-proof markets with a posted claim: the claim's record (bonds are settled from it).
+    #[account(mut, seeds = [WebProofRecord::SEED, market.key().as_ref()], bump = web_record.bump)]
+    pub web_record: Option<Box<Account<'info, WebProofRecord>>>,
 }
 
 pub fn settle(ctx: Context<Settle>) -> Result<()> {
@@ -156,17 +159,28 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
     require!(m.status != status::SETTLED, PredicantError::AlreadySettled);
     require!(m.next_to_clear == m.next_batch_id, PredicantError::BatchesOutstanding);
 
-    let (result, bounty_owner) = if m.has_observation && m.status == status::OBSERVED {
+    let (result, bounty_owner) = if m.has_observation && m.status == status::OBSERVED
+        && matches!(m.rule, Rule::WebProof { .. })
+    {
         require!(clock.slot >= m.challenge_end_slot, PredicantError::ChallengeWindowOpen);
-        let yes = match &m.rule {
-            Rule::PythPrice { cmp, threshold, .. } => cmp.holds(m.obs_value, *threshold as i128),
-            Rule::TokenSupply { cmp, threshold, .. } | Rule::TokenBalance { cmp, threshold, .. } => {
-                cmp.holds(m.obs_value, *threshold as i128)
+        let r = ctx.accounts.web_record.as_mut().ok_or(PredicantError::WrongPhase)?;
+        let w = crate::instructions::web::web_settlement(r, clock.unix_timestamp)?;
+        let (result, owner) = (w.outcome, w.bounty_owner);
+        r.owed_claimant = w.to_claimant;
+        r.owed_challenger = w.to_challenger;
+        (result, if owner == Pubkey::default() { settler } else { owner })
+    } else if m.has_observation && m.status == status::OBSERVED {
+        require!(clock.slot >= m.challenge_end_slot, PredicantError::ChallengeWindowOpen);
+        let result = match &m.rule {
+            Rule::PythPrice { cmp, threshold, .. } => {
+                if cmp.holds(m.obs_value, *threshold as i128) { outcome::YES } else { outcome::NO }
             }
-            Rule::WebProof { .. } => m.obs_value == 1,
-            Rule::Question { .. } => return err!(PredicantError::WrongRule),
+            Rule::TokenSupply { cmp, threshold, .. } | Rule::TokenBalance { cmp, threshold, .. } => {
+                if cmp.holds(m.obs_value, *threshold as i128) { outcome::YES } else { outcome::NO }
+            }
+            Rule::WebProof { .. } | Rule::Question { .. } => return err!(PredicantError::WrongRule),
         };
-        (if yes { outcome::YES } else { outcome::NO }, m.obs_by)
+        (result, m.obs_by)
     } else {
         match &m.rule {
             Rule::PythPrice { max_delay_secs, .. } => {
@@ -178,10 +192,11 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
                 );
                 (outcome::INVALID, settler)
             }
-            // No statement was shown before close: the page never said it in time.
-            Rule::WebProof { .. } => {
-                require!(clock.unix_timestamp >= m.close_ts, PredicantError::NothingToSettle);
-                (outcome::NO, settler)
+            // No readable evidence either way by the end of the grace period
+            // (e.g. the source was down): nobody decides; every token pays half.
+            Rule::WebProof { grace_secs, .. } => {
+                require!(clock.unix_timestamp > m.close_ts + *grace_secs as i64, PredicantError::NothingToSettle);
+                (outcome::INVALID, settler)
             }
             // Retired question markets: nobody decides; every token pays half.
             Rule::Question { .. } => {

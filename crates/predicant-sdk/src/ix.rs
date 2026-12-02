@@ -83,10 +83,11 @@ pub fn create_and_open(
         data::CreateMarket { event_id, spec: spec.clone(), params: params.clone() }.data(),
     );
     let mut create = create;
-    // Web-proof markets check that every listed witness is registered.
+    // Web-proof markets check that every listed witness is registered, and
+    // record the market's obligation on each (so the accounts are writable).
     if let crate::Rule::WebProof { witnesses, .. } = &spec.rule {
         for w in witnesses {
-            create.accounts.push(AccountMeta::new_readonly(pda::witness(w), false));
+            create.accounts.push(AccountMeta::new(pda::witness(w), false));
         }
     }
     let open = ix(
@@ -251,6 +252,25 @@ pub fn settle(k: &MarketKeys, settler: &Pubkey, bounty_owner: &Pubkey) -> Instru
             escrow: pda::escrow(&k.market),
             bounty_to: k.collateral_ata(bounty_owner),
             collateral_program: k.collateral_program,
+            web_record: None,
+        }
+        .to_account_metas(None),
+        data::Settle {}.data(),
+    )
+}
+
+/// Settle a web-proof market that has a posted claim (bonds settle from its record).
+/// `bounty_owner`: see `web_settlement_preview`.
+pub fn settle_web(k: &MarketKeys, settler: &Pubkey, bounty_owner: &Pubkey) -> Instruction {
+    ix(
+        acc::Settle {
+            settler: *settler,
+            market: k.market,
+            collateral_mint: k.collateral_mint,
+            escrow: pda::escrow(&k.market),
+            bounty_to: k.collateral_ata(bounty_owner),
+            collateral_program: k.collateral_program,
+            web_record: Some(pda::web_proof(&k.market)),
         }
         .to_account_metas(None),
         data::Settle {}.data(),
@@ -353,6 +373,7 @@ pub fn withdraw_stake(operator: &Pubkey, address: &[u8; 20]) -> Instruction {
     ix(manage(operator, address), data::WithdrawStake {}.data())
 }
 
+
 pub const INCINERATOR: Pubkey = Pubkey::from_str_const("1nc1nerator11111111111111111111111111111111");
 
 pub fn slash_witness(
@@ -370,29 +391,98 @@ pub fn slash_witness(
     )
 }
 
-/// Post witnesses' sightings for a web-proof market. `signers` are the witness
-/// addresses in the same order as `sightings`.
-pub fn observe_web(
-    market: &Pubkey,
-    url: &str,
-    observer: &Pubkey,
-    extracted: &str,
-    sightings: Vec<predicant::state::Sighting>,
-    signers: &[[u8; 20]],
-) -> Instruction {
-    let host = predicant::state::url_host(url).expect("https URL");
-    let mut metas = acc::ObserveWeb {
-        observer: *observer,
-        market: *market,
-        record: pda::web_proof(market),
-        source: pda::web_source(&host),
-        system_program: system_program::ID,
-    }
-    .to_account_metas(None);
+fn witness_metas(metas: &mut Vec<AccountMeta>, signers: &[[u8; 20]]) {
     for s in signers {
         metas.push(AccountMeta::new(pda::witness(s), false));
     }
-    ix(metas, data::ObserveWeb { host_hash: predicant::state::host_hash(&host), extracted: extracted.into(), sightings }.data())
+}
+
+/// Post witnesses' sightings as evidence for a web-proof market's outcome
+/// (`claim`: `web_result::HOLDS` for YES, `DOES_NOT_HOLD` for NO) and lock the
+/// claim bond from the observer's collateral account. `signers` are the
+/// witness addresses in the same order as `sightings`.
+#[allow(clippy::too_many_arguments)]
+pub fn observe_web(
+    k: &MarketKeys,
+    url: &str,
+    observer: &Pubkey,
+    claim: u8,
+    sightings: Vec<predicant::state::Sighting>,
+    signers: &[[u8; 20]],
+) -> Instruction {
+    let (source, host_hash) = source_of(url);
+    let mut metas = acc::ObserveWeb {
+        observer: *observer,
+        market: k.market,
+        record: pda::web_proof(&k.market),
+        source,
+        collateral_mint: k.collateral_mint,
+        vault: pda::vault(&k.market),
+        escrow: pda::escrow(&k.market),
+        observer_collateral: k.collateral_ata(observer),
+        collateral_program: k.collateral_program,
+        system_program: system_program::ID,
+    }
+    .to_account_metas(None);
+    witness_metas(&mut metas, signers);
+    ix(metas, data::ObserveWeb { host_hash, claim, sightings }.data())
+}
+
+/// Challenge a posted claim with opposite sightings from the same moment, locking a matching bond.
+pub fn contradict_web(
+    k: &MarketKeys,
+    url: &str,
+    challenger: &Pubkey,
+    sightings: Vec<predicant::state::Sighting>,
+    signers: &[[u8; 20]],
+) -> Instruction {
+    let (source, host_hash) = source_of(url);
+    let mut metas = acc::ContradictWeb {
+        challenger: *challenger,
+        market: k.market,
+        record: pda::web_proof(&k.market),
+        source,
+        collateral_mint: k.collateral_mint,
+        escrow: pda::escrow(&k.market),
+        challenger_collateral: k.collateral_ata(challenger),
+        collateral_program: k.collateral_program,
+    }
+    .to_account_metas(None);
+    witness_metas(&mut metas, signers);
+    ix(metas, data::ContradictWeb { host_hash, sightings }.data())
+}
+
+/// During a re-check, post fresh sightings (`result` HOLDS or DOES_NOT_HOLD).
+pub fn recheck_web(
+    market: &Pubkey,
+    url: &str,
+    poster: &Pubkey,
+    result: u8,
+    sightings: Vec<predicant::state::Sighting>,
+    signers: &[[u8; 20]],
+) -> Instruction {
+    let (source, host_hash) = source_of(url);
+    let mut metas = acc::RecheckWeb { poster: *poster, market: *market, record: pda::web_proof(market), source }
+        .to_account_metas(None);
+    witness_metas(&mut metas, signers);
+    ix(metas, data::RecheckWeb { host_hash, result, sightings }.data())
+}
+
+/// After settlement, collect a claim or challenge bond.
+pub fn collect_bond(k: &MarketKeys, owner: &Pubkey) -> Instruction {
+    ix(
+        acc::CollectBond {
+            owner: *owner,
+            market: k.market,
+            record: pda::web_proof(&k.market),
+            collateral_mint: k.collateral_mint,
+            escrow: pda::escrow(&k.market),
+            owner_collateral: k.collateral_ata(owner),
+            collateral_program: k.collateral_program,
+        }
+        .to_account_metas(None),
+        data::CollectBond {}.data(),
+    )
 }
 
 fn source_of(url: &str) -> (Pubkey, [u8; 32]) {
@@ -462,3 +552,4 @@ pub fn report_retraction(reporter: &Pubkey, market: &Pubkey, statement: crate::W
         data::ReportRetraction { host_hash, statement, sig }.data(),
     )
 }
+

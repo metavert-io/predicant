@@ -15,7 +15,7 @@
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::state_web::{web_result, Cmp, WebCheck};
+use crate::state_web::{web_result, Cmp, JsonSelect, JsonTest, WebCheck};
 
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
@@ -53,49 +53,90 @@ pub fn evaluate(check: &WebCheck, status: u16, content_type: Option<&str>, body:
         Err(e) => return out(web_result::MALFORMED, "", e),
     };
     match check {
-        WebCheck::TextContains { text: needle, visible, case_insensitive } => {
+        WebCheck::TextContains { text: needle, marker, visible, case_insensitive } => {
             let hay = if *visible { visible_text(&text) } else { text };
+            let norm = |t: &str| -> String {
+                let t: String = t.nfc().collect();
+                if *case_insensitive { t.to_lowercase() } else { t }
+            };
             let needle_n: String = needle.nfc().collect();
-            let (h, n) = if *case_insensitive { (hay.to_lowercase(), needle_n.to_lowercase()) } else { (hay, needle_n.clone()) };
-            if h.contains(&n) {
+            let h = norm(&hay);
+            // Without the marker this isn't the page the market names (an
+            // error or bot-check page, say): unreadable, never "not there".
+            if !h.contains(&norm(marker)) {
+                return out(web_result::MALFORMED, "", format!("page marker {marker:?} not found"));
+            }
+            if h.contains(&norm(needle)) {
                 out(web_result::HOLDS, needle_n, "")
             } else {
                 out(web_result::DOES_NOT_HOLD, "", "")
             }
         }
-        WebCheck::JsonEquals { pointer, value } => {
+        WebCheck::Json { guard, select, test } => {
             let doc = match parse_json(&text) {
                 Ok(d) => d,
                 Err(e) => return out(web_result::MALFORMED, "", format!("page is not strict JSON: {e}")),
             };
+            if let Some(g) = guard {
+                let want = match parse_json(&g.value) {
+                    Ok(v) => v,
+                    Err(e) => return out(web_result::MALFORMED, "", format!("guard value is not JSON: {e}")),
+                };
+                match select_value(&doc, &g.select) {
+                    Ok(v) if v.same_as(&want) => {}
+                    Ok(v) => return out(web_result::MALFORMED, "", format!("not final yet: guard is {}", v.canonical())),
+                    Err(e) => return out(web_result::MALFORMED, "", format!("guard: {e}")),
+                }
+            }
+            let found = match select_value(&doc, select) {
+                Ok(v) => v,
+                Err(e) => return out(web_result::MALFORMED, "", e),
+            };
+            apply_test(found, test)
+        }
+    }
+}
+
+/// Pick the value a JSON check tests.
+pub fn select_value<'a>(doc: &'a Json, select: &JsonSelect) -> Result<&'a Json, String> {
+    match select {
+        JsonSelect::Pointer { pointer } => doc.pointer(pointer).ok_or_else(|| format!("nothing at {pointer}")),
+        JsonSelect::Find { array, key, key_value, field } => {
+            let want = parse_json(key_value).map_err(|e| format!("rule key value is not JSON: {e}"))?;
+            let Some(Json::Array(items)) = doc.pointer(array) else {
+                return Err(format!("no array at {}", if array.is_empty() { "the top level" } else { array }));
+            };
+            let mut hits = items.iter().filter(|it| it.pointer(key).is_some_and(|v| v.same_as(&want)));
+            let item = hits.next().ok_or_else(|| format!("no item in {array} with {key} = {key_value}"))?;
+            if hits.next().is_some() {
+                return Err(format!("more than one item in {array} with {key} = {key_value}"));
+            }
+            item.pointer(field).ok_or_else(|| format!("the matching item has nothing at {field}"))
+        }
+    }
+}
+
+fn apply_test(found: &Json, test: &JsonTest) -> Outcome {
+    match test {
+        JsonTest::Equals { value } => {
             let want = match parse_json(value) {
                 Ok(v) => v,
                 Err(e) => return out(web_result::MALFORMED, "", format!("rule value is not JSON: {e}")),
             };
-            match doc.pointer(pointer) {
-                Some(found) => {
-                    let shown = found.canonical();
-                    if found.same_as(&want) {
-                        out(web_result::HOLDS, shown, "")
-                    } else {
-                        out(web_result::DOES_NOT_HOLD, shown, "")
-                    }
-                }
-                None => out(web_result::MALFORMED, "", format!("nothing at {pointer}")),
+            let shown = found.canonical();
+            if found.same_as(&want) {
+                out(web_result::HOLDS, shown, "")
+            } else {
+                out(web_result::DOES_NOT_HOLD, shown, "")
             }
         }
-        WebCheck::JsonNumber { pointer, cmp, value, decimals, allow_string } => {
-            let doc = match parse_json(&text) {
-                Ok(d) => d,
-                Err(e) => return out(web_result::MALFORMED, "", format!("page is not strict JSON: {e}")),
-            };
-            let Some(found) = doc.pointer(pointer) else {
-                return out(web_result::MALFORMED, "", format!("nothing at {pointer}"));
-            };
+        JsonTest::Number { cmp, value, decimals, allow_string } => {
             let raw = match found {
                 Json::Number(n) => n.clone(),
                 Json::String(s) if *allow_string => s.clone(),
-                Json::String(_) => return out(web_result::MALFORMED, found.canonical(), "value is a string (the rule does not allow numeric strings)"),
+                Json::String(_) => {
+                    return out(web_result::MALFORMED, found.canonical(), "value is a string (the rule does not allow numeric strings)")
+                }
                 _ => return out(web_result::MALFORMED, found.canonical(), "value is not a number"),
             };
             match fixed_point(&raw, *decimals) {
@@ -547,12 +588,44 @@ fn utf8_len(first: u8) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state_web::JsonGuard;
 
     fn je(p: &str, v: &str) -> WebCheck {
-        WebCheck::JsonEquals { pointer: p.into(), value: v.into() }
+        WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: p.into() }, test: JsonTest::Equals { value: v.into() } }
     }
     fn jn(p: &str, cmp: Cmp, value: i64, decimals: u8, allow_string: bool) -> WebCheck {
-        WebCheck::JsonNumber { pointer: p.into(), cmp, value, decimals, allow_string }
+        WebCheck::Json {
+            guard: None,
+            select: JsonSelect::Pointer { pointer: p.into() },
+            test: JsonTest::Number { cmp, value, decimals, allow_string },
+        }
+    }
+    fn find(array: &str, key: &str, key_value: &str, field: &str, value: &str) -> WebCheck {
+        WebCheck::Json {
+            guard: None,
+            select: JsonSelect::Find { array: array.into(), key: key.into(), key_value: key_value.into(), field: field.into() },
+            test: JsonTest::Equals { value: value.into() },
+        }
+    }
+
+    #[test]
+    fn find_picks_exactly_one_item_whatever_the_order() {
+        let body = r#"{"games":[{"id":2,"team":"BOS","score":3},{"id":1,"team":"NYY","score":5}]}"#;
+        let swapped = r#"{"games":[{"id":1,"team":"NYY","score":5},{"id":2,"team":"BOS","score":3}]}"#;
+        let c = find("/games", "/team", "\"NYY\"", "/score", "5");
+        assert_eq!(ev(&c, body), web_result::HOLDS);
+        assert_eq!(ev(&c, swapped), web_result::HOLDS, "reordering the list changes nothing");
+        assert_eq!(evaluate(&c, 200, None, body.as_bytes()).extracted, "5");
+        assert_eq!(ev(&find("/games", "/team", "\"NYY\"", "/score", "4"), body), web_result::DOES_NOT_HOLD);
+        // Keys compare as JSON values: 1 matches 1.0, but not "1".
+        assert_eq!(ev(&find("/games", "/id", "1.0", "/team", "\"NYY\""), body), web_result::HOLDS);
+        assert_eq!(ev(&find("/games", "/id", "\"1\"", "/team", "\"NYY\""), body), web_result::MALFORMED);
+        // No match, two matches, or no array: unreadable, never NO.
+        assert_eq!(ev(&find("/games", "/team", "\"LAD\"", "/score", "5"), body), web_result::MALFORMED);
+        let dup = r#"{"games":[{"team":"NYY","score":5},{"team":"NYY","score":2}]}"#;
+        assert_eq!(ev(&c, dup), web_result::MALFORMED);
+        assert_eq!(ev(&c, r#"{"games":{"team":"NYY"}}"#), web_result::MALFORMED);
+        assert_eq!(ev(&find("/games", "/team", "\"NYY\"", "", r#"{"id":1,"score":5,"team":"NYY"}"#), body), web_result::HOLDS, "empty field: the item itself");
     }
     fn ev(c: &WebCheck, body: &str) -> u8 {
         evaluate(c, 200, Some("application/json"), body.as_bytes()).result
@@ -600,8 +673,8 @@ mod tests {
     fn visible_text_is_what_a_reader_sees() {
         let html = "<html><head><title>x Winners</title><script>var s='Winners announced';</script></head>\
                     <body><h1>The <b>Win</b>ners &amp; finalists</h1><!-- Winners announced --><p>are&nbsp;announced</p></body></html>";
-        let vis = |t: &str, ci: bool| WebCheck::TextContains { text: t.into(), visible: true, case_insensitive: ci };
-        let raw = |t: &str| WebCheck::TextContains { text: t.into(), visible: false, case_insensitive: false };
+        let vis = |t: &str, ci: bool| WebCheck::TextContains { text: t.into(), marker: "finalists".into(), visible: true, case_insensitive: ci };
+        let raw = |t: &str| WebCheck::TextContains { text: t.into(), marker: "finalists".into(), visible: false, case_insensitive: false };
         let ev = |c: &WebCheck| evaluate(c, 200, Some("text/html; charset=utf-8"), html.as_bytes()).result;
         assert_eq!(ev(&vis("The Win ners & finalists", false)), web_result::HOLDS, "tags become word breaks");
         assert_eq!(ev(&vis("are announced", false)), web_result::HOLDS, "&nbsp; and whitespace collapse");
@@ -611,9 +684,26 @@ mod tests {
         assert_eq!(ev(&vis("FINALISTS", false)), web_result::DOES_NOT_HOLD);
         // NFC: "é" as one code point matches "e" + combining accent in the page.
         let nfd = "<p>Caf\u{0065}\u{0301} open</p>";
-        let c = WebCheck::TextContains { text: "Caf\u{00e9} open".into(), visible: true, case_insensitive: false };
+        let c = WebCheck::TextContains { text: "Caf\u{00e9} open".into(), marker: "open".into(), visible: true, case_insensitive: false };
         assert_eq!(evaluate(&c, 200, None, nfd.as_bytes()).result, web_result::HOLDS);
         assert_eq!(evaluate(&c, 503, None, nfd.as_bytes()).result, web_result::FETCH_FAILED);
         assert_eq!(evaluate(&c, 200, None, &[0xff, 0xfe, 0x00]).result, web_result::MALFORMED);
+        // A bot-check page without the marker is unreadable, not "the text isn't there".
+        let block = "<html><body><h1>Checking your browser</h1></body></html>";
+        assert_eq!(ev(&vis("Winners announced", false)), web_result::DOES_NOT_HOLD);
+        assert_eq!(evaluate(&vis("Winners announced", false), 200, Some("text/html"), block.as_bytes()).result, web_result::MALFORMED);
+    }
+
+    #[test]
+    fn a_guard_keeps_unfinished_pages_out() {
+        let c = WebCheck::Json {
+            guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/status".into() }, value: "\"Final\"".into() }),
+            select: JsonSelect::Pointer { pointer: "/home".into() },
+            test: JsonTest::Number { cmp: Cmp::Gte, value: 7, decimals: 0, allow_string: false },
+        };
+        assert_eq!(ev(&c, r#"{"status":"Final","home":8}"#), web_result::HOLDS);
+        assert_eq!(ev(&c, r#"{"status":"Final","home":6}"#), web_result::DOES_NOT_HOLD);
+        assert_eq!(ev(&c, r#"{"status":"Live","home":6}"#), web_result::MALFORMED, "mid-game is not evidence of NO");
+        assert_eq!(ev(&c, r#"{"home":6}"#), web_result::MALFORMED);
     }
 }

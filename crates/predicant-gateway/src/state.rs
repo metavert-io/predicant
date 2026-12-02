@@ -15,7 +15,6 @@ use tokio::sync::{broadcast, Mutex, RwLock};
 #[derive(Clone, Debug)]
 pub struct Config {
     pub cluster: String,
-    pub rpc_url: String,
     pub collateral_mint: Option<Pubkey>,
     pub x402_pay_to: Option<Pubkey>,
     pub x402_price: u64,

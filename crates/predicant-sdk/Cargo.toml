@@ -32,6 +32,7 @@ unicode-normalization = "0.1"
 encoding_rs = "0.8"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 litesvm = "0.15.0"
 solana-transaction = "4"
 solana-account = "4"

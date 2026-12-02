@@ -150,15 +150,41 @@ pub mod predicant {
         witness::slash_witness(ctx, a, sig_a, b, sig_b)
     }
 
-    /// Show, before close, that the market's web check held: a statement signed
-    /// by enough of its listed witnesses. The market then settles YES.
+    /// Post witness evidence for a web-proof market's outcome: `claim` HOLDS
+    /// (YES, readings before close) or DOES_NOT_HOLD (NO, readings at or after
+    /// close, within the grace period). A contradiction window follows.
     pub fn observe_web<'info>(
         ctx: Context<'info, ObserveWeb<'info>>,
         host_hash: [u8; 32],
-        extracted: String,
+        claim: u8,
         sightings: Vec<state::Sighting>,
     ) -> Result<()> {
-        web::observe_web(ctx, host_hash, extracted, sightings)
+        web::observe_web(ctx, host_hash, claim, sightings)
+    }
+
+    /// During the contradiction window, post opposite evidence from the same
+    /// moment with a matching bond. Opens a re-check period.
+    pub fn contradict_web<'info>(
+        ctx: Context<'info, ContradictWeb<'info>>,
+        host_hash: [u8; 32],
+        sightings: Vec<state::Sighting>,
+    ) -> Result<()> {
+        web::contradict_web(ctx, host_hash, sightings)
+    }
+
+    /// During a re-check, post fresh evidence agreeing with the claim or the challenge.
+    pub fn recheck_web<'info>(
+        ctx: Context<'info, RecheckWeb<'info>>,
+        host_hash: [u8; 32],
+        result: u8,
+        sightings: Vec<state::Sighting>,
+    ) -> Result<()> {
+        web::recheck_web(ctx, host_hash, result, sightings)
+    }
+
+    /// After settlement, collect a claim or challenge bond (returned or won).
+    pub fn collect_bond(ctx: Context<CollectBond>) -> Result<()> {
+        web::collect_bond(ctx)
     }
 
     /// Count a witness-signed sighting of a web source (once per statement).

@@ -22,6 +22,7 @@ cargo test -p predicant-sdk        # LiteSVM lifecycle tests (needs anchor build
 
 ## Rules
 - The chain is the source of truth. MongoDB is a disposable cache rebuilt from chain (`predicant-gateway reindex`).
-- Never add an admin key, fee switch or pause to the program.
+- Never add an admin key, protocol wallet, fee switch or pause to the program. Trading fees go to each
+  market's liquidity provider; slashed stakes are half paid to the reporter and half burned.
 - Keypairs and secrets never enter the repo. Devnet keys live outside the repo; secrets go through `secret exec`.
 - Frontend design: use the `design-taste-frontend` skill (installed locally, see skills-lock.json).

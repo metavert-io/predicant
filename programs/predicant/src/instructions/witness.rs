@@ -1,7 +1,8 @@
 //! The witness registry. Anyone can register a witness key with a SOL stake.
 //! A witness that signs two contradictory statements about the same fetch
 //! (same URL and check, same second, different result) can be reported by
-//! anyone and loses its stake: no judge decides, the signatures prove it.
+//! anyone and loses its stake (half to the reporter, half burned): no judge
+//! decides, the signatures prove it.
 
 use anchor_lang::prelude::*;
 use anchor_lang::system_program;
@@ -120,6 +121,8 @@ pub fn withdraw_stake(ctx: Context<ManageWitness>) -> Result<()> {
         let w = &ctx.accounts.witness;
         require!(!w.slashed, PredicantError::WitnessInactive);
         require!(w.unbond_at_slot != 0 && slot >= w.unbond_at_slot, PredicantError::StakeLocked);
+        // Not while a market that listed it may still need its evidence.
+        require!(Clock::get()?.unix_timestamp > w.obligations_until, PredicantError::StakeLocked);
         w.stake
     };
     **ctx.accounts.witness.to_account_info().try_borrow_mut_lamports()? -= stake;
@@ -134,7 +137,8 @@ pub struct SlashWitness<'info> {
     pub reporter: Signer<'info>,
     #[account(mut)]
     pub witness: Box<Account<'info, Witness>>,
-    /// CHECK: the incinerator; half the stake is destroyed so a witness gains nothing by reporting itself.
+    /// CHECK: the incinerator; half the stake is destroyed so a witness gains
+    /// nothing by reporting itself (and nobody profits from a slashing they arranged).
     #[account(mut, address = INCINERATOR)]
     pub incinerator: UncheckedAccount<'info>,
 }

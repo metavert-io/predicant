@@ -164,3 +164,32 @@ pub struct SourceRetraction {
     pub market: Pubkey,
     pub witness: [u8; 20],
 }
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct WebChallenged {
+    pub market: Pubkey,
+    pub challenger: Pubkey,
+    pub bond: u64,
+    pub recheck_end_ts: i64,
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct WebRechecked {
+    pub market: Pubkey,
+    pub result: u8,
+    pub agrees_with_claim: bool,
+    pub extracted: String,
+    pub signers: Vec<[u8; 20]>,
+    pub by: Pubkey,
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct BondCollected {
+    pub market: Pubkey,
+    pub owner: Pubkey,
+    pub amount: u64,
+}
+

@@ -9,6 +9,7 @@ use std::time::Duration;
 use anchor_lang::prelude::Pubkey;
 use mongodb::bson::{doc, to_document};
 use predicant_sdk::events::{self, Event};
+use predicant_sdk::witness::address_hex;
 use predicant_sdk::{client, pda, view, PROGRAM_ID};
 use serde_json::json;
 
@@ -218,14 +219,31 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
             }
             (o.market, json!({"type": "order_claimed", "batch_id": o.batch_id, "index": o.index, "owner": o.owner.to_string(), "side": f.side, "action": f.action, "shares": o.shares, "filled": f.filled, "amount": o.filled_amount, "fee": o.fee}))
         }
-        Event::Proposed(p) => (p.market, json!({"type": "proposed", "outcome": predicant_sdk::outcome_name(p.outcome), "bond": p.bond, "round": p.round, "evidence_uri": p.evidence_uri, "evidence_sha256": hex::encode(p.evidence_hash)})),
-        Event::VoteCommitted(v) => (v.market, json!({"type": "vote_committed", "voter": v.voter.to_string(), "stake": v.stake, "yes_held": v.yes_held, "no_held": v.no_held})),
-        Event::VotingStarted(v) => (v.market, json!({"type": "voting_started", "commit_end_slot": v.commit_end_slot, "reveal_end_slot": v.reveal_end_slot})),
         Event::Redeemed(r) => (r.market, json!({"type": "redeemed", "owner": r.owner.to_string(), "paid": r.paid})),
         Event::SetsMinted(s) => (s.market, json!({"type": "sets", "owner": s.owner.to_string(), "amount": s.amount, "minted": s.minted})),
+        Event::WebProven(w) => (w.market, json!({"type": "web_proven", "url": w.url, "fetched_at": w.fetched_at, "content_sha256": hex::encode(w.content_sha256), "extracted": w.extracted, "signers": addresses(&w.signers), "by": w.by.to_string()})),
+        // Registry events concern no market: broadcast them on their own.
+        Event::WitnessRegistered(w) => {
+            return broadcast(state, sig, index, slot, json!({"type": "witness_registered", "witness": w.witness.to_string(), "address": address_hex(&w.address), "operator": w.operator.to_string(), "stake": w.stake})).await;
+        }
+        Event::WitnessSlashed(w) => {
+            return broadcast(state, sig, index, slot, json!({"type": "witness_slashed", "witness": w.witness.to_string(), "address": address_hex(&w.address), "reporter": w.reporter.to_string(), "reward": w.reward, "burned": w.burned})).await;
+        }
+        // Events this gateway doesn't map yet still count as ingested.
+        #[allow(unreachable_patterns)]
+        _ => return,
     };
     let mut msg = msg;
     msg["market"] = json!(market.to_string());
+    broadcast(state, sig, index, slot, msg).await;
+}
+
+fn addresses(v: &[[u8; 20]]) -> Vec<String> {
+    v.iter().map(address_hex).collect()
+}
+
+/// Stamp an event message with where it came from, mirror it to MongoDB and stream it.
+async fn broadcast(state: &Shared, sig: &str, index: usize, slot: u64, mut msg: serde_json::Value) {
     msg["slot"] = json!(slot);
     msg["signature"] = json!(sig);
     msg["log_index"] = json!(index);

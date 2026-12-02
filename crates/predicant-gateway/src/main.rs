@@ -125,7 +125,7 @@ async fn main() -> anyhow::Result<()> {
     match cli.cmd {
         Cmd::Reindex => {
             let st = Arc::new(AppState {
-                cfg: Config { cluster: cli.cluster, rpc_url: cli.rpc.clone(), collateral_mint, x402_pay_to: None, x402_price: 0 },
+                cfg: Config { cluster: cli.cluster, collateral_mint, x402_pay_to: None, x402_price: 0 },
                 rpc: Rpc::new(&cli.rpc),
                 db: db.clone(),
                 cache: RwLock::new(Cache::default()),
@@ -150,7 +150,7 @@ async fn main() -> anyhow::Result<()> {
             let fee_payer = x402_fee_payer.map(|p| predicant_sdk::tx::load_keypair(&p)).transpose().map_err(|e| anyhow::anyhow!(e))?;
             let pay_to = x402_pay_to.as_deref().map(Pubkey::from_str).transpose()?;
             let st: Shared = Arc::new(AppState {
-                cfg: Config { cluster: cli.cluster, rpc_url: cli.rpc.clone(), collateral_mint, x402_pay_to: pay_to, x402_price },
+                cfg: Config { cluster: cli.cluster, collateral_mint, x402_pay_to: pay_to, x402_price },
                 rpc: Rpc::new(&cli.rpc),
                 db,
                 cache: RwLock::new(Cache::default()),
@@ -183,6 +183,10 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/quote", get(api::get_quote))
                 .route("/v1/positions/{owner}", get(api::positions))
                 .route("/v1/feeds", get(api::feeds_live))
+                .route("/v1/witnesses", get(api::witnesses))
+                .route("/v1/witnesses/{address}", get(api::get_witness))
+                .route("/v1/sources", get(api::sources))
+                .route("/v1/sources/{host}", get(api::get_source))
                 .route("/v1/tx/create-market", post(api::tx_create))
                 .route("/v1/tx/order", post(api::tx_order))
                 .route("/v1/tx/claim", post(api::tx_claim))
@@ -190,11 +194,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/tx/observe", post(api::tx_observe))
                 .route("/v1/tx/settle", post(api::tx_settle))
                 .route("/v1/tx/redeem", post(api::tx_redeem))
-                .route("/v1/tx/bond", post(api::tx_bond))
-                .route("/v1/tx/vote-commit", post(api::tx_vote_commit))
-                .route("/v1/tx/vote-reveal", post(api::tx_vote_reveal))
-                .route("/v1/tx/claim-bond", post(api::tx_claim_bond))
-                .route("/v1/tx/claim-vote", post(api::tx_claim_vote))
+                .route("/v1/tx/collect-bond", post(api::tx_collect_bond))
                 .route("/v1/faucet", post(api::faucet))
                 .route("/v1/premium/history/{address}", get(x402::premium_history))
                 .route("/v1/stream", get(stream))

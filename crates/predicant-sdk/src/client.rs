@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use crate::ix::{self, MarketKeys};
 use crate::rpc::{Rpc, RpcError};
-use crate::{batch_status, clearing, feeds, order_state, pda, status, Batch, Market, Rule, PROGRAM_ID};
+use crate::{batch_status, clearing, feeds, order_state, outcome, pda, status, Batch, Market, Rule, PROGRAM_ID};
 
 pub async fn markets(rpc: &Rpc) -> Result<Vec<(Pubkey, Market)>, RpcError> {
     let accs = rpc.program_accounts(&PROGRAM_ID, &[(0, crate::market_discriminator().to_vec())]).await?;
@@ -98,7 +98,7 @@ pub async fn keeper_actions(
     for (bkey, b) in batches(rpc, market_key).await? {
         let _ = bkey;
         if b.status == batch_status::OPEN && b.id == m.next_to_clear && slot >= b.close_slot {
-            let (_, c) = clearing::find_mask(&m.lmsr(), &b.orders, m.fee_bps);
+            let (_, c) = clearing::find_mask(&m.lmsr(), &b.orders, m.fee_rate_bps());
             out.push(KeeperAction {
                 market: *market_key,
                 what: format!("clear batch {} ({} filled, {} left out)", b.id, c.filled, c.excluded),
@@ -128,7 +128,7 @@ pub async fn keeper_actions(
         }
     }
 
-    // 2. Observe and settle (web proofs can settle YES before close).
+    // 2. Observe and settle (web evidence for YES can arrive before close).
     let web_ready = matches!(m.rule, Rule::WebProof { .. }) && m.has_observation;
     if (now >= m.close_ts || web_ready) && m.status != status::SETTLED {
         match &m.rule {
@@ -189,22 +189,49 @@ pub async fn keeper_actions(
                     });
                 }
             }
-            // Retired question markets: nobody decides; INVALID after close.
-            Rule::Question { .. } | Rule::WebProof { .. } => {
-                let ready = m.next_to_clear == m.next_batch_id && (m.has_observation || now >= m.close_ts);
-                if ready {
-                    let bounty_owner = if m.has_observation { m.obs_by } else { *keeper };
-                    let what = match (&m.rule, m.has_observation) {
-                        (Rule::WebProof { .. }, true) => "settle YES from the posted web proof",
-                        (Rule::WebProof { .. }, false) => "settle NO (no web proof before close)",
-                        _ => "settle a retired question market as INVALID",
-                    };
+            Rule::WebProof { grace_secs, .. } => {
+                let all_cleared = m.next_to_clear == m.next_batch_id;
+                if all_cleared && m.has_observation && slot >= m.challenge_end_slot {
+                    let rec = rpc.account(&crate::pda::web_proof(market_key)).await?;
+                    if let Some(r) = rec.and_then(|a| crate::decode_web_proof(&a.data)) {
+                        if let Ok(w) = predicant::instructions::web::web_settlement(&r, now) {
+                            let (result, owner) = (w.outcome, w.bounty_owner);
+                            let owner = if owner == Pubkey::default() { *keeper } else { owner };
+                            let what = match result {
+                                outcome::YES => "settle YES from the posted web evidence",
+                                outcome::NO => "settle NO from the posted web evidence",
+                                _ => "settle INVALID (the source contradicted itself)",
+                            };
+                            out.push(KeeperAction {
+                                market: *market_key,
+                                what: what.into(),
+                                ixs: vec![
+                                    ix::create_ata_idempotent(keeper, &owner, &k.collateral_mint, &k.collateral_program),
+                                    ix::settle_web(&k, keeper, &owner),
+                                ],
+                            });
+                        }
+                    }
+                } else if all_cleared && !m.has_observation && now > m.close_ts + *grace_secs as i64 {
                     out.push(KeeperAction {
                         market: *market_key,
-                        what: what.into(),
+                        what: "settle INVALID (no readable evidence in the grace period)".into(),
                         ixs: vec![
-                            ix::create_ata_idempotent(keeper, &bounty_owner, &k.collateral_mint, &k.collateral_program),
-                            ix::settle(&k, keeper, &bounty_owner),
+                            ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
+                            ix::settle(&k, keeper, keeper),
+                        ],
+                    });
+                }
+            }
+            // Retired question markets: nobody decides; INVALID after close.
+            Rule::Question { .. } => {
+                if m.next_to_clear == m.next_batch_id && now >= m.close_ts {
+                    out.push(KeeperAction {
+                        market: *market_key,
+                        what: "settle a retired question market as INVALID".into(),
+                        ixs: vec![
+                            ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
+                            ix::settle(&k, keeper, keeper),
                         ],
                     });
                 }

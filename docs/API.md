@@ -22,12 +22,13 @@ Prices are floats in [0, 1].
   "event_id": "hex64",            // sha256 of the event spec; shared by all markets on the same event
   "creator": "base58",
   "title": "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC",   // generated from the rule
-  "rule_kind": "pyth_price" | "token_supply" | "token_balance" | "question",
+  "rule_kind": "pyth_price" | "token_supply" | "token_balance" | "web_proof" | "question" (retired: settles INVALID),
   "rule": { ... },                // rule fields, e.g. {"feed_id":"hex","feed_symbol":"SOL/USD","feed_account":"base58","cmp":"gte","threshold":8000000000,"expo":-8,"threshold_display":"80.00","max_conf_bps":100,"max_delay_secs":60}
   "rule_text": "YES if the SOL/USD price is at or above 80.00 in the first Pyth reading ...",
+  "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\n...",   // exactly what code checks
   "close_ts": 1796000000,
   "created_ts": 1795990000,
-  "status": "trading" | "observed" | "proposed" | "voting" | "settled",
+  "status": "trading" | "observed" | "settled",
   "outcome": "none" | "yes" | "no" | "invalid",
   "price_yes": 0.62,
   "b": 100000000, "subsidy": 69314721, "initial_price_bps": 5000,
@@ -41,9 +42,24 @@ Prices are floats in [0, 1].
   "open_batch": null | { "id": 3, "close_slot": 412345678, "orders": 2 },
   "next_batch_id": 4, "next_to_clear": 3,
   "observation": null | { "value": 8123000000, "value_display": "81.23", "publish_time": 1796000002, "by": "base58", "challenge_end_slot": 412345900 },
-  "question": null | { "proposed_outcome": "yes", "current_bond": 20000000, "dispute_round": 1, "challenge_end_slot": 1, "vote_commit_end_slot": 0, "vote_reveal_end_slot": 0, "votes": {"yes":0,"no":0,"invalid":0}, "total_stake": 0 },
+  // Only in GET /v1/markets/{address}, for web_proof markets: the posted evidence (null until someone posts it)
+  "evidence": null | { "claim": "holds" | "does_not_hold", "claim_outcome": "yes" | "no", "claim_bond": 10000000,
+    "extracted": "\"Final\"", "sightings": [{ "witness": "0x…", "fetched_at": 1796000000, "http_status": 200, "content_sha256": "hex64" }],
+    "posted_by": "base58", "posted_slot": 1, "posted_ts": 1796000010,
+    "challenged": false, "challenger": null | "base58", "challenge_bond": 0, "challenged_ts": 0,
+    "challenge_extracted": "", "challenge_sightings": [], "recheck_end_ts": 0, "recheck_claim": false, "recheck_challenge": false,
+    "owed_claimant": 0, "owed_challenger": 0 },
   "slot": 412345000
 }
+
+// Witness
+{ "address": "0x…", "account": "base58", "operator": "base58", "name": "…", "endpoint": "https://…", "stake": 1000000000,
+  "registered_slot": 1, "unbond_at_slot": 0, "slashed": false, "attestations": 3, "last_attested_slot": 9, "active": true }
+
+// WebSource (one per host)
+{ "host": "statsapi.mlb.com", "account": "base58", "proofs": 4,
+  "sightings": { "holds": 9, "does_not_hold": 2, "malformed": 0, "fetch_failed": 1 },
+  "disagreements": 0, "retractions": 0, "first_seen_slot": 1, "last_seen_slot": 9 }
 
 // BatchView
 { "address": "base58", "market": "base58", "id": 3, "status": "open" | "cleared",
@@ -69,6 +85,11 @@ Prices are floats in [0, 1].
 | GET | `/v1/events/{event_id}` | `{ slot, markets: [MarketView] }` all markets on one event |
 | GET | `/v1/quote?market=&side=yes\|no&action=buy\|sell&shares=` or `&budget=` | `{ slot, quote: Quote }` |
 | GET | `/v1/positions/{owner}` | `{ slot, positions: [{ market, title, yes, no, status, outcome, redeemable }], usdc }` |
+| GET | `/v1/markets/{address}/explainer` | `{ market, note: null \| { description, sources: [{url, title}], model, created_ts, … }, stale, generating, available }` — a neutral, AI-written description of the market (what it asks; what decides YES / NO / INVALID; for web-proof markets what the source and check mean). No odds or predictions; it decides nothing. `POST` the same path to have it written (202 while writing, 501 if the gateway has no AI key) |
+| GET | `/v1/witnesses` | `{ slot, witnesses: [Witness] }` every registered witness |
+| GET | `/v1/witnesses/{address}` | `{ slot, witness: Witness }` by 0x address |
+| GET | `/v1/sources` | `{ slot, sources: [WebSource] }` most proofs first |
+| GET | `/v1/sources/{host}` | `{ slot, source: WebSource }` |
 | GET | `/v1/feeds` | `{ feeds: [{ symbol, feed_id, account, price, publish_time }] }` live Pyth readings |
 | GET | `/openapi.json` | OpenAPI 3.1 document |
 
@@ -79,29 +100,25 @@ Sign and send `transactions` in order, waiting for each to confirm (create-marke
 
 | Path | Body | Extra |
 |---|---|---|
-| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault }, collateral_mint? }` | `market, event_id, title` |
+| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault }, collateral_mint? }`. `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs? }` with `check` in the shape `rule.check` has in a MarketView; `challenge_slots` defaults to 300 for them | `market, event_id, title` |
 | POST `/v1/tx/order` | `{ owner, market, side, action, shares? , budget?, limit?, slippage_bps? }` | `batch_id, quote` |
 | POST `/v1/tx/claim` | `{ payer, market, batch_id, index }` | |
 | POST `/v1/tx/sets` | `{ owner, market, amount, mint: bool }` | |
-| POST `/v1/tx/observe` | `{ observer, market, price_update? }` | |
-| POST `/v1/tx/settle` | `{ settler, market }` | |
+| POST `/v1/tx/observe` | `{ observer, market, price_update? }` (Pyth and token markets; web-proof evidence is posted with the CLI or SDK) | |
+| POST `/v1/tx/settle` | `{ settler, market }` (web-proof markets settle from their evidence record, after any re-check) | |
 | POST `/v1/tx/redeem` | `{ owner, market }` (redeems everything the owner holds) | `paid` |
-| POST `/v1/tx/bond` | `{ poster, market, choice }` (the gateway works out the round) | `round, amount` |
-| POST `/v1/tx/vote-commit` | `{ voter, market, commitment, stake }` — commitment = hex sha256(choice_u8 ‖ salt ‖ voter); computed by the client so the gateway never sees the vote | |
-| POST `/v1/tx/vote-reveal` | `{ voter, market, choice, salt }` | |
-| POST `/v1/tx/claim-bond` | `{ payer, market, round, owner? }` | |
-| POST `/v1/tx/claim-vote` | `{ payer, market, owner? }` | |
+| POST `/v1/tx/collect-bond` | `{ owner, market }` after a web-proof market settled: pays the claim or challenge bond owed to `owner` | `amount` |
 | POST `/v1/faucet` | `{ owner }` devnet only: the gateway mints 1,000 test USDC and sends it | `signature` |
 
 ## Streams
 
-`GET /v1/stream` (WebSocket). Messages: `{ "type": "market" | "batch_cleared" | "order_placed" | "observed" | "settled", "market": "base58", "slot": n, ...payload }`.
+`GET /v1/stream` (WebSocket). Messages: `{ "type": "market" | "batch_cleared" | "order_placed" | "order_claimed" | "observed" | "web_proven" | "settled" | "redeemed" | "sets" | "market_created" | "explainer_ready", "market": "base58", "slot": n, ...payload }`, plus `witness_registered` and `witness_slashed` (no `market`).
 
 ## Agents
 
 `POST /mcp` is a Model Context Protocol server (streamable HTTP, JSON responses). Tools:
 `find_markets`, `describe_market`, `quote`, `build_order`, `build_create_market`, `build_settle`,
-`positions`. Build tools return unsigned transactions; agents sign with their own keys.
+`build_collect_bond`, `witnesses`, `web_sources`, `positions`, `live_prices`. Build tools return unsigned transactions; agents sign with their own keys.
 
 ## Paid endpoints (x402)
 

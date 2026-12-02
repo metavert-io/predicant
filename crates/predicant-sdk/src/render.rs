@@ -100,33 +100,68 @@ pub fn host_of(url: &str) -> String {
     url.trim_start_matches("https://").split(['/', '?', '#']).next().unwrap_or(url).to_string()
 }
 
+/// Where a JSON check looks, in short form: `/a/b` or `/games[/id=42]/score`.
+pub fn select_short(sel: &crate::JsonSelect) -> String {
+    match sel {
+        crate::JsonSelect::Pointer { pointer } => if pointer.is_empty() { "(top level)".into() } else { pointer.clone() },
+        crate::JsonSelect::Find { array, key, key_value, field } => format!("{array}[{key}={key_value}]{field}"),
+    }
+}
+
 pub fn check_short(c: &crate::WebCheck) -> String {
     match c {
         crate::WebCheck::TextContains { text, .. } => format!("page shows \"{text}\""),
-        crate::WebCheck::JsonEquals { pointer, value } => format!("{pointer} = {value}"),
-        crate::WebCheck::JsonNumber { pointer, cmp, value, decimals, .. } => {
-            format!("{pointer} {} {}", cmp_symbol(*cmp), fmt_scaled(*value as i128, -(*decimals as i32)))
-        }
+        crate::WebCheck::Json { select, test, .. } => match test {
+            crate::JsonTest::Equals { value } => format!("{} = {value}", select_short(select)),
+            crate::JsonTest::Number { cmp, value, decimals, .. } => format!(
+                "{} {} {}",
+                select_short(select),
+                cmp_symbol(*cmp),
+                fmt_scaled(*value as i128, -(*decimals as i32))
+            ),
+        },
+    }
+}
+
+fn select_words(sel: &crate::JsonSelect) -> String {
+    match sel {
+        crate::JsonSelect::Pointer { pointer } if pointer.is_empty() => "the whole document".into(),
+        crate::JsonSelect::Pointer { pointer } => format!("the value at {pointer}"),
+        crate::JsonSelect::Find { array, key, key_value, field } => format!(
+            "in the list at {}, the one item whose {key} is {key_value} (no match or several matches make the page unreadable), {}",
+            if array.is_empty() { "the top level" } else { array },
+            if field.is_empty() { "that item".to_string() } else { format!("its value at {field}") }
+        ),
     }
 }
 
 /// The check in words.
 pub fn check_text(c: &crate::WebCheck) -> String {
     match c {
-        crate::WebCheck::TextContains { text, visible, case_insensitive } => format!(
-            "the page {} contains the text \"{text}\" ({})",
+        crate::WebCheck::TextContains { text, marker, visible, case_insensitive } => format!(
+            "the page {} contains the text \"{text}\" ({}); a page without \"{marker}\" on it doesn't count",
             if *visible { "as a reader sees it (scripts, styles and tags removed)" } else { "source" },
             if *case_insensitive { "ignoring case" } else { "case-sensitive" }
         ),
-        crate::WebCheck::JsonEquals { pointer, value } => {
-            format!("the response is strict JSON and the value at {pointer} is exactly {value}")
+        crate::WebCheck::Json { guard, select, test } => {
+            let what = select_words(select);
+            let guard_words = match guard {
+                Some(g) => format!(" (the page only counts once {} is {})", select_words(&g.select), g.value),
+                None => String::new(),
+            };
+            let body = match test {
+                crate::JsonTest::Equals { value } => {
+                    format!("the response is strict JSON and {what} is exactly {value}")
+                }
+                crate::JsonTest::Number { cmp, value, decimals, allow_string } => format!(
+                    "the response is strict JSON and {what} is a number{} {} {}",
+                    if *allow_string { " (or a string holding a plain decimal)" } else { "" },
+                    cmp_words(*cmp),
+                    fmt_scaled(*value as i128, -(*decimals as i32))
+                ),
+            };
+            format!("{body}{guard_words}")
         }
-        crate::WebCheck::JsonNumber { pointer, cmp, value, decimals, allow_string } => format!(
-            "the response is strict JSON and the number at {pointer}{} is {} {}",
-            if *allow_string { " (a JSON number, or a string holding a plain decimal)" } else { " (a JSON number)" },
-            cmp_words(*cmp),
-            fmt_scaled(*value as i128, -(*decimals as i32))
-        ),
     }
 }
 
@@ -161,15 +196,35 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             "\"{text}\" This kind of market (decided by votes) is retired. Nobody decides it: after {when} it settles \
              INVALID and every YES and NO token redeems for half."
         ),
-        Rule::WebProof { url, check, witnesses, threshold, max_age_secs } => format!(
-            "YES if, before {when}, someone posts a statement signed by at least {threshold} of these {n} registered \
-             witnesses showing that fetching {url} (plain GET, no login) returned a successful response where {check}, \
-             fetched no more than {max_age_secs} seconds before it was posted. Otherwise the market settles NO at {when}. \
-             Nobody votes or judges: the witnesses were fixed when the market was created. Witnesses: {list}.",
-            n = witnesses.len(),
-            check = check_text(check),
-            list = witnesses.iter().map(crate::witness::address_hex).collect::<Vec<_>>().join(", "),
-        ),
+        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode } => {
+            let n = witnesses.len();
+            let challenge = crate::challenge_threshold(n, *threshold);
+            let grace = fmt_duration(*grace_secs as i64);
+            let check = check_text(check);
+            let list = witnesses.iter().map(crate::witness::address_hex).collect::<Vec<_>>().join(", ");
+            let when_evidence = match mode {
+                crate::WebMode::FinalResult => format!(
+                    "This market reads a final record. YES if at least {threshold} of these {n} registered witnesses sign \
+                     that fetching {url} (plain GET, no login) returned a successful response where {check}; NO if they \
+                     sign that it did not. Either can be posted from now until {grace} after {when}; the first one stops \
+                     trading."
+                ),
+                crate::WebMode::BeforeDeadline => format!(
+                    "YES if at least {threshold} of these {n} registered witnesses sign that, before {when}, fetching {url} \
+                     (plain GET, no login) returned a successful response where {check}. NO if they sign that it did not, \
+                     fetched after {when} and posted within {grace} of it."
+                ),
+            };
+            format!(
+                "{when_evidence} Readings must be posted within {max_age_secs} seconds of being fetched. If no readable \
+                 evidence arrives in time (for example the site was down), the market settles INVALID and every token \
+                 redeems for half. Whoever posts evidence locks a bond. During the challenge window, {challenge} of the \
+                 listed witnesses can contradict it with readings from the same minute (the challenger locks a matching \
+                 bond); fresh readings over the next 30 minutes then decide: if the source returns to the claim, the claim \
+                 stands and the challenger's bond goes to the claimant; otherwise the source contradicted itself and the \
+                 market settles INVALID with both bonds returned. Nobody votes or judges. Witnesses: {list}."
+            )
+        }
     }
 }
 
@@ -196,5 +251,19 @@ mod tests {
         assert_eq!(fmt_scaled(8_000_000_000, -8), "80.00");
         assert_eq!(fmt_scaled(7_236_595_163, -8), "72.36595163");
         assert_eq!(fmt_scaled(-150, -2), "-1.50");
+    }
+}
+
+/// 3600 → "1 hour", 90 → "90 seconds", 172800 → "2 days".
+pub fn fmt_duration(secs: i64) -> String {
+    let plural = |n: i64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    if secs % 86_400 == 0 && secs >= 86_400 {
+        plural(secs / 86_400, "day")
+    } else if secs % 3_600 == 0 && secs >= 3_600 {
+        plural(secs / 3_600, "hour")
+    } else if secs % 60 == 0 && secs >= 60 {
+        plural(secs / 60, "minute")
+    } else {
+        plural(secs, "second")
     }
 }
