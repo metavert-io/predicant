@@ -1,6 +1,7 @@
 use anchor_lang::prelude::*;
 
 #[event]
+#[derive(Debug, Clone)]
 pub struct MarketCreated {
     pub market: Pubkey,
     pub event_id: [u8; 32],
@@ -12,6 +13,7 @@ pub struct MarketCreated {
 }
 
 #[event]
+#[derive(Debug, Clone)]
 pub struct OrderPlaced {
     pub market: Pubkey,
     pub batch: Pubkey,
@@ -26,6 +28,7 @@ pub struct OrderPlaced {
 }
 
 #[event]
+#[derive(Debug, Clone)]
 pub struct BatchCleared {
     pub market: Pubkey,
     pub batch: Pubkey,
@@ -44,6 +47,7 @@ pub struct BatchCleared {
 }
 
 #[event]
+#[derive(Debug, Clone)]
 pub struct OrderClaimed {
     pub market: Pubkey,
     pub batch_id: u64,
@@ -56,6 +60,7 @@ pub struct OrderClaimed {
 }
 
 #[event]
+#[derive(Debug, Clone)]
 pub struct Observed {
     pub market: Pubkey,
     pub value: i64,
@@ -66,6 +71,7 @@ pub struct Observed {
 }
 
 #[event]
+#[derive(Debug, Clone)]
 pub struct Settled {
     pub market: Pubkey,
     pub outcome: u8,
@@ -76,6 +82,7 @@ pub struct Settled {
 }
 
 #[event]
+#[derive(Debug, Clone)]
 pub struct Redeemed {
     pub market: Pubkey,
     pub owner: Pubkey,
@@ -85,6 +92,7 @@ pub struct Redeemed {
 }
 
 #[event]
+#[derive(Debug, Clone)]
 pub struct SetsMinted {
     pub market: Pubkey,
     pub owner: Pubkey,
@@ -93,6 +101,7 @@ pub struct SetsMinted {
 }
 
 #[event]
+#[derive(Debug, Clone)]
 pub struct Proposed {
     pub market: Pubkey,
     pub by: Pubkey,
@@ -103,6 +112,7 @@ pub struct Proposed {
 }
 
 #[event]
+#[derive(Debug, Clone)]
 pub struct VotingStarted {
     pub market: Pubkey,
     pub commit_end_slot: u64,

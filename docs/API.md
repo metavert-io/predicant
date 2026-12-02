@@ -71,7 +71,8 @@ Prices are floats in [0, 1].
 
 ## Writes (unsigned transactions)
 
-All return `{ transaction: "base64", message: "what this does, in words", ...extra }`.
+All return `{ transactions: ["base64", ...], transaction: "<transactions[0]>", message: "what this does, in words", ...extra }`.
+Sign and send `transactions` in order, waiting for each to confirm (create-market returns two).
 
 | Path | Body | Extra |
 |---|---|---|

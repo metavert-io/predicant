@@ -1,7 +1,33 @@
 [package]
 name = "predicant-gateway"
 version = "0.1.0"
+description = "Predicant Gateway: optional, replaceable indexer, REST/WebSocket API, unsigned-transaction builder, MCP server and x402 paid data for the Predicant protocol"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "predicant-gateway"
+path = "src/main.rs"
 
 [dependencies]
+predicant-sdk = { path = "../predicant-sdk" }
+predicant = { path = "../../programs/predicant", features = ["no-entrypoint"] }
+anchor-lang = "1.2.2"
+solana-keypair = "3"
+solana-signer = "3"
+solana-message = { version = "4", features = ["wincode"] }
+axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "net", "sync"] }
+mongodb = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+anyhow = "1"
+base64 = "0.22"
+hex = "0.4"
+futures = "0.3"
+clap = { version = "4", features = ["derive", "env"] }

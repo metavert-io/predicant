@@ -1,0 +1,242 @@
+//! Follows the chain: market and batch accounts by polling, history by reading
+//! the program's transactions and decoding its events. MongoDB only mirrors
+//! what this derives from the chain; `reindex` rebuilds it from scratch.
+
+use std::collections::HashMap;
+use std::str::FromStr;
+use std::time::Duration;
+
+use anchor_lang::prelude::Pubkey;
+use mongodb::bson::{doc, to_document};
+use predicant_sdk::events::{self, Event};
+use predicant_sdk::{client, pda, view, PROGRAM_ID};
+use serde_json::json;
+
+use crate::state::{Point, Shared};
+
+const CLOCK: &str = "SysvarC1ock11111111111111111111111111111111";
+
+pub async fn chain_clock(state: &Shared) -> anyhow::Result<(u64, i64)> {
+    let a = state
+        .rpc
+        .account(&Pubkey::from_str(CLOCK).unwrap())
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("no clock"))?;
+    Ok((
+        u64::from_le_bytes(a.data[0..8].try_into().unwrap()),
+        i64::from_le_bytes(a.data[32..40].try_into().unwrap()),
+    ))
+}
+
+/// One refresh of accounts. Broadcasts a `market` message for every market whose view changed.
+pub async fn refresh_accounts(state: &Shared) -> anyhow::Result<()> {
+    let (slot, ts) = chain_clock(state).await?;
+    let markets = client::markets(&state.rpc).await?;
+    let all_batches = state
+        .rpc
+        .program_accounts(&PROGRAM_ID, &[(0, predicant_sdk::batch_discriminator().to_vec())])
+        .await?;
+    let mut batches: HashMap<Pubkey, Vec<(Pubkey, predicant_sdk::Batch)>> = HashMap::new();
+    for (k, a) in all_batches {
+        if let Some(b) = predicant_sdk::decode_batch(&a.data) {
+            batches.entry(b.market).or_default().push((k, b));
+        }
+    }
+    for v in batches.values_mut() {
+        v.sort_by_key(|(_, b)| b.id);
+    }
+    let vault_keys: Vec<Pubkey> = markets.iter().map(|(k, _)| pda::vault(k)).collect();
+    let mut vaults = HashMap::new();
+    for chunk in vault_keys.chunks(100) {
+        let accs = state.rpc.multiple_accounts(chunk).await?;
+        for (k, a) in chunk.iter().zip(accs) {
+            let bal = a.filter(|a| a.data.len() >= 72).map(|a| u64::from_le_bytes(a.data[64..72].try_into().unwrap()));
+            vaults.insert(*k, bal.unwrap_or(0));
+        }
+    }
+
+    let mut changed = vec![];
+    {
+        let mut c = state.cache.write().await;
+        for (k, m) in &markets {
+            let before = c.markets.get(k);
+            let differs = before.map(|b| {
+                b.q_yes != m.q_yes
+                    || b.status != m.status
+                    || b.next_batch_id != m.next_batch_id
+                    || b.next_to_clear != m.next_to_clear
+                    || b.has_observation != m.has_observation
+                    || b.obs_publish_time != m.obs_publish_time
+                    || b.dispute_round != m.dispute_round
+            });
+            if differs.unwrap_or(true) {
+                changed.push(*k);
+            }
+        }
+        c.slot = slot;
+        c.chain_ts = ts;
+        c.markets = markets.into_iter().collect();
+        c.batches = batches;
+        c.vaults = vaults;
+    }
+    if !changed.is_empty() {
+        let c = state.cache.read().await;
+        for k in changed {
+            if let Some(m) = c.markets.get(&k) {
+                let open = c.batches.get(&k).and_then(|v| v.iter().find(|(_, b)| b.status == 0).map(|(_, b)| b.clone()));
+                let v = view::market_view(&k, m, c.vaults.get(&pda::vault(&k)).copied(), open.as_ref(), slot);
+                let _ = state.stream.send(json!({"type": "market", "market": k.to_string(), "slot": slot, "data": v}).to_string());
+                if let Some(db) = &state.db {
+                    if let Ok(mut d) = to_document(&v) {
+                        d.insert("_id", k.to_string());
+                        let _ = db
+                            .collection::<mongodb::bson::Document>("markets")
+                            .replace_one(doc! {"_id": k.to_string()}, d)
+                            .upsert(true)
+                            .await;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Ingest program transactions newer than the last one seen (or all of them when `full`).
+pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<usize> {
+    let until = if full { None } else { state.cache.read().await.last_signature.clone() };
+    // Page backwards from the newest signature until we reach `until` (or the beginning).
+    let mut sigs = vec![];
+    let mut before: Option<String> = None;
+    'outer: loop {
+        let page = state.rpc.signatures_for_address(&PROGRAM_ID, before.as_deref(), 1000).await?;
+        if page.is_empty() {
+            break;
+        }
+        for s in &page {
+            if Some(&s.signature) == until.as_ref() {
+                break 'outer;
+            }
+            sigs.push(s.clone());
+        }
+        before = page.last().map(|s| s.signature.clone());
+        if page.len() < 1000 {
+            break;
+        }
+    }
+    if sigs.is_empty() {
+        return Ok(0);
+    }
+    let newest = sigs.first().map(|s| s.signature.clone());
+    sigs.reverse();
+    let mut n = 0;
+    for s in sigs {
+        if s.err.is_some() {
+            continue;
+        }
+        let Some(t) = state.rpc.transaction_logs(&s.signature).await? else { continue };
+        for (i, e) in events::from_logs(&t.logs).into_iter().enumerate() {
+            n += 1;
+            handle_event(state, &s.signature, i, t.slot, t.block_time, e).await;
+        }
+    }
+    let mut c = state.cache.write().await;
+    c.last_signature = newest;
+    c.indexed_slot = c.slot;
+    Ok(n)
+}
+
+async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Option<i64>, e: Event) {
+    let (market, msg) = match &e {
+        Event::BatchCleared(b) => {
+            let p = Point {
+                market: b.market.to_string(),
+                batch_id: b.batch_id,
+                slot,
+                ts,
+                price_yes: b.marginal_yes_e12 as f64 / 1e12,
+                price_yes_paid: (b.price_yes_e12 > 0).then(|| b.price_yes_e12 as f64 / 1e12),
+                price_no_paid: (b.price_no_e12 > 0).then(|| b.price_no_e12 as f64 / 1e12),
+                volume: b.volume,
+                filled: b.filled,
+                signature: sig.to_string(),
+            };
+            {
+                let mut c = state.cache.write().await;
+                let h = c.history.entry(p.market.clone()).or_default();
+                if !h.iter().any(|x| x.batch_id == p.batch_id) {
+                    h.push(p.clone());
+                    h.sort_by_key(|x| x.batch_id);
+                }
+            }
+            if let Some(db) = &state.db {
+                if let Ok(mut d) = to_document(&p) {
+                    let id = format!("{}:{}", p.market, p.batch_id);
+                    d.insert("_id", id.clone());
+                    let _ = db
+                        .collection::<mongodb::bson::Document>("history")
+                        .replace_one(doc! {"_id": id}, d)
+                        .upsert(true)
+                        .await;
+                }
+            }
+            (b.market, json!({"type": "batch_cleared", "batch_id": b.batch_id, "price_yes": p.price_yes, "price_yes_paid": p.price_yes_paid, "price_no_paid": p.price_no_paid, "filled": b.filled, "excluded": b.excluded, "volume": b.volume, "keeper": b.keeper.to_string(), "keeper_reward": b.keeper_reward}))
+        }
+        Event::OrderPlaced(o) => (o.market, json!({"type": "order_placed", "batch_id": o.batch_id, "index": o.index, "owner": o.owner.to_string(), "side": if o.side == 1 { "yes" } else { "no" }, "action": if o.is_buy { "buy" } else { "sell" }, "shares": o.shares, "close_slot": o.close_slot})),
+        Event::Observed(o) => (o.market, json!({"type": "observed", "value": o.value, "publish_time": o.publish_time, "by": o.by.to_string(), "replaced": o.replaced, "challenge_end_slot": o.challenge_end_slot})),
+        Event::Settled(s) => (s.market, json!({"type": "settled", "outcome": predicant_sdk::outcome_name(s.outcome), "value": s.value, "bounty_to": s.bounty_to.to_string(), "bounty": s.bounty})),
+        Event::MarketCreated(m) => (m.market, json!({"type": "market_created", "creator": m.creator.to_string()})),
+        Event::OrderClaimed(o) => (o.market, json!({"type": "order_claimed", "batch_id": o.batch_id, "index": o.index, "owner": o.owner.to_string()})),
+        Event::Proposed(p) => (p.market, json!({"type": "proposed", "outcome": predicant_sdk::outcome_name(p.outcome), "bond": p.bond, "round": p.round})),
+        Event::VotingStarted(v) => (v.market, json!({"type": "voting_started", "commit_end_slot": v.commit_end_slot, "reveal_end_slot": v.reveal_end_slot})),
+        Event::Redeemed(r) => (r.market, json!({"type": "redeemed", "owner": r.owner.to_string(), "paid": r.paid})),
+        Event::SetsMinted(s) => (s.market, json!({"type": "sets", "owner": s.owner.to_string(), "amount": s.amount, "minted": s.minted})),
+    };
+    let mut msg = msg;
+    msg["market"] = json!(market.to_string());
+    msg["slot"] = json!(slot);
+    msg["signature"] = json!(sig);
+    msg["index"] = json!(index);
+    if let Some(db) = &state.db {
+        if let Ok(mut d) = to_document(&msg) {
+            let id = format!("{sig}:{index}");
+            d.insert("_id", id.clone());
+            let _ = db.collection::<mongodb::bson::Document>("events").replace_one(doc! {"_id": id}, d).upsert(true).await;
+        }
+    }
+    let _ = state.stream.send(msg.to_string());
+}
+
+/// Load history mirrored in MongoDB (if any) so restarts don't need a full replay.
+pub async fn load_from_mongo(state: &Shared) -> anyhow::Result<usize> {
+    let Some(db) = &state.db else { return Ok(0) };
+    use futures::TryStreamExt;
+    let mut cur = db.collection::<Point>("history").find(doc! {}).await?;
+    let mut n = 0;
+    let mut c = state.cache.write().await;
+    while let Some(p) = cur.try_next().await? {
+        c.history.entry(p.market.clone()).or_default().push(p);
+        n += 1;
+    }
+    for v in c.history.values_mut() {
+        v.sort_by_key(|x| x.batch_id);
+        v.dedup_by_key(|x| x.batch_id);
+    }
+    Ok(n)
+}
+
+pub async fn run(state: Shared) {
+    let mut tick = 0u64;
+    loop {
+        if let Err(e) = refresh_accounts(&state).await {
+            tracing::warn!("account refresh failed: {e:#}");
+        }
+        if tick % 2 == 0 {
+            if let Err(e) = ingest_transactions(&state, false).await {
+                tracing::warn!("transaction ingest failed: {e:#}");
+            }
+        }
+        tick += 1;
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+    }
+}

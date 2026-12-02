@@ -1,0 +1,64 @@
+//! OpenAPI 3.1 description of the gateway (see docs/API.md for prose).
+
+use serde_json::{json, Value};
+
+fn get(summary: &str, params: Value) -> Value {
+    json!({"get": {"summary": summary, "parameters": params, "responses": {"200": {"description": "OK", "content": {"application/json": {}}}}}})
+}
+
+fn post(summary: &str, required: &[&str], props: Value) -> Value {
+    json!({"post": {
+        "summary": summary,
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": required, "properties": props}}}},
+        "responses": {"200": {"description": "Unsigned transactions to sign and send in order", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Unsigned"}}}}}
+    }})
+}
+
+fn path_param(name: &str) -> Value {
+    json!({"name": name, "in": "path", "required": true, "schema": {"type": "string"}})
+}
+
+fn q(name: &str, ty: &str) -> Value {
+    json!({"name": name, "in": "query", "required": false, "schema": {"type": ty}})
+}
+
+pub fn document() -> Value {
+    let s = json!({"type": "string"});
+    let i = json!({"type": "integer"});
+    json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "Predicant Gateway",
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": "Optional, replaceable gateway for the Predicant prediction-market protocol on Solana. Reads reflect chain state (each response carries the slot). Writes return unsigned transactions; the gateway never holds user keys. Anyone can run one.",
+            "license": {"name": "MIT"}
+        },
+        "paths": {
+            "/v1/health": get("Gateway and chain status", json!([])),
+            "/v1/markets": get("List markets", json!([q("status", "string"), q("kind", "string"), q("q", "string"), q("limit", "integer")])),
+            "/v1/markets/{address}": get("One market with its batches", json!([path_param("address")])),
+            "/v1/markets/{address}/history": get("YES price after each cleared batch", json!([path_param("address")])),
+            "/v1/events/{event_id}": get("All markets on one event", json!([path_param("event_id")])),
+            "/v1/quote": get("Quote an order with the program's own clearing code", json!([q("market", "string"), q("side", "string"), q("action", "string"), q("shares", "integer"), q("budget", "integer")])),
+            "/v1/positions/{owner}": get("Holdings, unclaimed orders and redeemable winnings", json!([path_param("owner")])),
+            "/v1/feeds": get("Live Pyth prices", json!([])),
+            "/v1/tx/create-market": post("Create and fund a market", &["creator", "rule", "close_ts"], json!({"creator": s, "rule": {"type": "object"}, "close_ts": i, "params": {"type": "object"}, "collateral_mint": s})),
+            "/v1/tx/order": post("Place an order in the open batch", &["owner", "market", "side"], json!({"owner": s, "market": s, "side": {"enum": ["yes", "no"]}, "action": {"enum": ["buy", "sell"]}, "shares": i, "budget": i, "limit": i, "slippage_bps": i})),
+            "/v1/tx/claim": post("Deliver a cleared order", &["payer", "market", "batch_id", "index"], json!({"payer": s, "market": s, "batch_id": i, "index": i})),
+            "/v1/tx/sets": post("Mint or redeem complete sets", &["owner", "market", "amount", "mint"], json!({"owner": s, "market": s, "amount": i, "mint": {"type": "boolean"}})),
+            "/v1/tx/observe": post("Post the deciding reading", &["observer", "market"], json!({"observer": s, "market": s, "price_update": s})),
+            "/v1/tx/settle": post("Settle a market", &["settler", "market"], json!({"settler": s, "market": s})),
+            "/v1/tx/redeem": post("Redeem all holdings in a settled market", &["owner", "market"], json!({"owner": s, "market": s})),
+            "/v1/tx/bond": post("Propose or dispute a question market's outcome", &["poster", "market", "choice"], json!({"poster": s, "market": s, "choice": {"enum": ["yes", "no", "invalid"]}})),
+            "/v1/faucet": {"post": {"summary": "Devnet only: receive 1,000 test USDC", "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"owner": s}}}}}, "responses": {"200": {"description": "Sent"}}}},
+            "/v1/premium/history/{address}": {"get": {"summary": "Paid (x402 V2): full fill-by-fill history", "parameters": [path_param("address")], "responses": {"200": {"description": "History"}, "402": {"description": "Payment required; see the PAYMENT-REQUIRED header"}}}},
+            "/v1/stream": {"get": {"summary": "WebSocket stream of market changes and program events", "responses": {"101": {"description": "Switching protocols"}}}},
+            "/mcp": {"post": {"summary": "Model Context Protocol endpoint for AI agents (JSON-RPC)", "responses": {"200": {"description": "JSON-RPC response"}}}}
+        },
+        "components": {"schemas": {"Unsigned": {"type": "object", "properties": {
+            "transactions": {"type": "array", "items": {"type": "string", "description": "base64 legacy transaction with empty signatures"}},
+            "transaction": {"type": "string"},
+            "message": {"type": "string", "description": "What the transaction does, in words"}
+        }}}}
+    })
+}
