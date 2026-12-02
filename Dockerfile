@@ -11,6 +11,8 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+# The white paper page imports ../docs/WHITEPAPER.md at build time; keep the same relative path (/web -> /docs).
+COPY docs/WHITEPAPER.md /docs/WHITEPAPER.md
 ARG VITE_GATEWAY_URL=""
 ARG VITE_RPC_URL="https://api.devnet.solana.com"
 ARG VITE_CLUSTER="devnet"

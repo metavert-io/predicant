@@ -11,7 +11,8 @@ export default defineConfig({
   base: "./",
   plugins: [react(), tailwindcss()],
   define: { global: "globalThis" },
-  server: { host: "127.0.0.1", port, strictPort: true },
+  // fs.allow: the white paper page imports ../docs/WHITEPAPER.md at build time (?raw).
+  server: { host: "127.0.0.1", port, strictPort: true, fs: { allow: [".", "../docs"] } },
   preview: { host: "127.0.0.1", port, strictPort: true },
   build: { chunkSizeWarningLimit: 2000 },
   test: { include: ["src/**/*.test.ts", "tools/agent/**/*.test.ts"], environment: "node", testTimeout: 60_000 },

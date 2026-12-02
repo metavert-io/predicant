@@ -16,7 +16,11 @@ const NAV = [
   ["/sources", "Sources"],
   ["/portfolio", "Portfolio"],
   ["/agents", "API"],
+  ["/whitepaper", "White paper"],
 ] as const;
+
+/** Links that leave the app open in a new tab. */
+const EXT = { target: "_blank", rel: "noopener noreferrer" } as const;
 
 function Logo() {
   return (
@@ -108,7 +112,7 @@ export function Layout() {
           </a>
           <Logo />
           <ClusterPill />
-          <nav className="ml-4 hidden items-center gap-7 lg:flex" aria-label="Main">
+          <nav className="ml-4 hidden items-center gap-7 xl:flex" aria-label="Main">
             {NAV.map(([to, label]) => (
               <NavLink key={to} to={to} end={to === "/"} className="navlink">
                 {label}
@@ -116,10 +120,14 @@ export function Layout() {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-3">
-            <div className="hidden md:block">
+            {/* With the full nav showing (xl and up) the data-source switch drops its label to make room. */}
+            <div className="hidden md:block xl:hidden">
               <SourceSwitch compact={false} />
             </div>
             <div className="hidden xl:block">
+              <SourceSwitch compact />
+            </div>
+            <div className="hidden min-[1440px]:block">
               <FaucetButton />
             </div>
             <div className="hidden sm:block">
@@ -127,7 +135,7 @@ export function Layout() {
             </div>
             <button
               type="button"
-              className="btn btn--secondary h-11 w-11 px-0 lg:hidden"
+              className="btn btn--secondary h-11 w-11 px-0 xl:hidden"
               aria-label={menu ? "Close menu" : "Open menu"}
               aria-expanded={menu}
               onClick={() => setMenu((m) => !m)}
@@ -139,7 +147,7 @@ export function Layout() {
       </header>
 
       {menu && (
-        <div className="fixed inset-0 top-[56px] z-20 overflow-y-auto sm:top-[72px] lg:hidden" style={{ background: "var(--p-bg)" }}>
+        <div className="fixed inset-0 top-[56px] z-20 overflow-y-auto sm:top-[72px] xl:hidden" style={{ background: "var(--p-bg)" }}>
           <nav className="wrap grid py-4" aria-label="Main">
             {NAV.map(([to, label]) => (
               <NavLink key={to} to={to} end={to === "/"} className="flex h-14 items-center border-b border-line text-[20px] text-ink no-underline">
@@ -170,7 +178,7 @@ export function Layout() {
           <div className="md:col-span-3 md:col-start-7">
             <h3 className="text-[16px] text-muted">Use it</h3>
             <ul className="mt-3 grid gap-2">
-              {NAV.map(([to, label]) => (
+              {NAV.filter(([to]) => to !== "/whitepaper").map(([to, label]) => (
                 <li key={to}>
                   <Link className="link" to={to}>
                     {label === "API" ? "Agents and API" : label}
@@ -182,6 +190,11 @@ export function Layout() {
           <div className="md:col-span-3">
             <h3 className="text-[16px] text-muted">Check it</h3>
             <ul className="mt-3 grid gap-2">
+              <li>
+                <Link className="link" to="/whitepaper">
+                  White paper
+                </Link>
+              </li>
               <li>
                 <a className="link" href="https://github.com/metavert-io/predicant" target="_blank" rel="noreferrer">
                   Source code
@@ -210,8 +223,30 @@ export function Layout() {
             </ul>
           </div>
         </div>
-        <div className="wrap flex flex-wrap items-center justify-between gap-3 border-t border-line py-5 text-[13px] text-muted">
-          <span>Predicant · 2026 · MIT licence</span>
+        <div className="wrap flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-line py-5 text-[13px] text-muted">
+          <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <li>
+              <a className="link text-soft" href="https://metavert.io" {...EXT}>
+                © 2026 Metavert LLC
+              </a>
+            </li>
+            <li>
+              <a className="link text-soft" href="https://metavert.io/privacy-policy" {...EXT}>
+                Privacy policy
+              </a>
+            </li>
+            <li>
+              <a className="link text-soft" href="https://metavert.io/terms-of-service" {...EXT}>
+                Terms of service
+              </a>
+            </li>
+            <li>
+              <Link className="link text-soft" to="/disclaimer">
+                Disclaimer
+              </Link>
+            </li>
+            <li>MIT licence</li>
+          </ul>
           <span>{config.mock ? "Demo data. Nothing on this page touches Solana." : `Hackathon build on ${config.cluster}. Unaudited. Test USDC has no value.`}</span>
         </div>
       </footer>

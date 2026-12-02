@@ -162,6 +162,59 @@ input[type="range"] { width: 100%; accent-color: var(--p-accent); height: 28px; 
 .code .c { color: var(--p-muted); }
 .code .k { color: var(--p-accent); }
 
+/* ---------------------------------------------------------------- long-form reading (white paper, disclaimer) */
+.paper { max-width: 70ch; font-size: 18px; line-height: 1.72; color: var(--soft); overflow-wrap: break-word; }
+.paper [id] { scroll-margin-top: 104px; }
+@media (max-width: 639px) { .paper { font-size: 17px; } .paper [id] { scroll-margin-top: 80px; } }
+.paper p, .paper ul, .paper ol, .paper .paper-table, .paper blockquote { margin: 0 0 1.15em; }
+.paper h2 { margin: 2.4em 0 0.7em; font-size: 30px; line-height: 1.15; color: var(--p-ink); }
+.paper h3 { margin: 1.9em 0 0.55em; font-size: 22px; line-height: 1.2; color: var(--p-ink); }
+.paper h4 { margin: 1.6em 0 0.45em; font-family: var(--font-text); font-size: 17px; font-weight: 600; letter-spacing: 0; line-height: 1.3; color: var(--p-ink); }
+.paper > :first-child, .paper > section:first-child > h2:first-child { margin-top: 0; }
+.paper strong { font-weight: 600; color: var(--p-ink); }
+.paper em { font-style: italic; }
+.paper ul, .paper ol { padding-left: 1.35em; }
+.paper ul { list-style: disc; }
+.paper ol { list-style: decimal; }
+.paper li { margin: 0.35em 0; padding-left: 0.2em; }
+.paper li::marker { color: var(--p-muted); }
+.paper code { font: 400 0.86em/1 var(--font-mono); padding: 0.14em 0.36em; border-radius: var(--r-sm); background: color-mix(in oklab, var(--p-ink) 8%, var(--p-bg)); color: #e9e3d8; overflow-wrap: anywhere; }
+.paper a { overflow-wrap: anywhere; }
+.paper a.cite { color: var(--p-accent); text-decoration: none; font-variant-numeric: tabular-nums; font-size: 0.86em; padding: 0 0.05em; border-radius: var(--r-sm); transition: background-color 150ms var(--ease); }
+@media (hover: hover) and (pointer: fine) { .paper a.cite:hover { background: color-mix(in oklab, var(--p-accent) 16%, transparent); } }
+.paper blockquote { padding-left: 1.1em; border-left: 2px solid var(--line-strong); color: var(--soft); }
+.paper blockquote p:last-child { margin-bottom: 0; }
+.paper hr { border: 0; border-top: 1px solid var(--line); margin: 2.4em 0; }
+
+/* the epigraph: the opening quotation, set apart from the argument */
+.paper blockquote.epigraph { margin: 0 0 3em; padding: 0 0 0 1.4em; border-left: 2px solid var(--p-accent); max-width: 56ch; }
+.paper blockquote.epigraph p:first-child { font-size: 21px; line-height: 1.5; color: var(--p-ink); }
+.paper blockquote.epigraph p + p { margin: 0.9em 0 0; font-size: 14px; line-height: 1.55; color: var(--p-muted); }
+.paper blockquote.epigraph em { color: var(--soft); }
+
+/* tables scroll sideways on a phone instead of widening the page */
+.paper-table { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--p-surface); }
+.paper-table table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 15px; line-height: 1.5; }
+.paper-table th, .paper-table td { padding: 10px 14px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
+.paper-table thead th { border-top: 0; font-weight: 500; color: var(--p-muted); font-size: 13px; }
+.paper-table td:first-child { color: var(--p-ink); white-space: nowrap; }
+
+/* the reference list: numbered, smaller, long URLs wrap */
+.paper h2#references + ol { font-size: 15px; line-height: 1.6; }
+
+/* the closing legal notices: small print */
+.paper-legal { max-width: 84ch; margin-top: 4em; padding-top: 2em; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.65; color: var(--p-muted); }
+.paper-legal h2 { margin-top: 0; font-size: 22px; color: var(--soft); }
+.paper-legal h3 { font-size: 17px; color: var(--soft); }
+.paper-legal h4 { font-size: 14px; color: var(--soft); }
+.paper-legal strong { color: var(--soft); }
+
+/* the white paper's contents list */
+.toc-link { display: block; padding: 6px 0 6px 12px; border-left: 2px solid var(--line); color: var(--p-muted); font-size: 14px; line-height: 1.35; text-decoration: none; transition: color 150ms var(--ease), border-color 150ms var(--ease); }
+@media (hover: hover) and (pointer: fine) { .toc-link:hover { color: var(--p-ink); } }
+#paper-toc .toc-link { padding-top: 11px; padding-bottom: 11px; font-size: 15px; }
+.toc-link[aria-current="location"] { color: var(--p-ink); border-left-color: var(--p-accent); }
+
 /* the mark (dealt: arc) */
 .mark { display: inline-block; width: 22px; height: 22px; background: var(--p-accent); -webkit-mask: var(--mark) center / contain no-repeat; mask: var(--mark) center / contain no-repeat;
   --mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.5 21.5V12a9.5 9.5 0 0 1 19 0v9.5h-6V12a3.5 3.5 0 0 0-7 0v9.5z'/%3E%3C/svg%3E"); }

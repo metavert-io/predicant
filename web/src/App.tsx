@@ -5,12 +5,14 @@ import { DataProvider } from "./lib/data";
 import { WalletProviders } from "./lib/wallet";
 import { AgentsPage } from "./pages/Agents";
 import { CreatePage } from "./pages/Create";
+import { DisclaimerPage } from "./pages/Disclaimer";
 import { MarketPage } from "./pages/Market";
 import { MarketsPage } from "./pages/Markets";
 import { PilotPage } from "./pages/Pilot";
 import { PolicyPage } from "./pages/Policy";
 import { PortfolioPage } from "./pages/Portfolio";
 import { SourcesPage, WitnessesPage } from "./pages/Witnesses";
+import { WhitepaperPage } from "./pages/Whitepaper";
 
 function NotFound() {
   return (
@@ -38,6 +40,8 @@ const router = createHashRouter([
       { path: "/agents", element: <AgentsPage /> },
       { path: "/policy", element: <PolicyPage /> },
       { path: "/pilot", element: <PilotPage /> },
+      { path: "/whitepaper", element: <WhitepaperPage /> },
+      { path: "/disclaimer", element: <DisclaimerPage /> },
       { path: "*", element: <NotFound /> },
     ],
   },
