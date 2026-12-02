@@ -1,0 +1,118 @@
+//! Model Context Protocol server (streamable HTTP, JSON responses) so AI agents
+//! can find, price and trade Predicant markets. Build tools return unsigned
+//! transactions: agents sign with their own keys.
+
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::{json, Value};
+
+use crate::api;
+use crate::state::Shared;
+
+const PROTOCOL: &str = "2025-06-18";
+
+fn tools() -> Value {
+    json!([
+        {"name": "find_markets", "description": "List Predicant prediction markets on Solana. Each has a rule settled by code (Pyth price, on-chain token state, or a bonded question), a live YES probability and status.",
+         "inputSchema": {"type": "object", "properties": {
+            "status": {"type": "string", "enum": ["open", "trading", "observed", "proposed", "voting", "settled"]},
+            "kind": {"type": "string", "enum": ["pyth_price", "token_balance", "token_supply", "question"]},
+            "query": {"type": "string", "description": "Words to find in the title"},
+            "limit": {"type": "integer", "default": 20}}}},
+        {"name": "describe_market", "description": "Everything about one market: the rule in words, how it settles, price, open batch, recent batches and observation.",
+         "inputSchema": {"type": "object", "required": ["market"], "properties": {"market": {"type": "string", "description": "Market address"}}}},
+        {"name": "quote", "description": "Price an order exactly as the program will clear it in the open batch (same code).",
+         "inputSchema": {"type": "object", "required": ["market", "side"], "properties": {
+            "market": {"type": "string"}, "side": {"type": "string", "enum": ["yes", "no"]},
+            "action": {"type": "string", "enum": ["buy", "sell"], "default": "buy"},
+            "shares": {"type": "integer", "description": "Share units (6 decimals)"},
+            "budget": {"type": "integer", "description": "Collateral units to spend (6 decimals), buys only"}}}},
+        {"name": "build_order", "description": "Unsigned transaction that places a buy or sell in the open batch. Sign it with the owner's key and send it to Solana.",
+         "inputSchema": {"type": "object", "required": ["owner", "market", "side"], "properties": {
+            "owner": {"type": "string"}, "market": {"type": "string"}, "side": {"type": "string", "enum": ["yes", "no"]},
+            "action": {"type": "string", "enum": ["buy", "sell"], "default": "buy"},
+            "shares": {"type": "integer"}, "budget": {"type": "integer"}, "slippage_bps": {"type": "integer", "default": 300}}}},
+        {"name": "build_create_market", "description": "Unsigned transactions (send in order) that create a market. Rule kinds: pyth_price {feed_symbol:'SOL/USD', cmp:'gte'|'lt', price}, token_balance {account, cmp, threshold}, token_supply {mint, cmp, threshold}, question {text, source, proposal_bond}.",
+         "inputSchema": {"type": "object", "required": ["creator", "rule", "close_ts"], "properties": {
+            "creator": {"type": "string"}, "rule": {"type": "object"}, "close_ts": {"type": "integer", "description": "Unix seconds"},
+            "params": {"type": "object", "description": "b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault"}}}},
+        {"name": "build_settle", "description": "Unsigned transaction that settles a market whose deciding reading is final.",
+         "inputSchema": {"type": "object", "required": ["settler", "market"], "properties": {"settler": {"type": "string"}, "market": {"type": "string"}}}},
+        {"name": "positions", "description": "An address's YES/NO holdings, unclaimed orders, redeemable winnings and USDC.",
+         "inputSchema": {"type": "object", "required": ["owner"], "properties": {"owner": {"type": "string"}}}},
+        {"name": "live_prices", "description": "Live Pyth prices for the feeds markets can settle on.",
+         "inputSchema": {"type": "object", "properties": {}}}
+    ])
+}
+
+fn s(a: &Value, k: &str) -> Option<String> {
+    a.get(k).and_then(|v| v.as_str()).map(String::from)
+}
+fn u(a: &Value, k: &str) -> Option<u64> {
+    a.get(k).and_then(|v| v.as_u64())
+}
+
+async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
+    let r = match name {
+        "find_markets" => {
+            let q = serde_json::from_value(json!({"status": s(a, "status"), "kind": s(a, "kind"), "q": s(a, "query"), "limit": u(a, "limit").unwrap_or(20)})).map_err(|e| e.to_string())?;
+            api::list_markets(State(st.clone()), Query(q)).await
+        }
+        "describe_market" => api::get_market(State(st.clone()), axum::extract::Path(s(a, "market").ok_or("market is required")?)).await,
+        "quote" => {
+            let q = serde_json::from_value(json!({"market": s(a, "market"), "side": s(a, "side"), "action": s(a, "action"), "shares": u(a, "shares"), "budget": u(a, "budget")})).map_err(|e| e.to_string())?;
+            api::get_quote(State(st.clone()), Query(q)).await
+        }
+        "build_order" => api::build_order(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
+        "build_create_market" => api::build_create(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
+        "build_settle" => api::build_settle(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
+        "positions" => api::positions(State(st.clone()), axum::extract::Path(s(a, "owner").ok_or("owner is required")?)).await,
+        "live_prices" => api::feeds_live(State(st.clone())).await,
+        other => return Err(format!("unknown tool {other}")),
+    };
+    match r {
+        Ok(Json(v)) => Ok(v),
+        Err(e) => Err(e.into_response_message()),
+    }
+}
+
+impl api::ApiError {
+    pub fn into_response_message(self) -> String {
+        self.message()
+    }
+}
+
+pub async fn handle(State(st): State<Shared>, Json(req): Json<Value>) -> Response {
+    let id = req.get("id").cloned();
+    let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
+    let Some(id) = id else {
+        // Notification (e.g. notifications/initialized): accepted, no body.
+        return StatusCode::ACCEPTED.into_response();
+    };
+    let result = match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": PROTOCOL,
+            "capabilities": {"tools": {"listChanged": false}},
+            "serverInfo": {"name": "predicant", "title": "Predicant prediction markets", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": "Predicant is an open prediction-market protocol on Solana. Markets settle by code, orders fill in fair batches, and every write tool returns an unsigned transaction for you to sign with your own key. Amounts are integer base units (6 decimals)."
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({"tools": tools()})),
+        "tools/call" => {
+            let name = req.pointer("/params/name").and_then(|v| v.as_str()).unwrap_or("");
+            let args = req.pointer("/params/arguments").cloned().unwrap_or(json!({}));
+            Ok(match call(&st, name, &args).await {
+                Ok(v) => json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap()}], "structuredContent": v, "isError": false}),
+                Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
+            })
+        }
+        _ => Err(json!({"code": -32601, "message": format!("method not found: {method}")})),
+    };
+    let body = match result {
+        Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
+        Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e}),
+    };
+    Json(body).into_response()
+}

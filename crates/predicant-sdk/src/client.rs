@@ -1,0 +1,209 @@
+//! Read Predicant state straight from RPC, and work out what a keeper should do.
+
+use anchor_lang::prelude::Pubkey;
+use anchor_lang::solana_program::instruction::Instruction;
+use std::str::FromStr;
+
+use crate::ix::{self, MarketKeys};
+use crate::rpc::{Rpc, RpcError};
+use crate::{batch_status, clearing, feeds, order_state, pda, status, Batch, Market, Rule, PROGRAM_ID};
+
+pub async fn markets(rpc: &Rpc) -> Result<Vec<(Pubkey, Market)>, RpcError> {
+    let accs = rpc.program_accounts(&PROGRAM_ID, &[(0, crate::market_discriminator().to_vec())]).await?;
+    let mut out: Vec<(Pubkey, Market)> =
+        accs.into_iter().filter_map(|(k, a)| crate::decode_market(&a.data).map(|m| (k, m))).collect();
+    out.sort_by_key(|(_, m)| std::cmp::Reverse(m.created_slot));
+    Ok(out)
+}
+
+pub async fn market(rpc: &Rpc, key: &Pubkey) -> Result<Option<Market>, RpcError> {
+    Ok(rpc.account(key).await?.and_then(|a| crate::decode_market(&a.data)))
+}
+
+pub async fn batch(rpc: &Rpc, market: &Pubkey, id: u64) -> Result<Option<Batch>, RpcError> {
+    Ok(rpc.account(&pda::batch(market, id)).await?.and_then(|a| crate::decode_batch(&a.data)))
+}
+
+/// All batch accounts still on chain for a market (closed batches are gone).
+pub async fn batches(rpc: &Rpc, market: &Pubkey) -> Result<Vec<(Pubkey, Batch)>, RpcError> {
+    let mut f = vec![(0, crate::batch_discriminator().to_vec())];
+    f.push((8, market.as_ref().to_vec()));
+    let accs = rpc.program_accounts(&PROGRAM_ID, &f).await?;
+    let mut out: Vec<(Pubkey, Batch)> =
+        accs.into_iter().filter_map(|(k, a)| crate::decode_batch(&a.data).map(|b| (k, b))).collect();
+    out.sort_by_key(|(_, b)| b.id);
+    Ok(out)
+}
+
+/// The batch currently collecting orders, if any.
+pub async fn open_batch(rpc: &Rpc, market_key: &Pubkey, m: &Market, slot: u64) -> Result<Option<Batch>, RpcError> {
+    if m.open_batch_live && slot < m.open_batch_close_slot && m.next_batch_id > 0 {
+        return batch(rpc, market_key, m.next_batch_id - 1).await;
+    }
+    Ok(None)
+}
+
+/// Which batch id an order sent now should name.
+pub fn batch_for_new_order(m: &Market, slot: u64) -> u64 {
+    if m.open_batch_live && slot < m.open_batch_close_slot {
+        m.next_batch_id - 1
+    } else {
+        m.next_batch_id
+    }
+}
+
+/// Token balance (amount) of a token account, 0 if missing.
+pub async fn token_balance(rpc: &Rpc, account: &Pubkey) -> Result<u64, RpcError> {
+    Ok(rpc
+        .account(account)
+        .await?
+        .filter(|a| a.data.len() >= 72)
+        .map(|a| u64::from_le_bytes(a.data[64..72].try_into().unwrap()))
+        .unwrap_or(0))
+}
+
+/// The sponsored Pyth account to read for a price market, if we know one.
+pub fn pyth_account_for(rule: &Rule) -> Option<Pubkey> {
+    match rule {
+        Rule::PythPrice { feed_id, .. } => feeds::by_id(feed_id).map(|f| f.account()),
+        _ => None,
+    }
+}
+
+/// One thing a keeper can do now, with the instructions to do it.
+#[derive(Debug)]
+pub struct KeeperAction {
+    pub market: Pubkey,
+    pub what: String,
+    pub ixs: Vec<Instruction>,
+}
+
+/// Work out everything a keeper can usefully do for one market right now.
+/// `pyth` is the current sponsored Pyth account data for price markets.
+pub async fn keeper_actions(
+    rpc: &Rpc,
+    keeper: &Pubkey,
+    market_key: &Pubkey,
+    m: &Market,
+    slot: u64,
+    now: i64,
+) -> Result<Vec<KeeperAction>, RpcError> {
+    let k = MarketKeys::from_market(*market_key, m);
+    let mut out = vec![];
+
+    // 1. Clear the next batch if its window has passed, then push its claims.
+    for (bkey, b) in batches(rpc, market_key).await? {
+        let _ = bkey;
+        if b.status == batch_status::OPEN && b.id == m.next_to_clear && slot >= b.close_slot {
+            let (mask, c) = clearing::find_mask(&m.lmsr(), &b.orders, m.fee_bps);
+            out.push(KeeperAction {
+                market: *market_key,
+                what: format!("clear batch {} ({} filled, {} left out)", b.id, c.filled, c.excluded),
+                ixs: vec![
+                    ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
+                    ix::clear_batch(&k, keeper, b.id, mask),
+                ],
+            });
+        }
+        if b.status == batch_status::CLEARED {
+            for (i, o) in b.orders.iter().enumerate() {
+                if o.state == order_state::FILLED || o.state == order_state::EXCLUDED {
+                    out.push(KeeperAction {
+                        market: *market_key,
+                        what: format!("deliver order {} of batch {}", i, b.id),
+                        ixs: vec![ix::claim_order(&k, keeper, b.id, i as u8, &o.owner, o.side)],
+                    });
+                }
+            }
+            if b.claimed as usize == b.orders.len() {
+                out.push(KeeperAction {
+                    market: *market_key,
+                    what: format!("close batch {}", b.id),
+                    ixs: vec![ix::close_batch(&k, b.id, &b.opened_by)],
+                });
+            }
+        }
+    }
+
+    // 2. Observe and settle after close.
+    if now >= m.close_ts && m.status != status::SETTLED {
+        match &m.rule {
+            Rule::PythPrice { max_delay_secs, .. } => {
+                if let Some(acct) = pyth_account_for(&m.rule) {
+                    if let Some(a) = rpc.account(&acct).await? {
+                        if let Ok(r) = predicant::pyth::parse_price_update(&a.data) {
+                            let in_window = r.publish_time >= m.close_ts
+                                && r.publish_time <= m.close_ts + *max_delay_secs as i64;
+                            let earlier = !m.has_observation || r.publish_time < m.obs_publish_time;
+                            let window_open = !m.has_observation || slot < m.challenge_end_slot;
+                            if in_window && earlier && window_open {
+                                out.push(KeeperAction {
+                                    market: *market_key,
+                                    what: format!("post Pyth reading published at {}", r.publish_time),
+                                    ixs: vec![ix::observe_pyth(market_key, keeper, &acct)],
+                                });
+                            }
+                        }
+                    }
+                }
+                let all_cleared = m.next_to_clear == m.next_batch_id;
+                if all_cleared && m.has_observation && slot >= m.challenge_end_slot {
+                    out.push(KeeperAction {
+                        market: *market_key,
+                        what: "settle from the posted reading".into(),
+                        ixs: vec![
+                            ix::create_ata_idempotent(keeper, &m.obs_by, &k.collateral_mint, &k.collateral_program),
+                            ix::settle(&k, keeper, &m.obs_by),
+                        ],
+                    });
+                } else if all_cleared && !m.has_observation && now > m.close_ts + *max_delay_secs as i64 {
+                    out.push(KeeperAction {
+                        market: *market_key,
+                        what: "settle INVALID (no reading in time)".into(),
+                        ixs: vec![
+                            ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
+                            ix::settle(&k, keeper, keeper),
+                        ],
+                    });
+                }
+            }
+            Rule::TokenSupply { mint: target, .. } | Rule::TokenBalance { account: target, .. } => {
+                if !m.has_observation {
+                    out.push(KeeperAction {
+                        market: *market_key,
+                        what: "read the on-chain value".into(),
+                        ixs: vec![ix::observe_account(market_key, keeper, target)],
+                    });
+                } else if m.next_to_clear == m.next_batch_id {
+                    out.push(KeeperAction {
+                        market: *market_key,
+                        what: "settle from the on-chain reading".into(),
+                        ixs: vec![
+                            ix::create_ata_idempotent(keeper, &m.obs_by, &k.collateral_mint, &k.collateral_program),
+                            ix::settle(&k, keeper, &m.obs_by),
+                        ],
+                    });
+                }
+            }
+            Rule::Question { .. } => {
+                let ready = (m.status == status::PROPOSED && slot >= m.challenge_end_slot)
+                    || (m.status == status::VOTING && slot >= m.vote_reveal_end_slot);
+                if ready {
+                    out.push(KeeperAction {
+                        market: *market_key,
+                        what: "settle the question".into(),
+                        ixs: vec![
+                            ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
+                            ix::settle_question(&k, keeper),
+                        ],
+                    });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub fn parse_pubkey(s: &str) -> Result<Pubkey, String> {
+    Pubkey::from_str(s).map_err(|e| format!("bad address {s}: {e}"))
+}

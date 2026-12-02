@@ -1,14 +1,20 @@
+#![recursion_limit = "256"]
 //! Rust SDK for Predicant.
 //!
 //! Everything a client needs without trusting anyone's server: derive every
 //! address, build every instruction, decode every account, quote a batch with
 //! the same code the program runs, and render a market's rule in plain words.
 
+pub mod client;
+pub mod events;
 pub mod feeds;
 pub mod ix;
 pub mod pda;
 pub mod quote;
 pub mod render;
+pub mod rpc;
+pub mod tx;
+pub mod view;
 
 pub use predicant::clearing;
 pub use predicant::lmsr;
