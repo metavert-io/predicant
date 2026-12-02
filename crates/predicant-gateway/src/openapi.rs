@@ -38,6 +38,7 @@ pub fn document() -> Value {
             "/v1/markets": get("List markets", json!([q("status", "string"), q("kind", "string"), q("q", "string"), q("limit", "integer")])),
             "/v1/markets/{address}": get("One market with its batches", json!([path_param("address")])),
             "/v1/markets/{address}/history": get("YES price after each cleared batch", json!([path_param("address")])),
+            "/v1/markets/{address}/integrity": get("Who trades, concentration and wash-trading flags, from delivered orders", json!([path_param("address")])),
             "/v1/events/{event_id}": get("All markets on one event", json!([path_param("event_id")])),
             "/v1/quote": get("Quote an order with the program's own clearing code", json!([q("market", "string"), q("side", "string"), q("action", "string"), q("shares", "integer"), q("budget", "integer")])),
             "/v1/positions/{owner}": get("Holdings, unclaimed orders and redeemable winnings", json!([path_param("owner")])),

@@ -65,6 +65,7 @@ Prices are floats in [0, 1].
 | GET | `/v1/markets?status=&kind=&q=&limit=` | `{ slot, markets: [MarketView] }` (newest first) |
 | GET | `/v1/markets/{address}` | `{ slot, market: MarketView, batches: [BatchView] (latest 10) }` |
 | GET | `/v1/markets/{address}/history` | `{ slot, points: [{ slot, ts, price_yes, volume }] }` (one per cleared batch) |
+| GET | `/v1/markets/{address}/integrity` | `{ unique_traders, volume, top1_share, top5_share, hhi, self_cross_volume, round_trip_shares, flags: [{kind, words, …}], top_traders }` from delivered orders |
 | GET | `/v1/events/{event_id}` | `{ slot, markets: [MarketView] }` all markets on one event |
 | GET | `/v1/quote?market=&side=yes\|no&action=buy\|sell&shares=` or `&budget=` | `{ slot, quote: Quote }` |
 | GET | `/v1/positions/{owner}` | `{ slot, positions: [{ market, title, yes, no, status, outcome, redeemable }], usdc }` |

@@ -5,6 +5,7 @@
 
 mod api;
 mod indexer;
+mod integrity;
 mod mcp;
 mod openapi;
 mod state;
@@ -173,6 +174,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/markets", get(api::list_markets))
                 .route("/v1/markets/{address}", get(api::get_market))
                 .route("/v1/markets/{address}/history", get(api::history))
+                .route("/v1/markets/{address}/integrity", get(integrity::integrity))
                 .route("/v1/events/{event_id}", get(api::event_markets))
                 .route("/v1/quote", get(api::get_quote))
                 .route("/v1/positions/{owner}", get(api::positions))
