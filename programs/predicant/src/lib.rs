@@ -108,8 +108,16 @@ pub mod predicant {
     }
 
     /// Question markets: propose an outcome (round 0) or dispute with twice the bond (later rounds).
-    pub fn post_bond(ctx: Context<PostBond>, round: u8, choice: u8) -> Result<()> {
-        question::post_bond(ctx, round, choice)
+    /// Every proposal and dispute carries a link to its evidence and the
+    /// evidence's SHA-256, stored on-chain with the bond.
+    pub fn post_bond(
+        ctx: Context<PostBond>,
+        round: u8,
+        choice: u8,
+        evidence_uri: String,
+        evidence_hash: [u8; 32],
+    ) -> Result<()> {
+        question::post_bond(ctx, round, choice, evidence_uri, evidence_hash)
     }
 
     /// Question markets: commit a staked vote, sha256(choice || salt || voter).

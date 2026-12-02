@@ -54,9 +54,19 @@ pub struct PostBond<'info> {
 }
 
 /// Propose an outcome (first call) or dispute the current one (later calls).
-pub fn post_bond(ctx: Context<PostBond>, round_arg: u8, choice: u8) -> Result<()> {
+pub fn post_bond(
+    ctx: Context<PostBond>,
+    round_arg: u8,
+    choice: u8,
+    evidence_uri: String,
+    evidence_hash: [u8; 32],
+) -> Result<()> {
     let clock = Clock::get()?;
     require!(valid_outcome(choice), PredicantError::BadOutcome);
+    require!(
+        !evidence_uri.trim().is_empty() && evidence_uri.len() <= 200,
+        PredicantError::BadEvidence
+    );
     let base = question_bond(&ctx.accounts.market)?;
     let (amount, round) = {
         let m = &ctx.accounts.market;
@@ -92,6 +102,8 @@ pub fn post_bond(ctx: Context<PostBond>, round_arg: u8, choice: u8) -> Result<()
     b.outcome = choice;
     b.amount = amount;
     b.claimed = false;
+    b.evidence_uri = evidence_uri.clone();
+    b.evidence_hash = evidence_hash;
 
     let m = &mut ctx.accounts.market;
     m.escrow_reserved = m.escrow_reserved.checked_add(amount).ok_or(PredicantError::Overflow)?;
@@ -119,6 +131,8 @@ pub fn post_bond(ctx: Context<PostBond>, round_arg: u8, choice: u8) -> Result<()
         bond: amount,
         round,
         challenge_end_slot: m.challenge_end_slot,
+        evidence_uri,
+        evidence_hash,
     });
     Ok(())
 }
@@ -141,8 +155,25 @@ pub struct CommitVote<'info> {
     pub voter_collateral: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, seeds = [b"escrow", market.key().as_ref()], bump)]
     pub escrow: Box<InterfaceAccount<'info, TokenAccount>>,
+    /// CHECK: the voter's YES token account (associated address; may not exist).
+    pub voter_yes: UncheckedAccount<'info>,
+    /// CHECK: the voter's NO token account (associated address; may not exist).
+    pub voter_no: UncheckedAccount<'info>,
     pub collateral_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,
+}
+
+/// Balance of the voter's associated outcome-token account, or 0 if it doesn't exist.
+fn holding(info: &AccountInfo, voter: &Pubkey, mint: &Pubkey) -> Result<u64> {
+    let (want, _) = Pubkey::find_program_address(
+        &[voter.as_ref(), anchor_spl::token_2022::ID.as_ref(), mint.as_ref()],
+        &anchor_spl::associated_token::ID,
+    );
+    require_keys_eq!(info.key(), want, PredicantError::WrongOwner);
+    if util::is_closed(info) || info.data_len() == 0 {
+        return Ok(0);
+    }
+    util::read_token_u64(info, util::TokenKind::Account)
 }
 
 /// The commitment is sha256(choice || salt || voter).
@@ -172,12 +203,18 @@ pub fn commit_vote(ctx: Context<CommitVote>, commitment: [u8; 32], stake: u64) -
         ctx.accounts.collateral_mint.decimals,
         &[],
     )?;
+    let voter = ctx.accounts.voter.key();
+    let yes_held = holding(&ctx.accounts.voter_yes.to_account_info(), &voter, &ctx.accounts.market.yes_mint)?;
+    let no_held = holding(&ctx.accounts.voter_no.to_account_info(), &voter, &ctx.accounts.market.no_mint)?;
     let v = &mut ctx.accounts.vote;
     v.market = ctx.accounts.market.key();
-    v.voter = ctx.accounts.voter.key();
+    v.voter = voter;
     v.bump = ctx.bumps.vote;
     v.stake = stake;
     v.commitment = commitment;
+    v.yes_held = yes_held;
+    v.no_held = no_held;
+    emit!(VoteCommitted { market: v.market, voter, stake, yes_held, no_held });
     let m = &mut ctx.accounts.market;
     m.total_stake = m.total_stake.checked_add(stake).ok_or(PredicantError::Overflow)?;
     m.escrow_reserved = m.escrow_reserved.checked_add(stake).ok_or(PredicantError::Overflow)?;

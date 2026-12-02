@@ -218,7 +218,8 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
             }
             (o.market, json!({"type": "order_claimed", "batch_id": o.batch_id, "index": o.index, "owner": o.owner.to_string(), "side": f.side, "action": f.action, "shares": o.shares, "filled": f.filled, "amount": o.filled_amount, "fee": o.fee}))
         }
-        Event::Proposed(p) => (p.market, json!({"type": "proposed", "outcome": predicant_sdk::outcome_name(p.outcome), "bond": p.bond, "round": p.round})),
+        Event::Proposed(p) => (p.market, json!({"type": "proposed", "outcome": predicant_sdk::outcome_name(p.outcome), "bond": p.bond, "round": p.round, "evidence_uri": p.evidence_uri, "evidence_sha256": hex::encode(p.evidence_hash)})),
+        Event::VoteCommitted(v) => (v.market, json!({"type": "vote_committed", "voter": v.voter.to_string(), "stake": v.stake, "yes_held": v.yes_held, "no_held": v.no_held})),
         Event::VotingStarted(v) => (v.market, json!({"type": "voting_started", "commit_end_slot": v.commit_end_slot, "reveal_end_slot": v.reveal_end_slot})),
         Event::Redeemed(r) => (r.market, json!({"type": "redeemed", "owner": r.owner.to_string(), "paid": r.paid})),
         Event::SetsMinted(s) => (s.market, json!({"type": "sets", "owner": s.owner.to_string(), "amount": s.amount, "minted": s.minted})),

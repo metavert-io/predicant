@@ -261,6 +261,10 @@ pub struct Vote {
     pub revealed: bool,
     pub choice: u8,
     pub claimed: bool,
+    /// YES and NO tokens the voter's wallet held in this market when committing
+    /// (disclosed so conflicts of interest are visible).
+    pub yes_held: u64,
+    pub no_held: u64,
 }
 
 impl Vote {
@@ -278,6 +282,11 @@ pub struct Bond {
     pub outcome: u8,
     pub amount: u64,
     pub claimed: bool,
+    /// Where the evidence for this outcome can be read (e.g. an archived web page).
+    #[max_len(200)]
+    pub evidence_uri: String,
+    /// SHA-256 of the evidence content, so a later change to the page shows.
+    pub evidence_hash: [u8; 32],
 }
 
 impl Bond {

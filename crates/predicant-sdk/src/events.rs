@@ -16,6 +16,7 @@ pub enum Event {
     SetsMinted(ev::SetsMinted),
     Proposed(ev::Proposed),
     VotingStarted(ev::VotingStarted),
+    VoteCommitted(ev::VoteCommitted),
 }
 
 fn decode<T: AnchorDeserialize + Discriminator>(data: &[u8]) -> Option<T> {
@@ -37,6 +38,7 @@ pub fn decode_event(data: &[u8]) -> Option<Event> {
         .or_else(|| decode::<ev::SetsMinted>(data).map(Event::SetsMinted))
         .or_else(|| decode::<ev::Proposed>(data).map(Event::Proposed))
         .or_else(|| decode::<ev::VotingStarted>(data).map(Event::VotingStarted))
+        .or_else(|| decode::<ev::VoteCommitted>(data).map(Event::VoteCommitted))
 }
 
 /// Every Predicant event in a transaction's logs, in order. Only "Program

@@ -319,8 +319,16 @@ pub fn compute_limit(units: u32) -> Instruction {
 
 pub use predicant::instructions::question::vote_commitment;
 
-/// Propose (round 0) or dispute (round = current + 1) a Question market's outcome.
-pub fn post_bond(k: &MarketKeys, poster: &Pubkey, round: u8, choice: u8) -> Instruction {
+/// Propose (round 0) or dispute (round = current + 1) a Question market's
+/// outcome, with a link to the evidence and its SHA-256 (zeros if not hashed).
+pub fn post_bond(
+    k: &MarketKeys,
+    poster: &Pubkey,
+    round: u8,
+    choice: u8,
+    evidence_uri: &str,
+    evidence_hash: [u8; 32],
+) -> Instruction {
     ix(
         acc::PostBond {
             poster: *poster,
@@ -333,7 +341,7 @@ pub fn post_bond(k: &MarketKeys, poster: &Pubkey, round: u8, choice: u8) -> Inst
             system_program: system_program::ID,
         }
         .to_account_metas(None),
-        data::PostBond { round, choice }.data(),
+        data::PostBond { round, choice, evidence_uri: evidence_uri.to_string(), evidence_hash }.data(),
     )
 }
 
@@ -346,6 +354,8 @@ pub fn commit_vote(k: &MarketKeys, voter: &Pubkey, commitment: [u8; 32], stake: 
             collateral_mint: k.collateral_mint,
             voter_collateral: k.collateral_ata(voter),
             escrow: pda::escrow(&k.market),
+            voter_yes: pda::outcome_ata(voter, &k.yes_mint),
+            voter_no: pda::outcome_ata(voter, &k.no_mint),
             collateral_program: k.collateral_program,
             system_program: system_program::ID,
         }

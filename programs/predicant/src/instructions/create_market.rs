@@ -12,7 +12,10 @@ use crate::lmsr;
 use crate::state::*;
 use crate::util;
 
-pub const MAX_CHALLENGE_SLOTS: u32 = 216_000; // ~12 hours at 200 ms
+pub const MAX_CHALLENGE_SLOTS: u32 = 864_000; // ~48 hours at 200 ms
+/// Questions in words need time for someone to notice and dispute a wrong
+/// proposal: at least about an hour (24 hours is recommended).
+pub const MIN_QUESTION_CHALLENGE_SLOTS: u32 = 18_000;
 /// Price markets need a real window for an earlier reading to replace a later one.
 pub const MIN_PRICE_CHALLENGE_SLOTS: u32 = 10;
 pub const QUESTION_BUDGET_MULTIPLE: u64 = 25;
@@ -100,7 +103,7 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
                     && params.max_vault <= proposal_bond.saturating_mul(QUESTION_BUDGET_MULTIPLE),
                 PredicantError::BadRule
             );
-            require!(params.challenge_slots >= 10, PredicantError::BadRule);
+            require!(params.challenge_slots >= MIN_QUESTION_CHALLENGE_SLOTS, PredicantError::BadRule);
         }
     }
     Ok(())

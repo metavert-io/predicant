@@ -98,4 +98,6 @@ pub enum PredicantError {
     ObservationNotAlone,
     #[msg("Collateral must be a classic SPL token mint")]
     UnsupportedCollateral,
+    #[msg("Evidence is required: a link of at most 200 characters")]
+    BadEvidence,
 }

@@ -44,6 +44,10 @@ impl<E: std::fmt::Display> From<E> for ApiError {
 fn bad(msg: impl Into<String>) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, msg.into())
 }
+pub fn not_found_pub(msg: impl Into<String>) -> ApiError {
+    not_found(msg)
+}
+
 fn not_found(msg: impl Into<String>) -> ApiError {
     ApiError(StatusCode::NOT_FOUND, msg.into())
 }
@@ -109,9 +113,42 @@ pub async fn list_markets(State(st): State<Shared>, Query(q): Query<ListQ>) -> R
     Ok(Json(json!({"slot": c.slot, "markets": out})))
 }
 
+/// Bonds (with evidence) and votes (with disclosed holdings) of a Question market, read from chain.
+pub async fn question_accounts(st: &Shared, k: &Pubkey) -> Result<(Vec<Value>, Vec<Value>), ApiError> {
+    use anchor_lang::Discriminator;
+    let f = |d: &[u8]| vec![(0usize, d.to_vec()), (8usize, k.as_ref().to_vec())];
+    let mut bonds: Vec<Value> = vec![];
+    for (_, a) in st.rpc.program_accounts(&predicant_sdk::PROGRAM_ID, &f(predicant::state::Bond::DISCRIMINATOR)).await? {
+        if let Some(b) = predicant_sdk::decode_bond(&a.data) {
+            bonds.push(json!({
+                "round": b.round, "poster": b.poster.to_string(), "outcome": predicant_sdk::outcome_name(b.outcome),
+                "amount": b.amount, "claimed": b.claimed, "evidence_uri": b.evidence_uri,
+                "evidence_sha256": if b.evidence_hash == [0u8; 32] { Value::Null } else { json!(hex::encode(b.evidence_hash)) },
+            }));
+        }
+    }
+    bonds.sort_by_key(|b| b["round"].as_u64().unwrap_or(0));
+    let mut votes: Vec<Value> = vec![];
+    for (_, a) in st.rpc.program_accounts(&predicant_sdk::PROGRAM_ID, &f(predicant::state::Vote::DISCRIMINATOR)).await? {
+        if let Some(v) = predicant_sdk::decode_vote(&a.data) {
+            votes.push(json!({
+                "voter": v.voter.to_string(), "stake": v.stake, "revealed": v.revealed,
+                "choice": if v.revealed { json!(predicant_sdk::outcome_name(v.choice)) } else { Value::Null },
+                "yes_held": v.yes_held, "no_held": v.no_held, "claimed": v.claimed,
+            }));
+        }
+    }
+    Ok((bonds, votes))
+}
+
 pub async fn get_market(State(st): State<Shared>, Path(addr): Path<String>) -> R {
     let k = key(&addr)?;
-    let mv = market_view_of(&st, &k).await.ok_or_else(|| not_found("no such market"))?;
+    let mut mv = market_view_of(&st, &k).await.ok_or_else(|| not_found("no such market"))?;
+    if mv["rule_kind"] == "question" {
+        let (bonds, votes) = question_accounts(&st, &k).await?;
+        mv["bonds"] = json!(bonds);
+        mv["votes"] = json!(votes);
+    }
     let c = st.cache.read().await;
     let batches: Vec<Value> = c
         .batches
@@ -560,6 +597,10 @@ pub struct BondBody {
     poster: String,
     market: String,
     choice: String,
+    /// Link to the evidence (required, at most 200 characters).
+    evidence_uri: String,
+    /// SHA-256 of the evidence, hex (optional; zeros when not given).
+    evidence_sha256: Option<String>,
 }
 
 pub async fn tx_bond(State(st): State<Shared>, Json(b): Json<BondBody>) -> R {
@@ -577,8 +618,16 @@ pub async fn tx_bond(State(st): State<Shared>, Json(b): Json<BondBody>) -> R {
         _ => return Err(bad("choice must be yes, no or invalid")),
     };
     let (round, amount) = if m.status == status::TRADING { (0, base) } else { (m.dispute_round + 1, m.current_bond * 2) };
+    let uri = b.evidence_uri.trim();
+    if uri.is_empty() || uri.len() > 200 {
+        return Err(bad("evidence_uri is required (at most 200 characters)"));
+    }
+    let hash: [u8; 32] = match b.evidence_sha256.as_deref() {
+        Some(h) => hex::decode(h.trim()).ok().and_then(|v| v.try_into().ok()).ok_or_else(|| bad("evidence_sha256 must be 64 hex characters"))?,
+        None => [0u8; 32],
+    };
     let k = MarketKeys::from_market(mk, &m);
-    unsigned(&st, vec![vec![ix::post_bond(&k, &poster, round, choice)]], &poster, format!("Post a bond of {amount} on {}.", b.choice), json!({"round": round, "amount": amount})).await
+    unsigned(&st, vec![vec![ix::post_bond(&k, &poster, round, choice, uri, hash)]], &poster, format!("Post a bond of {amount} on {} with evidence {uri}.", b.choice), json!({"round": round, "amount": amount})).await
 }
 
 #[derive(Deserialize)]

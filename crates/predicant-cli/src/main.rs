@@ -107,7 +107,16 @@ enum Cmd {
     /// Market creator: withdraw fees and, after settlement, leftover collateral.
     Withdraw { market: String },
     /// Question markets: propose an outcome, or dispute with twice the bond.
-    Bond { market: String, choice: ChoiceArg },
+    /// The evidence link is stored on-chain with its SHA-256 (fetched now unless given).
+    Bond {
+        market: String,
+        choice: ChoiceArg,
+        #[arg(long)]
+        evidence: String,
+        /// SHA-256 of the evidence (hex); by default the CLI fetches the link and hashes it.
+        #[arg(long)]
+        evidence_sha256: Option<String>,
+    },
     /// Question markets: commit a staked vote (prints the salt to keep).
     VoteCommit { market: String, choice: ChoiceArg, stake: f64 },
     /// Question markets: reveal a committed vote.
@@ -641,12 +650,23 @@ async fn main() -> Result<()> {
             let s = c.send(vec![ix::creator_withdraw(&MarketKeys::from_market(key, &m))], &kp, &[]).await?;
             c.out(|| format!("Withdrawn.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
         }
-        Cmd::Bond { market, choice } => {
+        Cmd::Bond { market, choice, evidence, evidence_sha256 } => {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
             let round = if m.status == status::TRADING { 0 } else { m.dispute_round + 1 };
-            let s = c.send(vec![ix::post_bond(&MarketKeys::from_market(key, &m), &kp.pubkey(), round, choice.code())], &kp, &[]).await?;
-            c.out(|| format!("Bond posted (round {round}).\n{}", sent_line(&s)), json!({"round": round, "tx": sent_json(&s)}));
+            let hash: [u8; 32] = match evidence_sha256 {
+                Some(h) => hex::decode(h.trim()).ok().and_then(|v| v.try_into().ok()).ok_or_else(|| anyhow!("--evidence-sha256 must be 64 hex characters"))?,
+                None => {
+                    use sha2::Digest;
+                    let body = reqwest::get(&evidence).await.context("fetch evidence")?.bytes().await?;
+                    sha2::Sha256::digest(&body).into()
+                }
+            };
+            let s = c.send(vec![ix::post_bond(&MarketKeys::from_market(key, &m), &kp.pubkey(), round, choice.code(), &evidence, hash)], &kp, &[]).await?;
+            c.out(
+                || format!("Bond posted (round {round}) with evidence {evidence} (sha256 {}).\n{}", hex::encode(hash), sent_line(&s)),
+                json!({"round": round, "evidence": evidence, "evidence_sha256": hex::encode(hash), "tx": sent_json(&s)}),
+            );
         }
         Cmd::VoteCommit { market, choice, stake } => {
             let kp = c.signer()?;

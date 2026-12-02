@@ -79,6 +79,7 @@ pub struct AppState {
     pub faucet_last: Mutex<HashMap<Pubkey, Instant>>,
     pub started: Instant,
     pub x402: Option<crate::x402::X402>,
+    pub explainer: crate::explainer::Explainer,
 }
 
 pub type Shared = Arc<AppState>;

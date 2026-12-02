@@ -4,6 +4,7 @@
 //! MongoDB cache from the chain. Without MongoDB it still works, from memory.
 
 mod api;
+mod explainer;
 mod indexer;
 mod integrity;
 mod mcp;
@@ -133,6 +134,7 @@ async fn main() -> anyhow::Result<()> {
                 faucet_last: Mutex::new(HashMap::new()),
                 started: Instant::now(),
                 x402: None,
+                explainer: Default::default(),
             });
             if let Some(db) = &db {
                 for c in ["markets", "history", "events"] {
@@ -157,6 +159,7 @@ async fn main() -> anyhow::Result<()> {
                 faucet_last: Mutex::new(HashMap::new()),
                 started: Instant::now(),
                 x402: pay_to.map(|_| x402::X402 { fee_payer, used: Mutex::new(Default::default()) }),
+                explainer: Default::default(),
             });
             let loaded = indexer::load_from_mongo(&st).await.unwrap_or(0);
             if let Err(e) = indexer::refresh_accounts(&st).await {
@@ -175,6 +178,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/markets/{address}", get(api::get_market))
                 .route("/v1/markets/{address}/history", get(api::history))
                 .route("/v1/markets/{address}/integrity", get(integrity::integrity))
+                .route("/v1/markets/{address}/explainer", get(explainer::get_note).post(explainer::request_note))
                 .route("/v1/events/{event_id}", get(api::event_markets))
                 .route("/v1/quote", get(api::get_quote))
                 .route("/v1/positions/{owner}", get(api::positions))

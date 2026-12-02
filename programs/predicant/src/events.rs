@@ -115,6 +115,18 @@ pub struct Proposed {
     pub bond: u64,
     pub round: u8,
     pub challenge_end_slot: u64,
+    pub evidence_uri: String,
+    pub evidence_hash: [u8; 32],
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct VoteCommitted {
+    pub market: Pubkey,
+    pub voter: Pubkey,
+    pub stake: u64,
+    pub yes_held: u64,
+    pub no_held: u64,
 }
 
 #[event]
