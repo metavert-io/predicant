@@ -16,7 +16,9 @@ export function StatusBadge({ m }: { m: MarketView }) {
           ? [m.rule_kind === "web_proof" ? (m.evidence?.challenged ? "Evidence challenged" : "Evidence posted") : "Reading posted", "var(--p-accent)"]
           : closed
             ? ["Closed, awaiting result", "var(--p-accent)"]
-            : ["Trading", "var(--yes)"];
+            : m.opened === false
+              ? ["Opening: checks in progress", "var(--p-accent)"]
+              : ["Trading", "var(--yes)"];
   return (
     <span className="inline-flex items-center gap-1.5 text-[13px] font-medium" style={{ color }}>
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} aria-hidden />

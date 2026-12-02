@@ -12,8 +12,6 @@ import { listedByDefault, marketWarnings, WarningView } from "../lib/warnings";
 const KINDS: Array<[RuleKind | "", string]> = [
   ["", "All kinds"],
   ["pyth_price", "Price"],
-  ["token_balance", "Wallet balance (retired)"],
-  ["token_supply", "Token supply (retired)"],
   ["web_proof", "Web proof"],
 ];
 
