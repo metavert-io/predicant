@@ -131,7 +131,8 @@ pub struct AppState {
     pub cache: RwLock<Cache>,
     pub stream: broadcast::Sender<String>,
     pub faucet: Option<Keypair>,
-    pub faucet_last: Mutex<HashMap<Pubkey, Instant>>,
+    /// Last faucet claim per address (unix seconds).
+    pub faucet_last: Mutex<HashMap<Pubkey, u64>>,
     pub started: Instant,
     pub x402: Option<crate::x402::X402>,
     pub explainer: crate::explainer::Explainer,

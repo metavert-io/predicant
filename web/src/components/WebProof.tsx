@@ -23,6 +23,7 @@ import {
 } from "../lib/webproof";
 import { ExplorerLink, Hint } from "./bits";
 import { CopyButton } from "./CodeBlock";
+import { CASH } from "../lib/cash";
 
 /** Seconds until a unix time, re-rendering every second. */
 export function useClock(everyMs = 1000): number {
@@ -768,12 +769,12 @@ export function TrustPanel({ m }: { m: MarketView }) {
       <p className="mt-4 text-[14px] leading-relaxed text-soft">
         {fee !== null && fee > 0 ? (
           <>
-            Witness pay: <span className="num text-ink">{usd(fee)} USDC</span> to each listed witness's operator, once, from a budget of{" "}
-            <span className="num text-ink">{usd(fee * n)} USDC</span> the creator funded at opening.{" "}
+            Witness pay: <span className="num text-ink">{usd(fee)} {CASH}</span> to each listed witness's operator, once, from a budget of{" "}
+            <span className="num text-ink">{usd(fee * n)} {CASH}</span> the creator funded at opening.{" "}
             {paidCount !== null && (
               <>
                 Paid so far: <span className="num text-ink">{paidCount}</span> of {n}
-                {m.witness_budget !== undefined && <> ({usd(m.witness_budget)} USDC left)</>}.{" "}
+                {m.witness_budget !== undefined && <> ({usd(m.witness_budget)} {CASH} left)</>}.{" "}
               </>
             )}
             Unclaimed pay returns to the creator after {utcDate(payEnds)}.

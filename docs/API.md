@@ -196,7 +196,8 @@ answer 422 with each witness's reading.
 | POST `/v1/tx/observe` | `{ observer, market, price_update? }` (Pyth markets, and token markets created before they were retired; web-proof evidence is posted with the CLI or SDK) | |
 | POST `/v1/tx/settle` | `{ settler, market }` (web-proof markets settle from their evidence record: YES/NO, or INVALID if challenged) | |
 | POST `/v1/tx/redeem` | `{ owner, market }` (redeems everything the owner holds) | `paid` |
-| POST `/v1/faucet` | `{ owner }` devnet only: the gateway mints 1,000 test USDC and sends it | `signature` |
+| POST `/v1/faucet` | `{ owner }` devnet only: the gateway mints 100 pUSDC (the devnet test dollar) and sends it; one claim per wallet per hour (429 otherwise) | `signature`, `amount`, `mint`, `next_claim_at` |
+| GET `/v1/faucet/{owner}` | The faucet's terms and when this wallet may claim next | `enabled`, `symbol`, `mint`, `amount`, `every_secs`, `next_claim_at` (null = now), `now` |
 
 ## Streams
 

@@ -7,7 +7,8 @@ import { cents, duration, parseAmount, shares as fmtShares, shortAddr, slotsToSe
 import { lmsrState, pendingOrders } from "../lib/orderplan";
 import type { BatchView, MarketView } from "../lib/types";
 import { Hint } from "./bits";
-import { FaucetButton } from "./Layout";
+import { Link } from "react-router";
+import { CASH, CASH_MINT, HAS_FAUCET } from "../lib/cash";
 import { FinalityTimer, useTx } from "./tx";
 import { useClock } from "./WebProof";
 
@@ -22,9 +23,6 @@ interface Placed {
   shares: number;
   owner: string;
 }
-
-/** Predicant's devnet test USDC: the faucet mints it. */
-const TEST_USDC = "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv";
 
 export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: MarketView; batches: BatchView[]; holdings: { yes: number; no: number } | null; usdc: number | null; onPlaced: () => void }) {
   const slot = useSlot(400);
@@ -130,6 +128,15 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
 
   return (
     <div className="card p-5" id="trade">
+      <div className="tabs -mx-5 -mt-5 mb-5" role="tablist" aria-label="Buy or sell">
+        <button type="button" role="tab" aria-selected={action === "buy"} onClick={() => setAction("buy")}>
+          Buy
+        </button>
+        <button type="button" role="tab" aria-selected={action === "sell"} onClick={() => setAction("sell")}>
+          Sell
+        </button>
+      </div>
+
       <div className="grid grid-cols-2 gap-2" role="group" aria-label="Outcome">
         <button type="button" className="choice" data-on={side === "yes" ? "yes" : undefined} aria-pressed={side === "yes"} onClick={() => setSide("yes")}>
           YES <span className="num ml-1 text-soft">{cents(m.price_yes)}</span>
@@ -139,35 +146,29 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
         </button>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="seg" role="group" aria-label="Buy or sell">
-          <span className="seg__pill" style={{ width: "calc((100% - 6px) / 2)", transform: `translateX(${action === "buy" ? 0 : 100}%)` }} aria-hidden />
-          <button type="button" aria-pressed={action === "buy"} onClick={() => setAction("buy")}>
-            Buy
-          </button>
-          <button type="button" aria-pressed={action === "sell"} onClick={() => setAction("sell")}>
-            Sell
-          </button>
-        </div>
-        {action === "buy" && (
-          <div className="seg" role="group" aria-label="Order size in">
+      {action === "buy" && (
+        <div className="mt-4 flex items-center gap-3">
+          <span className="text-[13px] text-muted" id="size-in">
+            Size in
+          </span>
+          <div className="seg seg--quiet" role="group" aria-labelledby="size-in">
             <span className="seg__pill" style={{ width: "calc((100% - 6px) / 2)", transform: `translateX(${by === "budget" ? 0 : 100}%)` }} aria-hidden />
             <button type="button" aria-pressed={by === "budget"} onClick={() => setBy("budget")}>
-              USDC
+              {CASH}
             </button>
             <button type="button" aria-pressed={by === "shares"} onClick={() => setBy("shares")}>
               Shares
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       <div className="field mt-4">
-        <label htmlFor="amount">{effBy === "budget" ? "Spend at most (USDC)" : `${action === "buy" ? "Buy" : "Sell"} this many ${side.toUpperCase()} shares`}</label>
+        <label htmlFor="amount">{effBy === "budget" ? `Spend at most (${CASH})` : `${action === "buy" ? "Buy" : "Sell"} this many ${side.toUpperCase()} shares`}</label>
         <input id="amount" className="input input--num text-[20px]" inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} />
         <div className="flex justify-between text-[13px] text-muted">
           <span>
-            {action === "sell" ? `You hold ${fmtShares(held)} ${side.toUpperCase()}` : usdc !== null ? `Wallet: ${usd(usdc)} USDC` : actor.address ? "" : "Connect a wallet to trade"}
+            {action === "sell" ? `You hold ${fmtShares(held)} ${side.toUpperCase()}` : usdc !== null ? `Wallet: ${usd(usdc)} ${CASH}` : actor.address ? "" : "Connect a wallet to trade"}
           </span>
           {action === "sell" && held > 0 && (
             <button type="button" className="link text-[13px]" onClick={() => setText(String(held / 10 ** m.collateral_decimals))}>
@@ -204,7 +205,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
         </div>
         <div className="flex justify-between">
           <dt className="text-soft">{action === "buy" ? "You pay, all fees included" : "You receive, after fees"}</dt>
-          <dd className="num m-0">{q ? usd(action === "buy" ? q.amount + q.fee + orderFee : q.amount - q.fee - orderFee) : "–"} USDC</dd>
+          <dd className="num m-0">{q ? usd(action === "buy" ? q.amount + q.fee + orderFee : q.amount - q.fee - orderFee) : "–"} {CASH}</dd>
         </div>
         <div className="flex items-center justify-between">
           <dt className="flex items-center gap-1 text-soft">
@@ -216,7 +217,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
             </Hint>
           </dt>
           <dd className="num m-0">
-            {q ? usd(action === "buy" ? atMost! : q.suggestedLimit > orderFee ? q.suggestedLimit - orderFee : 0n) : "–"} USDC
+            {q ? usd(action === "buy" ? atMost! : q.suggestedLimit > orderFee ? q.suggestedLimit - orderFee : 0n) : "–"} {CASH}
           </dd>
         </div>
         <div className="flex items-center justify-between">
@@ -240,7 +241,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
           <div className="flex justify-between border-t border-line pt-2">
             <dt className="text-soft">If {side.toUpperCase()} wins you get</dt>
             <dd className="num m-0" style={{ color: side === "yes" ? "var(--yes)" : "var(--no)" }}>
-              {payout.toLocaleString("en-US", { maximumFractionDigits: 2 })} USDC
+              {payout.toLocaleString("en-US", { maximumFractionDigits: 2 })} {CASH}
             </dd>
           </div>
         )}
@@ -273,18 +274,28 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
                 : tooMuch
                   ? action === "sell" && amount !== null && Number(amount) > held
                     ? "More than you hold"
-                    : "Not enough USDC"
+                    : `Not enough ${CASH}`
                   : `${action === "buy" ? "Buy" : "Sell"} ${side.toUpperCase()}`}
       </button>
       {actor.address && tooMuch && !(action === "sell" && amount !== null && Number(amount) > held) && (
-        <div className="mt-3 text-[14px] leading-relaxed text-soft">
-          <p>
-            {m.collateral_mint === TEST_USDC
-              ? <>This market pays in Predicant's devnet test USDC ({shortAddr(TEST_USDC)}), not Circle's devnet USDC. Your wallet has {usd(usdc ?? 0, m.collateral_decimals)} of it.</>
-              : <>This market pays in the token {shortAddr(m.collateral_mint)}. Your wallet has {usd(usdc ?? 0, m.collateral_decimals)} of it.</>}
-          </p>
-          {m.collateral_mint === TEST_USDC && <FaucetButton className="btn btn--secondary btn--sm mt-2" />}
-        </div>
+        <p className="mt-3 text-[14px] leading-relaxed text-soft">
+          {m.collateral_mint === CASH_MINT ? (
+            <>
+              This market trades in {CASH}, and your wallet has {usd(usdc ?? 0, m.collateral_decimals)}.
+              {HAS_FAUCET && (
+                <>
+                  {" "}
+                  <Link to="/faucet" className="link">
+                    Get {CASH} on the Faucet page
+                  </Link>
+                  .
+                </>
+              )}
+            </>
+          ) : (
+            <>This market pays in the token {shortAddr(m.collateral_mint)}, and your wallet has {usd(usdc ?? 0, m.collateral_decimals)} of it.</>
+          )}
+        </p>
       )}
       {q && action === "buy" && (
         <p className="mt-2 text-center text-[13px] text-muted">YES price after this batch: about {cents(q.priceYesAfter)}</p>

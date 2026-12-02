@@ -10,6 +10,7 @@ import { agreementLine, evidenceBySource, evidenceComplete, fmtDuration, ruleSou
 import { ExplorerLink, Hint, SlotCountdown } from "./bits";
 import { FinalityTimer, useTx } from "./tx";
 import { CliCommand, TsCountdown, WitnessLink } from "./WebProof";
+import { CASH } from "../lib/cash";
 
 const OUT_COLOR: Record<string, string> = { yes: "var(--yes)", no: "var(--no)", invalid: "var(--p-accent)", none: "var(--p-muted)" };
 
@@ -120,10 +121,10 @@ export function HowItSettles({ m }: { m: MarketView }) {
           {m.rule_kind === "question"
             ? "There is no reading to post."
             : m.rule_kind === "web_proof"
-              ? `The creator's ${usd(m.keeper_bounty)} USDC bounty goes to whoever posted the claim, or to the challenger if a challenge made it INVALID${
+              ? `The creator's ${usd(m.keeper_bounty)} ${CASH} bounty goes to whoever posted the claim, or to the challenger if a challenge made it INVALID${
                   ruleSources(webRule(m.rule)).length > 1 ? ", or to whoever settles if too few sources showed the claim in time" : ""
                 }.`
-              : `The person who posts the deciding reading earns a ${usd(m.keeper_bounty)} USDC bounty from the creator.`}
+              : `The person who posts the deciding reading earns a ${usd(m.keeper_bounty)} ${CASH} bounty from the creator.`}
         </Row>
         <Row k="If there's no valid result">
           {m.rule_kind === "pyth_price"
@@ -135,7 +136,7 @@ export function HowItSettles({ m }: { m: MarketView }) {
               : m.rule_kind === "question"
                 ? "Always: a retired question market settles INVALID."
                 : "Token readings never fail, so this market always settles YES or NO."}{" "}
-          INVALID pays every YES and NO token half a USDC.
+          INVALID pays every YES and NO token half a {CASH}.
         </Row>
         <Row k="Keys">
           No one holds a key that changes the outcome or overrides the rule. The rule was fixed when the market was created and is hashed into its event id; the program has no
@@ -286,8 +287,8 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
           </p>
           <p className="mt-3 text-soft">
             {m.outcome === "invalid"
-              ? "The rule's conditions for a YES or NO result weren't met. Every YES and every NO token redeems for 0.50 USDC."
-              : `Each ${m.outcome.toUpperCase()} token redeems for 1 USDC. ${m.outcome === "yes" ? "NO" : "YES"} tokens are worth nothing.`}
+              ? `The rule's conditions for a YES or NO result weren't met. Every YES and every NO token redeems for 0.50 ${CASH}.`
+              : `Each ${m.outcome.toUpperCase()} token redeems for 1 ${CASH}. ${m.outcome === "yes" ? "NO" : "YES"} tokens are worth nothing.`}
             {m.observation && m.rule_kind === "pyth_price" && ` Deciding reading: ${m.observation.value_display ?? m.observation.value}, published ${utcDate(m.observation.publish_time)}.`}
             {m.rule_kind === "web_proof" &&
               m.evidence &&
@@ -304,7 +305,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
           {position && (position.yes > 0 || position.no > 0) ? (
             <>
               <p className="text-soft">
-                You hold {fmtShares(position.yes)} YES and {fmtShares(position.no)} NO, worth <span className="num text-ink">{usd(pays)} USDC</span>.
+                You hold {fmtShares(position.yes)} YES and {fmtShares(position.no)} NO, worth <span className="num text-ink">{usd(pays)} {CASH}</span>.
               </p>
               <button
                 type="button"
@@ -312,11 +313,11 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
                 disabled={busy || pays === 0}
                 onClick={async () => {
                   if (!actor.address) return actor.connect();
-                  const r = await run({ type: "redeem", owner: actor.address, market: m, yes: BigInt(position.yes), no: BigInt(position.no) }, { success: `Redeemed ${usd(pays)} USDC` });
+                  const r = await run({ type: "redeem", owner: actor.address, market: m, yes: BigInt(position.yes), no: BigInt(position.no) }, { success: `Redeemed ${usd(pays)} ${CASH}` });
                   if (r) onDone();
                 }}
               >
-                {pays === 0 ? "Nothing to redeem" : `Redeem ${usd(pays)} USDC`}
+                {pays === 0 ? "Nothing to redeem" : `Redeem ${usd(pays)} ${CASH}`}
               </button>
             </>
           ) : (
@@ -337,7 +338,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
       <div className="card p-5">
         <p className="label">Retired question market</p>
         <p className="mt-1 text-[20px]">Settles INVALID</p>
-        <p className="mt-2 text-soft">Votes no longer settle this market, so its rule is INVALID after close. Anyone can settle it now; every YES and NO token then redeems for 0.50 USDC.</p>
+        <p className="mt-2 text-soft">Votes no longer settle this market, so its rule is INVALID after close. Anyone can settle it now; every YES and NO token then redeems for 0.50 {CASH}.</p>
         <div className="mt-4 grid gap-2">
           <SettleButton m={m} onDone={onDone} label="Settle as INVALID" />
         </div>
@@ -465,7 +466,7 @@ export function CompleteSets({ m, position, onDone }: { m: MarketView; position:
     <details className="card p-5">
       <summary className="cursor-pointer text-[16px]">
         Advanced: YES + NO pairs
-        <Hint>One USDC always makes one YES and one NO token, and a pair always turns back into one USDC. Useful for market makers; it never moves the price.</Hint>
+        <Hint>One {CASH} always makes one YES and one NO token, and a pair always turns back into one {CASH}. Useful for market makers; it never moves the price.</Hint>
       </summary>
       <div className="mt-4 grid gap-3">
         <div className="field">
@@ -491,7 +492,7 @@ export function CompleteSets({ m, position, onDone }: { m: MarketView; position:
             disabled={busy || !amt || Number(amt ?? 0n) > pairs}
             onClick={async () => {
               if (!actor.address) return actor.connect();
-              if (amt && (await run({ type: "sets", owner: actor.address, market: m, amount: amt, mint: false }, { success: "Pairs turned into USDC" }))) onDone();
+              if (amt && (await run({ type: "sets", owner: actor.address, market: m, amount: amt, mint: false }, { success: `Pairs turned into ${CASH}` }))) onDone();
             }}
           >
             Return pairs

@@ -408,3 +408,16 @@ export interface MarketFilter {
   kind?: RuleKind | "";
   q?: string;
 }
+
+/** GET /v1/faucet/{owner}: the faucet's terms and when this wallet may claim next. */
+export interface FaucetStatus {
+  enabled: boolean;
+  symbol: string;
+  mint: string | null;
+  /** Base units per claim. */
+  amount: number;
+  every_secs: number;
+  /** Unix seconds; null when the wallet may claim now. */
+  next_claim_at: number | null;
+  now: number;
+}

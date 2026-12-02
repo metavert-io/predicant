@@ -20,6 +20,7 @@ import { marketPda } from "../lib/pda";
 import { headline, ruleSymbolic, ruleText } from "../lib/render";
 import type { MarketView, RuleKind, RuleView } from "../lib/types";
 import { MAX_FEE_RATE_BPS, MIN_WEB_CHALLENGE_SLOTS, webRuleProblem, webRuleView } from "../lib/webproof";
+import { CASH } from "../lib/cash";
 
 /** Kinds a new market can have. Token balance and supply markets are retired (a bundle can stage the value around the reading). */
 type CreateKind = Extract<RuleKind, "pyth_price" | "web_proof">;
@@ -56,7 +57,7 @@ function defaultClose(): string {
 /** A USDC amount typed by the creator, or an error. */
 function money(text: string, what: string): { v: bigint; error: string | null } {
   const v = parseAmount(text);
-  return v === null ? { v: 0n, error: `${what}: write an amount in USDC, like 0.25.` } : { v, error: null };
+  return v === null ? { v: 0n, error: `${what}: write an amount in ${CASH}, like 0.25.` } : { v, error: null };
 }
 
 function CostRow({ k, v, hint, strong }: { k: string; v: bigint | number; hint?: ReactNode; strong?: boolean }) {
@@ -67,7 +68,7 @@ function CostRow({ k, v, hint, strong }: { k: string; v: bigint | number; hint?:
         {hint && <Hint>{hint}</Hint>}
       </dt>
       <dd className={`num m-0 ${strong ? "text-[18px]" : ""}`} style={strong ? { color: "var(--p-accent)" } : undefined}>
-        {usd(v)} USDC
+        {usd(v)} {CASH}
       </dd>
     </div>
   );
@@ -186,7 +187,7 @@ export function CreatePage() {
     orderFee: orderFee.v,
   };
   const total = upfrontCost(subsidy, params, nWitnesses);
-  const liquidityError = b < 1_000n ? "Liquidity must be at least 0.001 USDC." : b > 1_000_000_000_000_000n ? "Liquidity can be at most 1,000,000,000 USDC." : null;
+  const liquidityError = b < 1_000n ? `Liquidity must be at least 0.001 ${CASH}.` : b > 1_000_000_000_000_000n ? `Liquidity can be at most 1,000,000,000 ${CASH}.` : null;
   const error = built?.error ?? liquidityError ?? feeError ?? moneyError;
   const preview: Pick<MarketView, "rule_kind" | "rule" | "close_ts"> | null = built && !built.error ? { rule_kind: kind, rule: built.rule, close_ts: closeTs } : null;
   const eid = built && !built.error ? eventIdHex(built.spec) : null;
@@ -278,8 +279,8 @@ export function CreatePage() {
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="field">
                 <label htmlFor="b" className="flex items-center gap-1">
-                  Liquidity (USDC)
-                  <Hint>The market maker's depth, b. With b = 100, buying about 10 USDC of YES at 50¢ moves the price about 5¢.</Hint>
+                  Liquidity ({CASH})
+                  <Hint>The market maker's depth, b. With b = 100, buying about 10 {CASH} of YES at 50¢ moves the price about 5¢.</Hint>
                 </label>
                 <input id="b" className="input input--num" inputMode="decimal" value={liquidity} onChange={(e) => setLiquidity(e.target.value)} />
               </div>
@@ -297,7 +298,7 @@ export function CreatePage() {
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="field">
                 <label htmlFor="ofee" className="flex items-center gap-1">
-                  Placement fee (USDC)
+                  Placement fee ({CASH})
                   <Hint>Every order pays this when placed, filled or not, and it is burned when its batch clears: nobody gets it, you included. It makes filling a batch with orders that can't fill cost something.</Hint>
                 </label>
                 <input id="ofee" className="input input--num" inputMode="decimal" value={placementFee} onChange={(e) => setPlacementFee(e.target.value)} aria-invalid={!!orderFee.error} />
@@ -317,13 +318,13 @@ export function CreatePage() {
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="field">
                 <label htmlFor="creward" className="flex items-center gap-1">
-                  Clearing reward (USDC)
+                  Clearing reward ({CASH})
                   <Hint>Paid to whoever clears a batch with at least one fill, from the reserve, so keepers clear promptly. At most the placement fee. What's left of the reserve comes back after settlement.</Hint>
                 </label>
                 <input id="creward" className="input input--num" inputMode="decimal" value={clearReward} onChange={(e) => setClearReward(e.target.value)} />
               </div>
               <div className="field">
-                <label htmlFor="creserve">Clearing reserve (USDC)</label>
+                <label htmlFor="creserve">Clearing reserve ({CASH})</label>
                 <input id="creserve" className="input input--num" inputMode="decimal" value={clearReserve} onChange={(e) => setClearReserve(e.target.value)} />
                 <span className="field__hint">
                   {cReward.v > 0n && cReserve.v >= cReward.v ? `Pays about ${(cReserve.v / cReward.v).toString()} clearings.` : "Funded at opening."}
@@ -334,12 +335,12 @@ export function CreatePage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="field">
                   <label htmlFor="wfee" className="flex items-center gap-1">
-                    Witness fee (USDC each)
+                    Witness fee ({CASH} each)
                     <Hint>Paid once to each listed witness's operator for one timely signed reading of any result, a failed fetch included. It pays for the service and doesn't depend on the outcome.</Hint>
                   </label>
                   <input id="wfee" className="input input--num" inputMode="decimal" value={witnessFee} onChange={(e) => setWitnessFee(e.target.value)} aria-invalid={!!wFee.error} />
                   <span className="field__hint">
-                    {nWitnesses} witness{nWitnesses === 1 ? "" : "es"} × {usd(wFee.v)} = {usd(wFee.v * BigInt(nWitnesses))} USDC, funded at opening.
+                    {nWitnesses} witness{nWitnesses === 1 ? "" : "es"} × {usd(wFee.v)} = {usd(wFee.v * BigInt(nWitnesses))} {CASH}, funded at opening.
                   </span>
                 </div>
                 <div className="field">
@@ -428,8 +429,8 @@ export function CreatePage() {
                   : busy
                     ? "Waiting…"
                     : kind === "pyth_price"
-                      ? `Create market (4 signatures), deposit ${usd(total)} USDC`
-                      : `Create market, deposit ${usd(total)} USDC`}
+                      ? `Create market (4 signatures), deposit ${usd(total)} ${CASH}`
+                      : `Create market, deposit ${usd(total)} ${CASH}`}
               </button>
             )}
             {progress && !opening && (

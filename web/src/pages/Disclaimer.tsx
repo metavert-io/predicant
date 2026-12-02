@@ -6,7 +6,7 @@ const SECTIONS: Array<[string, string[]]> = [
     "Experimental Application",
     [
       "This application is an experimental blockchain-based prediction market developed for educational, research and hackathon demonstration purposes.",
-      "The application operates exclusively on Solana Devnet and uses test SOL obtained through faucet mechanisms, together with a test USDC token from the application's own devnet faucet. Devnet SOL and the test USDC token have no intended monetary value, cannot be redeemed for fiat currency or mainnet digital assets, and do not represent a financial instrument or investment.",
+      "The application operates exclusively on Solana Devnet and uses test SOL obtained through faucet mechanisms, together with a test USDC token (pUSDC) from the application's own devnet faucet. Devnet SOL and the test USDC token have no intended monetary value, cannot be redeemed for fiat currency or mainnet digital assets, and do not represent a financial instrument or investment.",
       "All predictions, wagers, balances and settlements are simulated. No real-money betting, deposits, withdrawals or financial transactions are supported.",
     ],
   ],

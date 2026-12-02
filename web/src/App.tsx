@@ -1,11 +1,13 @@
 import { createHashRouter, Link, RouterProvider } from "react-router";
 import { DialogProvider } from "./components/Dialog";
 import { Layout } from "./components/Layout";
+import { BalancesProvider } from "./lib/balances";
 import { DataProvider } from "./lib/data";
 import { WalletProviders } from "./lib/wallet";
 import { AgentsPage } from "./pages/Agents";
 import { CreatePage } from "./pages/Create";
 import { DisclaimerPage } from "./pages/Disclaimer";
+import { FaucetPage } from "./pages/Faucet";
 import { MarketPage } from "./pages/Market";
 import { MarketsPage } from "./pages/Markets";
 import { PilotPage } from "./pages/Pilot";
@@ -42,6 +44,7 @@ const router = createHashRouter([
       { path: "/pilot", element: <PilotPage /> },
       { path: "/whitepaper", element: <WhitepaperPage /> },
       { path: "/disclaimer", element: <DisclaimerPage /> },
+      { path: "/faucet", element: <FaucetPage /> },
       { path: "*", element: <NotFound /> },
     ],
   },
@@ -52,7 +55,9 @@ export function App() {
     <WalletProviders>
       <DialogProvider>
         <DataProvider>
-          <RouterProvider router={router} />
+          <BalancesProvider>
+            <RouterProvider router={router} />
+          </BalancesProvider>
         </DataProvider>
       </DialogProvider>
     </WalletProviders>

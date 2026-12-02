@@ -10,6 +10,7 @@ import type { ChainSource } from "./chain";
 import { fmtScaled } from "./format";
 import { BuiltTx, DataSource } from "./source";
 import type {
+  FaucetStatus,
   EvidenceView,
   ExplainerView,
   FeedView,
@@ -353,7 +354,11 @@ export class GatewaySource implements DataSource {
     await request<unknown>(this.base, `/v1/markets/${address}/explainer`, { method: "POST", body: "{}" });
   }
 
-  async faucet(owner: string): Promise<{ signature: string }> {
-    return request<{ signature: string }>(this.base, "/v1/faucet", { method: "POST", body: JSON.stringify({ owner }) }, 30_000);
+  async faucet(owner: string): Promise<{ signature: string; next_claim_at?: number }> {
+    return request<{ signature: string; next_claim_at?: number }>(this.base, "/v1/faucet", { method: "POST", body: JSON.stringify({ owner }) }, 30_000);
+  }
+
+  async faucetStatus(owner: string): Promise<FaucetStatus> {
+    return this.get<FaucetStatus>(`/v1/faucet/${owner}`);
   }
 }

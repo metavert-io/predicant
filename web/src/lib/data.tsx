@@ -15,7 +15,7 @@ import { GatewayError, gatewayHealth, GatewaySource } from "./gateway";
 import { mockSource, MockSource } from "./mock";
 import { SendProgress, Signer, signAndSend, TxTiming } from "./send";
 import type { DataSource, SourceKind } from "./source";
-import type { HealthView, StreamMessage } from "./types";
+import type { FaucetStatus, HealthView, StreamMessage } from "./types";
 
 export type Preference = "auto" | "gateway" | "chain";
 export type GatewayState = "none" | "checking" | "up" | "down";
@@ -32,7 +32,9 @@ interface DataApi {
   read<T>(fn: (s: DataSource) => Promise<T>): Promise<T>;
   /** Build, sign, send and time an action's transactions. */
   submit(action: Action, signer: Signer, onProgress: (p: SendProgress) => void): Promise<{ timings: TxTiming[]; extra?: Record<string, unknown> }>;
-  faucet: ((owner: string) => Promise<{ signature: string }>) | null;
+  faucet: ((owner: string) => Promise<{ signature: string; next_claim_at?: number }>) | null;
+  /** The faucet's terms and this wallet's next claim (null without a faucet). */
+  faucetStatus: ((owner: string) => Promise<FaucetStatus>) | null;
   /** Subscribe to live updates from whichever source is active. */
   onStream(cb: (m: StreamMessage) => void): () => void;
   /** Bumps whenever the source changes, so pages reload. */
@@ -198,6 +200,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return null;
   }, [mock, gatewaySrc, gateway]);
 
+  const faucetStatus = useMemo(() => {
+    if (mock) return () => mock.faucetStatus();
+    if (gatewaySrc && gateway === "up") return (owner: string) => gatewaySrc.faucetStatus(owner);
+    return null;
+  }, [mock, gatewaySrc, gateway]);
+
   const onStream = useCallback((cb: (m: StreamMessage) => void) => {
     listeners.current.add(cb);
     return () => {
@@ -216,6 +224,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     read,
     submit,
     faucet,
+    faucetStatus,
     onStream,
     epoch,
     slotRef,

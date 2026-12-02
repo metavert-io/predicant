@@ -45,7 +45,7 @@ struct Cli {
     mongodb_uri: Option<String>,
     #[arg(long, env = "MONGODB_DB", default_value = "predicant", global = true)]
     mongodb_db: String,
-    /// Collateral mint (devnet test USDC) used by the faucet, positions and x402.
+    /// Collateral mint (pUSDC, the devnet test dollar) used by the faucet, positions and x402.
     #[arg(long, env = "PREDICANT_COLLATERAL", global = true)]
     collateral: Option<String>,
     /// Demo, bot and operator keys (Solana keys or 0x witness addresses, comma-separated)
@@ -66,7 +66,7 @@ enum Cmd {
         /// Listen address. Keep it on localhost and publish it with a proxy.
         #[arg(long, env = "PREDICANT_BIND", default_value = "127.0.0.1:4881")]
         bind: String,
-        /// Devnet faucet: keypair that is the test-USDC mint authority (and pays fees).
+        /// Devnet faucet: keypair that is the pUSDC mint authority (and pays fees).
         #[arg(long, env = "PREDICANT_FAUCET_KEYPAIR")]
         faucet_keypair: Option<PathBuf>,
         /// x402: address that receives payments for premium data.
@@ -214,6 +214,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/tx/settle", post(api::tx_settle))
                 .route("/v1/tx/redeem", post(api::tx_redeem))
                 .route("/v1/faucet", post(api::faucet))
+                .route("/v1/faucet/{owner}", get(api::faucet_status))
                 .route("/v1/premium/history/{address}", get(x402::premium_history))
                 .route("/v1/stream", get(stream))
                 .route("/mcp", post(mcp::handle))

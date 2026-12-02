@@ -2,7 +2,6 @@
 //! writes return unsigned transactions and never touch a user's key.
 
 use std::str::FromStr;
-use std::time::{Duration, Instant};
 
 use anchor_lang::prelude::Pubkey;
 use anchor_lang::solana_program::instruction::Instruction;
@@ -1065,6 +1064,37 @@ pub async fn tx_redeem(State(st): State<Shared>, Json(b): Json<RedeemBody>) -> R
     .await
 }
 
+/// pUSDC per faucet claim (6 decimals): 100.
+pub const FAUCET_AMOUNT: u64 = 100_000_000;
+/// One claim per address per hour.
+pub const FAUCET_EVERY_SECS: u64 = 3600;
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// When `owner` may claim next (unix seconds), or None if it may claim now.
+fn faucet_next(last: &std::collections::HashMap<Pubkey, u64>, owner: &Pubkey, now: u64) -> Option<u64> {
+    last.get(owner).map(|t| t + FAUCET_EVERY_SECS).filter(|next| *next > now)
+}
+
+/// GET /v1/faucet/{owner}: the faucet's terms and when this address may claim next.
+pub async fn faucet_status(State(st): State<Shared>, Path(owner): Path<String>) -> Result<Json<Value>, ApiError> {
+    let owner = key(&owner)?;
+    let enabled = st.faucet.is_some() && st.cfg.collateral_mint.is_some() && st.cfg.cluster != "mainnet";
+    let now = unix_now();
+    let next = faucet_next(&*st.faucet_last.lock().await, &owner, now);
+    Ok(Json(json!({
+        "enabled": enabled,
+        "symbol": "pUSDC",
+        "mint": st.cfg.collateral_mint.map(|m| m.to_string()),
+        "amount": FAUCET_AMOUNT,
+        "every_secs": FAUCET_EVERY_SECS,
+        "next_claim_at": next,
+        "now": now,
+    })))
+}
+
 #[derive(Deserialize)]
 pub struct FaucetBody {
     owner: String,
@@ -1078,16 +1108,19 @@ pub async fn faucet(State(st): State<Shared>, Json(b): Json<FaucetBody>) -> Resu
     if st.cfg.cluster == "mainnet" {
         return Err(ApiError(StatusCode::FORBIDDEN, "no faucet on mainnet".into()));
     }
-    {
+    let now = unix_now();
+    let previous = {
         let mut last = st.faucet_last.lock().await;
-        if let Some(t) = last.get(&owner) {
-            if t.elapsed() < Duration::from_secs(600) {
-                return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "one faucet claim per address every 10 minutes".into()));
-            }
+        if let Some(next) = faucet_next(&last, &owner, now) {
+            let mins = (next - now).div_ceil(60);
+            return Err(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                format!("one claim per wallet per hour: this wallet can claim again in {mins} minute{}", if mins == 1 { "" } else { "s" }),
+            ));
         }
-        last.insert(owner, Instant::now());
-    }
-    let amount = 1_000_000_000u64; // 1,000 test USDC
+        last.insert(owner, now)
+    };
+    let amount = FAUCET_AMOUNT;
     let ata = pda::ata(&owner, &mint, &TOKEN_PROGRAM);
     let mut data = vec![7u8];
     data.extend_from_slice(&amount.to_le_bytes());
@@ -1103,8 +1136,25 @@ pub async fn faucet(State(st): State<Shared>, Json(b): Json<FaucetBody>) -> Resu
             data,
         },
     ];
-    let sent = tx::send(&st.rpc, &ixs, kp, &[], false).await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
-    Ok(Json(json!({"signature": sent.signature, "amount": amount, "mint": mint.to_string()})))
+    let sent = match tx::send(&st.rpc, &ixs, kp, &[], false).await {
+        Ok(s) => s,
+        Err(e) => {
+            // Nothing was sent, so the hour doesn't start.
+            let mut last = st.faucet_last.lock().await;
+            match previous {
+                Some(t) => last.insert(owner, t),
+                None => last.remove(&owner),
+            };
+            return Err(ApiError(StatusCode::BAD_GATEWAY, e.to_string()));
+        }
+    };
+    Ok(Json(json!({
+        "signature": sent.signature,
+        "amount": amount,
+        "symbol": "pUSDC",
+        "mint": mint.to_string(),
+        "next_claim_at": now + FAUCET_EVERY_SECS,
+    })))
 }
 
 
@@ -1113,6 +1163,18 @@ mod tests {
     use super::*;
     use predicant::state::JsonGuard;
     use predicant_sdk::{Cmp, JsonSelect, JsonTest};
+
+    #[test]
+    fn faucet_allows_one_claim_per_hour() {
+        let a = Pubkey::new_unique();
+        let mut last = std::collections::HashMap::new();
+        assert_eq!(faucet_next(&last, &a, 1_000), None);
+        last.insert(a, 1_000);
+        assert_eq!(faucet_next(&last, &a, 1_000), Some(1_000 + FAUCET_EVERY_SECS));
+        assert_eq!(faucet_next(&last, &a, 1_000 + FAUCET_EVERY_SECS - 1), Some(1_000 + FAUCET_EVERY_SECS));
+        assert_eq!(faucet_next(&last, &a, 1_000 + FAUCET_EVERY_SECS), None);
+        assert_eq!(FAUCET_AMOUNT, 100 * 1_000_000);
+    }
 
     #[test]
     fn parses_web_checks_in_the_view_shape() {

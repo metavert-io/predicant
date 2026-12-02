@@ -1,13 +1,13 @@
-import { Wallet } from "@phosphor-icons/react";
+import { Drop, Wallet } from "@phosphor-icons/react";
 import { Link } from "react-router";
 import { ErrorNote, Skeleton, Stat } from "../components/bits";
-import { FaucetButton } from "../components/Layout";
 import { useTx } from "../components/tx";
 import { useLoad } from "../lib/data";
 import { cents, shares, usd } from "../lib/format";
 import { headline } from "../lib/render";
 import type { MarketView } from "../lib/types";
 import { useActor } from "../lib/wallet";
+import { CASH, HAS_FAUCET } from "../lib/cash";
 
 export function PortfolioPage() {
   const actor = useActor();
@@ -49,7 +49,11 @@ export function PortfolioPage() {
     <div className="wrap pb-8 pt-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <h1 className="text-[40px] sm:text-[56px]">Your portfolio</h1>
-        <FaucetButton className="btn btn--secondary" />
+        {HAS_FAUCET && (
+          <Link to="/faucet" className="btn btn--secondary">
+            <Drop size={16} aria-hidden /> Faucet
+          </Link>
+        )}
       </div>
 
       {portfolio.error && !data ? (
@@ -61,7 +65,7 @@ export function PortfolioPage() {
       ) : (
         <>
           <div className="card mt-8 grid grid-cols-2 gap-6 p-6 md:grid-cols-4">
-            <Stat label="USDC in wallet" value={usd(data.usdc)} />
+            <Stat label={`${CASH} in wallet`} value={usd(data.usdc)} />
             <Stat label="Open positions, at today's prices" value={`${usd(value)}`} sub={`${open.length} market${open.length === 1 ? "" : "s"}`} />
             <Stat label="Ready to redeem" value={usd(redeemable)} sub={(() => {
               const k = settled.filter((p) => p.redeemable > 0).length;
@@ -87,7 +91,7 @@ export function PortfolioPage() {
                         </Link>
                         <p className="mt-1 text-[14px] text-soft">
                           {u.order.state === "excluded"
-                            ? `Left out of batch #${u.batch_id}: your ${u.order.action === "buy" ? "USDC" : "shares"} come back in full.`
+                            ? `Left out of batch #${u.batch_id}: your ${u.order.action === "buy" ? CASH : "shares"} come back in full.`
                             : `${u.order.action === "buy" ? "Bought" : "Sold"} ${shares(u.order.shares)} ${u.order.side.toUpperCase()} in batch #${u.batch_id}${u.price !== null ? ` at ${cents(u.price)}` : ""}.`}
                         </p>
                       </div>
@@ -164,7 +168,7 @@ export function PortfolioPage() {
                                 className="btn btn--primary btn--sm"
                                 disabled={busy}
                                 onClick={async () => {
-                                  const r = await run({ type: "redeem", owner: actor.address!, market: m, yes: BigInt(p.yes), no: BigInt(p.no) }, { success: `Redeemed ${usd(p.redeemable)} USDC` });
+                                  const r = await run({ type: "redeem", owner: actor.address!, market: m, yes: BigInt(p.yes), no: BigInt(p.no) }, { success: `Redeemed ${usd(p.redeemable)} ${CASH}` });
                                   if (r) reload();
                                 }}
                               >

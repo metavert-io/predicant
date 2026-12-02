@@ -110,3 +110,8 @@ export function fmtScaled(v: number | bigint, expo: number): string {
   while (s.endsWith("0") && s.length - s.indexOf(".") - 1 > 2) s = s.slice(0, -1);
   return s;
 }
+
+/** Lamports as SOL: two to four decimal places. */
+export function solAmount(lamports: number): string {
+  return (lamports / 1e9).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+}

@@ -80,6 +80,7 @@ import type {
   WitnessView,
 } from "./types";
 import { addressHex, DEFAULT_MAX_OBLIGATION_SECS, WEB_RESULT_NAMES, webRuleView } from "./webproof";
+import { CASH } from "./cash";
 
 const STATUS_NAMES: MarketStatus[] = ["trading", "observed", "proposed", "voting", "settled"];
 const OUTCOME_NAMES: Outcome[] = ["none", "yes", "no", "invalid"];
@@ -376,7 +377,7 @@ export class ChainSource implements DataSource {
       const mint = kind === "mint" ? t : mints[i];
       const dec = mint ? decimalsOf.get(mint.toBase58()) : undefined;
       const meta: TokenMeta | null =
-        dec === undefined ? null : { decimals: dec, symbol: mint && config.collateralMint === mint.toBase58() ? "USDC" : undefined };
+        dec === undefined ? null : { decimals: dec, symbol: mint && config.collateralMint === mint.toBase58() ? CASH : undefined };
       this.metaCache.set(`${kind}:${t.toBase58()}`, meta);
     });
     return targets.map((t) => this.metaCache.get(`${kind}:${t.toBase58()}`) ?? null);

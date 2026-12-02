@@ -51,7 +51,7 @@ Each warning has a stable code, a level and a sentence in plain words. The level
 | `late_reading_allowed` | caution | The deciding Pyth price may be one published more than 5 minutes after close. |
 | `price_single_moment` | info | Every price market: one reading at one moment. Heavy trading in the underlying asset around close can move it. |
 | `high_fee` | info | A trading fee rate of 5% (500 bps) or more. |
-| `collateral_not_stablecoin` | caution | Collateral that isn't a dollar stablecoin this app knows (USDC, USDT, Circle's devnet USDC, Predicant's devnet test USDC): payouts can gain or lose value on their own. |
+| `collateral_not_stablecoin` | caution | Collateral that isn't a dollar stablecoin this app knows (USDC, USDT, Circle's devnet USDC, Predicant's devnet test dollar, pUSDC): payouts can gain or lose value on their own. |
 | `thin_liquidity` | info | Liquidity (LMSR b) under 10 units of collateral: small orders move the price a lot. |
 
 ## What the app lists

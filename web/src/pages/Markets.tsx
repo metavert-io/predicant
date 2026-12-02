@@ -10,6 +10,7 @@ import { headline, KIND_LABEL, sourcesLabel, sourcesOf } from "../lib/render";
 import type { MarketFilter, MarketView, RuleKind } from "../lib/types";
 import { listedByDefault, marketWarnings, WarningView } from "../lib/warnings";
 import { scrollToSection } from "../lib/scroll";
+import { CASH } from "../lib/cash";
 
 const KINDS: Array<[RuleKind | "", string]> = [
   ["", "All kinds"],
@@ -56,7 +57,7 @@ function MarketCard({ m, warnings }: { m: MarketView; warnings: WarningView[] })
       <div className="mt-auto pt-5">
         {settled ? (
           <p className="text-[15px] text-soft">
-            {m.outcome === "invalid" ? "Settled INVALID: every token pays half." : `${m.outcome.toUpperCase()} won. Winning tokens pay 1 USDC each.`}
+            {m.outcome === "invalid" ? "Settled INVALID: every token pays half." : `${m.outcome.toUpperCase()} won. Winning tokens pay 1 ${CASH} each.`}
           </p>
         ) : (
           <>
@@ -78,7 +79,7 @@ function MarketCard({ m, warnings }: { m: MarketView; warnings: WarningView[] })
         )}
         <div className="mt-4 flex items-center justify-between text-[13px] text-muted">
           <span>{closesLine(m)}</span>
-          <span className="num">{usdCompact(m.volume)} USDC traded</span>
+          <span className="num">{usdCompact(m.volume)} {CASH} traded</span>
         </div>
       </div>
     </Link>
@@ -288,7 +289,7 @@ export function MarketsPage() {
             <div className="card p-8">
               <p className="text-[18px]">{hidden > 0 ? `${hidden} market${hidden === 1 ? "" : "s"} match, all with a serious warning.` : "No markets match these filters."}</p>
               <p className="mt-2 text-soft">
-                {hidden > 0 ? "Choose Show all to see them with their warnings, or create a market with independent witnesses." : "Try another kind, or create the first one: it takes two transactions and a few USDC of liquidity."}
+                {hidden > 0 ? "Choose Show all to see them with their warnings, or create a market with independent witnesses." : `Try another kind, or create the first one: it takes two transactions and a few ${CASH} of liquidity.`}
               </p>
               <Link to="/create" className="btn btn--secondary mt-5">
                 Create a market

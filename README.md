@@ -18,7 +18,7 @@ Liquidity comes from an LMSR market maker funded by each market's creator.
 The most the creator can lose is fixed before the market opens: b·ln(1/min(p, 1−p)).
 
 Markets pay out in a token their creator chooses (any classic SPL token). The reference
-app uses USDC (a test USDC on devnet) and warns when a market is settled in anything
+app uses USDC (on devnet, a test dollar called pUSDC, from the app's faucet) and warns when a market is settled in anything
 that isn't a known dollar stablecoin.
 
 ## Price markets

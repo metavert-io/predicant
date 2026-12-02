@@ -67,7 +67,8 @@ pub fn document() -> Value {
             "/v1/tx/observe": post("Post the deciding reading", &["observer", "market"], json!({"observer": s, "market": s, "price_update": s})),
             "/v1/tx/settle": post("Settle a market", &["settler", "market"], json!({"settler": s, "market": s})),
             "/v1/tx/redeem": post("Redeem all holdings in a settled market", &["owner", "market"], json!({"owner": s, "market": s})),
-            "/v1/faucet": {"post": {"summary": "Devnet only: receive 1,000 test USDC", "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"owner": s}}}}}, "responses": {"200": {"description": "Sent"}}}},
+            "/v1/faucet": {"post": {"summary": "Devnet only: receive 100 pUSDC (Predicant's devnet test dollar), once per wallet per hour", "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"owner": s}}}}}, "responses": {"200": {"description": "Sent"}, "429": {"description": "This wallet claimed within the last hour"}}}},
+            "/v1/faucet/{owner}": {"get": {"summary": "The faucet's terms and when this wallet may claim next", "parameters": [{"name": "owner", "in": "path", "required": true, "schema": s}], "responses": {"200": {"description": "enabled, symbol, mint, amount, every_secs, next_claim_at (null = now), now"}}}},
             "/v1/premium/history/{address}": {"get": {"summary": "Paid (x402 V2): full fill-by-fill history", "parameters": [path_param("address")], "responses": {"200": {"description": "History"}, "402": {"description": "Payment required; see the PAYMENT-REQUIRED header"}}}},
             "/v1/stream": {"get": {"summary": "WebSocket stream of market changes and program events", "responses": {"101": {"description": "Switching protocols"}}}},
             "/mcp": {"post": {"summary": "Model Context Protocol endpoint for AI agents (JSON-RPC)", "responses": {"200": {"description": "JSON-RPC response"}}}}

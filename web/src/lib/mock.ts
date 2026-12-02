@@ -17,6 +17,7 @@ import * as pda from "./pda";
 import { ruleSymbolic, ruleText, title } from "./render";
 import { applyFilter, BuiltTx, DataSource } from "./source";
 import type {
+  FaucetStatus,
   BatchView,
   EvidenceView,
   ExplainerView,
@@ -792,9 +793,19 @@ export class MockSource implements DataSource {
     throw new Error("Demo mode does not build real transactions.");
   }
 
-  async faucet(owner: string): Promise<{ signature: string }> {
-    if (owner === DEMO_WALLET) this.usdc += 1000 * U;
-    return { signature: bytesToHex(sha256(new TextEncoder().encode(String(Date.now())))).slice(0, 64) };
+  private nextClaim = 0;
+
+  async faucet(owner: string): Promise<{ signature: string; next_claim_at?: number }> {
+    const now = Math.floor(Date.now() / 1000);
+    if (now < this.nextClaim) throw new Error(`one claim per wallet per hour: this wallet can claim again in ${Math.ceil((this.nextClaim - now) / 60)} minutes`);
+    if (owner === DEMO_WALLET) this.usdc += 100 * U;
+    this.nextClaim = now + 3600;
+    return { signature: bytesToHex(sha256(new TextEncoder().encode(String(Date.now())))).slice(0, 64), next_claim_at: this.nextClaim };
+  }
+
+  async faucetStatus(): Promise<FaucetStatus> {
+    const now = Math.floor(Date.now() / 1000);
+    return { enabled: true, symbol: "pUSDC", mint: MOCK_USDC, amount: 100 * U, every_secs: 3600, next_claim_at: now < this.nextClaim ? this.nextClaim : null, now };
   }
 
   /** Apply an action to the demo state (what the program would do once the transaction lands). */

@@ -110,7 +110,7 @@ There are two live rule types. A price rule names a token that trades on Solana 
 - In _final result_ mode, the outcome is whatever the source shows once it is final. The page must pass a guard (a game's status field reading "Final," for example) or contain a marker, and readings from before an `observe_after` time don't count.
 - In _before deadline_ mode, the answer is YES if the condition held at any moment before close, and NO only after close, once every YES reading has had time to be posted.
 
-Each market also names its collateral, the token it is funded and paid out in. Any standard SPL token works, because the protocol has no reason to care, but the reference app creates markets in USDC (a test USDC on devnet), and it warns you when a market is settled in anything that isn't a known dollar stablecoin, since a payout in a volatile token can gain or lose value by itself.
+Each market also names its collateral, the token it is funded and paid out in. Any standard SPL token works, because the protocol has no reason to care, but the reference app creates markets in USDC (on devnet, a test dollar called pUSDC), and it warns you when a market is settled in anything that isn't a known dollar stablecoin, since a payout in a volatile token can gain or lose value by itself.
 
 Two older types are retired. Token-balance and token-supply markets could be staged around the reading inside one transaction bundle, and question markets decided by votes were exactly the kind of decider this design removes. Existing ones still settle; new ones can't be created.
 
@@ -354,7 +354,7 @@ What would you want a market like this to settle?
 
 #### Experimental Project; No Real-Value Transactions
 
-This project is an experimental blockchain-based prediction market developed for educational, research, demonstration and hackathon purposes. The application operates exclusively on the Solana Devnet network and uses test SOL obtained through publicly available faucet mechanisms, together with a test USDC token issued by the project's own devnet faucet.
+This project is an experimental blockchain-based prediction market developed for educational, research, demonstration and hackathon purposes. The application operates exclusively on the Solana Devnet network and uses test SOL obtained through publicly available faucet mechanisms, together with a test USDC token (pUSDC) issued by the project's own devnet faucet.
 
 Devnet SOL and the devnet test USDC token are test network assets that are not intended to have monetary or investment value, are not redeemable for fiat currency or mainnet digital assets, and do not represent an ownership interest, financial instrument or claim against any person or entity.
 

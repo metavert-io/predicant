@@ -1,6 +1,7 @@
 /** Every write the app can make, described as data. Both sources turn these into transactions. */
 import type { EventSpec } from "./eventspec";
 import type { MarketView } from "./types";
+import { CASH } from "./cash";
 
 export interface CreateParams {
   b: bigint;
@@ -47,13 +48,13 @@ export function describe(a: Action): string {
     case "claim":
       return `Deliver order ${a.index + 1} of batch #${a.batchId}`;
     case "sets":
-      return a.mint ? `Turn ${Number(a.amount) / 1e6} USDC into YES + NO pairs` : `Turn ${Number(a.amount) / 1e6} YES + NO pairs back into USDC`;
+      return a.mint ? `Turn ${Number(a.amount) / 1e6} ${CASH} into YES + NO pairs` : `Turn ${Number(a.amount) / 1e6} YES + NO pairs back into ${CASH}`;
     case "observe":
       return "Post the deciding reading";
     case "settle":
       return "Settle the market";
     case "redeem":
-      return "Redeem outcome tokens for USDC";
+      return `Redeem outcome tokens for ${CASH}`;
     case "create":
       return a.spec.rule.kind === "pyth_price" ? "Create the price market (step 1 of 4)" : "Create and fund the market";
     case "check_volume":

@@ -14,6 +14,7 @@ import { worstCaseLoss } from "../lib/lmsr";
 import { headline, KIND_LABEL } from "../lib/render";
 import type { BatchView, MarketView, PortfolioView } from "../lib/types";
 import { useActor } from "../lib/wallet";
+import { CASH } from "../lib/cash";
 
 function OpenBatch({ m, batches }: { m: MarketView; batches: BatchView[] }) {
   const slot = useSlot(200);
@@ -211,9 +212,9 @@ export function MarketPage() {
             </div>
             <div className="mt-5">{history.data ? <PriceChart points={history.data} current={m.price_yes} /> : <Skeleton className="h-[200px]" />}</div>
             <div className="mt-5 grid grid-cols-2 gap-5 border-t border-line pt-5 sm:grid-cols-4">
-              <Stat label="Traded" value={`${usdCompact(m.volume)} USDC`} sub={`${m.trades} fills`} />
-              <Stat label="Liquidity (b)" value={`${usdCompact(m.b)} USDC`} sub="Depth of the market maker" />
-              <Stat label="Creator's most loss" value={`${usd(worstCaseLoss(m.b, m.initial_price_bps / 10_000))} USDC`} sub="Fixed before it opened" />
+              <Stat label="Traded" value={`${usdCompact(m.volume)} ${CASH}`} sub={`${m.trades} fills`} />
+              <Stat label="Liquidity (b)" value={`${usdCompact(m.b)} ${CASH}`} sub="Depth of the market maker" />
+              <Stat label="Creator's most loss" value={`${usd(worstCaseLoss(m.b, m.initial_price_bps / 10_000))} ${CASH}`} sub="Fixed before it opened" />
               <Stat label="Batch length" value={`${m.batch_slots} slots`} sub={`About ${duration(slotsToSeconds(m.batch_slots))}`} />
             </div>
           </section>
@@ -271,7 +272,7 @@ function TradeColumn({ m, batches, pos, holdings, usdc, unclaimed, reload }: {
                 <span className="text-muted"> · </span>
                 <span style={{ color: "var(--no)" }}>{(pos.no / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 })} NO</span>
               </p>
-              <p className="mt-1 text-[14px] text-muted">Worth about {usd(pos.yes * m.price_yes + pos.no * (1 - m.price_yes))} USDC at today's price.</p>
+              <p className="mt-1 text-[14px] text-muted">Worth about {usd(pos.yes * m.price_yes + pos.no * (1 - m.price_yes))} {CASH} at today's price.</p>
             </div>
           )}
           <CompleteSets m={m} position={holdings} onDone={reload} />
