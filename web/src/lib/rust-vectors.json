@@ -1,0 +1,350 @@
+{
+  "commitment": "de927ff04f2d08a6aecc79dddc7796754b4bb92bace7748330ab78baf368a98a",
+  "costs": [
+    {
+      "b": 100000000,
+      "cost": 69314718.05598974,
+      "price_yes": 0.5,
+      "q_no": "0",
+      "q_yes": "0"
+    },
+    {
+      "b": 1000000000,
+      "cost": 5006715348.489109,
+      "price_yes": 0.993307149075715,
+      "q_no": "0",
+      "q_yes": "5000000000"
+    },
+    {
+      "b": 1000000000,
+      "cost": 3048587351.5737224,
+      "price_yes": 0.04742587317756275,
+      "q_no": "3000000000",
+      "q_yes": "0"
+    },
+    {
+      "b": 1000000000,
+      "cost": 7000123402.189722,
+      "price_yes": 0.0001233945759828714,
+      "q_no": "7000000000",
+      "q_yes": "-2000000000"
+    },
+    {
+      "b": 100000000,
+      "cost": 109861228.829477,
+      "price_yes": 0.6666666665422305,
+      "q_no": "0",
+      "q_yes": "69314718"
+    },
+    {
+      "b": 50000000,
+      "cost": 147277387.47188315,
+      "price_yes": 0.6210075933928287,
+      "q_no": "98765432",
+      "q_yes": "123456789"
+    }
+  ],
+  "events": {
+    "balance": {
+      "batch3": "EmWfh9Uoy617TFSjtzxkmiETDYJngKvRLs5iEBKfgTXA",
+      "bond1": "9emsfzjRn1XdPrsaaRrNN7AHwVNAASnJCVYBinvZD8q7",
+      "borsh": "010260314704340deddf371fd42472148f248e9d1a6d1a5eb2ac3acd8b7fd5d6b2430000e40b5402000000400b1c6b00000000",
+      "event_id": "e8ae6c636801191e16f34bf460bf5ed89f333079180ab89104d5104ab3327ec7",
+      "market": "9s6rUCfui6hZ4ebNZF5PNNUsXuepn1k4YmHtwB6mAF9A",
+      "vote": "Fuj9iFgbk5au2B9ip4DrXw4pCbVJoquPPMgH1uX3kikn",
+      "yes_mint": "GThAvqGW8HAi8DDAXFDhnQKf5KGSjqxnkM7Pqv7Qonk5"
+    },
+    "pyth": {
+      "batch3": "Hef2FpGZSjsSoG1d1vS7RsmfJQmEw3umyBMtuTvy32PB",
+      "bond1": "f6nRaUn54j4wPPqxBiR19C7rT4basVr92SwMx5F6psP",
+      "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d000050d6dc01000000f8ffffff64003c00000000c90c6b00000000",
+      "event_id": "adf0369c13f28004d6895f733f01da1190062b9bdf7a6721897730e0b0d2a21c",
+      "market": "D3j7GxKGGfzRPyVJUQFvUUXrqSzZ4hsHAXP6GLnmD2nt",
+      "vote": "BXYVMX3rwhs7aK9HaiUXJe1tJdhJfhxNpyMDCu499E86",
+      "yes_mint": "HFZdj5agfLPgSdDfxLtL7X3KwThprmBtfecj5vN2Tafx"
+    },
+    "pyth_lt": {
+      "batch3": "DU2GfTTHS92yAFembBzkidCT9jntZU27wUf4MZfqDNFL",
+      "bond1": "sw1hGdMGRsSh58eL3emLc5qK8FPRj9kL8YNNtGTo3fG",
+      "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d0385fffffffffffffffefffffffa00100e0000bbc3336900000000",
+      "event_id": "2e25a6722793adf23e219ebeb47cbd21d82395d62ad2342fccdaa10401b2a76d",
+      "market": "549b8F1RnFfhKf95etx5WtqM4UFgK3vc8zYda5i6DS7s",
+      "vote": "AeWK3ttgHqbMKRRt4u4EcokN5uzDZ6vEWdx6tKeK1Wda",
+      "yes_mint": "9fD5uTmNd9pwTMWYTBj2yXWJGcPQZbERXLkiBqPWbz3y"
+    },
+    "question": {
+      "batch3": "o13zytES8os6DmjkxDjJvwknAKDh4x7d43sdBUdWHk7",
+      "bond1": "FyVzz1AS3ysDgiSfvUtPvdQuUxA6GRrqx4uevnrW1rLH",
+      "borsh": "01034c00000057696c6c2074686520536f6c616e6120466f756e646174696f6e20616e6e6f756e636520746865206861636b6174686f6e2077696e6e657273206265666f726520323032372d30312d31353f0f000000736f6c616e612e6f72672f6e657773002d310100000000804d2b6b00000000",
+      "event_id": "3ae456dfff64eb1fad4085ad8245d4918153110b7be312a3ef7804787554e13f",
+      "market": "7N5Xkz66w6ou8md8XPsEWvKvWUxhM7CUipzmRkJoNfzd",
+      "vote": "922toaeQqdGEA8SHikm2MBnXyL6WiVuCZFFiFAxZwgAn",
+      "yes_mint": "3QZjc8A9Ztw852VJSb9L8x2XuNwia2MRpx85SvB5zZp9"
+    },
+    "question_utf8": {
+      "batch3": "9TQ8S4t2Ai9goWaGgzmsTSBfVDqPksJM1dFn3AHbQ6yp",
+      "bond1": "7EwM1kdpoFTTfMZu7qrDFGg4JHp3m6ANeW4gNTPniGPR",
+      "borsh": "010310000000436166c3a920e289a5203320e298953f000000000100000000000000814d2b6b00000000",
+      "event_id": "5d6ff851ec45a22ffe8b563391ca7b14b15b82d284e9c7b9c18dadd51c7db119",
+      "market": "4nm5JLQudCNJkp5JWrwmjvc1fSnBvhdUQ4Tf6KrdDPMP",
+      "vote": "BMQKCwVXVNCTpzD9BStBahhzGAiFu3A31CHa6QapCbyv",
+      "yes_mint": "261a44RQUMiXo25ZMtLFyvHcLhHRuXFL2BAdskVsim8u"
+    },
+    "supply": {
+      "batch3": "4pbLDFqJnzVUg4pDZuumYH4pbj9YC9ei7Mp7RW71CHGL",
+      "bond1": "2bi1LbBSm93ZxWvBxdMK6F22mc5wZ6P9fsVKt17DFzNx",
+      "borsh": "01013b442cb3912157f13a933d0134282d032b5ffecd01a2dbf1b7790608df002ea7010010a5d4e800000000d2496b00000000",
+      "event_id": "71234db01ccef8063d3466834371cc67121b2a7ac230d78cc439187191fbe286",
+      "market": "3jrDuCRMHyjw8uKiTmixn7AQiebfQmELFk4uRNUg7qC5",
+      "vote": "6aydvMRhz8zaNeqZyFtX1FXbLjiRkencasTTGaNENUtg",
+      "yes_mint": "9erPuAmcXuP419nD51rqCDDJ6vxzKD5MDrt5eFFYL2w1"
+    }
+  },
+  "openings": [
+    {
+      "b": 100000000,
+      "bps": 5000,
+      "q_no": "0",
+      "q_yes": "0",
+      "subsidy": 69314721
+    },
+    {
+      "b": 100000000,
+      "bps": 7300,
+      "q_no": "0",
+      "q_yes": "99462257",
+      "subsidy": 130933334
+    },
+    {
+      "b": 100000000,
+      "bps": 2500,
+      "q_no": "109861228",
+      "q_yes": "0",
+      "subsidy": 138629439
+    },
+    {
+      "b": 50000000,
+      "bps": 100,
+      "q_no": "229755992",
+      "q_yes": "0",
+      "subsidy": 230258512
+    },
+    {
+      "b": 1000000000,
+      "bps": 9900,
+      "q_no": "0",
+      "q_yes": "4595119850",
+      "subsidy": 4605170188
+    },
+    {
+      "b": 250000000,
+      "bps": 6200,
+      "q_no": "0",
+      "q_yes": "122387056",
+      "subsidy": 241896009
+    }
+  ],
+  "quotes": [
+    {
+      "alone": {
+        "amount": 16220028,
+        "avg_price": 0.64880112,
+        "fee": 162201,
+        "is_buy": true,
+        "mask": 0,
+        "price_no_e12": 351022386874,
+        "price_yes_after": 0.676897056492777,
+        "price_yes_e12": 648801120000,
+        "shares": 25000000,
+        "side": 1,
+        "suggested_limit": 16546051
+      },
+      "is_buy": true,
+      "shares": 25000000,
+      "side": 1,
+      "slippage_bps": 100,
+      "with_pending": {
+        "amount": 16329789,
+        "avg_price": 0.65319156,
+        "fee": 163298,
+        "is_buy": true,
+        "mask": 0,
+        "price_no_e12": 347427250000,
+        "price_yes_after": 0.6855827368376453,
+        "price_yes_e12": 653191545455,
+        "shares": 25000000,
+        "side": 1,
+        "suggested_limit": 16658017
+      }
+    },
+    {
+      "alone": {
+        "amount": 10249311,
+        "avg_price": 0.40997244,
+        "fee": 102494,
+        "is_buy": true,
+        "mask": 0,
+        "price_no_e12": 409972440000,
+        "price_yes_after": 0.5596023121864384,
+        "price_yes_e12": 590140982274,
+        "shares": 25000000,
+        "side": 2,
+        "suggested_limit": 10558841
+      },
+      "is_buy": true,
+      "shares": 25000000,
+      "side": 2,
+      "slippage_bps": 200,
+      "with_pending": {
+        "amount": 10130672,
+        "avg_price": 0.40522688,
+        "fee": 101307,
+        "is_buy": true,
+        "mask": 0,
+        "price_no_e12": 405226862069,
+        "price_yes_after": 0.5694354605750256,
+        "price_yes_e12": 594478125000,
+        "shares": 25000000,
+        "side": 2,
+        "suggested_limit": 10436618
+      }
+    },
+    {
+      "alone": {
+        "amount": 1849372,
+        "avg_price": 0.6164573333333333,
+        "fee": 18494,
+        "is_buy": false,
+        "mask": 0,
+        "price_no_e12": 383540307429,
+        "price_yes_after": 0.6129069958951234,
+        "price_yes_e12": 616457333334,
+        "shares": 3000000,
+        "side": 1,
+        "suggested_limit": 1812570
+      },
+      "is_buy": false,
+      "shares": 3000000,
+      "side": 1,
+      "slippage_bps": 100,
+      "with_pending": {
+        "amount": 1863480,
+        "avg_price": 0.62116,
+        "fee": 18635,
+        "is_buy": false,
+        "mask": 0,
+        "price_no_e12": 378844500000,
+        "price_yes_after": 0.6223531553524175,
+        "price_yes_e12": 621160000000,
+        "shares": 3000000,
+        "side": 1,
+        "suggested_limit": 1826397
+      }
+    },
+    {
+      "alone": {
+        "amount": 378822,
+        "avg_price": 0.378822,
+        "fee": 3789,
+        "is_buy": false,
+        "mask": 0,
+        "price_no_e12": 378822000000,
+        "price_yes_after": 0.6223531553524175,
+        "price_yes_e12": 621177289922,
+        "shares": 1000000,
+        "side": 2,
+        "suggested_limit": 375033
+      },
+      "is_buy": false,
+      "shares": 1000000,
+      "side": 2,
+      "slippage_bps": 0,
+      "with_pending": {
+        "amount": 374177,
+        "avg_price": 0.374177,
+        "fee": 3742,
+        "is_buy": false,
+        "mask": 0,
+        "price_no_e12": 374177333334,
+        "price_yes_after": 0.631707315936751,
+        "price_yes_e12": 625849750000,
+        "shares": 1000000,
+        "side": 2,
+        "suggested_limit": 370435
+      }
+    }
+  ],
+  "splits": [
+    {
+      "b": 50000000,
+      "d_no": "20000000",
+      "d_yes": "20000000",
+      "mid_price_yes": 0.5,
+      "no": 10000000.0,
+      "price_yes_after": 0.5,
+      "q_no": "0",
+      "q_yes": "0",
+      "yes": 10000000.0
+    },
+    {
+      "b": 50000000,
+      "d_no": "-10000000",
+      "d_yes": "30000000",
+      "mid_price_yes": 0.59868766011245,
+      "no": -4034889.8929114086,
+      "price_yes_after": 0.6899744811276101,
+      "q_no": "0",
+      "q_yes": "0",
+      "yes": 17932564.162303705
+    },
+    {
+      "b": 100000000,
+      "d_no": "0",
+      "d_yes": "15000000",
+      "mid_price_yes": 0.7436448917562615,
+      "no": 0.0,
+      "price_yes_after": 0.7576796390037046,
+      "q_no": "0",
+      "q_yes": "99000000",
+      "yes": 11153367.505723963
+    },
+    {
+      "b": 100000000,
+      "d_no": "12000000",
+      "d_yes": "-5000000",
+      "mid_price_yes": 0.38107214519980914,
+      "no": 7426520.349402822,
+      "price_yes_after": 0.36123682485115793,
+      "q_no": "40000000",
+      "q_yes": "0",
+      "yes": -1905894.4673144396
+    }
+  ],
+  "state_6200": {
+    "b": 100000000,
+    "fee_bps": 100,
+    "q_no": "0",
+    "q_yes": "48954822"
+  },
+  "strict": {
+    "fills": [
+      {
+        "amount": 11948838,
+        "fee": 0,
+        "state": 1
+      },
+      {
+        "amount": 0,
+        "fee": 0,
+        "state": 2
+      },
+      {
+        "amount": 11948838,
+        "fee": 0,
+        "state": 1
+      }
+    ],
+    "mask": 2,
+    "price_yes_e12": 597441875000
+  }
+}

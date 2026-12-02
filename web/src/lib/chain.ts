@@ -1,0 +1,812 @@
+/**
+ * Direct-to-chain data source: Solana RPC and the program IDL, nothing else.
+ * Reads market and batch accounts with getProgramAccounts (filtered by the
+ * Anchor discriminator), decodes them with @anchor-lang/core, and builds
+ * every transaction client-side with the Anchor program client.
+ */
+import { BN, Program } from "@anchor-lang/core";
+import {
+  AccountInfo,
+  ComputeBudgetProgram,
+  Connection,
+  PublicKey,
+  Transaction,
+  TransactionInstruction,
+} from "@solana/web3.js";
+import idlJson from "../idl/predicant.json";
+import type { Predicant } from "../idl/predicant";
+import { Action, OUTCOME_NUM } from "./actions";
+import { config } from "./config";
+import {
+  DISCRIMINATORS,
+  FEEDS,
+  feedById,
+  PRICE_UPDATE_V2_DISCRIMINATOR,
+  PROGRAM_ID,
+  PYTH_RECEIVER,
+  SYSTEM_PROGRAM,
+  TOKEN_2022_PROGRAM,
+  TOKEN_PROGRAM,
+  ATA_PROGRAM,
+  TX_LIMIT,
+} from "./constants";
+import { bytesToHex, CMP_BY_INDEX, encodeEventSpec, eventId, hexToBytes } from "./eventspec";
+import { fmtScaled } from "./format";
+import { priceYes } from "./lmsr";
+import * as pda from "./pda";
+import { ruleText, title } from "./render";
+import { applyFilter, BuiltTx, DataSource } from "./source";
+import type {
+  BatchView,
+  FeedView,
+  HistoryPoint,
+  MarketDetail,
+  MarketFilter,
+  MarketStatus,
+  MarketView,
+  Outcome,
+  PortfolioView,
+  PositionView,
+  RuleKind,
+  RuleView,
+  StreamMessage,
+} from "./types";
+
+const STATUS_NAMES: MarketStatus[] = ["trading", "observed", "proposed", "voting", "settled"];
+const OUTCOME_NAMES: Outcome[] = ["none", "yes", "no", "invalid"];
+const ORDER_STATES = ["pending", "filled", "excluded", "claimed"] as const;
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Decoded = any;
+
+const n = (x: BN | number | bigint | undefined | null): number => (x == null ? 0 : typeof x === "number" ? x : Number(x.toString()));
+const s = (x: BN | bigint): string => x.toString();
+const b64 = (bytes: readonly number[]) => Buffer.from(bytes).toString("base64");
+
+function cmpName(c: Decoded): "gte" | "gt" | "lte" | "lt" {
+  const k = Object.keys(c ?? {})[0];
+  return (["gte", "gt", "lte", "lt"].includes(k) ? k : "gte") as "gte";
+}
+
+/** Read the `amount` (offset 64) of an SPL token account or `supply` (36) of a mint. */
+function readU64(data: Buffer | Uint8Array, offset: number): number {
+  const b = Buffer.from(data);
+  return b.length >= offset + 8 ? Number(b.readBigUInt64LE(offset)) : 0;
+}
+
+export function parsePriceUpdate(data: Uint8Array): { feedId: string; price: bigint; conf: bigint; expo: number; publishTime: number } | null {
+  const b = Buffer.from(data);
+  if (b.length < 8 + 32 + 1 + 60) return null;
+  for (let i = 0; i < 8; i++) if (b[i] !== PRICE_UPDATE_V2_DISCRIMINATOR[i]) return null;
+  let o = 8 + 32;
+  if (b[o] === 1) o += 1;
+  else if (b[o] === 0) o += 2; // Partial { num_signatures }
+  else return null;
+  const feedId = b.subarray(o, o + 32).toString("hex");
+  o += 32;
+  const price = b.readBigInt64LE(o);
+  o += 8;
+  const conf = b.readBigUInt64LE(o);
+  o += 8;
+  const expo = b.readInt32LE(o);
+  o += 4;
+  const publishTime = Number(b.readBigInt64LE(o));
+  return { feedId, price, conf, expo, publishTime };
+}
+
+export function newProgram(connection: Connection): Program<Predicant> {
+  const idl = { ...(idlJson as object), address: PROGRAM_ID.toBase58() } as unknown as Predicant;
+  return new Program<Predicant>(idl, { connection } as never);
+}
+
+export interface TokenMeta {
+  decimals: number;
+  symbol?: string;
+}
+
+export class ChainSource implements DataSource {
+  readonly kind = "chain" as const;
+  readonly connection: Connection;
+  readonly program: Program<Predicant>;
+  private metaCache = new Map<string, TokenMeta | null>();
+  private marketCache = new Map<string, MarketView>();
+
+  constructor(connection?: Connection) {
+    this.connection =
+      connection ?? new Connection(config.rpcUrl, { commitment: "confirmed", wsEndpoint: config.rpcWsUrl });
+    this.program = newProgram(this.connection);
+  }
+
+  // ------------------------------------------------------------------ decoding
+
+  decodeMarket(address: PublicKey, data: Buffer, slot: number, extra: { vault?: number; openBatchOrders?: number; meta?: TokenMeta | null } = {}): MarketView {
+    const m: Decoded = this.program.coder.accounts.decode("market", data);
+    const key = Object.keys(m.rule)[0];
+    const r = m.rule[key];
+    let kind: RuleKind;
+    let rule: RuleView;
+    if (key === "pythPrice") {
+      kind = "pyth_price";
+      const feedId = bytesToHex(Uint8Array.from(r.feedId));
+      const feed = feedById(feedId);
+      rule = {
+        feed_id: feedId,
+        feed_symbol: feed?.symbol,
+        feed_account: feed?.account,
+        cmp: cmpName(r.cmp),
+        threshold: n(r.threshold),
+        expo: r.expo,
+        threshold_display: fmtScaled(BigInt(s(r.threshold)), r.expo),
+        max_conf_bps: r.maxConfBps,
+        max_delay_secs: r.maxDelaySecs,
+      };
+    } else if (key === "tokenSupply" || key === "tokenBalance") {
+      kind = key === "tokenSupply" ? "token_supply" : "token_balance";
+      rule = { cmp: cmpName(r.cmp), threshold: n(r.threshold) };
+      if (key === "tokenSupply") rule.mint = r.mint.toBase58();
+      else rule.account = r.account.toBase58();
+      if (extra.meta) {
+        rule.token_decimals = extra.meta.decimals;
+        if (extra.meta.symbol) rule.token_symbol = extra.meta.symbol;
+      }
+    } else {
+      kind = "question";
+      rule = { text: r.text, source: r.source, proposal_bond: n(r.proposalBond) };
+    }
+    const closeTs = n(m.closeTs);
+    const qYes = Number(s(m.qYes));
+    const qNo = Number(s(m.qNo));
+    const b = n(m.b);
+    const status = STATUS_NAMES[m.status] ?? "trading";
+    const votes = (m.votes as BN[]).map(n);
+    const isQuestion = kind === "question";
+    return {
+      address: address.toBase58(),
+      event_id: bytesToHex(Uint8Array.from(m.eventId)),
+      creator: m.creator.toBase58(),
+      title: title(kind, rule, closeTs),
+      rule_kind: kind,
+      rule,
+      rule_text: ruleText(kind, rule, closeTs),
+      close_ts: closeTs,
+      created_ts: n(m.createdTs),
+      status,
+      outcome: OUTCOME_NAMES[m.outcome] ?? "none",
+      price_yes: priceYes({ qYes, qNo, b }),
+      q_yes: s(m.qYes),
+      q_no: s(m.qNo),
+      b,
+      subsidy: n(m.subsidy),
+      initial_price_bps: m.initialPriceBps,
+      fee_bps: m.feeBps,
+      batch_slots: m.batchSlots,
+      challenge_slots: m.challengeSlots,
+      keeper_bounty: n(m.keeperBounty),
+      max_vault: isQuestion ? n(m.maxVault) : undefined,
+      volume: n(m.volume),
+      trades: n(m.trades),
+      collateral_mint: m.collateralMint.toBase58(),
+      collateral_decimals: m.collateralDecimals,
+      collateral_program: m.collateralProgram.toBase58(),
+      yes_mint: m.yesMint.toBase58(),
+      no_mint: m.noMint.toBase58(),
+      vault_balance: extra.vault ?? 0,
+      open_batch: m.openBatchLive
+        ? { id: n(m.nextBatchId) - 1, close_slot: n(m.openBatchCloseSlot), orders: extra.openBatchOrders ?? 0 }
+        : null,
+      next_batch_id: n(m.nextBatchId),
+      next_to_clear: n(m.nextToClear),
+      observation: m.hasObservation
+        ? {
+            value: Number(s(m.obsValue)),
+            value_display: kind === "pyth_price" ? fmtScaled(BigInt(s(m.obsValue)), Number(rule.expo)) : undefined,
+            publish_time: n(m.obsPublishTime),
+            by: m.obsBy.toBase58(),
+            challenge_end_slot: n(m.challengeEndSlot),
+          }
+        : null,
+      question: isQuestion
+        ? {
+            proposed_outcome: OUTCOME_NAMES[m.proposedOutcome] ?? "none",
+            current_bond: n(m.currentBond),
+            dispute_round: m.disputeRound,
+            challenge_end_slot: n(m.challengeEndSlot),
+            vote_commit_end_slot: n(m.voteCommitEndSlot),
+            vote_reveal_end_slot: n(m.voteRevealEndSlot),
+            votes: { yes: votes[1] ?? 0, no: votes[2] ?? 0, invalid: votes[3] ?? 0 },
+            total_stake: n(m.totalStake),
+          }
+        : null,
+      opened: !!m.opened,
+      slot,
+    } as MarketView;
+  }
+
+  decodeBatch(address: PublicKey, data: Buffer): BatchView {
+    const b: Decoded = this.program.coder.accounts.decode("batch", data);
+    const cleared = b.status === 1;
+    const py = n(b.priceYesE12);
+    const pn = n(b.priceNoE12);
+    return {
+      address: address.toBase58(),
+      market: b.market.toBase58(),
+      id: n(b.id),
+      status: cleared ? "cleared" : "open",
+      open_slot: n(b.openSlot),
+      close_slot: n(b.closeSlot),
+      cleared_slot: n(b.clearedSlot),
+      price_yes: cleared && py > 0 ? py / 1e12 : null,
+      price_no: cleared && pn > 0 ? pn / 1e12 : null,
+      orders: (b.orders as Decoded[]).map((o, index) => ({
+        index,
+        owner: o.owner.toBase58(),
+        side: o.side === 1 ? "yes" : "no",
+        action: o.isBuy ? "buy" : "sell",
+        shares: n(o.shares),
+        limit: n(o.limit),
+        state: ORDER_STATES[o.state] ?? "pending",
+        amount: n(o.amount),
+        fee: n(o.fee),
+      })),
+    };
+  }
+
+  // ------------------------------------------------------------------ reads
+
+  private async tokenMeta(targets: PublicKey[], kind: "account" | "mint"): Promise<(TokenMeta | null)[]> {
+    const out: (TokenMeta | null)[] = targets.map((t) => this.metaCache.get(`${kind}:${t.toBase58()}`) ?? null);
+    const missing = targets.filter((t) => !this.metaCache.has(`${kind}:${t.toBase58()}`));
+    if (!missing.length) return out;
+    const infos = await this.connection.getMultipleAccountsInfo(missing);
+    const mints = infos.map((info) => (info && kind === "account" ? new PublicKey(info.data.subarray(0, 32)) : null));
+    const mintKeys = kind === "mint" ? missing : (mints.filter(Boolean) as PublicKey[]);
+    const mintInfos = kind === "mint" ? infos : mintKeys.length ? await this.connection.getMultipleAccountsInfo(mintKeys) : [];
+    const decimalsOf = new Map<string, number>();
+    mintKeys.forEach((k, i) => {
+      const info = mintInfos[i];
+      if (info && info.data.length > 44) decimalsOf.set(k.toBase58(), info.data[44]);
+    });
+    missing.forEach((t, i) => {
+      const mint = kind === "mint" ? t : mints[i];
+      const dec = mint ? decimalsOf.get(mint.toBase58()) : undefined;
+      const meta: TokenMeta | null =
+        dec === undefined ? null : { decimals: dec, symbol: mint && config.collateralMint === mint.toBase58() ? "USDC" : undefined };
+      this.metaCache.set(`${kind}:${t.toBase58()}`, meta);
+    });
+    return targets.map((t) => this.metaCache.get(`${kind}:${t.toBase58()}`) ?? null);
+  }
+
+  private async decodeMany(accounts: Array<{ pubkey: PublicKey; account: AccountInfo<Buffer> }>, slot: number): Promise<MarketView[]> {
+    const decoded: Decoded[] = accounts.map((a) => this.program.coder.accounts.decode("market", a.account.data));
+    const vaults = accounts.map((a) => pda.vaultPda(a.pubkey));
+    const openBatches = accounts.map((a, i) =>
+      decoded[i].openBatchLive ? pda.batchPda(a.pubkey, BigInt(decoded[i].nextBatchId.toString()) - 1n) : null,
+    );
+    const lookups = [...vaults, ...(openBatches.filter(Boolean) as PublicKey[])];
+    const infos: (AccountInfo<Buffer> | null)[] = [];
+    for (let i = 0; i < lookups.length; i += 100) infos.push(...(await this.connection.getMultipleAccountsInfo(lookups.slice(i, i + 100))));
+    const vaultAmounts = infos.slice(0, vaults.length).map((info) => (info ? readU64(info.data, 64) : 0));
+    const batchInfos = infos.slice(vaults.length);
+    let bi = 0;
+    const openCounts = openBatches.map((k) => {
+      if (!k) return 0;
+      const info = batchInfos[bi++];
+      if (!info) return 0;
+      try {
+        return (this.program.coder.accounts.decode("batch", info.data) as Decoded).orders.length as number;
+      } catch {
+        return 0;
+      }
+    });
+    // Token decimals for balance and supply rules, so amounts read in whole tokens.
+    const balanceTargets = decoded.map((d) => d.rule.tokenBalance?.account as PublicKey | undefined);
+    const supplyTargets = decoded.map((d) => d.rule.tokenSupply?.mint as PublicKey | undefined);
+    const accMeta = await this.tokenMeta(balanceTargets.filter(Boolean) as PublicKey[], "account").catch(() => []);
+    const mintMeta = await this.tokenMeta(supplyTargets.filter(Boolean) as PublicKey[], "mint").catch(() => []);
+    let ai = 0;
+    let mi = 0;
+    return accounts.map((a, i) => {
+      const meta = balanceTargets[i] ? accMeta[ai++] : supplyTargets[i] ? mintMeta[mi++] : undefined;
+      const view = this.decodeMarket(a.pubkey, a.account.data, slot, { vault: vaultAmounts[i], openBatchOrders: openCounts[i], meta });
+      this.marketCache.set(view.address, view);
+      return view;
+    });
+  }
+
+  async slot(): Promise<number> {
+    return this.connection.getSlot("processed");
+  }
+
+  async listMarkets(filter: MarketFilter) {
+    const ctx = await this.connection.getProgramAccounts(PROGRAM_ID, {
+      withContext: true,
+      filters: [{ memcmp: { offset: 0, bytes: b64(DISCRIMINATORS.market), encoding: "base64" } }],
+    });
+    const markets = await this.decodeMany(ctx.value as never, ctx.context.slot);
+    return { slot: ctx.context.slot, markets: applyFilter(markets.filter((m) => (m as MarketView & { opened?: boolean }).opened !== false), filter) };
+  }
+
+  async batchesFor(market: PublicKey): Promise<BatchView[]> {
+    const accounts = await this.connection.getProgramAccounts(PROGRAM_ID, {
+      filters: [
+        { memcmp: { offset: 0, bytes: b64(DISCRIMINATORS.batch), encoding: "base64" } },
+        { memcmp: { offset: 8, bytes: market.toBase58() } },
+      ],
+    });
+    return accounts.map((a) => this.decodeBatch(a.pubkey, a.account.data)).sort((x, y) => y.id - x.id);
+  }
+
+  async getMarket(address: string): Promise<MarketDetail> {
+    const key = new PublicKey(address);
+    const res = await this.connection.getAccountInfoAndContext(key);
+    if (!res.value) throw new Error("No market at this address on this cluster.");
+    const [market] = await this.decodeMany([{ pubkey: key, account: res.value }], res.context.slot);
+    const batches = await this.batchesFor(key);
+    if (market.open_batch) {
+      const open = batches.find((b) => b.id === market.open_batch!.id);
+      if (open) market.open_batch.orders = open.orders.length;
+    }
+    return { slot: res.context.slot, market, batches };
+  }
+
+  /**
+   * Price history from the program's BatchCleared events (in the market's
+   * recent transaction logs); falls back to the batch accounts still on chain.
+   */
+  async history(address: string): Promise<HistoryPoint[]> {
+    const key = new PublicKey(address);
+    try {
+      const sigs = await this.connection.getSignaturesForAddress(key, { limit: 60 });
+      const ok = sigs.filter((x) => !x.err);
+      const txs = await this.connection.getTransactions(
+        ok.map((x) => x.signature),
+        { maxSupportedTransactionVersion: 0, commitment: "confirmed" },
+      );
+      const points: HistoryPoint[] = [];
+      txs.forEach((tx, i) => {
+        for (const line of tx?.meta?.logMessages ?? []) {
+          if (!line.startsWith("Program data: ")) continue;
+          try {
+            const ev = this.program.coder.events.decode(line.slice("Program data: ".length)) as Decoded;
+            if (ev && /batchcleared/i.test(ev.name) && ev.data.market.toBase58() === address) {
+              points.push({
+                slot: tx!.slot,
+                ts: tx!.blockTime ?? ok[i].blockTime ?? 0,
+                price_yes: n(ev.data.marginalYesE12) / 1e12,
+                volume: n(ev.data.volume),
+              });
+            }
+          } catch {
+            /* not one of ours */
+          }
+        }
+      });
+      if (points.length) return points.sort((a, b) => a.slot - b.slot);
+    } catch {
+      /* fall through */
+    }
+    const batches = await this.batchesFor(key);
+    return batches
+      .filter((b) => b.status === "cleared" && (b.price_yes != null || b.price_no != null))
+      .map((b) => ({ slot: b.cleared_slot, ts: 0, price_yes: b.price_yes ?? 1 - (b.price_no ?? 0.5), volume: 0 }))
+      .sort((a, b) => a.slot - b.slot);
+  }
+
+  async portfolio(owner: string): Promise<PortfolioView> {
+    const me = new PublicKey(owner);
+    const { slot, markets } = await this.listMarkets({});
+    const byMint = new Map<string, { m: MarketView; side: "yes" | "no" }>();
+    for (const m of markets) {
+      byMint.set(m.yes_mint, { m, side: "yes" });
+      byMint.set(m.no_mint, { m, side: "no" });
+    }
+    const held = new Map<string, { yes: number; no: number }>();
+    const accs = await this.connection.getTokenAccountsByOwner(me, { programId: TOKEN_2022_PROGRAM });
+    for (const a of accs.value) {
+      const mint = new PublicKey(a.account.data.subarray(0, 32)).toBase58();
+      const hit = byMint.get(mint);
+      if (!hit) continue;
+      const amount = readU64(a.account.data, 64);
+      const h = held.get(hit.m.address) ?? { yes: 0, no: 0 };
+      h[hit.side] += amount;
+      held.set(hit.m.address, h);
+    }
+    const positions: PositionView[] = [];
+    for (const m of markets) {
+      const h = held.get(m.address);
+      if (!h || (!h.yes && !h.no)) continue;
+      const redeemable =
+        m.status !== "settled" ? 0 : m.outcome === "yes" ? h.yes : m.outcome === "no" ? h.no : m.outcome === "invalid" ? Math.floor((h.yes + h.no) / 2) : 0;
+      positions.push({ market: m.address, title: m.title, yes: h.yes, no: h.no, status: m.status, outcome: m.outcome, redeemable });
+    }
+    let usdc = 0;
+    const mint = config.collateralMint ?? markets[0]?.collateral_mint;
+    if (mint) {
+      const info = await this.connection.getAccountInfo(pda.ata(me, new PublicKey(mint), TOKEN_PROGRAM));
+      if (info) usdc = readU64(info.data, 64);
+    }
+    // Orders of this owner in cleared batches that are not delivered yet.
+    const batchAccounts = await this.connection.getProgramAccounts(PROGRAM_ID, {
+      filters: [{ memcmp: { offset: 0, bytes: b64(DISCRIMINATORS.batch), encoding: "base64" } }],
+    });
+    const unclaimed: PortfolioView["unclaimed"] = [];
+    for (const a of batchAccounts) {
+      const b = this.decodeBatch(a.pubkey, a.account.data);
+      if (b.status !== "cleared") continue;
+      for (const o of b.orders) {
+        if (o.owner !== owner || (o.state !== "filled" && o.state !== "excluded")) continue;
+        const m = markets.find((x) => x.address === b.market);
+        unclaimed.push({ market: b.market, title: m?.title ?? b.market, batch_id: b.id, order: o, price: o.side === "yes" ? b.price_yes : b.price_no });
+      }
+    }
+    return { slot, positions, usdc, unclaimed };
+  }
+
+  async feeds(): Promise<FeedView[]> {
+    const infos = await this.connection.getMultipleAccountsInfo(FEEDS.map((f) => new PublicKey(f.account)));
+    const out: FeedView[] = [];
+    infos.forEach((info, i) => {
+      if (!info || !info.owner.equals(PYTH_RECEIVER)) return;
+      const r = parsePriceUpdate(info.data);
+      if (!r) return;
+      out.push({ symbol: FEEDS[i].symbol, feed_id: r.feedId, account: FEEDS[i].account, price: Number(r.price) * 10 ** r.expo, publish_time: r.publishTime });
+    });
+    return out;
+  }
+
+  subscribe(onMessage: (m: StreamMessage) => void): () => void {
+    let id: number | null = null;
+    try {
+      id = this.connection.onProgramAccountChange(
+        PROGRAM_ID,
+        (info, ctx) => {
+          const data = info.accountInfo.data;
+          const isMarket = DISCRIMINATORS.market.every((x, i) => data[i] === x);
+          const isBatch = DISCRIMINATORS.batch.every((x, i) => data[i] === x);
+          if (isMarket) onMessage({ type: "market", market: info.accountId.toBase58(), slot: ctx.slot });
+          else if (isBatch) {
+            const market = new PublicKey(data.subarray(8, 40)).toBase58();
+            const cleared = data.length > 0 && (() => {
+              try {
+                return (this.program.coder.accounts.decode("batch", data) as Decoded).status === 1;
+              } catch {
+                return false;
+              }
+            })();
+            onMessage({ type: cleared ? "batch_cleared" : "order_placed", market, slot: ctx.slot, batch: info.accountId.toBase58() });
+          }
+        },
+        { commitment: "confirmed" },
+      );
+    } catch {
+      id = null;
+    }
+    return () => {
+      if (id !== null) void this.connection.removeProgramAccountChangeListener(id).catch(() => undefined);
+    };
+  }
+
+  // ------------------------------------------------------------------ writes
+
+  async build(action: Action): Promise<BuiltTx> {
+    const groups = await this.instructions(action);
+    const feePayer = new PublicKey(
+      action.type === "order" || action.type === "sets" || action.type === "redeem"
+        ? action.owner
+        : action.type === "claim"
+          ? action.payer
+          : action.type === "observe"
+            ? action.observer
+            : action.type === "settle"
+              ? action.settler
+              : action.type === "bond"
+                ? action.poster
+                : action.type === "commit" || action.type === "reveal"
+                  ? action.voter
+                  : action.creator,
+    );
+    const { blockhash, lastValidBlockHeight } = await this.connection.getLatestBlockhash("confirmed");
+    const transactions = groups.map((ixs) => {
+      const tx = new Transaction({ feePayer, blockhash, lastValidBlockHeight });
+      tx.add(...ixs);
+      return tx;
+    });
+    const extra: Record<string, unknown> = {};
+    if (action.type === "create") {
+      extra.market = pda.marketPda(eventId(action.spec), new PublicKey(action.creator)).toBase58();
+      extra.event_id = bytesToHex(eventId(action.spec));
+    }
+    return { transactions, message: (await import("./actions")).describe(action), extra };
+  }
+
+  /** Instructions for an action, grouped into transactions. */
+  async instructions(a: Action): Promise<TransactionInstruction[][]> {
+    const methods = this.program.methods as Decoded;
+    const marketKeys = (m: MarketView) => {
+      const market = new PublicKey(m.address);
+      const collateralMint = new PublicKey(m.collateral_mint);
+      const collateralProgram = new PublicKey((m as MarketView & { collateral_program?: string }).collateral_program ?? TOKEN_PROGRAM);
+      return {
+        market,
+        collateralMint,
+        collateralProgram,
+        yesMint: new PublicKey(m.yes_mint),
+        noMint: new PublicKey(m.no_mint),
+        collateralAta: (owner: PublicKey) => pda.ata(owner, collateralMint, collateralProgram),
+      };
+    };
+    const ensureAta = (payer: PublicKey, owner: PublicKey, mint: PublicKey, program: PublicKey) =>
+      new TransactionInstruction({
+        programId: ATA_PROGRAM,
+        keys: [
+          { pubkey: payer, isSigner: true, isWritable: true },
+          { pubkey: pda.ata(owner, mint, program), isSigner: false, isWritable: true },
+          { pubkey: owner, isSigner: false, isWritable: false },
+          { pubkey: mint, isSigner: false, isWritable: false },
+          { pubkey: SYSTEM_PROGRAM, isSigner: false, isWritable: false },
+          { pubkey: program, isSigner: false, isWritable: false },
+        ],
+        data: Buffer.from([1]),
+      });
+
+    switch (a.type) {
+      case "order": {
+        const k = marketKeys(a.market);
+        const owner = new PublicKey(a.owner);
+        const side = a.side === "yes" ? 1 : 2;
+        const isBuy = a.action === "buy";
+        const outcomeMint = side === 1 ? k.yesMint : k.noMint;
+        const ix = await methods
+          .placeOrder(new BN(a.batchId), side, isBuy, new BN(a.shares.toString()), new BN(a.limit.toString()))
+          .accountsStrict({
+            owner,
+            market: k.market,
+            batch: pda.batchPda(k.market, BigInt(a.batchId)),
+            collateralMint: k.collateralMint,
+            vault: pda.vaultPda(k.market),
+            escrow: pda.escrowPda(k.market),
+            ownerCollateral: isBuy ? k.collateralAta(owner) : null,
+            outcomeMint: isBuy ? null : outcomeMint,
+            ownerOutcome: isBuy ? null : pda.outcomeAta(owner, outcomeMint),
+            escrowOutcome: isBuy ? null : side === 1 ? pda.escrowYesPda(k.market) : pda.escrowNoPda(k.market),
+            collateralProgram: k.collateralProgram,
+            outcomeProgram: TOKEN_2022_PROGRAM,
+            systemProgram: SYSTEM_PROGRAM,
+          })
+          .instruction();
+        return [[ix]];
+      }
+      case "claim": {
+        const k = marketKeys(a.market);
+        const owner = new PublicKey(a.owner);
+        const outcomeMint = a.side === "yes" ? k.yesMint : k.noMint;
+        const ix = await methods
+          .claimOrder(a.index)
+          .accountsStrict({
+            payer: new PublicKey(a.payer),
+            market: k.market,
+            batch: pda.batchPda(k.market, BigInt(a.batchId)),
+            owner,
+            collateralMint: k.collateralMint,
+            outcomeMint,
+            ownerCollateral: k.collateralAta(owner),
+            ownerOutcome: pda.outcomeAta(owner, outcomeMint),
+            escrow: pda.escrowPda(k.market),
+            escrowOutcome: a.side === "yes" ? pda.escrowYesPda(k.market) : pda.escrowNoPda(k.market),
+            collateralProgram: k.collateralProgram,
+            outcomeProgram: TOKEN_2022_PROGRAM,
+            associatedTokenProgram: ATA_PROGRAM,
+            systemProgram: SYSTEM_PROGRAM,
+          })
+          .instruction();
+        return [[ix]];
+      }
+      case "sets": {
+        const k = marketKeys(a.market);
+        const owner = new PublicKey(a.owner);
+        const ix = await methods
+          .sets(new BN(a.amount.toString()), a.mint)
+          .accountsStrict({
+            owner,
+            market: k.market,
+            collateralMint: k.collateralMint,
+            yesMint: k.yesMint,
+            noMint: k.noMint,
+            vault: pda.vaultPda(k.market),
+            ownerCollateral: k.collateralAta(owner),
+            ownerYes: pda.outcomeAta(owner, k.yesMint),
+            ownerNo: pda.outcomeAta(owner, k.noMint),
+            collateralProgram: k.collateralProgram,
+            outcomeProgram: TOKEN_2022_PROGRAM,
+            associatedTokenProgram: ATA_PROGRAM,
+            systemProgram: SYSTEM_PROGRAM,
+          })
+          .instruction();
+        return [[ix]];
+      }
+      case "observe": {
+        const market = new PublicKey(a.market.address);
+        const observer = new PublicKey(a.observer);
+        if (a.market.rule_kind === "pyth_price") {
+          const feed = a.market.rule.feed_account ?? feedById(String(a.market.rule.feed_id))?.account;
+          if (!feed) throw new Error("This market's Pyth feed has no known price account.");
+          const ix = await methods.observePyth().accountsStrict({ observer, market, priceUpdate: new PublicKey(String(feed)) }).instruction();
+          return [[ix]];
+        }
+        const target = new PublicKey(String(a.market.rule_kind === "token_supply" ? a.market.rule.mint : a.market.rule.account));
+        const ix = await methods.observeAccount().accountsStrict({ observer, market, target }).instruction();
+        return [[ix]];
+      }
+      case "settle": {
+        const k = marketKeys(a.market);
+        const settler = new PublicKey(a.settler);
+        if (a.market.rule_kind === "question") {
+          const ix = await methods
+            .settleQuestion()
+            .accountsStrict({
+              settler,
+              market: k.market,
+              collateralMint: k.collateralMint,
+              escrow: pda.escrowPda(k.market),
+              bountyTo: k.collateralAta(settler),
+              collateralProgram: k.collateralProgram,
+            })
+            .instruction();
+          return [[ensureAta(settler, settler, k.collateralMint, k.collateralProgram), ix]];
+        }
+        const bountyOwner = a.market.observation ? new PublicKey(a.market.observation.by) : settler;
+        const ix = await methods
+          .settle()
+          .accountsStrict({
+            settler,
+            market: k.market,
+            collateralMint: k.collateralMint,
+            escrow: pda.escrowPda(k.market),
+            bountyTo: k.collateralAta(bountyOwner),
+            collateralProgram: k.collateralProgram,
+          })
+          .instruction();
+        return [[ensureAta(settler, bountyOwner, k.collateralMint, k.collateralProgram), ix]];
+      }
+      case "redeem": {
+        const k = marketKeys(a.market);
+        const owner = new PublicKey(a.owner);
+        const ix = await methods
+          .redeem(new BN(a.yes.toString()), new BN(a.no.toString()))
+          .accountsStrict({
+            owner,
+            market: k.market,
+            collateralMint: k.collateralMint,
+            yesMint: k.yesMint,
+            noMint: k.noMint,
+            vault: pda.vaultPda(k.market),
+            ownerCollateral: k.collateralAta(owner),
+            ownerYes: a.yes > 0n ? pda.outcomeAta(owner, k.yesMint) : null,
+            ownerNo: a.no > 0n ? pda.outcomeAta(owner, k.noMint) : null,
+            collateralProgram: k.collateralProgram,
+            outcomeProgram: TOKEN_2022_PROGRAM,
+          })
+          .instruction();
+        return [[ensureAta(owner, owner, k.collateralMint, k.collateralProgram), ix]];
+      }
+      case "bond": {
+        const k = marketKeys(a.market);
+        const poster = new PublicKey(a.poster);
+        const ix = await methods
+          .postBond(a.round, OUTCOME_NUM[a.choice])
+          .accountsStrict({
+            poster,
+            market: k.market,
+            bond: pda.bondPda(k.market, a.round),
+            collateralMint: k.collateralMint,
+            posterCollateral: k.collateralAta(poster),
+            escrow: pda.escrowPda(k.market),
+            collateralProgram: k.collateralProgram,
+            systemProgram: SYSTEM_PROGRAM,
+          })
+          .instruction();
+        return [[ix]];
+      }
+      case "commit": {
+        const k = marketKeys(a.market);
+        const voter = new PublicKey(a.voter);
+        const ix = await methods
+          .commitVote(Array.from(a.commitment), new BN(a.stake.toString()))
+          .accountsStrict({
+            voter,
+            market: k.market,
+            vote: pda.votePda(k.market, voter),
+            collateralMint: k.collateralMint,
+            voterCollateral: k.collateralAta(voter),
+            escrow: pda.escrowPda(k.market),
+            collateralProgram: k.collateralProgram,
+            systemProgram: SYSTEM_PROGRAM,
+          })
+          .instruction();
+        return [[ix]];
+      }
+      case "reveal": {
+        const market = new PublicKey(a.market.address);
+        const voter = new PublicKey(a.voter);
+        const ix = await methods
+          .revealVote(OUTCOME_NUM[a.choice], Array.from(a.salt))
+          .accountsStrict({ voter, market, vote: pda.votePda(market, voter) })
+          .instruction();
+        return [[ix]];
+      }
+      case "create": {
+        const creator = new PublicKey(a.creator);
+        const collateralMint = new PublicKey(a.collateralMint);
+        const mintInfo = await this.connection.getAccountInfo(collateralMint);
+        const collateralProgram = mintInfo?.owner ?? TOKEN_PROGRAM;
+        const id = eventId(a.spec);
+        const market = pda.marketPda(id, creator);
+        const yesMint = pda.yesMintPda(market);
+        const noMint = pda.noMintPda(market);
+        // Build the spec through the Anchor coder from the same fields we hash.
+        const r = a.spec.rule;
+        const rule =
+          r.kind === "pyth_price"
+            ? { pythPrice: { feedId: Array.from(hexToBytes(r.feedId)), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()), expo: r.expo, maxConfBps: r.maxConfBps, maxDelaySecs: r.maxDelaySecs } }
+            : r.kind === "token_supply"
+              ? { tokenSupply: { mint: new PublicKey(r.mint), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()) } }
+              : r.kind === "token_balance"
+                ? { tokenBalance: { account: new PublicKey(r.account), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()) } }
+                : { question: { text: r.text, source: r.source, proposalBond: new BN(r.proposalBond.toString()) } };
+        const spec = { version: 1, rule, closeTs: new BN(a.spec.closeTs) };
+        const p = a.params;
+        const params = {
+          b: new BN(p.b.toString()),
+          initialPriceBps: p.initialPriceBps,
+          feeBps: p.feeBps,
+          batchSlots: p.batchSlots,
+          challengeSlots: p.challengeSlots,
+          keeperBounty: new BN(p.keeperBounty.toString()),
+          maxVault: new BN(p.maxVault.toString()),
+        };
+        const create = await methods
+          .createMarket(Array.from(id), spec, params)
+          .accountsStrict({
+            creator,
+            market,
+            collateralMint,
+            yesMint,
+            noMint,
+            collateralProgram,
+            outcomeProgram: TOKEN_2022_PROGRAM,
+            systemProgram: SYSTEM_PROGRAM,
+          })
+          .instruction();
+        const open = await methods
+          .openMarket()
+          .accountsStrict({
+            creator,
+            market,
+            collateralMint,
+            yesMint,
+            noMint,
+            vault: pda.vaultPda(market),
+            feeVault: pda.feeVaultPda(market),
+            escrow: pda.escrowPda(market),
+            escrowYes: pda.escrowYesPda(market),
+            escrowNo: pda.escrowNoPda(market),
+            creatorCollateral: pda.ata(creator, collateralMint, collateralProgram),
+            collateralProgram,
+            outcomeProgram: TOKEN_2022_PROGRAM,
+            systemProgram: SYSTEM_PROGRAM,
+          })
+          .instruction();
+        const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 });
+        // One transaction when it fits the legacy size limit, otherwise two.
+        const probe = new Transaction({ feePayer: creator, blockhash: PublicKey.default.toBase58(), lastValidBlockHeight: 0 }).add(budget, create, open);
+        const size = probe.serialize({ requireAllSignatures: false, verifySignatures: false }).length;
+        // The program re-checks this hash; a mismatch here would mean our borsh differs from the program's.
+        if (encodeEventSpec(a.spec).length === 0) throw new Error("empty event spec");
+        return size <= TX_LIMIT ? [[budget, create, open]] : [[budget, create], [open]];
+      }
+    }
+  }
+}
+
+/** Number of CMP variants, exported for the create wizard's select. */
+export const CMPS = CMP_BY_INDEX;

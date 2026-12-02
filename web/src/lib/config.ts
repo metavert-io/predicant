@@ -1,0 +1,25 @@
+/** Build-time settings (Vite env). Every value has a working default for devnet. */
+const env = import.meta.env;
+
+function clean(v: string | undefined): string | undefined {
+  const s = v?.trim();
+  return s ? s : undefined;
+}
+
+export const config = {
+  /** Optional gateway, e.g. http://127.0.0.1:8080. Without it the app reads Solana directly. */
+  gatewayUrl: clean(env.VITE_GATEWAY_URL)?.replace(/\/+$/, ""),
+  rpcUrl: clean(env.VITE_RPC_URL) ?? "https://api.devnet.solana.com",
+  /** Optional separate websocket endpoint for the RPC (defaults to the RPC URL's ws:// form). */
+  rpcWsUrl: clean(env.VITE_RPC_WS_URL),
+  cluster: (clean(env.VITE_CLUSTER) ?? "devnet") as "devnet" | "mainnet-beta" | "localnet",
+  /** Devnet test USDC (6 decimals). */
+  collateralMint: clean(env.VITE_COLLATERAL_MINT),
+  /** Fixture data, no network at all. */
+  mock: env.VITE_MOCK === "1" || env.VITE_MOCK === "true",
+};
+
+export function explorerUrl(kind: "address" | "tx", id: string): string {
+  const cluster = config.cluster === "mainnet-beta" ? "" : `?cluster=${config.cluster === "localnet" ? "custom" : config.cluster}`;
+  return `https://explorer.solana.com/${kind}/${id}${cluster}`;
+}

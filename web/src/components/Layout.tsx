@@ -1,0 +1,208 @@
+import { Drop, List, SignOut, Wallet, X } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
+import { config, explorerUrl } from "../lib/config";
+import { PROGRAM_ID } from "../lib/constants";
+import { useData } from "../lib/data";
+import { shortAddr } from "../lib/format";
+import { useActor } from "../lib/wallet";
+import { useDialog } from "./Dialog";
+import { SourceSwitch } from "./SourceSwitch";
+
+const NAV = [
+  ["/", "Markets"],
+  ["/create", "Create"],
+  ["/portfolio", "Portfolio"],
+  ["/agents", "API"],
+] as const;
+
+function Logo() {
+  return (
+    <Link to="/" className="flex items-center gap-2.5 text-[20px] text-ink no-underline" aria-label="Predicant home">
+      <span className="mark" aria-hidden />
+      <span style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.02em" }}>Predicant</span>
+    </Link>
+  );
+}
+
+function ClusterPill() {
+  return (
+    <span className="inline-flex h-7 items-center rounded-sm px-2 text-[13px] font-medium" style={{ background: "color-mix(in oklab, var(--p-accent) 16%, transparent)", color: "var(--p-accent)" }}>
+      {config.mock ? "Demo" : config.cluster === "mainnet-beta" ? "Mainnet" : config.cluster === "localnet" ? "Localnet" : "Devnet"}
+    </span>
+  );
+}
+
+export function FaucetButton({ className = "btn btn--secondary btn--sm" }: { className?: string }) {
+  const { faucet } = useData();
+  const actor = useActor();
+  const { toast } = useDialog();
+  const [busy, setBusy] = useState(false);
+  if (!faucet || !actor.address || config.cluster === "mainnet-beta") return null;
+  return (
+    <button
+      type="button"
+      className={className}
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await faucet(actor.address!);
+          toast({ title: "1,000 test USDC sent", body: "Devnet only. It has no value.", tone: "ok" });
+        } catch (e) {
+          toast({ title: "The faucet did not send", body: e instanceof Error ? e.message : String(e), tone: "error" });
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <Drop size={16} aria-hidden /> {busy ? "Sending…" : "Get test USDC"}
+    </button>
+  );
+}
+
+function WalletButton() {
+  const actor = useActor();
+  const { confirm } = useDialog();
+  if (!actor.address) {
+    return (
+      <button type="button" className="btn btn--primary" onClick={actor.connect}>
+        <Wallet size={18} aria-hidden /> Connect wallet
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="btn btn--secondary"
+      title={actor.address}
+      onClick={async () => {
+        if (actor.demo) return;
+        if (await confirm({ title: "Disconnect this wallet?", body: `${actor.walletName ?? "Wallet"} ${shortAddr(actor.address!)}. You can keep browsing without one.`, confirmLabel: "Disconnect" }))
+          actor.disconnect();
+      }}
+    >
+      <span className="h-2 w-2 rounded-full" style={{ background: "var(--yes)" }} aria-hidden />
+      <span className="num text-[14px]">{actor.demo ? "Demo wallet" : shortAddr(actor.address)}</span>
+      {!actor.demo && <SignOut size={16} aria-hidden />}
+    </button>
+  );
+}
+
+export function Layout() {
+  const [menu, setMenu] = useState(false);
+  const loc = useLocation();
+  useEffect(() => {
+    setMenu(false);
+    window.scrollTo(0, 0);
+  }, [loc.pathname]);
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <header className="fixed inset-x-0 top-0 z-20 h-[72px] border-b border-line max-sm:h-[56px]" style={{ background: "var(--p-bg)" }}>
+        <div className="wrap flex h-full items-center gap-6">
+          <a href="#top" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:rounded-sm focus:bg-accent focus:px-3 focus:py-2 focus:text-ground">
+            Skip to content
+          </a>
+          <Logo />
+          <ClusterPill />
+          <nav className="ml-4 hidden items-center gap-7 lg:flex" aria-label="Main">
+            {NAV.map(([to, label]) => (
+              <NavLink key={to} to={to} end={to === "/"} className="navlink">
+                {label}
+              </NavLink>
+            ))}
+          </nav>
+          <div className="ml-auto flex items-center gap-3">
+            <div className="hidden md:block">
+              <SourceSwitch compact={false} />
+            </div>
+            <div className="hidden xl:block">
+              <FaucetButton />
+            </div>
+            <div className="hidden sm:block">
+              <WalletButton />
+            </div>
+            <button
+              type="button"
+              className="btn btn--secondary h-11 w-11 px-0 lg:hidden"
+              aria-label={menu ? "Close menu" : "Open menu"}
+              aria-expanded={menu}
+              onClick={() => setMenu((m) => !m)}
+            >
+              {menu ? <X size={20} /> : <List size={20} />}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {menu && (
+        <div className="fixed inset-0 top-[56px] z-20 overflow-y-auto sm:top-[72px] lg:hidden" style={{ background: "var(--p-bg)" }}>
+          <nav className="wrap grid py-4" aria-label="Main">
+            {NAV.map(([to, label]) => (
+              <NavLink key={to} to={to} end={to === "/"} className="flex h-14 items-center border-b border-line text-[20px] text-ink no-underline">
+                {label}
+              </NavLink>
+            ))}
+            <div className="mt-6 grid gap-3">
+              <SourceSwitch />
+              <FaucetButton className="btn btn--secondary btn--block" />
+              <WalletButton />
+            </div>
+          </nav>
+        </div>
+      )}
+
+      <main id="top" className="flex-1 pt-[72px] max-sm:pt-[56px]">
+        <Outlet />
+      </main>
+
+      <footer className="mt-24 border-t border-line" style={{ background: "#0f0d0b" }}>
+        <div className="wrap grid gap-10 py-14 md:grid-cols-12">
+          <div className="md:col-span-5">
+            <Logo />
+            <p className="mt-4 max-w-[46ch] text-soft">
+              An open prediction-market protocol on Solana. Outcomes are settled by on-chain code; the program has no admin key.
+            </p>
+          </div>
+          <div className="md:col-span-3 md:col-start-7">
+            <h3 className="text-[16px] text-muted">Use it</h3>
+            <ul className="mt-3 grid gap-2">
+              {NAV.map(([to, label]) => (
+                <li key={to}>
+                  <Link className="link" to={to}>
+                    {label === "API" ? "Agents and API" : label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="md:col-span-3">
+            <h3 className="text-[16px] text-muted">Check it</h3>
+            <ul className="mt-3 grid gap-2">
+              <li>
+                <a className="link" href="https://github.com/metavert-io/predicant" target="_blank" rel="noreferrer">
+                  Source code
+                </a>
+              </li>
+              <li>
+                <a className="link" href={explorerUrl("address", PROGRAM_ID.toBase58())} target="_blank" rel="noreferrer">
+                  Program on Solana Explorer
+                </a>
+              </li>
+              <li>
+                <a className="link" href="https://github.com/metavert-io/predicant/blob/main/SECURITY.md" target="_blank" rel="noreferrer">
+                  Security policy
+                </a>
+              </li>
+            </ul>
+          </div>
+        </div>
+        <div className="wrap flex flex-wrap items-center justify-between gap-3 border-t border-line py-5 text-[13px] text-muted">
+          <span>Predicant · 2026 · MIT licence</span>
+          <span>{config.mock ? "Demo data. Nothing on this page touches Solana." : `Hackathon build on ${config.cluster}. Unaudited. Test USDC has no value.`}</span>
+        </div>
+      </footer>
+    </div>
+  );
+}

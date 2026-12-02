@@ -1,0 +1,16 @@
+# Prints the JSON test vectors in web/src/lib/rust-vectors.json by calling the
+# program's own Rust code (EventSpec::event_id, lmsr, clearing). Standalone:
+#   cd web/tools/rust-vectors && cargo run --release -q > ../../src/lib/rust-vectors.json
+[package]
+name = "predicant-web-vectors"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+predicant = { path = "../../../programs/predicant", features = ["no-entrypoint"] }
+anchor-lang = "1.2.2"
+hex = "0.4"
+serde_json = "1"
+
+[workspace]

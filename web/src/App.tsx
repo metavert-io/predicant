@@ -1,0 +1,49 @@
+import { createHashRouter, Link, RouterProvider } from "react-router";
+import { DialogProvider } from "./components/Dialog";
+import { Layout } from "./components/Layout";
+import { DataProvider } from "./lib/data";
+import { WalletProviders } from "./lib/wallet";
+import { AgentsPage } from "./pages/Agents";
+import { CreatePage } from "./pages/Create";
+import { MarketPage } from "./pages/Market";
+import { MarketsPage } from "./pages/Markets";
+import { PortfolioPage } from "./pages/Portfolio";
+
+function NotFound() {
+  return (
+    <div className="wrap py-20">
+      <h1 className="text-[40px]">Nothing at this address</h1>
+      <p className="mt-3 text-soft">The page you asked for is not part of Predicant.</p>
+      <Link to="/" className="btn btn--secondary mt-6">
+        See open markets
+      </Link>
+    </div>
+  );
+}
+
+// Hash routes, so the static build works from any host or IPFS gateway without rewrites.
+const router = createHashRouter([
+  {
+    element: <Layout />,
+    children: [
+      { path: "/", element: <MarketsPage /> },
+      { path: "/m/:address", element: <MarketPage /> },
+      { path: "/create", element: <CreatePage /> },
+      { path: "/portfolio", element: <PortfolioPage /> },
+      { path: "/agents", element: <AgentsPage /> },
+      { path: "*", element: <NotFound /> },
+    ],
+  },
+]);
+
+export function App() {
+  return (
+    <WalletProviders>
+      <DialogProvider>
+        <DataProvider>
+          <RouterProvider router={router} />
+        </DataProvider>
+      </DialogProvider>
+    </WalletProviders>
+  );
+}

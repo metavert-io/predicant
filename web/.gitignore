@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dist-mock/
+.taste-skill/
+tools/rust-vectors/target/
+tools/rust-vectors/Cargo.lock
+!.env.example
