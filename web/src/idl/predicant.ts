@@ -5,7 +5,7 @@
  * IDL can be found at `target/idl/predicant.json`.
  */
 export type Predicant = {
-  "address": "97v2yB83FQMAVept7n84HuchcdbRLxv9vJ9JNACwWJLT",
+  "address": "9eStGuv98oXBk3oLQv3SAJ5JacNh5ET5NVLAWtWUBhjy",
   "metadata": {
     "name": "predicant",
     "version": "0.1.0",
@@ -2948,6 +2948,16 @@ export type Predicant = {
       "code": 6060,
       "name": "badLimit",
       "msg": "a buy limit can't exceed what the shares could cost"
+    },
+    {
+      "code": 6061,
+      "name": "orderTooLarge",
+      "msg": "an order can be at most 1,000,000,000 base units of shares; split bigger trades"
+    },
+    {
+      "code": 6062,
+      "name": "tooManyDecimals",
+      "msg": "collateral with more than 6 decimals isn't supported"
     }
   ],
   "types": [
@@ -4708,7 +4718,8 @@ export type Predicant = {
           {
             "name": "attestations",
             "docs": [
-              "Proofs it signed that settled a market."
+              "Readings it signed that were posted as evidence (claims and",
+              "challenges), whatever the market's eventual outcome."
             ],
             "type": "u64"
           },

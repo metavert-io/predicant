@@ -7,10 +7,10 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-predicant = "97v2yB83FQMAVept7n84HuchcdbRLxv9vJ9JNACwWJLT"
+predicant = "9eStGuv98oXBk3oLQv3SAJ5JacNh5ET5NVLAWtWUBhjy"
 
 [programs.devnet]
-predicant = "97v2yB83FQMAVept7n84HuchcdbRLxv9vJ9JNACwWJLT"
+predicant = "9eStGuv98oXBk3oLQv3SAJ5JacNh5ET5NVLAWtWUBhjy"
 
 [provider]
 cluster = "devnet"

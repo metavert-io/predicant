@@ -25,7 +25,7 @@ pub mod util;
 use instructions::*;
 use state::{EventSpec, MarketParams};
 
-declare_id!("97v2yB83FQMAVept7n84HuchcdbRLxv9vJ9JNACwWJLT");
+declare_id!("9eStGuv98oXBk3oLQv3SAJ5JacNh5ET5NVLAWtWUBhjy");
 
 #[cfg(not(feature = "no-entrypoint"))]
 solana_security_txt::security_txt! {
