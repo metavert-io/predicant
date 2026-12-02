@@ -202,7 +202,7 @@ export function PriceRulePicker({ onChange }: { onChange: (p: PricePick) => void
           </Link>
         </div>
         <p className="mt-1 text-[13px] text-muted">
-          Before trading starts, {k} of them must each show from CoinGecko that the token traded at least {usdWhole(MIN_DAILY_VOLUME_USD)} in the last day, and that its price is within{" "}
+          Before trading starts, {k} of them must each show from one source (CoinGecko, or GeckoTerminal when CoinGecko can't be read) that the token traded at least {usdWhole(MIN_DAILY_VOLUME_USD)} in the last day, and that its price is within{" "}
           {MAX_PRICE_GAP_BPS / 100}% of Pyth's. They don't decide the outcome: Pyth's price at close does. Pick up to {MAX_WITNESSES}.
         </p>
         {registry.error && !registry.data ? (

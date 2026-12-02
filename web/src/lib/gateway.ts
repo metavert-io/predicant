@@ -122,8 +122,9 @@ export class GatewaySource implements DataSource {
       const extra = await this.chain.marketExtras(address).catch(() => null);
       if (extra) Object.assign(d.market, extra);
     }
-    if (d.market.evidence && !d.market.evidence.settles) {
-      d.market.evidence.settles = d.market.evidence.challenged ? "invalid" : d.market.evidence.claim_outcome;
+    const e = d.market.evidence;
+    if (e && !e.settles) {
+      e.settles = e.challenged ? "invalid" : e.complete === false ? "waiting for more sources" : e.claim_outcome;
     }
     return d;
   }
@@ -284,8 +285,12 @@ export class GatewaySource implements DataSource {
                 ? { kind: r.kind, account: r.account, cmp: r.cmp, threshold: str(r.threshold) }
                 : {
                     kind: r.kind,
-                    url: r.url,
-                    check: r.check.type === "json" && r.check.test.type === "number" ? { ...r.check, test: { ...r.check.test, value: exact(r.check.test.value) } } : r.check,
+                    // Every source with its own check (api::rule_from_json: sources[] + sources_needed).
+                    sources: r.sources.map((x) => ({
+                      url: x.url,
+                      check: x.check.type === "json" && x.check.test.type === "number" ? { ...x.check, test: { ...x.check.test, value: exact(x.check.test.value) } } : x.check,
+                    })),
+                    sources_needed: r.sourcesNeeded,
                     witnesses: r.witnesses,
                     threshold: r.threshold,
                     max_age_secs: r.maxAgeSecs,

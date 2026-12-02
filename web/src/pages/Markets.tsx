@@ -6,7 +6,7 @@ import { closesLine, ErrorNote, PriceChart, Skeleton, StatusBadge, YesNoBar } fr
 import { SeriousBadge, useWarningInputs } from "../components/Warnings";
 import { useLoad } from "../lib/data";
 import { cents, usdCompact } from "../lib/format";
-import { headline, KIND_LABEL } from "../lib/render";
+import { headline, KIND_LABEL, sourcesLabel, sourcesOf } from "../lib/render";
 import type { MarketFilter, MarketView, RuleKind } from "../lib/types";
 import { listedByDefault, marketWarnings, WarningView } from "../lib/warnings";
 
@@ -48,8 +48,8 @@ function MarketCard({ m, warnings }: { m: MarketView; warnings: WarningView[] })
         {headline(m)}
       </h3>
       {m.rule_kind === "web_proof" && (
-        <p className="num mt-2 truncate text-[13px] text-muted" title={String(m.rule.url)}>
-          {String(m.rule.host)} · {String(m.rule.threshold)} of {(m.rule.witnesses as string[]).length} witnesses
+        <p className="num mt-2 truncate text-[13px] text-muted" title={sourcesOf(m).map((x) => x.url).join("\n")}>
+          {sourcesLabel(m)} · {String(m.rule.threshold)} of {(m.rule.witnesses as string[]).length} witnesses
         </p>
       )}
       <div className="mt-auto pt-5">

@@ -8,7 +8,7 @@ import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak_256 } from "@noble/hashes/sha3";
 import { addressBytes, bytesToHex, hexToBytes, statementDigest, WebStatement } from "./eventspec";
 import { fmtScaled } from "./format";
-import type { CheckJson, CmpName, EvidenceView, SelectJson, SightingView, TestJson, WebMode, WebRuleView } from "./types";
+import type { CheckJson, CmpName, EvidenceView, SelectJson, SightingView, SourceEvidenceView, SourceView, TestJson, WebMode, WebRuleView } from "./types";
 
 export const CMP_SYMBOL: Record<CmpName, string> = { gte: "≥", gt: ">", lte: "≤", lt: "<", eq: "=", ne: "≠" };
 export const CMP_WORDS: Record<CmpName, string> = { gte: "at or above", gt: "above", lte: "at or below", lt: "below", eq: "exactly", ne: "anything but" };
@@ -153,12 +153,54 @@ export function checkText(c: CheckJson): string {
   return `${body}${guard}`;
 }
 
-/** render::title for a web-proof rule. */
-export function webTitle(r: Pick<WebRuleView, "url" | "check">, closeTs: number): string {
-  return `${hostOf(r.url)} — ${checkShort(r.check)} by ${fmtTimeUtc(closeTs)}`;
+/** A source as a rule lists it: where, and what is checked there. */
+export type SourceFields = { url: string; check: CheckJson };
+
+/**
+ * Every source a web rule view lists. A view written before sources were lists
+ * (an older gateway) has only url and check: that one source.
+ */
+export function ruleSources(r: Pick<WebRuleView, "url" | "check"> & { sources?: SourceView[] | SourceFields[] }): SourceView[] {
+  const list: SourceFields[] = r.sources && r.sources.length ? r.sources : r.url ? [{ url: r.url, check: r.check }] : [];
+  return list.map((x) => ({ url: x.url, host: hostOf(x.url), check: x.check, check_text: checkText(x.check) }));
 }
 
-type WebRuleFields = Pick<WebRuleView, "url" | "check" | "witnesses" | "threshold" | "max_age_secs" | "grace_secs" | "mode"> & { observe_after?: number };
+/** How many listed sources must each show the result (every one, for a view without the field). */
+export function sourcesNeeded(r: { sources_needed?: number; sources?: unknown[] }): number {
+  return r.sources_needed ?? Math.max(r.sources?.length ?? 1, 1);
+}
+
+/** The agreement of sources in one line: "Settles when 2 of 2 sources agree; any listed source showing the opposite voids it." */
+export function agreementLine(r: Pick<WebRuleView, "url" | "check"> & { sources?: SourceView[]; sources_needed?: number }): string {
+  const count = ruleSources(r).length;
+  const need = sourcesNeeded(r);
+  if (count <= 1) return "Settles on this one source; witnesses seeing the opposite on it (f + 1 of them, same minute) void a claim.";
+  if (need === 1) return `Settles when any 1 of ${count} sources shows the result; any listed source showing the opposite voids it.`;
+  return `Settles when ${need} of ${count} sources agree; any listed source showing the opposite voids it.`;
+}
+
+/** render::title for a web-proof rule. */
+export function webTitle(r: WebRuleFields, closeTs: number): string {
+  const sources = ruleSources(r);
+  const when = fmtTimeUtc(closeTs);
+  const s = sources[0];
+  if (!s) return `Web market by ${when}`;
+  if (sources.length > 1) return `${hostOf(s.url)} — ${checkShort(s.check)} by ${when} (and ${sources.length - 1} more source${sources.length > 2 ? "s" : ""})`;
+  return `${hostOf(s.url)} — ${checkShort(s.check)} by ${when}`;
+}
+
+type WebRuleFields = Pick<WebRuleView, "url" | "check" | "witnesses" | "threshold" | "max_age_secs" | "grace_secs" | "mode"> & {
+  observe_after?: number;
+  sources?: SourceView[];
+  sources_needed?: number;
+};
+
+/** "each of these 2 sources", "any one of these 3 sources", "at least 2 of these 3 sources" (render::rule_text). */
+function howManySources(count: number, needed: number): string {
+  if (needed === count) return `each of these ${count} sources`;
+  if (needed === 1) return `any one of these ${count} sources`;
+  return `at least ${needed} of these ${count} sources`;
+}
 
 /** render::rule_text for a web-proof rule. */
 export function webRuleText(r: WebRuleFields, closeTs: number): string {
@@ -168,14 +210,26 @@ export function webRuleText(r: WebRuleFields, closeTs: number): string {
   const f = faultTolerance(n, k);
   const challenge = challengeThreshold(n, k);
   const grace = fmtDuration(r.grace_secs);
-  const check = checkText(r.check);
+  const sources = ruleSources(r);
+  let fetching: string;
+  let didNot: string;
+  if (sources.length === 1) {
+    const s = sources[0];
+    fetching = `fetching ${s.url} (plain GET, no login) returned a successful response where ${checkText(s.check)}`;
+    didNot = "that it did not";
+  } else {
+    const list = sources.map((s, i) => `(${i + 1}) ${s.url}, where ${checkText(s.check)}`).join("; ");
+    const howMany = howManySources(sources.length, sourcesNeeded(r));
+    fetching = `fetching ${howMany} (plain GET, no login; each source with its own readings) returned a successful response where its check holds: ${list}`;
+    didNot = `that it did not, on ${howMany}`;
+  }
   const list = r.witnesses.join(", ");
   const observeAfter = r.observe_after ?? 0;
   const from = observeAfter > 0 ? ` Readings fetched before ${fmtTimeUtc(observeAfter)} don't count, a challenge's included.` : "";
   const evidence =
     r.mode === "final_result"
-      ? `This market reads a final record. YES if ${k} of these ${n} registered witnesses sign that fetching ${r.url} (plain GET, no login) returned a successful response where ${check}; NO if ${k} sign that it did not. Either can be posted until ${grace} after ${when}; the first one stops trading.${from}`
-      : `YES if ${k} of these ${n} registered witnesses sign that, before ${when}, fetching ${r.url} (plain GET, no login) returned a successful response where ${check}. NO if ${k} sign that it did not, fetched after ${when} and posted within ${grace} of it.${from}`;
+      ? `This market reads a final record. YES if ${k} of these ${n} registered witnesses sign that ${fetching}; NO if ${k} sign ${didNot}. Either can be posted until ${grace} after ${when}; the first reading posted stops trading.${from}`
+      : `YES if ${k} of these ${n} registered witnesses sign that, before ${when}, ${fetching}. NO if ${k} sign ${didNot}, fetched after ${when} and posted within ${grace} of it.${from}`;
   const tolerance =
     f === 0
       ? `Every listed witness must sign, so the market trusts all ${n} of them; any one dissenting reading voids it.`
@@ -185,8 +239,8 @@ export function webRuleText(r: WebRuleFields, closeTs: number): string {
   // within 60 seconds either side of its own.
   const opposite =
     r.mode === "final_result"
-      ? "who saw the opposite within 60 seconds of the claim's readings"
-      : `who saw the opposite (against a YES claim, fetched from the claim's first reading until 60 seconds after its last, and before ${when}; ` +
+      ? "who saw the opposite on any listed source within 60 seconds of the claim's readings"
+      : `who saw the opposite on any listed source (against a YES claim, fetched from the claim's first reading until 60 seconds after its last, and before ${when}; ` +
         "against a NO claim, within 60 seconds of the claim's readings)";
   return (
     `${evidence} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} During the challenge window, ${challenge} listed witnesses ${opposite} ` +
@@ -195,52 +249,56 @@ export function webRuleText(r: WebRuleFields, closeTs: number): string {
   );
 }
 
+/** The readability precondition and the check of one source, as view::rule_symbolic lists them. */
+function symbolicLines(c: CheckJson): [string, string] {
+  const selectExpr = (sel: SelectJson) =>
+    sel.type === "pointer" ? `json_pointer(${rustDebug(sel.pointer)})` : `json_pointer(only(item in json_pointer(${rustDebug(sel.array)}) where item${sel.key} == ${sel.key_value}), ${rustDebug(sel.field)})`;
+  if (c.type === "text_contains") {
+    const f = c.case_insensitive ? "lowercase" : "nfc";
+    const body = c.visible ? "visible_text(body)" : "body";
+    return [`${f}(${body}) contains ${rustDebug(c.marker)}`, `${f}(${body}) contains ${rustDebug(c.text)}`];
+  }
+  const pre = c.guard ? `strict_json(body) and ${selectExpr(c.guard.select)} == ${c.guard.equals}` : "strict_json(body)";
+  const line =
+    c.test.type === "equals"
+      ? `${selectExpr(c.select)} == ${c.test.value}`
+      : c.test.type === "floor"
+        ? `floor(number(${selectExpr(c.select)})) ${CMP_SYMBOL[c.test.cmp]} ${c.test.value}`
+        : `fixed_point(${c.test.allow_string ? "number_or_numeric_string" : "number"}(${selectExpr(c.select)}), ${c.test.decimals}) ${CMP_SYMBOL[c.test.cmp]} ${c.test.value}`;
+  return [pre, line];
+}
+
 /** view::rule_symbolic for a web-proof rule. */
 export function webRuleSymbolic(r: WebRuleFields, closeTs: number, createdTs: number): string {
   const close = fmtTimeUtc(closeTs);
   const created = fmtTimeUtc(Math.max(createdTs, r.observe_after ?? 0));
-  const selectExpr = (sel: SelectJson) =>
-    sel.type === "pointer" ? `json_pointer(${rustDebug(sel.pointer)})` : `json_pointer(only(item in json_pointer(${rustDebug(sel.array)}) where item${sel.key} == ${sel.key_value}), ${rustDebug(sel.field)})`;
-  let pre: string;
-  let line: string;
-  const c = r.check;
-  if (c.type === "text_contains") {
-    const f = c.case_insensitive ? "lowercase" : "nfc";
-    const body = c.visible ? "visible_text(body)" : "body";
-    pre = `${f}(${body}) contains ${rustDebug(c.marker)}`;
-    line = `${f}(${body}) contains ${rustDebug(c.text)}`;
-  } else {
-    pre = c.guard ? `strict_json(body) and ${selectExpr(c.guard.select)} == ${c.guard.equals}` : "strict_json(body)";
-    line =
-      c.test.type === "equals"
-        ? `${selectExpr(c.select)} == ${c.test.value}`
-        : c.test.type === "floor"
-          ? `floor(number(${selectExpr(c.select)})) ${CMP_SYMBOL[c.test.cmp]} ${c.test.value}`
-          : `fixed_point(${c.test.allow_string ? "number_or_numeric_string" : "number"}(${selectExpr(c.select)}), ${c.test.decimals}) ${CMP_SYMBOL[c.test.cmp]} ${c.test.value}`;
-  }
+  const sources = ruleSources(r);
+  const srcBlock = sources.flatMap((src, i) => {
+    const [pre, line] = symbolicLines(src.check);
+    return [`source ${i + 1}    GET ${src.url}  (no cookies, no redirects)`, `readable    http_status in 200..299 and ${pre}`, `check       ${line}`];
+  });
+  const agree = sources.length === 1 ? "" : `, on >= ${sourcesNeeded(r)} of the ${sources.length} sources (each with its own readings)`;
   const n = r.witnesses.length;
   const k = r.threshold;
   const windows =
     r.mode === "final_result"
-      ? `mode        final_result\nYES  iff    >= ${k} witnesses sign check == true\nNO   iff    >= ${k} witnesses sign check == false\n            fetched >= ${created}, posted by close + ${r.grace_secs}s; first evidence stops trading`
-      : `mode        before_deadline\nYES  iff    >= ${k} witnesses sign check == true, fetched in [${created}, ${close})\nNO   iff    >= ${k} witnesses sign check == false, fetched >= ${close},\n            posted in [close + ${r.max_age_secs}s, close + ${r.grace_secs}s]`;
+      ? `mode        final_result\nYES  iff    >= ${k} witnesses sign check == true${agree}\nNO   iff    >= ${k} witnesses sign check == false${agree}\n            fetched >= ${created}, posted by close + ${r.grace_secs}s; first evidence stops trading`
+      : `mode        before_deadline\nYES  iff    >= ${k} witnesses sign check == true${agree}, fetched in [${created}, ${close})\nNO   iff    >= ${k} witnesses sign check == false${agree}, fetched >= ${close},\n            posted in [close + ${r.max_age_secs}s, close + ${r.grace_secs}s]`;
   return [
     "rule        web_proof",
-    `request     GET ${r.url}  (no cookies, no redirects)`,
-    `readable    http_status in 200..299 and ${pre}`,
+    ...srcBlock,
     "            (unreadable or failed fetches are never evidence either way)",
-    `check       ${line}`,
     `witnesses   n = ${n}, tolerates f = ${faultTolerance(n, k)} faulty (n >= 3f + 1):`,
     ...r.witnesses.map((w) => `              ${w}`),
     `freshness   posted_at - fetched_at <= ${r.max_age_secs}s`,
     windows,
     ...(r.mode === "final_result"
       ? [
-          `challenge   >= ${challengeThreshold(n, k)} (f + 1) witnesses sign check == opposite, fetched >= ${created} and within`,
+          `challenge   >= ${challengeThreshold(n, k)} (f + 1) witnesses sign check == opposite on any listed source, fetched >= ${created} and within`,
           "            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)",
         ]
       : [
-          `challenge   >= ${challengeThreshold(n, k)} (f + 1) witnesses sign check == opposite, fetched >= ${created} and`,
+          `challenge   >= ${challengeThreshold(n, k)} (f + 1) witnesses sign check == opposite on any listed source, fetched >= ${created} and`,
           `            against YES: in [claim's first reading, its last + 60s], before ${close}`,
           "            against NO:  within 60s of the claim's readings",
           "            during the challenge window -> INVALID (nothing forfeited)",
@@ -250,13 +308,26 @@ export function webRuleSymbolic(r: WebRuleFields, closeTs: number, createdTs: nu
 }
 
 /** view::rule_json's fields for a web-proof rule (what the gateway shows as `rule`). */
-export function webRuleView(r: { url: string; check: CheckJson; witnesses: string[]; threshold: number; max_age_secs: number; grace_secs: number; mode: WebMode; observe_after: number }): WebRuleView {
+export function webRuleView(r: {
+  sources: SourceFields[];
+  sources_needed: number;
+  witnesses: string[];
+  threshold: number;
+  max_age_secs: number;
+  grace_secs: number;
+  mode: WebMode;
+  observe_after: number;
+}): WebRuleView {
   const n = r.witnesses.length;
+  const sources = r.sources.map((x) => ({ url: x.url, host: hostOf(x.url), check: x.check, check_text: checkText(x.check) }));
+  const first = sources[0];
   return {
-    url: r.url,
-    host: hostOf(r.url),
-    check: r.check,
-    check_text: checkText(r.check),
+    url: first?.url ?? "",
+    host: first?.host ?? "",
+    check: first?.check as CheckJson,
+    check_text: first?.check_text ?? "",
+    sources,
+    sources_needed: r.sources_needed,
     witnesses: r.witnesses,
     threshold: r.threshold,
     max_age_secs: r.max_age_secs,
@@ -266,6 +337,16 @@ export function webRuleView(r: { url: string; check: CheckJson; witnesses: strin
     fault_tolerance: faultTolerance(n, r.threshold),
     challenge_threshold: challengeThreshold(n, r.threshold),
   };
+}
+
+/** The evidence's readings per source (a view written before sources were lists has one: the first source). */
+export function evidenceBySource(e: EvidenceView): SourceEvidenceView[] {
+  return e.evidence && e.evidence.length ? e.evidence : [{ source: 0, sightings: e.sightings }];
+}
+
+/** Whether enough sources have shown the claim (a view without the field: yes, it had one source). */
+export function evidenceComplete(e: EvidenceView): boolean {
+  return e.complete ?? true;
 }
 
 // ---------------------------------------------------------------- signatures
@@ -355,8 +436,10 @@ export function isAddress(s: string): boolean {
 // ---------------------------------------------------------------- templates
 
 export interface WebDraft {
-  url: string;
-  check: CheckJson;
+  /** 1 to 3 sources, each with its own URL and check. */
+  sources: SourceFields[];
+  /** How many listed sources must each show the result: 1 = any one, sources.length = every one. */
+  sourcesNeeded: number;
   mode: WebMode;
   maxAgeSecs: number;
   graceSecs: number;
@@ -392,6 +475,12 @@ export interface TreasuryParams {
   dollars: string;
 }
 
+/** At most this many sources per market (state.rs: Rule::WebProof sources, max_len 3). */
+export const MAX_SOURCES = 3;
+
+/** A one-source draft. */
+const one = (url: string, check: CheckJson) => ({ sources: [{ url, check }], sourcesNeeded: 1 });
+
 /** Fixed point with `decimals` digits from a typed decimal ("-4.5", 1 → -45n); null if not a number or too precise. */
 export function fixedPoint(text: string, decimals: number): bigint | null {
   const t = text.replace(/[,_\s]/g, "");
@@ -407,13 +496,12 @@ export function fixedPoint(text: string, decimals: number): bigint | null {
 export function espnTemplate(p: EspnParams): WebDraft {
   const comps = "/header/competitions/0";
   return {
-    url: `https://site.api.espn.com/apis/site/v2/sports/${p.sport.trim()}/${p.league.trim()}/summary?event=${p.event.trim()}`,
-    check: {
+    ...one(`https://site.api.espn.com/apis/site/v2/sports/${p.sport.trim()}/${p.league.trim()}/summary?event=${p.event.trim()}`, {
       type: "json",
       guard: { select: { type: "pointer", pointer: `${comps}/status/type/completed` }, equals: "true" },
       select: { type: "find", array: `${comps}/competitors`, key: "/team/abbreviation", key_value: lit(p.team.trim().toUpperCase()), field: "/winner" },
       test: { type: "equals", value: "true" },
-    },
+    }),
     mode: "final_result",
     maxAgeSecs: 300,
     graceSecs: 2 * 86_400,
@@ -426,13 +514,12 @@ export function mlbTemplate(p: MlbParams): WebDraft {
   const pk = p.gamePk.trim();
   const find = (field: string): SelectJson => ({ type: "find", array: "/dates/0/games", key: "/gamePk", key_value: pk, field });
   return {
-    url: `https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk=${pk}`,
-    check: {
+    ...one(`https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk=${pk}`, {
       type: "json",
       guard: { select: find("/status/abstractGameState"), equals: lit("Final") },
       select: find(`/teams/${p.side}/isWinner`),
       test: { type: "equals", value: "true" },
-    },
+    }),
     mode: "final_result",
     maxAgeSecs: 300,
     graceSecs: 2 * 86_400,
@@ -440,12 +527,36 @@ export function mlbTemplate(p: MlbParams): WebDraft {
   };
 }
 
+/**
+ * The same MLB game read from ESPN's summary, by side: YES if the home (or
+ * away) team is marked the winner once ESPN marks the game completed. ESPN
+ * numbers games its own way, so its event id is asked for separately. Checked
+ * against ESPN's real summary shape (header.competitions[0].competitors[] with
+ * homeAway "home"/"away" and winner true/false).
+ */
+export function espnMlbSideSource(p: { event: string; side: "home" | "away" }): SourceFields {
+  const comps = "/header/competitions/0";
+  return {
+    url: `https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/summary?event=${p.event.trim()}`,
+    check: {
+      type: "json",
+      guard: { select: { type: "pointer", pointer: `${comps}/status/type/completed` }, equals: "true" },
+      select: { type: "find", array: `${comps}/competitors`, key: "/homeAway", key_value: lit(p.side), field: "/winner" },
+      test: { type: "equals", value: "true" },
+    },
+  };
+}
+
 /** NOAA station's latest observation: YES if the temperature reaches a threshold at some moment before close. */
 export function noaaTemplate(p: NoaaParams): WebDraft {
   const v = fixedPoint(p.celsius, 1);
   return {
-    url: `https://api.weather.gov/stations/${p.station.trim().toUpperCase()}/observations/latest`,
-    check: { type: "json", guard: null, select: { type: "pointer", pointer: "/properties/temperature/value" }, test: { type: "number", cmp: p.cmp, value: (v ?? 0n).toString(), decimals: 1, allow_string: false } },
+    ...one(`https://api.weather.gov/stations/${p.station.trim().toUpperCase()}/observations/latest`, {
+      type: "json",
+      guard: null,
+      select: { type: "pointer", pointer: "/properties/temperature/value" },
+      test: { type: "number", cmp: p.cmp, value: (v ?? 0n).toString(), decimals: 1, allow_string: false },
+    }),
     mode: "before_deadline",
     maxAgeSecs: 300,
     graceSecs: 6 * 3_600,
@@ -457,13 +568,12 @@ export function noaaTemplate(p: NoaaParams): WebDraft {
 export function treasuryTemplate(p: TreasuryParams): WebDraft {
   const v = fixedPoint(p.dollars, 2);
   return {
-    url: `https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?filter=record_date:eq:${p.date}`,
-    check: {
+    ...one(`https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?filter=record_date:eq:${p.date}`, {
       type: "json",
       guard: { select: { type: "pointer", pointer: "/data/0/record_date" }, equals: lit(p.date) },
       select: { type: "pointer", pointer: "/data/0/tot_pub_debt_out_amt" },
       test: { type: "number", cmp: p.cmp, value: (v ?? 0n).toString(), decimals: 2, allow_string: true },
-    },
+    }),
     mode: "final_result",
     maxAgeSecs: 300,
     graceSecs: 7 * 86_400,
@@ -499,12 +609,13 @@ export interface Recognized {
 }
 
 function sameDraft(r: Pick<WebRuleView, "url" | "check" | "mode">, d: WebDraft): boolean {
-  return r.url === d.url && r.mode === d.mode && sameCheck(r.check, d.check);
+  const s = d.sources[0];
+  return r.url === s.url && r.mode === d.mode && sameCheck(r.check, s.check);
 }
 
 /**
- * When a rule is exactly one of the templates (same URL, check and mode), a
- * plain-language headline for it. Anything else gets the generic title.
+ * When a rule's first source is exactly one of the templates (same URL, check
+ * and mode), a plain-language headline for it. Anything else gets the generic title.
  */
 export function recognize(r: Pick<WebRuleView, "url" | "check" | "mode">): Recognized | null {
   let u: URL;
@@ -567,13 +678,10 @@ function selectProblem(sel: SelectJson, what: string): string | null {
   return null;
 }
 
-/** Why the program would refuse this web-proof rule, or null when it is valid. */
-export function webRuleProblem(
-  r: { url: string; check: CheckJson; witnesses: string[]; threshold: number; maxAgeSecs: number; graceSecs: number; mode: WebMode; observeAfter?: number },
-  closeTs?: number,
-): string | null {
-  if (!r.url || bytes(r.url) > 200 || /\s/.test(r.url) || urlHost(r.url) === null) return "The URL must be https, without spaces, at most 200 bytes.";
-  const c = r.check;
+/** Why the program would refuse one listed source (create_market::validate_source), or null. */
+export function sourceProblem(src: SourceFields, mode: WebMode): string | null {
+  if (!src.url || bytes(src.url) > 200 || /\s/.test(src.url) || urlHost(src.url) === null) return "The URL must be https, without spaces, at most 200 bytes.";
+  const c = src.check;
   if (c.type === "text_contains") {
     if (!c.text.trim() || bytes(c.text) > 96) return "The text to find is 1 to 96 bytes.";
     if (!c.marker.trim() || bytes(c.marker) > 64) return "The marker (text that must be on the page for it to count) is 1 to 64 bytes.";
@@ -594,7 +702,25 @@ export function webRuleProblem(
       const g = selectProblem(c.guard.select, "Guard");
       if (g) return g;
       if (!c.guard.equals || bytes(c.guard.equals) > 64) return "The guard's value is a JSON literal of 1 to 64 bytes.";
-    } else if (r.mode === "final_result") return "A final-result rule needs a guard: the page must say when its record is final.";
+    } else if (mode === "final_result") return "A final-result rule needs a guard: the page must say when its record is final.";
+  }
+  return null;
+}
+
+/** Why the program would refuse this web-proof rule, or null when it is valid. */
+export function webRuleProblem(
+  r: { sources: SourceFields[]; sourcesNeeded: number; witnesses: string[]; threshold: number; maxAgeSecs: number; graceSecs: number; mode: WebMode; observeAfter?: number },
+  closeTs?: number,
+): string | null {
+  const count = r.sources.length;
+  if (count < 1 || count > MAX_SOURCES) return `List 1 to ${MAX_SOURCES} sources.`;
+  if (!Number.isInteger(r.sourcesNeeded) || r.sourcesNeeded < 1 || r.sourcesNeeded > count) return "How many sources must agree is between 1 and the number of sources.";
+  for (let i = 0; i < count; i++) {
+    const problem = sourceProblem(r.sources[i], r.mode);
+    if (problem) return count > 1 ? `Source ${i + 1}: ${problem}` : problem;
+    for (let j = 0; j < i; j++) {
+      if (r.sources[j].url === r.sources[i].url && sameCheck(r.sources[j].check, r.sources[i].check)) return `Source ${i + 1} is the same as source ${j + 1}.`;
+    }
   }
   if (r.graceSecs < 60 || r.graceSecs > 604_800) return "The grace period is 1 minute to 7 days.";
   if (r.maxAgeSecs < 30 || r.maxAgeSecs > 600) return "Readings must be posted 30 to 600 seconds after their fetch.";
@@ -676,19 +802,41 @@ export function withEarliestFinal(d: WebDraft, finalTs: number | null): WebDraft
   return { ...d, observeAfter: finalTs !== null && Number.isFinite(finalTs) ? finalTs : 0 };
 }
 
-/** The advanced editor's document: everything about a web rule except its witnesses. */
+/**
+ * The advanced editor's document: everything about a web rule except its
+ * witnesses. One source as url + check; several as sources[] + sources_needed
+ * (the gateway's /v1/tx/create-market accepts both).
+ */
 export function draftToJson(d: WebDraft): string {
-  return JSON.stringify({ url: d.url, mode: d.mode, max_age_secs: d.maxAgeSecs, grace_secs: d.graceSecs, observe_after: d.observeAfter, check: d.check }, null, 2);
+  const timing = { mode: d.mode, max_age_secs: d.maxAgeSecs, grace_secs: d.graceSecs, observe_after: d.observeAfter };
+  if (d.sources.length === 1) return JSON.stringify({ url: d.sources[0].url, ...timing, check: d.sources[0].check }, null, 2);
+  return JSON.stringify({ ...timing, sources: d.sources.map((x) => ({ url: x.url, check: x.check })), sources_needed: d.sourcesNeeded }, null, 2);
+}
+
+/** One source in the API's JSON shape: { url, check }. */
+export function sourceFromJson(v: unknown, what = "source"): SourceFields {
+  const o = (v ?? {}) as Record<string, unknown>;
+  if (typeof o.url !== "string") throw new Error(`${what}.url is required`);
+  return { url: o.url.trim(), check: parseCheck(o.check) };
 }
 
 export function draftFromJson(text: string): WebDraft {
   const o = JSON.parse(text) as Record<string, unknown>;
-  if (typeof o.url !== "string") throw new Error("url is required");
   const mode = (o.mode ?? "final_result") as WebMode;
   if (mode !== "final_result" && mode !== "before_deadline") throw new Error("mode must be final_result or before_deadline");
   const observeAfter = Number(o.observe_after ?? 0);
   if (!Number.isSafeInteger(observeAfter) || observeAfter < 0) throw new Error("observe_after is a unix time in seconds (0 = from creation)");
-  return { url: o.url.trim(), mode, maxAgeSecs: Number(o.max_age_secs ?? 300), graceSecs: Number(o.grace_secs ?? 86_400), observeAfter, check: parseCheck(o.check) };
+  let sources: SourceFields[];
+  if (Array.isArray(o.sources)) {
+    if (o.sources.length < 1 || o.sources.length > MAX_SOURCES) throw new Error(`sources: 1 to ${MAX_SOURCES}`);
+    sources = o.sources.map((x, i) => sourceFromJson(x, `sources[${i}]`));
+  } else {
+    if (typeof o.url !== "string") throw new Error("url is required (or sources: [{url, check}, ...])");
+    sources = [{ url: o.url.trim(), check: parseCheck(o.check) }];
+  }
+  const sourcesNeeded = Number(o.sources_needed ?? sources.length);
+  if (!Number.isInteger(sourcesNeeded) || sourcesNeeded < 1 || sourcesNeeded > sources.length) throw new Error("sources_needed is between 1 and the number of sources");
+  return { sources, sourcesNeeded, mode, maxAgeSecs: Number(o.max_age_secs ?? 300), graceSecs: Number(o.grace_secs ?? 86_400), observeAfter };
 }
 
 // ---------------------------------------------------------------- how it settles, by example
@@ -714,10 +862,14 @@ export function settleExamples(r: WebRuleView, closeTs: number): SettleExample[]
   const when = fmtTimeUtc(closeTs);
   const grace = fmtDuration(r.grace_secs);
   const after = r.observe_after ? `, fetched after ${fmtTimeUtc(r.observe_after)}` : "";
-  const known = recognize(r);
+  const sources = ruleSources(r);
+  const first = sources[0];
+  const count = sources.length;
+  const need = sourcesNeeded(r);
+  const known = recognize({ url: first.url, check: first.check, mode: r.mode });
   let yesCase: string;
   let noCase: string;
-  const c0 = r.check;
+  const c0 = first.check;
   if (known?.id === "espn" && c0.type === "json" && c0.select.type === "find") {
     const team = JSON.parse(c0.select.key_value) as string;
     yesCase = `ESPN marks the game completed with ${team} as the winner`;
@@ -735,10 +887,20 @@ export function settleExamples(r: WebRuleView, closeTs: number): SettleExample[]
     yesCase = `the Treasury publishes that day's total public debt ${t}`;
     noCase = `the Treasury publishes that day's figure and it is not ${t}`;
   } else {
-    yesCase = r.mode === "before_deadline" ? `a reading fetched before ${when} shows that ${r.check_text}` : `the final record shows that ${r.check_text}`;
+    yesCase = r.mode === "before_deadline" ? `a reading fetched before ${when} shows that ${first.check_text}` : `the final record shows that ${first.check_text}`;
     noCase = r.mode === "before_deadline" ? `readings fetched after ${when} show it did not hold` : "the final record shows it did not hold";
   }
+  // With several sources, each source that counts carries its own k readings.
+  const agree =
+    count === 1
+      ? ""
+      : need === count
+        ? ` The same on each of the ${count} sources, each with its own readings.`
+        : need === 1
+          ? ` Any one of the ${count} sources is enough.`
+          : ` The same on ${need} of the ${count} sources, each with its own readings.`;
   const others = `${c} witness${c === 1 ? "" : "es"}`;
+  const anySource = count === 1 ? "" : " on any listed source";
   // web::challenge_window: a before-deadline YES is contradicted only by readings
   // from its first reading on (until 60 seconds after its last, and before close).
   const sinceAfter = r.observe_after ? ` (and after ${fmtTimeUtc(r.observe_after)})` : "";
@@ -747,21 +909,26 @@ export function settleExamples(r: WebRuleView, closeTs: number): SettleExample[]
       ? `between that reading and 60 seconds after it, before ${when}${sinceAfter}`
       : `within 60 seconds of it${sinceAfter}`;
   const nearNo = `within 60 seconds of it${sinceAfter}`;
+  const hosts = [...new Set(sources.map((x) => x.host))];
+  const down =
+    count === 1
+      ? `${hostOf(first.url)} is down or changes its page shape until ${grace} after close, so ${k} readable readings never arrive`
+      : `Too few of the sources (${hosts.join(", ")}) can be read until ${grace} after close, so ${need === count ? "not every one" : `fewer than ${need}`} of them gets ${k} readable readings`;
   return [
     {
       outcome: "yes",
       title: "Settles YES",
-      body: `${cap(yesCase)}. ${k} of the ${n} witnesses sign that reading${after}; anyone posts it, and no ${others} saw the opposite ${nearYes}.`,
+      body: `${cap(yesCase)}. ${k} of the ${n} witnesses sign that reading${after}; anyone posts it, and no ${others} saw the opposite${anySource} ${nearYes}.${agree}`,
     },
     {
       outcome: "no",
       title: "Settles NO",
-      body: `${cap(noCase)}. ${k} of the ${n} witnesses sign that the check did not hold${after}; anyone posts it, and no ${others} saw the opposite ${nearNo}.`,
+      body: `${cap(noCase)}. ${k} of the ${n} witnesses sign that the check did not hold${after}; anyone posts it, and no ${others} saw the opposite${anySource} ${nearNo}.${agree}`,
     },
     {
       outcome: "invalid",
       title: "Settles INVALID",
-      body: `${hostOf(r.url)} is down or changes its page shape until ${grace} after close, so ${k} readable readings never arrive. Or, after a claim, ${others} sign the opposite reading ${
+      body: `${down}. Or, after a claim, ${others} sign the opposite reading${anySource} ${
         r.mode === "before_deadline" ? "close enough to the claim's (for a YES, after it and before close)" : "within 60 seconds of the claim's"
       }${f === 0 ? " (every witness must sign, so one dissent is enough)" : ""}. Every YES and NO token then pays 0.50.`,
     },

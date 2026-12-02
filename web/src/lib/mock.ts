@@ -9,7 +9,7 @@ import { PublicKey } from "@solana/web3.js";
 import type { Action } from "./actions";
 import { findMask, PendingOrder, toFloat } from "./clearing";
 import { FEEDS, PRE_CLOSE_HALT_SECS, SIDE } from "./constants";
-import { bytesToHex, eventIdHex, EventSpec, statementDigest, WebRuleSpec } from "./eventspec";
+import { bytesToHex, eventIdHex, EventSpec, SourceSpec, statementDigest, WebRuleSpec } from "./eventspec";
 import { fmtScaled } from "./format";
 import { LmsrState, opening, priceYes } from "./lmsr";
 import { pythRuleView } from "./price";
@@ -37,6 +37,7 @@ import type {
 import {
   defaultThreshold,
   DEFAULT_MAX_OBLIGATION_SECS,
+  espnMlbSideSource,
   espnTemplate,
   mlbTemplate,
   noaaTemplate,
@@ -295,16 +296,16 @@ export class MockSource implements DataSource {
   private sourceList: WebSourceView[] = [];
   private notes = new Map<string, string>();
 
-  /** A witness's signed sighting of the market's URL, with a real signature from its demo key. */
-  private sighting(rule: WebRuleSpec, witness: number, fetchedAt: number, extracted: string, result: number): SightingView {
+  /** A witness's signed sighting of one of the market's sources, with a real signature from its demo key. */
+  private sighting(source: SourceSpec, witness: number, fetchedAt: number, extracted: string, result: number): SightingView {
     const s: SightingView = {
       witness: WITNESS_ADDRS[witness],
       fetched_at: fetchedAt,
       http_status: 200,
-      content_sha256: bytesToHex(sha256(new TextEncoder().encode(`${rule.url}|${fetchedAt}|${extracted}|${witness}`))),
+      content_sha256: bytesToHex(sha256(new TextEncoder().encode(`${source.url}|${fetchedAt}|${extracted}|${witness}`))),
       extracted,
     };
-    const digest = statementDigest(sightingStatement({ url: rule.url, check: rule.check }, s, result));
+    const digest = statementDigest(sightingStatement(source, s, result));
     s.signature = bytesToHex(signDigest(WITNESS_KEYS[witness], digest));
     return s;
   }
@@ -319,8 +320,8 @@ export class MockSource implements DataSource {
     const threshold = defaultThreshold(witnesses.length)!;
     const rule: WebRuleSpec = {
       kind: "web_proof",
-      url: draft.url,
-      check: draft.check,
+      sources: draft.sources,
+      sourcesNeeded: draft.sourcesNeeded,
       witnesses: witnesses.map((i) => WITNESS_ADDRS[i]),
       threshold,
       maxAgeSecs: draft.maxAgeSecs,
@@ -329,8 +330,8 @@ export class MockSource implements DataSource {
       observeAfter: draft.observeAfter,
     };
     const view = webRuleView({
-      url: rule.url,
-      check: rule.check,
+      sources: rule.sources,
+      sources_needed: rule.sourcesNeeded,
       witnesses: rule.witnesses,
       threshold,
       max_age_secs: rule.maxAgeSecs,
@@ -413,10 +414,14 @@ export class MockSource implements DataSource {
     });
     {
       const posted = now - 180;
+      const sightings = [0, 1, 2].map((i) => this.sighting(w2.rule.sources[0], i, posted - 40 + i * 6, "true", WEB_RESULT.holds));
       w2.m.evidence = {
         claim: "holds",
         claim_outcome: "yes",
-        sightings: [0, 1, 2].map((i) => this.sighting(w2.rule, i, posted - 40 + i * 6, "true", WEB_RESULT.holds)),
+        sightings,
+        evidence: [{ source: 0, sightings }],
+        complete: true,
+        challenge_source: null,
         posted_by: KEEPER,
         posted_slot: slot - 450,
         posted_ts: posted,
@@ -431,6 +436,49 @@ export class MockSource implements DataSource {
       this.pay(w2.m, [0, 1]);
     }
 
+    // 2b. An MLB game read from two sources, MLB's Stats API and ESPN's summary, and both must
+    // agree (3 of 4 witnesses on each). MLB's readings are posted; ESPN's aren't yet, so the
+    // challenge window hasn't started and the market waits for the second source.
+    const start2 = now - 5 * hour;
+    const mlb2 = mlbTemplate({ gamePk: "778433", side: "away" });
+    const w2b = this.webMarket(
+      "mlb-espn-away",
+      { ...mlb2, sources: [...mlb2.sources, espnMlbSideSource({ event: "401816951", side: "away" })], sourcesNeeded: 2, observeAfter: start2 + 3 * hour },
+      [0, 1, 2, 3],
+      start2,
+      { b: 300 * U, bps: 4800, walk: 0.045, points: 32, seed: 58 },
+    );
+    {
+      const posted = now - 140;
+      const sightings = [0, 1, 3].map((i, j) => this.sighting(w2b.rule.sources[0], i, posted - 50 + j * 7, "true", WEB_RESULT.holds));
+      w2b.m.evidence = {
+        claim: "holds",
+        claim_outcome: "yes",
+        sightings,
+        evidence: [{ source: 0, sightings }],
+        complete: false,
+        challenge_source: null,
+        posted_by: KEEPER,
+        posted_slot: slot - 350,
+        posted_ts: posted,
+        challenged: false,
+        challenger: null,
+        challenged_ts: 0,
+        challenge_sightings: [],
+        settles: "waiting for more sources",
+      };
+      w2b.m.view.status = "observed";
+      // The program sets challenge_end_slot to u64::MAX until enough sources agree.
+      w2b.m.view.observation = { value: 1, publish_time: posted - 36, by: KEEPER, challenge_end_slot: Number("18446744073709551615") };
+      this.pay(w2b.m, [0, 1, 3]);
+    }
+    this.notes.set(
+      w2b.m.view.address,
+      "This market asks whether the away team won MLB game 778433, and it reads two sources: MLB's own Stats API and ESPN's game summary. " +
+        "It settles YES only when 3 of the 4 listed witnesses sign that each source, once it marks the game final, shows the away team as the winner. " +
+        "If 2 witnesses see the opposite on either source within a minute of the claim's readings, or if ESPN never shows the result within 2 days after close, it settles INVALID and every token pays half.",
+    );
+
     // 3. A NOAA station reading before a deadline, 3 of 4: claimed YES, then 2 (f + 1) witnesses
     // saw the opposite within the same minute, so it settles INVALID.
     const w3 = this.webMarket("noaa-knyc", noaaTemplate({ station: "KNYC", cmp: "gte", celsius: "30" }), [0, 1, 2, 3], now - 2 * hour, {
@@ -444,17 +492,21 @@ export class MockSource implements DataSource {
     {
       const posted = now - 40 * 60;
       const fetched = posted - 3 * hour;
+      const sightings = [0, 1, 3].map((i, j) => this.sighting(w3.rule.sources[0], i, fetched - 50 + j * 10, "30.6", WEB_RESULT.holds));
       const ev: EvidenceView = {
         claim: "holds",
         claim_outcome: "yes",
-        sightings: [0, 1, 3].map((i, j) => this.sighting(w3.rule, i, fetched - 50 + j * 10, "30.6", WEB_RESULT.holds)),
+        sightings,
+        evidence: [{ source: 0, sightings }],
+        complete: true,
+        challenge_source: 0,
         posted_by: KEEPER,
         posted_slot: slot - 6000,
         posted_ts: posted,
         challenged: true,
         challenger: key("challenger-1"),
         challenged_ts: now - 34 * 60,
-        challenge_sightings: [2, 1].map((i, j) => this.sighting(w3.rule, i, fetched - 20 + j * 30, "29.4", WEB_RESULT.does_not_hold)),
+        challenge_sightings: [2, 1].map((i, j) => this.sighting(w3.rule.sources[0], i, fetched - 20 + j * 30, "29.4", WEB_RESULT.does_not_hold)),
         settles: "invalid",
       };
       w3.m.evidence = ev;
@@ -476,10 +528,14 @@ export class MockSource implements DataSource {
     {
       const posted = recordDay + 86_400 + 15 * hour;
       const value = '"38214377951234.56"';
+      const sightings = [0, 1, 2].map((i) => this.sighting(w4.rule.sources[0], i, posted - 60 + i * 9, value, WEB_RESULT.holds));
       w4.m.evidence = {
         claim: "holds",
         claim_outcome: "yes",
-        sightings: [0, 1, 2].map((i) => this.sighting(w4.rule, i, posted - 60 + i * 9, value, WEB_RESULT.holds)),
+        sightings,
+        evidence: [{ source: 0, sightings }],
+        complete: true,
+        challenge_source: null,
         posted_by: DEMO_WALLET,
         posted_slot: slot - 640_000,
         posted_ts: posted,
@@ -675,6 +731,7 @@ export class MockSource implements DataSource {
       // The gateway's evidence view has no signatures; the page reads them with evidence().
       const e = structuredClone(m.evidence ?? null);
       e?.sightings.forEach((x) => delete x.signature);
+      e?.evidence?.forEach((g) => g.sightings.forEach((x) => delete x.signature));
       e?.challenge_sightings.forEach((x) => delete x.signature);
       market.evidence = e;
     }
@@ -798,7 +855,8 @@ export class MockSource implements DataSource {
       case "settle": {
         const e = m.evidence;
         if (v.rule_kind === "web_proof" && e) {
-          v.outcome = e.challenged ? "invalid" : e.claim_outcome;
+          // Too few sources by close + grace settles INVALID too (resolve::settle).
+          v.outcome = e.challenged || e.complete === false ? "invalid" : e.claim_outcome;
         } else if (v.rule_kind === "web_proof" || v.rule_kind === "question") v.outcome = "invalid";
         else if (!v.observation) v.outcome = "invalid";
         v.status = "settled";

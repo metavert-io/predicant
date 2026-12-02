@@ -2,10 +2,10 @@ import { Eye, Globe, UsersThree } from "@phosphor-icons/react";
 import { ReactNode } from "react";
 import { ErrorNote, ExplorerLink, Hint, Skeleton, Stat } from "../components/bits";
 import { CopyButton } from "../components/CodeBlock";
-import { CliCommand, sol } from "../components/WebProof";
+import { CliCommand, sol, SourceReadingsBar } from "../components/WebProof";
 import { useLoad, useSlot } from "../lib/data";
 import { duration, slotsToSeconds } from "../lib/format";
-import type { WebSourceView, WitnessView } from "../lib/types";
+import type { WitnessView } from "../lib/types";
 
 function PageHead({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
@@ -161,22 +161,6 @@ signer    = secp256k1_recover(digest, signature)   // must be listed`}</pre>
   );
 }
 
-function Bar({ s }: { s: WebSourceView }) {
-  const parts: Array<[number, string, string]> = [
-    [s.sightings.holds, "var(--yes)", "check held"],
-    [s.sightings.does_not_hold, "var(--no)", "did not hold"],
-    [s.sightings.malformed, "var(--p-accent)", "unreadable"],
-    [s.sightings.fetch_failed, "var(--p-muted)", "fetch failed"],
-  ];
-  const total = parts.reduce((a, [n]) => a + n, 0);
-  if (!total) return null;
-  return (
-    <div className="flex h-1.5 w-full overflow-hidden rounded-full" role="img" aria-label={parts.map(([n, , l]) => `${n} ${l}`).join(", ")}>
-      {parts.map(([n, c, l]) => (n ? <div key={l} style={{ width: `${(n / total) * 100}%`, background: c }} /> : null))}
-    </div>
-  );
-}
-
 export function SourcesPage() {
   const { data, error, loading, reload } = useLoad((s) => s.sources(), [], { refreshMs: 30_000 });
   const list = data ?? [];
@@ -217,7 +201,7 @@ export function SourcesPage() {
                     <Eye size={14} aria-hidden /> Witness readings
                   </p>
                   <div className="mt-2">
-                    <Bar s={s} />
+                    <SourceReadingsBar s={s} />
                   </div>
                   <p className="num mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-soft">
                     <span style={{ color: "var(--yes)" }}>{s.sightings.holds} held</span>

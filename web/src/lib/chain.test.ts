@@ -1,13 +1,13 @@
 import { BN } from "@anchor-lang/core";
 import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
-import { ChainSource, parsePriceUpdate } from "./chain";
+import { ChainSource, checkTo, parsePriceUpdate } from "./chain";
 import { FEEDS, PRICE_UPDATE_V2_DISCRIMINATOR, PROGRAM_ID, TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from "./constants";
 import { hexToBytes } from "./eventspec";
 import { opening, priceYes } from "./lmsr";
 import * as pda from "./pda";
 import type { EvidenceView, MarketView } from "./types";
-import { espnTemplate, recoverAddress } from "./webproof";
+import { espnMlbSideSource, espnTemplate, mlbTemplate, recoverAddress } from "./webproof";
 import { statementDigest } from "./eventspec";
 
 // No network: the instructions tested here need no RPC reads.
@@ -260,6 +260,13 @@ describe("client-built transactions", () => {
     expect(ix.keys[4].pubkey.equals(pda.ata(challenger, collateral, TOKEN_PROGRAM))).toBe(true);
   });
 
+  it("too few sources showed the claim (INVALID): the bounty goes to whoever settles", async () => {
+    const settler = Keypair.generate().publicKey;
+    const [[, ix]] = await chain.instructions({ type: "settle", settler: settler.toBase58(), market: { ...web, evidence: evidence({ complete: false }) } });
+    expect(ix.keys[4].pubkey.equals(pda.ata(settler, collateral, TOKEN_PROGRAM))).toBe(true);
+    expect(ix.keys[6].pubkey.equals(pda.webProofPda(market))).toBe(true);
+  });
+
   it("settle with no evidence (or a retired question) leaves the optional record out", async () => {
     const settler = Keypair.generate().publicKey;
     const [[, ix]] = await chain.instructions({ type: "settle", settler: settler.toBase58(), market: { ...view, rule_kind: "question", observation: null } as MarketView });
@@ -275,7 +282,7 @@ describe("client-built transactions", () => {
       type: "create",
       creator: owner.toBase58(),
       collateralMint: collateral.toBase58(),
-      spec: { version: 1, closeTs: 1_900_000_000, rule: { kind: "web_proof", url: d.url, check: d.check, witnesses, threshold: 3, maxAgeSecs: 300, graceSecs: 86_400, mode: "final_result", observeAfter: 1_900_009_000 } },
+      spec: { version: 1, closeTs: 1_900_000_000, rule: { kind: "web_proof", sources: d.sources, sourcesNeeded: 1, witnesses, threshold: 3, maxAgeSecs: 300, graceSecs: 86_400, mode: "final_result", observeAfter: 1_900_009_000 } },
       params: {
         b: 100_000_000n,
         initialPriceBps: 5000,
@@ -310,17 +317,22 @@ describe("web-proof accounts", () => {
   it("decodes a WebProof market's rule into the gateway's view, with the symbolic listing", async () => {
     const d = espnTemplate({ sport: "basketball", league: "nba", event: "7", team: "BOS" });
     const acct = marketAccount();
-    const check = d.check.type === "json" ? d.check : null;
+    const check = d.sources[0].check.type === "json" ? d.sources[0].check : null;
     acct.rule = {
       webProof: {
-        url: d.url,
-        check: {
-          json: {
-            guard: { select: { pointer: { pointer: (check!.guard!.select as { pointer: string }).pointer } }, value: "true" },
-            select: { find: { array: "/header/competitions/0/competitors", key: "/team/abbreviation", keyValue: '"BOS"', field: "/winner" } },
-            test: { equals: { value: "true" } },
+        sources: [
+          {
+            url: d.sources[0].url,
+            check: {
+              json: {
+                guard: { select: { pointer: { pointer: (check!.guard!.select as { pointer: string }).pointer } }, value: "true" },
+                select: { find: { array: "/header/competitions/0/competitors", key: "/team/abbreviation", keyValue: '"BOS"', field: "/winner" } },
+                test: { equals: { value: "true" } },
+              },
+            },
           },
-        },
+        ],
+        sourcesNeeded: 1,
         witnesses: [Array(20).fill(0xaa), Array(20).fill(0xbb), Array(20).fill(0xcc)],
         threshold: 2,
         maxAgeSecs: 300,
@@ -332,13 +344,61 @@ describe("web-proof accounts", () => {
     const data = await chain.program.coder.accounts.encode("market", acct);
     const v = chain.decodeMarket(market, data, 1);
     expect(v.rule_kind).toBe("web_proof");
-    expect(v.rule.check).toEqual(d.check);
+    expect(v.rule.check).toEqual(d.sources[0].check);
+    expect(v.rule.sources).toEqual([{ url: d.sources[0].url, host: "site.api.espn.com", check: d.sources[0].check, check_text: v.rule.check_text }]);
+    expect(v.rule.sources_needed).toBe(1);
     expect(v.rule.witnesses).toEqual(["0x" + "aa".repeat(20), "0x" + "bb".repeat(20), "0x" + "cc".repeat(20)]);
     expect(v.rule.challenge_threshold).toBe(2);
     expect(v.rule.fault_tolerance).toBe(1);
     expect(v.rule.observe_after).toBe(1_795_999_000);
     expect(v.title).toBe(`site.api.espn.com — /header/competitions/0/competitors[/team/abbreviation="BOS"]/winner = true by 2026-11-30 00:53:20 UTC`);
     expect(v.rule_symbolic).toContain("witnesses   n = 3, tolerates f = 1 faulty (n >= 3f + 1):");
+  });
+
+  it("decodes a two-source rule: every source, how many must agree, and the create instruction carries both", async () => {
+    // Short sources: the coder encodes accounts into a 1000-byte buffer.
+    const mlb = { url: "https://statsapi.mlb.com/g/1", check: { type: "json", guard: { select: { type: "pointer", pointer: "/s" }, equals: '"Final"' }, select: { type: "pointer", pointer: "/w" }, test: { type: "equals", value: "true" } } } as const;
+    const espn = { url: "https://site.api.espn.com/g/1", check: { type: "json", guard: { select: { type: "pointer", pointer: "/c" }, equals: "true" }, select: { type: "pointer", pointer: "/h" }, test: { type: "equals", value: "true" } } } as const;
+    const acct = marketAccount();
+    acct.rule = {
+      webProof: {
+        sources: [mlb, espn].map((x) => ({ url: x.url, check: checkTo(x.check) })),
+        sourcesNeeded: 2,
+        witnesses: [Array(20).fill(0xaa), Array(20).fill(0xbb), Array(20).fill(0xcc), Array(20).fill(0xdd)],
+        threshold: 3,
+        maxAgeSecs: 300,
+        graceSecs: 172_800,
+        mode: { finalResult: {} },
+        observeAfter: new BN(0),
+      },
+    } as never;
+    const v = chain.decodeMarket(market, await chain.program.coder.accounts.encode("market", acct), 1);
+    expect(v.rule.sources).toHaveLength(2);
+    expect((v.rule.sources as Array<{ host: string; check: unknown }>).map((x) => x.host)).toEqual(["statsapi.mlb.com", "site.api.espn.com"]);
+    expect((v.rule.sources as Array<{ check: unknown }>)[1].check).toEqual(espn.check);
+    expect(v.rule.sources_needed).toBe(2);
+    expect(v.title).toMatch(/^statsapi\.mlb\.com — .* \(and 1 more source\)$/);
+    expect(v.rule_text).toContain("each of these 2 sources");
+    expect(v.rule_symbolic).toContain("source 2    GET https://site.api.espn.com/g/1");
+    // The real template pair (MLB's Stats API and ESPN by side) validates as a two-source rule.
+    const pair = [mlbTemplate({ gamePk: "778412", side: "home" }).sources[0], espnMlbSideSource({ event: "401816943", side: "home" })];
+    expect(pair.map((x) => x.url)).toEqual(["https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk=778412", "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/summary?event=401816943"]);
+    const offline = new ChainSource({ getAccountInfo: async () => null } as unknown as Connection);
+    const witnesses = ["aa", "bb", "cc", "dd"].map((x) => "0x" + x.repeat(20));
+    const groups = await offline.instructions({
+      type: "create",
+      creator: creator.toBase58(),
+      collateralMint: collateral.toBase58(),
+      spec: { version: 1, closeTs: 1_900_000_000, rule: { kind: "web_proof", sources: pair, sourcesNeeded: 2, witnesses, threshold: 3, maxAgeSecs: 300, graceSecs: 172_800, mode: "final_result", observeAfter: 1_900_010_000 } },
+      params: { b: 100_000_000n, initialPriceBps: 5000, feeBps: 200, batchSlots: 10, challengeSlots: 300, keeperBounty: 1_000_000n, maxVault: 0n, witnessFee: 0n, clearReward: 0n, clearReserve: 0n, orderFee: 0n },
+    });
+    const create = groups.flat().find((ix) => ix.keys.length === 8 + 4)!;
+    const decoded = (offline.program.coder.instruction as unknown as { decode(d: Buffer): unknown }).decode(create.data) as {
+      data: { spec: { rule: { webProof: { sources: Array<{ url: string }>; sourcesNeeded: number } } } };
+    };
+    expect(decoded.data.spec.rule.webProof.sources.map((x) => x.url)).toEqual(pair.map((x) => x.url));
+    expect(decoded.data.spec.rule.webProof.sourcesNeeded).toBe(2);
+    expect(v.rule_symbolic).toContain(", on >= 2 of the 2 sources (each with its own readings)");
   });
 
   it("decodes an evidence record; its signatures verify in the browser", async () => {
@@ -351,13 +411,20 @@ describe("web-proof accounts", () => {
       challenged: false,
       challenger: PublicKey.default,
       challengedTs: new BN(0),
+      challengeSource: 0,
       challengeSightings: [],
-      sightings: [
+      evidence: [
         {
-          address: Array.from(hexToBytes(w.address)),
-          sighting: { fetchedAt: new BN(w.fetched_at), httpStatus: w.http_status, contentSha256: Array.from(hexToBytes(w.content_sha256)), extracted: w.extracted, signature: Array.from(hexToBytes(w.signature)) },
+          source: 0,
+          sightings: [
+            {
+              address: Array.from(hexToBytes(w.address)),
+              sighting: { fetchedAt: new BN(w.fetched_at), httpStatus: w.http_status, contentSha256: Array.from(hexToBytes(w.content_sha256)), extracted: w.extracted, signature: Array.from(hexToBytes(w.signature)) },
+            },
+          ],
         },
       ],
+      complete: true,
       postedBy: creator,
       postedSlot: new BN(5),
       postedTs: new BN(1_799_000_200),
@@ -368,8 +435,11 @@ describe("web-proof accounts", () => {
     expect(e.settles).toBe("yes");
     expect(e.challenged).toBe(false);
     expect(e.sightings[0].witness).toBe("0x" + w.address);
+    expect(e.evidence).toEqual([{ source: 0, sightings: e.sightings }]);
+    expect(e.complete).toBe(true);
+    expect(e.challenge_source).toBeNull();
     const s = e.sightings[0];
-    const digest = statementDigest({ url: d.url, check: d.check, fetchedAt: s.fetched_at, httpStatus: s.http_status, contentSha256: s.content_sha256, extracted: s.extracted, result: 1 });
+    const digest = statementDigest({ url: d.sources[0].url, check: d.sources[0].check, fetchedAt: s.fetched_at, httpStatus: s.http_status, contentSha256: s.content_sha256, extracted: s.extracted, result: 1 });
     expect(recoverAddress(digest, hexToBytes(s.signature!))).toBe(s.witness);
   });
 

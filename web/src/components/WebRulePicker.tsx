@@ -1,10 +1,17 @@
-import { Baseball, Basketball, Bank, Check, ThermometerHot } from "@phosphor-icons/react";
+import { Baseball, Basketball, Bank, Check, Plus, ThermometerHot, X } from "@phosphor-icons/react";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useLoad } from "../lib/data";
 import type { CmpName, WitnessView } from "../lib/types";
 import {
+  checkText,
   CMP_WORDS,
+  espnMlbSideSource,
+  hostOf,
+  MAX_SOURCES,
+  SourceFields,
+  sourceFromJson,
+  sourceProblem,
   draftFromJson,
   draftToJson,
   espnTemplate,
@@ -33,6 +40,12 @@ export interface WebPick {
   /** The close the template sets (an event's scheduled start); null: the create page's own close field. */
   closeTs: number | null;
 }
+
+/**
+ * A source after the first: ESPN's summary of the MLB template's game (same
+ * side, by ESPN's own event id), or any URL and check as JSON.
+ */
+type Extra = { id: number; kind: "espn_mlb"; event: string } | { id: number; kind: "json"; raw: string };
 
 /** Typical length of a game, for the default "earliest final" time (start + this). */
 const GAME_SECS: Record<string, number> = { basketball: 9_000, football: 12_600, hockey: 9_000, baseball: 10_800, soccer: 7_200 };
@@ -109,6 +122,10 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   const [finalAt, setFinalAt] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[] | null>(null);
   const [threshold, setThreshold] = useState<number | null>(null);
+  // Sources after the first, and how many must agree (null: every one).
+  const [extra, setExtra] = useState<Extra[]>([]);
+  const [needChoice, setNeedChoice] = useState<number | null>(null);
+  const [nextId, setNextId] = useState(1);
 
   const registry = useLoad((s) => s.witnesses(), [], { refreshMs: 60_000 });
   const active = useMemo(() => (registry.data ?? []).filter((w) => w.active), [registry.data]);
@@ -163,7 +180,32 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   // The template's rule with the picked earliest-final time: submitted as is, and
   // the starting point of the advanced editor (so opening it keeps that time).
   const templateDraft = withEarliestFinal(template.draft, finalTs);
-  const draft: WebDraft = advanced.draft ?? templateDraft;
+  const base: WebDraft = advanced.draft ?? templateDraft;
+  // Sources the JSON lists itself (sources[]) replace the extra-source editor.
+  const jsonLists = advanced.draft !== null && advanced.draft.sources.length > 1;
+  const extras = useMemo(
+    () =>
+      jsonLists
+        ? []
+        : extra.map((x): { src: SourceFields | null; error: string | null } => {
+            if (x.kind === "espn_mlb") {
+              if (!/^\d+$/.test(x.event.trim())) return { src: null, error: "ESPN's event id is a number (the one in the game's ESPN link)." };
+              return { src: espnMlbSideSource({ event: x.event, side }), error: null };
+            }
+            try {
+              const src = sourceFromJson(JSON.parse(x.raw));
+              return { src, error: sourceProblem(src, base.mode) };
+            } catch (e) {
+              return { src: null, error: e instanceof Error ? e.message : String(e) };
+            }
+          }),
+    [extra, jsonLists, side, base.mode],
+  );
+  const sourceList: SourceFields[] = [...base.sources, ...(extras.map((x) => x.src).filter(Boolean) as SourceFields[])];
+  const count = jsonLists ? base.sources.length : 1 + extra.length;
+  const need = jsonLists ? base.sourcesNeeded : needChoice !== null && needChoice >= 1 && needChoice <= count ? needChoice : count;
+  const draft: WebDraft = { ...base, sources: sourceList, sourcesNeeded: need };
+  const extraError = extras.map((x, i) => (x.error ? `Source ${i + 2}: ${x.error}` : null)).find(Boolean) ?? null;
   const timeError =
     raw === null && isGame && !Number.isFinite(startTs)
       ? "Pick the game's scheduled start."
@@ -172,7 +214,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
         : finalTs !== null && templateClose !== null && finalTs < templateClose
           ? "The earliest final result can't come before trading closes."
           : null;
-  const error = raw !== null ? advanced.error : (template.error ?? timeError);
+  const error = (raw !== null ? advanced.error : (template.error ?? timeError)) ?? extraError;
   const noWitness = registry.data && !active.length ? "No active witness is registered on this cluster yet." : null;
 
   // Nobody can tie up a witness's stake past the horizon its operator set.
@@ -211,6 +253,8 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
               onClick={() => {
                 setTpl(id);
                 setRaw(null);
+                // ESPN's MLB summary pairs only with the MLB template's game.
+                if (id !== "mlb") setExtra((xs) => xs.filter((x) => x.kind !== "espn_mlb"));
               }}
               className="rounded-md border p-3 text-left transition-colors"
               style={{
@@ -330,8 +374,23 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
             </Field>
           </div>
         )}
-        <p className="num break-all text-[13px] text-muted">GET {template.draft.url}</p>
+        <p className="num break-all text-[13px] text-muted">GET {template.draft.sources[0].url}</p>
       </fieldset>
+
+      <SourcesEditor
+        base={base}
+        jsonLists={jsonLists}
+        extra={extra}
+        extras={extras}
+        need={need}
+        mlbSide={raw === null && tpl === "mlb" ? side : null}
+        onExtra={setExtra}
+        onNeed={setNeedChoice}
+        newId={() => {
+          setNextId((n) => n + 1);
+          return nextId;
+        }}
+      />
 
       <details
         className="rounded-md border border-line p-4"
@@ -432,6 +491,200 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The ways a market with several sources can turn their readings into an outcome, in one plain sentence each. */
+function agreeChoices(count: number): Array<[number, string, string]> {
+  const out: Array<[number, string, string]> = [
+    [
+      count,
+      "Every source must agree",
+      "It settles only when each source shows the same result; if one can't be read before the evidence deadline, it settles INVALID.",
+    ],
+  ];
+  if (count === 3) out.push([2, "Two of the three", "Any two sources showing the result settle it; the third can stand in, and any source showing the opposite voids it."]);
+  out.push([1, "Any one is enough", "One source showing the result settles it, so another stands in when one is down; any source showing the opposite still voids it."]);
+  return out;
+}
+
+/**
+ * The market's sources after the template's: add a second and third, each
+ * with its own URL and check, and choose how many must agree.
+ */
+function SourcesEditor({
+  base,
+  jsonLists,
+  extra,
+  extras,
+  need,
+  mlbSide,
+  onExtra,
+  onNeed,
+  newId,
+}: {
+  base: WebDraft;
+  jsonLists: boolean;
+  extra: Extra[];
+  extras: Array<{ src: SourceFields | null; error: string | null }>;
+  need: number;
+  mlbSide: "home" | "away" | null;
+  onExtra: (f: (xs: Extra[]) => Extra[]) => void;
+  onNeed: (n: number | null) => void;
+  newId: () => number;
+}) {
+  const first = base.sources[0];
+  const count = jsonLists ? base.sources.length : 1 + extra.length;
+  const hasEspn = extra.some((x) => x.kind === "espn_mlb");
+  const firstJson = JSON.stringify({ url: first?.url ?? "https://", check: first?.check ?? null }, null, 2);
+  const card = "min-w-0 rounded-md border border-line p-3";
+  return (
+    <div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-[14px] font-medium text-soft">Sources</p>
+        <span className="num text-[13px] text-muted">
+          {count} of up to {MAX_SOURCES}
+        </span>
+      </div>
+      <p className="mt-1 text-[13px] text-muted">
+        The witnesses read every source you list, each with its own check, and the market page shows all of them. A second source can catch one that publishes something wrong;
+        list sources you believe are independent of each other.
+      </p>
+
+      <ol className="mt-3 grid list-none grid-cols-1 gap-2 p-0">
+        {(jsonLists ? base.sources : first ? [first] : []).map((src, i) => (
+          <li key={`base-${i}`} className={card}>
+            <p className="flex flex-wrap items-baseline gap-x-2 text-[14px]">
+              <span className="label">Source {i + 1}</span>
+              <span className="num break-all">{hostOf(src.url)}</span>
+              <span className="text-[12px] text-muted">{jsonLists ? "from the advanced rule" : "from the template above"}</span>
+            </p>
+            <p className="mt-1 text-[13px] leading-relaxed text-soft [overflow-wrap:anywhere]">Checks that {checkText(src.check)}.</p>
+          </li>
+        ))}
+        {extra.map((x, i) => {
+          const r = extras[i];
+          const id = `src-${x.id}`;
+          return (
+            <li key={x.id} className={card}>
+              <div className="flex items-start justify-between gap-2">
+                <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[14px]">
+                  <span className="label">Source {i + 2}</span>
+                  <span className="num break-all">{r?.src ? hostOf(r.src.url) : x.kind === "espn_mlb" ? "site.api.espn.com" : "Your URL and check"}</span>
+                  {x.kind === "espn_mlb" && <span className="text-[12px] text-muted">ESPN's summary of the same game</span>}
+                </p>
+                <button
+                  type="button"
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-sm text-muted transition-colors hover:text-ink"
+                  aria-label={`Remove source ${i + 2}`}
+                  onClick={() => {
+                    onExtra((xs) => xs.filter((y) => y.id !== x.id));
+                    onNeed(null);
+                  }}
+                >
+                  <X size={16} aria-hidden />
+                </button>
+              </div>
+              {x.kind === "espn_mlb" ? (
+                <div className="field mt-2 max-w-[320px]">
+                  <label htmlFor={id}>ESPN event id</label>
+                  <input
+                    id={id}
+                    className="input input--num"
+                    inputMode="numeric"
+                    value={x.event}
+                    onChange={(e) => onExtra((xs) => xs.map((y) => (y.id === x.id ? { ...y, event: e.target.value } : y)))}
+                  />
+                  <span className="field__hint">
+                    The number in the game's ESPN link (…/gameId/401816943). ESPN must mark the {mlbSide ?? "same"} team the winner once the game is completed.
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <textarea
+                    id={id}
+                    aria-label={`Source ${i + 2} as JSON`}
+                    className="input input--num mt-2 min-h-[180px] text-[13px]"
+                    spellCheck={false}
+                    value={x.raw}
+                    onChange={(e) => onExtra((xs) => xs.map((y) => (y.id === x.id ? { ...y, raw: e.target.value } : y)))}
+                  />
+                  <p className="mt-1 text-[12px] text-muted">
+                    The URL and check in the gateway's JSON shape, as in the advanced editor. Literals are JSON text: <span className="num">"true"</span>,{" "}
+                    <span className="num">"\"Final\""</span>.
+                  </p>
+                </>
+              )}
+              {r?.error ? (
+                <p className="mt-2 text-[13px]" style={{ color: "var(--no)" }}>
+                  {r.error}
+                </p>
+              ) : r?.src ? (
+                <p className="mt-2 text-[13px] leading-relaxed text-soft [overflow-wrap:anywhere]">
+                  <span className="num break-all text-muted">GET {r.src.url}</span>
+                  <span className="block">Checks that {checkText(r.src.check)}.</span>
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+
+      {!jsonLists && count < MAX_SOURCES && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {mlbSide && !hasEspn && (
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => {
+                const id = newId();
+                onExtra((xs) => [...xs, { id, kind: "espn_mlb", event: "" }]);
+              }}>
+              <Plus size={15} aria-hidden /> Add ESPN for this game
+            </button>
+          )}
+          <button type="button" className="btn btn--secondary btn--sm" onClick={() => {
+              const id = newId();
+              onExtra((xs) => [...xs, { id, kind: "json", raw: firstJson }]);
+            }}>
+            <Plus size={15} aria-hidden /> Add a source
+          </button>
+        </div>
+      )}
+      {jsonLists && <p className="mt-2 text-[13px] text-muted">The advanced rule lists its own sources and sources_needed; edit them there.</p>}
+
+      {count > 1 && !jsonLists && (
+        <fieldset className="m-0 mt-4 min-w-0 border-0 p-0">
+          <legend className="text-[14px] font-medium text-soft">How many sources must show the result</legend>
+          <div className="mt-2 grid gap-2" role="radiogroup" aria-label="How many sources must show the result">
+            {agreeChoices(count).map(([n, label, hint]) => {
+              const on = need === n;
+              return (
+                <button
+                  key={n}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => onNeed(n)}
+                  className="rounded-md border p-3 text-left transition-colors"
+                  style={{ borderColor: on ? "var(--p-accent)" : "var(--line)", background: on ? "color-mix(in oklab, var(--p-accent) 8%, transparent)" : "transparent" }}
+                >
+                  <span className="flex items-center gap-2 text-[15px]" style={{ color: on ? "var(--p-accent)" : undefined }}>
+                    <span
+                      className="grid h-4 w-4 shrink-0 place-items-center rounded-full border"
+                      style={{ borderColor: on ? "var(--p-accent)" : "var(--line-strong)" }}
+                      aria-hidden
+                    >
+                      {on && <span className="h-2 w-2 rounded-full" style={{ background: "var(--p-accent)" }} />}
+                    </span>
+                    {label}
+                    {n === count && <span className="text-[12px] text-muted">default</span>}
+                  </span>
+                  <span className="mt-0.5 block pl-6 text-[13px] text-muted">{hint}</span>
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+      )}
     </div>
   );
 }

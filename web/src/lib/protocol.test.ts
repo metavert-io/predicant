@@ -23,6 +23,7 @@ import {
   OPEN_PRICE_MAX_AGE_SECS,
   PRICE_WITNESS_WINDOW_SECS,
   priceCheck,
+  PRICE_SOURCES,
   priceTestFromSpec,
   pythRuleView,
   VOLUME_MAX_AGE_SECS,
@@ -30,16 +31,20 @@ import {
 } from "./price";
 import { FEEDS } from "./constants";
 import v from "./rust-vectors.json";
-import type { RuleKind, RuleView } from "./types";
+import type { CheckJson, RuleKind, RuleView } from "./types";
 import {
+  agreementLine,
   challengeThreshold,
   defaultThreshold,
   draftFromJson,
   draftToJson,
+  espnMlbSideSource,
   espnTemplate,
   faultTolerance,
+  mlbTemplate,
   recognize,
   recoverAddress,
+  ruleSources,
   settleExamples,
   urlHost,
   validThresholds,
@@ -68,6 +73,8 @@ const price = (feedId: string, expo: number, mint: string, test: PriceTestSpec, 
   threshold,
 });
 
+const LEVEL_CHECK: CheckJson = { type: "json", guard: null, select: { type: "find", array: "/items", key: "/id", key_value: "7", field: "/value" }, test: { type: "floor", cmp: "lt", value: -42 } };
+
 const specs: Record<string, EventSpec> = {
   pyth: { version: 1, closeTs: 1_796_000_000, rule: price(SOL_FEED, -8, WSOL, { type: "level", cmp: "gte", level: 8_000_000_000n }, 100, 60, FOUR, 3) },
   pyth_lt: { version: 1, closeTs: 1_765_000_123, rule: price(SOL_FEED, -2, CBBTC, { type: "level", cmp: "lt", level: -123n }, 250, 3600, ["0x" + "01".repeat(20)], 1) },
@@ -88,8 +95,8 @@ const specs: Record<string, EventSpec> = {
     closeTs: 1_799_000_000,
     rule: {
       kind: "web_proof",
-      url: "https://example.org/news/launch",
-      check: { type: "text_contains", text: "Launched ✓ Café", marker: "Example News", visible: true, case_insensitive: false },
+      sources: [{ url: "https://example.org/news/launch", check: { type: "text_contains", text: "Launched ✓ Café", marker: "Example News", visible: true, case_insensitive: false } }],
+      sourcesNeeded: 1,
       witnesses: ["0x" + "11".repeat(20), "0x" + "22".repeat(20), "0x" + "33".repeat(20)],
       threshold: 3,
       maxAgeSecs: 120,
@@ -117,8 +124,13 @@ const specs: Record<string, EventSpec> = {
     closeTs: 1_799_200_000,
     rule: {
       kind: "web_proof",
-      url: "https://api.weather.gov/stations/KNYC/observations/latest",
-      check: { type: "json", guard: null, select: { type: "pointer", pointer: "/properties/temperature/value" }, test: { type: "number", cmp: "gte", value: -125, decimals: 1, allow_string: true } },
+      sources: [
+        {
+          url: "https://api.weather.gov/stations/KNYC/observations/latest",
+          check: { type: "json", guard: null, select: { type: "pointer", pointer: "/properties/temperature/value" }, test: { type: "number", cmp: "gte", value: -125, decimals: 1, allow_string: true } },
+        },
+      ],
+      sourcesNeeded: 1,
       witnesses: ["0x" + "01".repeat(20)],
       threshold: 1,
       maxAgeSecs: 600,
@@ -131,21 +143,79 @@ const specs: Record<string, EventSpec> = {
   web_floor: {
     version: 1,
     closeTs: 1_796_600_000,
-    rule: { kind: "web_proof", url: marketDataUrl(WSOL), check: volumeCheck(WSOL), witnesses: FOUR, threshold: 3, maxAgeSecs: 600, graceSecs: 3600, mode: "final_result", observeAfter: 0 },
+    rule: { kind: "web_proof", sources: [{ url: marketDataUrl(WSOL, 0), check: volumeCheck(WSOL, 0) }], sourcesNeeded: 1, witnesses: FOUR, threshold: 3, maxAgeSecs: 600, graceSecs: 3600, mode: "final_result", observeAfter: 0 },
   },
   web_floor_lt: {
     version: 1,
     closeTs: 1_796_700_000,
     rule: {
       kind: "web_proof",
-      url: "https://api.example.org/v1/level",
-      check: { type: "json", guard: null, select: { type: "find", array: "/items", key: "/id", key_value: "7", field: "/value" }, test: { type: "floor", cmp: "lt", value: -42 } },
+      sources: [{ url: "https://api.example.org/v1/level", check: LEVEL_CHECK }],
+      sourcesNeeded: 1,
       witnesses: ["0x" + "05".repeat(20)],
       threshold: 1,
       maxAgeSecs: 300,
       graceSecs: 600,
       mode: "before_deadline",
       observeAfter: 1_796_650_000,
+    },
+  },
+  // Two sources, both must agree: MLB's Stats API and ESPN's summary of the same game, by side.
+  web_two_all: {
+    version: 1,
+    closeTs: 1_799_300_000,
+    rule: {
+      kind: "web_proof",
+      sources: [mlbTemplate({ gamePk: "778412", side: "home" }).sources[0], espnMlbSideSource({ event: "401816943", side: "home" })],
+      sourcesNeeded: 2,
+      witnesses: ["aa", "bb", "cc", "dd"].map((x) => "0x" + x.repeat(20)),
+      threshold: 3,
+      maxAgeSecs: 300,
+      graceSecs: 172_800,
+      mode: "final_result",
+      observeAfter: 1_799_310_000,
+    },
+  },
+  // Two sources, any one is enough.
+  web_two_any: {
+    version: 1,
+    closeTs: 1_799_400_000,
+    rule: {
+      kind: "web_proof",
+      sources: [
+        {
+          url: "https://api.weather.gov/stations/KNYC/observations/latest",
+          check: { type: "json", guard: null, select: { type: "pointer", pointer: "/properties/temperature/value" }, test: { type: "number", cmp: "gte", value: 300, decimals: 1, allow_string: false } },
+        },
+        { url: "https://example.org/weather/central-park", check: { type: "text_contains", text: "30 °C", marker: "Central Park", visible: true, case_insensitive: true } },
+      ],
+      sourcesNeeded: 1,
+      witnesses: ["11", "22", "33", "44"].map((x) => "0x" + x.repeat(20)),
+      threshold: 3,
+      maxAgeSecs: 300,
+      graceSecs: 21_600,
+      mode: "before_deadline",
+      observeAfter: 0,
+    },
+  },
+  // Three sources, at least two must agree.
+  web_three_two: {
+    version: 1,
+    closeTs: 1_799_500_000,
+    rule: {
+      kind: "web_proof",
+      sources: [
+        { url: marketDataUrl(WSOL, 0), check: volumeCheck(WSOL, 0) },
+        { url: marketDataUrl(WSOL, 1), check: volumeCheck(WSOL, 1) },
+        { url: "https://api.example.org/v1/level", check: LEVEL_CHECK },
+      ],
+      sourcesNeeded: 2,
+      witnesses: FOUR,
+      threshold: 3,
+      maxAgeSecs: 600,
+      graceSecs: 3600,
+      mode: "final_result",
+      observeAfter: 0,
     },
   },
 };
@@ -190,8 +260,13 @@ describe("EventSpec borsh and event id", () => {
       version: 1,
       rule: {
         WebProof: {
-          url: web.url,
-          check: { Json: { guard: null, select: { Pointer: { pointer: `/${WSOL}/usd_24h_vol` } }, test: { Floor: { cmp: { Gte: {} }, value: new BN(50_000_000) } } } },
+          sources: [
+            {
+              url: web.sources[0].url,
+              check: { Json: { guard: null, select: { Pointer: { pointer: `/${WSOL}/usd_24h_vol` } }, test: { Floor: { cmp: { Gte: {} }, value: new BN(50_000_000) } } } },
+            },
+          ],
+          sources_needed: 1,
           witnesses: FOUR.map((w) => Array.from(hexToBytes(w))),
           threshold: 3,
           max_age_secs: 600,
@@ -235,7 +310,7 @@ function viewOf(spec: EventSpec): { kind: RuleKind; rule: RuleView } {
   if (r.kind === "web_proof") {
     return {
       kind: r.kind,
-      rule: webRuleView({ url: r.url, check: r.check, witnesses: r.witnesses, threshold: r.threshold, max_age_secs: r.maxAgeSecs, grace_secs: r.graceSecs, mode: r.mode, observe_after: r.observeAfter }) as unknown as RuleView,
+      rule: webRuleView({ sources: r.sources, sources_needed: r.sourcesNeeded, witnesses: r.witnesses, threshold: r.threshold, max_age_secs: r.maxAgeSecs, grace_secs: r.graceSecs, mode: r.mode, observe_after: r.observeAfter }) as unknown as RuleView,
     };
   }
   if (r.kind === "pyth_price")
@@ -280,10 +355,10 @@ describe("rules in words and as code (render.rs, view.rs)", () => {
   });
 
   it("web rules: the view's fields (check JSON, check_text, challenge threshold) match rule_json", () => {
-    for (const name of ["web_text", "web_espn", "web_number", "web_floor", "web_floor_lt"]) {
+    for (const name of Object.keys(specs).filter((k) => k.startsWith("web_"))) {
       const { rule } = viewOf(specs[name]);
       const want = ev[name].rule_json;
-      for (const k of ["url", "host", "check", "check_text", "witnesses", "threshold", "max_age_secs", "grace_secs", "mode", "observe_after", "fault_tolerance", "challenge_threshold"]) {
+      for (const k of ["url", "host", "check", "check_text", "sources", "sources_needed", "witnesses", "threshold", "max_age_secs", "grace_secs", "mode", "observe_after", "fault_tolerance", "challenge_threshold"]) {
         expect(rule[k], `${name}.${k}`).toEqual(want[k]);
       }
     }
@@ -345,23 +420,57 @@ describe("rules in words and as code (render.rs, view.rs)", () => {
 
   it("templates are guarded, valid final-result rules, and only exact template rules get a friendly headline", () => {
     const r = specs.web_espn.rule as WebRuleSpec;
+    const s0 = r.sources[0];
     expect(webRuleProblem(r)).toBeNull();
-    expect(recognize({ url: r.url, check: r.check, mode: r.mode })?.id).toBe("espn");
-    expect(recognize({ url: r.url, check: r.check, mode: "before_deadline" })).toBeNull();
-    const noGuard = { ...r, check: { ...r.check, guard: null } } as WebRuleSpec;
+    expect(recognize({ url: s0.url, check: s0.check, mode: r.mode })?.id).toBe("espn");
+    expect(recognize({ url: s0.url, check: s0.check, mode: "before_deadline" })).toBeNull();
+    const noGuard = { ...r, sources: [{ ...s0, check: { ...s0.check, guard: null } as CheckJson }] };
     expect(webRuleProblem(noGuard)).toMatch(/guard/);
     expect(webRuleProblem({ ...r, threshold: 2 })).toMatch(/3 to 4/);
     expect(webRuleProblem({ ...r, witnesses: [...r.witnesses, "0x" + "ee".repeat(20)], threshold: 5 })).toMatch(/4 must sign/);
     expect(webRuleProblem(r, r.observeAfter - r.graceSecs - 1)).toMatch(/earliest final/);
   });
+
+  it("several sources: each is checked, none twice, and sources_needed between 1 and their number", () => {
+    const two = specs.web_two_all.rule as WebRuleSpec;
+    expect(webRuleProblem(two)).toBeNull();
+    expect(webRuleProblem({ ...two, sourcesNeeded: 1 })).toBeNull();
+    expect(webRuleProblem({ ...two, sourcesNeeded: 0 })).toMatch(/between 1 and/);
+    expect(webRuleProblem({ ...two, sourcesNeeded: 3 })).toMatch(/between 1 and/);
+    expect(webRuleProblem({ ...two, sources: [two.sources[0], two.sources[0]] })).toMatch(/same as source 1/);
+    expect(webRuleProblem({ ...two, sources: [...two.sources, two.sources[0], two.sources[1]] })).toMatch(/1 to 3 sources/);
+    expect(webRuleProblem({ ...two, sources: [two.sources[0], { ...two.sources[1], url: "http://insecure.example.com/x" }] })).toMatch(/^Source 2: .*https/);
+    // The advanced editor round-trips a multi-source draft.
+    const d = { sources: two.sources, sourcesNeeded: 1, mode: two.mode, maxAgeSecs: two.maxAgeSecs, graceSecs: two.graceSecs, observeAfter: two.observeAfter };
+    expect(draftFromJson(draftToJson(d))).toEqual(d);
+    // An old one-source document still reads, as every source needed.
+    expect(draftFromJson(draftToJson({ ...d, sources: [two.sources[0]] })).sourcesNeeded).toBe(1);
+  });
+
+  it("the agreement of sources in words", () => {
+    const line = (name: string) => agreementLine(viewOf(specs[name]).rule as never);
+    expect(line("web_two_all")).toBe("Settles when 2 of 2 sources agree; any listed source showing the opposite voids it.");
+    expect(line("web_two_any")).toBe("Settles when any 1 of 2 sources shows the result; any listed source showing the opposite voids it.");
+    expect(line("web_three_two")).toBe("Settles when 2 of 3 sources agree; any listed source showing the opposite voids it.");
+    expect(line("web_espn")).toMatch(/^Settles on this one source/);
+    // A view from before sources were lists still reads as one source.
+    const old = { ...(viewOf(specs.web_espn).rule as Record<string, unknown>) };
+    delete old.sources;
+    delete old.sources_needed;
+    expect(ruleSources(old as never)).toHaveLength(1);
+    expect(ruleText("web_proof", old as never, specs.web_espn.closeTs)).toBe((v.events as Record<string, { rule_text: string }>).web_espn.rule_text);
+  });
 });
 
 describe("price markets (instructions/price.rs)", () => {
   const p = v.price;
-  it("the fixed source, checks and constants match the program", () => {
-    expect(marketDataUrl(p.mint)).toBe(p.market_data_url);
-    expect(volumeCheck(p.mint)).toEqual(p.volume_check);
-    expect(priceCheck(p.mint)).toEqual(p.price_check);
+  it("the fixed sources, checks and constants match the program", () => {
+    expect(PRICE_SOURCES).toBe(p.price_sources);
+    p.sources.forEach((src, i) => {
+      expect(marketDataUrl(p.mint, i)).toBe(src.market_data_url);
+      expect(volumeCheck(p.mint, i)).toEqual(src.volume_check);
+      expect(priceCheck(p.mint, i)).toEqual(src.price_check);
+    });
     expect([MIN_DAILY_VOLUME_USD, VOLUME_MAX_AGE_SECS, PRICE_WITNESS_WINDOW_SECS, MAX_PRICE_GAP_BPS, OPEN_PRICE_MAX_AGE_SECS]).toEqual([
       p.min_daily_volume_usd,
       p.volume_max_age_secs,
@@ -384,7 +493,7 @@ describe("witness statements and signatures", () => {
   for (const w of v.witness) {
     it(`${w.spec} statement (${w.result === 1 ? "holds" : "does not hold"}): borsh, digest and the recovered signer match the program`, () => {
       const r = specs[w.spec].rule as WebRuleSpec;
-      const statement = { url: r.url, check: r.check, fetchedAt: w.fetched_at, httpStatus: w.http_status, contentSha256: w.content_sha256, extracted: w.extracted, result: w.result };
+      const statement = { url: r.sources[0].url, check: r.sources[0].check, fetchedAt: w.fetched_at, httpStatus: w.http_status, contentSha256: w.content_sha256, extracted: w.extracted, result: w.result };
       expect(bytesToHex(encodeStatement(statement))).toBe(w.borsh);
       expect(bytesToHex(statementDigest(statement))).toBe(w.digest);
       expect(recoverAddress(statementDigest(statement), hexToBytes(w.signature))).toBe("0x" + w.address);
@@ -395,7 +504,7 @@ describe("witness statements and signatures", () => {
     const w = v.witness[0];
     const r = specs.web_espn.rule as WebRuleSpec;
     const sighting = { witness: "0x" + w.address, fetched_at: w.fetched_at, http_status: w.http_status, content_sha256: w.content_sha256, extracted: w.extracted, signature: w.signature };
-    const listed = { url: r.url, check: r.check, witnesses: [...r.witnesses, "0x" + w.address] };
+    const listed = { url: r.sources[0].url, check: r.sources[0].check, witnesses: [...r.witnesses, "0x" + w.address] };
     expect(verifySightings(listed, [sighting], 1)[0]).toMatchObject({ ok: true, listed: true });
     expect(verifySightings(listed, [sighting], 2)[0].ok).toBe(false);
     expect(verifySightings({ ...listed, witnesses: r.witnesses }, [sighting], 1)[0]).toMatchObject({ ok: true, listed: false });

@@ -6,7 +6,7 @@ import { closesLine, ErrorNote, Hint, PriceChart, Skeleton, Stat, StatusBadge, Y
 import { OrderTicket } from "../components/OrderTicket";
 import { ClaimList, CompleteSets, HowItSettles, SettlePanel } from "../components/Resolution";
 import { WarningsPanel } from "../components/Warnings";
-import { EvidencePanel, RulesAsCode, SettleExamples, TrustPanel } from "../components/WebProof";
+import { EvidencePanel, RulesAsCode, SettleExamples, SourcesPanel, TrustPanel } from "../components/WebProof";
 import { PRE_CLOSE_HALT_SECS } from "../lib/constants";
 import { useLoad, useSlot } from "../lib/data";
 import { cents, duration, slotsToSeconds, usd, usdCompact, utcDate } from "../lib/format";
@@ -233,6 +233,7 @@ export function MarketPage() {
             </section>
           )}
           {m.rule_kind === "pyth_price" && <PriceFacts m={m} />}
+          {m.rule_kind === "web_proof" && <SourcesPanel m={m} />}
           {m.rule_kind === "web_proof" && <EvidencePanel m={m} slot={slot} />}
           <WarningsPanel m={m} />
           {m.rule_kind === "web_proof" && <TrustPanel m={m} />}

@@ -6,9 +6,9 @@
 import { config } from "./config";
 import { feedById } from "./constants";
 import { fmtScaled, shortAddr } from "./format";
-import type { CmpName, MarketView, RuleKind, RuleView, WebRuleView } from "./types";
+import type { CmpName, MarketView, RuleKind, RuleView, SourceView, WebRuleView } from "./types";
 import { bpsPercent, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceTestSymbol, priceTestWords, pythRule, testOf } from "./price";
-import { CMP_SYMBOL, CMP_WORDS, checkShort, fmtTimeUtc, hostOf, recognize, webRuleSymbolic, webRuleText, webTitle } from "./webproof";
+import { CMP_SYMBOL, CMP_WORDS, checkShort, fmtTimeUtc, hostOf, recognize, ruleSources, sourcesNeeded, webRuleSymbolic, webRuleText, webTitle } from "./webproof";
 
 export { CMP_SYMBOL, CMP_WORDS, fmtTimeUtc };
 const CMP_HOLD: Record<CmpName, string> = { gte: "at least", gt: "more than", lte: "at most", lt: "less than", eq: "exactly", ne: "anything but" };
@@ -155,13 +155,16 @@ export function headline(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts">)
       return `Will the supply of ${who} be ${CMP_HOLD[cmp]} ${tokenAmount(r, Number(r.threshold))} on ${when}?`;
     }
     case "web_proof": {
+      // The headline names the first listed source; the market page lists every one.
       const w = webRule(r);
-      const known = recognize(w);
+      const first = ruleSources(w)[0];
+      if (!first) return `Web market closing ${when}`;
+      const known = recognize({ url: first.url, check: first.check, mode: w.mode });
       if (known) return known.headline(when);
-      if (w.check.type === "text_contains") {
-        return w.mode === "before_deadline" ? `Will ${hostOf(w.url)} show “${w.check.text}” before ${when}?` : `Does ${hostOf(w.url)} show “${w.check.text}” in its final record?`;
+      if (first.check.type === "text_contains") {
+        return w.mode === "before_deadline" ? `Will ${hostOf(first.url)} show “${first.check.text}” before ${when}?` : `Does ${hostOf(first.url)} show “${first.check.text}” in its final record?`;
       }
-      return `${hostOf(w.url)}: ${checkShort(w.check)}${w.mode === "before_deadline" ? ` before ${when}` : ""}?`;
+      return `${hostOf(first.url)}: ${checkShort(first.check)}${w.mode === "before_deadline" ? ` before ${when}` : ""}?`;
     }
     case "question": {
       const t = String(r.text ?? "").trim();
@@ -182,6 +185,20 @@ export function isCollateral(mint: string): boolean {
   return !!config.collateralMint && config.collateralMint === mint;
 }
 
+/** Every source a web market reads (empty for other kinds). */
+export function sourcesOf(m: Pick<MarketView, "rule_kind" | "rule">): SourceView[] {
+  return m.rule_kind === "web_proof" ? ruleSources(webRule(m.rule)) : [];
+}
+
+/** The sources in a few words for a card: "statsapi.mlb.com + site.api.espn.com (all agree)". */
+export function sourcesLabel(m: Pick<MarketView, "rule_kind" | "rule">): string {
+  const list = sourcesOf(m);
+  if (list.length <= 1) return list[0]?.host ?? "";
+  const need = sourcesNeeded(webRule(m.rule));
+  const hosts = [...new Set(list.map((x) => x.host))].join(" + ");
+  return `${hosts} (${need === list.length ? "all agree" : need === 1 ? "any one" : `${need} of ${list.length}`})`;
+}
+
 /** What the outcome follows from, in a sentence. */
 export function sourceLine(m: MarketView): string {
   switch (m.rule_kind) {
@@ -194,8 +211,21 @@ export function sourceLine(m: MarketView): string {
       return "The token account's balance, read straight from Solana at or after close. (Balance markets are retired: no new ones can be created.)";
     case "token_supply":
       return "The token's total supply, read straight from Solana at or after close. (Supply markets are retired: no new ones can be created.)";
-    case "web_proof":
-      return `The signed readings of ${hostOf(String(m.rule.url))} by the ${webRule(m.rule).witnesses.length} witnesses listed when the market was created: ${webRule(m.rule).threshold} must agree. The program checks every signature; no one adjudicates.`;
+    case "web_proof": {
+      const w = webRule(m.rule);
+      const sources = ruleSources(w);
+      const need = sourcesNeeded(w);
+      const hosts = sources.map((x) => x.host).join(sources.length === 2 ? " and " : ", ");
+      const agree =
+        sources.length === 1
+          ? ""
+          : need === sources.length
+            ? `, on each of the ${sources.length} sources`
+            : need === 1
+              ? `, on any one of the ${sources.length} sources`
+              : `, on ${need} of the ${sources.length} sources`;
+      return `The signed readings of ${hosts} by the ${w.witnesses.length} witnesses listed when the market was created: ${w.threshold} must agree${agree}. The program checks every signature; no one adjudicates.`;
+    }
     case "question":
       return "No reading: question markets decided by votes are retired. This one settles INVALID after close, and every token pays half.";
   }

@@ -104,9 +104,12 @@ fn price_vectors(mint: &Pubkey) -> Value {
     .collect();
     json!({
         "mint": mint.to_string(),
-        "market_data_url": p::market_data_url(mint),
-        "volume_check": predicant_sdk::view::check_json(&p::volume_check(mint)),
-        "price_check": predicant_sdk::view::check_json(&p::price_check(mint)),
+        "price_sources": p::PRICE_SOURCES,
+        "sources": (0..p::PRICE_SOURCES).map(|i| json!({
+            "market_data_url": p::market_data_url(mint, i),
+            "volume_check": predicant_sdk::view::check_json(&p::volume_check(mint, i)),
+            "price_check": predicant_sdk::view::check_json(&p::price_check(mint, i)),
+        })).collect::<Vec<_>>(),
         "min_daily_volume_usd": p::MIN_DAILY_VOLUME_USD,
         "volume_max_age_secs": p::VOLUME_MAX_AGE_SECS,
         "price_witness_window_secs": p::PRICE_WITNESS_WINDOW_SECS,
@@ -145,49 +148,119 @@ fn main() {
         ("supply", EventSpec { version: 1, rule: Rule::TokenSupply { mint, cmp: Cmp::Gt, threshold: 1_000_000_000_000 }, close_ts: 1_800_000_000 }),
         ("balance", EventSpec { version: 1, rule: Rule::TokenBalance { account: acct, cmp: Cmp::Gte, threshold: 10_000_000_000 }, close_ts: 1_797_000_000 }),
         ("web_text", EventSpec { version: 1, rule: Rule::WebProof {
-            url: "https://example.org/news/launch".into(),
-            check: WebCheck::TextContains { text: "Launched ✓ Café".into(), marker: "Example News".into(), visible: true, case_insensitive: false },
+            sources: vec![SourceSpec { url: "https://example.org/news/launch".into(),
+            check: WebCheck::TextContains { text: "Launched ✓ Café".into(), marker: "Example News".into(), visible: true, case_insensitive: false } }],
+            sources_needed: 1,
             witnesses: vec![[0x11; 20], [0x22; 20], [0x33; 20]],
             threshold: 3, max_age_secs: 120, grace_secs: 3600, mode: WebMode::BeforeDeadline, observe_after: 0,
         }, close_ts: 1_799_000_000 }),
         ("web_espn", EventSpec { version: 1, rule: Rule::WebProof {
-            url: "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401704567".into(),
+            sources: vec![SourceSpec { url: "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401704567".into(),
             check: WebCheck::Json {
                 guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/header/competitions/0/status/type/completed".into() }, value: "true".into() }),
                 select: JsonSelect::Find { array: "/header/competitions/0/competitors".into(), key: "/team/abbreviation".into(), key_value: "\"BOS\"".into(), field: "/winner".into() },
                 test: JsonTest::Equals { value: "true".into() },
-            },
+            } }],
+            sources_needed: 1,
             witnesses: vec![[0xaa; 20], [0xbb; 20], [0xcc; 20], [0xdd; 20]],
             threshold: 3, max_age_secs: 300, grace_secs: 86_400, mode: WebMode::FinalResult, observe_after: 1_799_109_000,
         }, close_ts: 1_799_100_000 }),
         ("web_number", EventSpec { version: 1, rule: Rule::WebProof {
-            url: "https://api.weather.gov/stations/KNYC/observations/latest".into(),
+            sources: vec![SourceSpec { url: "https://api.weather.gov/stations/KNYC/observations/latest".into(),
             check: WebCheck::Json {
                 guard: None,
                 select: JsonSelect::Pointer { pointer: "/properties/temperature/value".into() },
                 test: JsonTest::Number { cmp: Cmp::Gte, value: -125, decimals: 1, allow_string: true },
-            },
+            } }],
+            sources_needed: 1,
             witnesses: vec![[0x01; 20]],
             threshold: 1, max_age_secs: 600, grace_secs: 7200, mode: WebMode::BeforeDeadline, observe_after: 1_799_150_000,
         }, close_ts: 1_799_200_000 }),
         ("pyth_ne", EventSpec { version: 1, rule: price(feed_id, 0, wsol, PriceTest::Level { cmp: Cmp::Ne, level: 5 }, 1, 1, four[..3].to_vec(), 3), close_ts: 1_765_000_000 }),
         // The program's own volume check (JsonTest::Floor), read by a price market's witnesses.
         ("web_floor", EventSpec { version: 1, rule: Rule::WebProof {
-            url: predicant::instructions::price::market_data_url(&wsol),
-            check: predicant::instructions::price::volume_check(&wsol),
+            sources: vec![SourceSpec { url: predicant::instructions::price::market_data_url(&wsol, 0),
+            check: predicant::instructions::price::volume_check(&wsol, 0) }],
+            sources_needed: 1,
             witnesses: four.clone(),
             threshold: 3, max_age_secs: 600, grace_secs: 3600, mode: WebMode::FinalResult, observe_after: 0,
         }, close_ts: 1_796_600_000 }),
         ("web_floor_lt", EventSpec { version: 1, rule: Rule::WebProof {
-            url: "https://api.example.org/v1/level".into(),
+            sources: vec![SourceSpec { url: "https://api.example.org/v1/level".into(),
             check: WebCheck::Json {
                 guard: None,
                 select: JsonSelect::Find { array: "/items".into(), key: "/id".into(), key_value: "7".into(), field: "/value".into() },
                 test: JsonTest::Floor { cmp: Cmp::Lt, value: -42 },
-            },
+            } }],
+            sources_needed: 1,
             witnesses: vec![[0x05; 20]],
             threshold: 1, max_age_secs: 300, grace_secs: 600, mode: WebMode::BeforeDeadline, observe_after: 1_796_650_000,
         }, close_ts: 1_796_700_000 }),
+        // Two sources, both must agree: MLB's own Stats API and ESPN's summary of the same game, by side.
+        ("web_two_all", EventSpec { version: 1, rule: Rule::WebProof {
+            sources: vec![
+                SourceSpec {
+                    url: "https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk=778412".into(),
+                    check: WebCheck::Json {
+                        guard: Some(JsonGuard {
+                            select: JsonSelect::Find { array: "/dates/0/games".into(), key: "/gamePk".into(), key_value: "778412".into(), field: "/status/abstractGameState".into() },
+                            value: "\"Final\"".into(),
+                        }),
+                        select: JsonSelect::Find { array: "/dates/0/games".into(), key: "/gamePk".into(), key_value: "778412".into(), field: "/teams/home/isWinner".into() },
+                        test: JsonTest::Equals { value: "true".into() },
+                    },
+                },
+                SourceSpec {
+                    url: "https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/summary?event=401816943".into(),
+                    check: WebCheck::Json {
+                        guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/header/competitions/0/status/type/completed".into() }, value: "true".into() }),
+                        select: JsonSelect::Find { array: "/header/competitions/0/competitors".into(), key: "/homeAway".into(), key_value: "\"home\"".into(), field: "/winner".into() },
+                        test: JsonTest::Equals { value: "true".into() },
+                    },
+                },
+            ],
+            sources_needed: 2,
+            witnesses: vec![[0xaa; 20], [0xbb; 20], [0xcc; 20], [0xdd; 20]],
+            threshold: 3, max_age_secs: 300, grace_secs: 172_800, mode: WebMode::FinalResult, observe_after: 1_799_310_000,
+        }, close_ts: 1_799_300_000 }),
+        // Two sources, any one is enough (a before-deadline reading; one text check, one JSON check).
+        ("web_two_any", EventSpec { version: 1, rule: Rule::WebProof {
+            sources: vec![
+                SourceSpec {
+                    url: "https://api.weather.gov/stations/KNYC/observations/latest".into(),
+                    check: WebCheck::Json {
+                        guard: None,
+                        select: JsonSelect::Pointer { pointer: "/properties/temperature/value".into() },
+                        test: JsonTest::Number { cmp: Cmp::Gte, value: 300, decimals: 1, allow_string: false },
+                    },
+                },
+                SourceSpec {
+                    url: "https://example.org/weather/central-park".into(),
+                    check: WebCheck::TextContains { text: "30 °C".into(), marker: "Central Park".into(), visible: true, case_insensitive: true },
+                },
+            ],
+            sources_needed: 1,
+            witnesses: vec![[0x11; 20], [0x22; 20], [0x33; 20], [0x44; 20]],
+            threshold: 3, max_age_secs: 300, grace_secs: 21_600, mode: WebMode::BeforeDeadline, observe_after: 0,
+        }, close_ts: 1_799_400_000 }),
+        // Three sources, at least two must agree.
+        ("web_three_two", EventSpec { version: 1, rule: Rule::WebProof {
+            sources: vec![
+                SourceSpec { url: predicant::instructions::price::market_data_url(&wsol, 0), check: predicant::instructions::price::volume_check(&wsol, 0) },
+                SourceSpec { url: predicant::instructions::price::market_data_url(&wsol, 1), check: predicant::instructions::price::volume_check(&wsol, 1) },
+                SourceSpec {
+                    url: "https://api.example.org/v1/level".into(),
+                    check: WebCheck::Json {
+                        guard: None,
+                        select: JsonSelect::Find { array: "/items".into(), key: "/id".into(), key_value: "7".into(), field: "/value".into() },
+                        test: JsonTest::Floor { cmp: Cmp::Lt, value: -42 },
+                    },
+                },
+            ],
+            sources_needed: 2,
+            witnesses: four.clone(),
+            threshold: 3, max_age_secs: 600, grace_secs: 3600, mode: WebMode::FinalResult, observe_after: 0,
+        }, close_ts: 1_799_500_000 }),
     ];
     let mut ev = serde_json::Map::new();
     for (name, s) in &specs {
@@ -291,9 +364,9 @@ fn main() {
     let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
     let address = address_of(&key);
     let by = |name: &str| specs.iter().find(|(n, _)| *n == name).unwrap().1.rule.clone();
-    let espn = match &by("web_espn") { Rule::WebProof { url, check, .. } => (url.clone(), check.clone()), _ => unreachable!() };
-    let text = match &by("web_text") { Rule::WebProof { url, check, .. } => (url.clone(), check.clone()), _ => unreachable!() };
-    let floor = match &by("web_floor") { Rule::WebProof { url, check, .. } => (url.clone(), check.clone()), _ => unreachable!() };
+    let espn = match &by("web_espn") { Rule::WebProof { sources, .. } => (sources[0].url.clone(), sources[0].check.clone()), _ => unreachable!() };
+    let text = match &by("web_text") { Rule::WebProof { sources, .. } => (sources[0].url.clone(), sources[0].check.clone()), _ => unreachable!() };
+    let floor = match &by("web_floor") { Rule::WebProof { sources, .. } => (sources[0].url.clone(), sources[0].check.clone()), _ => unreachable!() };
     let mut witness_vectors = vec![];
     for (i, (url, check, extracted, result)) in [
         (espn.0.clone(), espn.1.clone(), "true".to_string(), web_result::HOLDS),

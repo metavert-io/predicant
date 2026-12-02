@@ -27,19 +27,32 @@ export const OPEN_PRICE_MAX_AGE_SECS = 60;
 /** web::CLOCK_SKEW_SECS */
 export const CLOCK_SKEW_SECS = 30;
 
-/** price::market_data_url: the public source both checks read for a mint. */
-export function marketDataUrl(mint: string): string {
-  return `https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=${mint}&vs_currencies=usd&include_24hr_vol=true`;
+/** price::PRICE_SOURCES: how many fixed public sources the opening checks may read (any one is enough). */
+export const PRICE_SOURCES = 2;
+/** The fixed sources by index, for people: 0 = CoinGecko (every venue), 1 = GeckoTerminal (Solana's on-chain pools). */
+export const PRICE_SOURCE_NAMES = ["CoinGecko", "GeckoTerminal"] as const;
+
+/**
+ * price::market_data_url: the public source `source` of a mint's US-dollar
+ * price and 24-hour volume. 0 = CoinGecko's simple token price, 1 =
+ * GeckoTerminal's token endpoint (values there are JSON strings).
+ */
+export function marketDataUrl(mint: string, source: number): string {
+  return source === 0
+    ? `https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=${mint}&vs_currencies=usd&include_24hr_vol=true`
+    : `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${mint}`;
 }
 
-/** price::volume_check: the day's volume (whole dollars) ≥ the minimum. */
-export function volumeCheck(mint: string): CheckJson {
-  return { type: "json", guard: null, select: { type: "pointer", pointer: `/${mint}/usd_24h_vol` }, test: { type: "floor", cmp: "gte", value: MIN_DAILY_VOLUME_USD } };
+/** price::volume_check: the day's volume (whole dollars) ≥ the minimum, read from source `source`. */
+export function volumeCheck(mint: string, source: number): CheckJson {
+  const pointer = source === 0 ? `/${mint}/usd_24h_vol` : "/data/attributes/volume_usd/h24";
+  return { type: "json", guard: null, select: { type: "pointer", pointer }, test: { type: "floor", cmp: "gte", value: MIN_DAILY_VOLUME_USD } };
 }
 
-/** price::price_check: any non-negative price (its value is compared with Pyth by the program). */
-export function priceCheck(mint: string): CheckJson {
-  return { type: "json", guard: null, select: { type: "pointer", pointer: `/${mint}/usd` }, test: { type: "floor", cmp: "gte", value: 0 } };
+/** price::price_check: any non-negative price (its value is compared with Pyth by the program), read from source `source`. */
+export function priceCheck(mint: string, source: number): CheckJson {
+  const pointer = source === 0 ? `/${mint}/usd` : "/data/attributes/price_usd";
+  return { type: "json", guard: null, select: { type: "pointer", pointer }, test: { type: "floor", cmp: "gte", value: 0 } };
 }
 
 /**
@@ -137,7 +150,7 @@ export function pythRuleView(r: { feed_id: string; expo: number; mint: string; t
     witnesses: r.witnesses,
     threshold: r.threshold,
     fault_tolerance: faultTolerance(r.witnesses.length, r.threshold),
-    volume_source: marketDataUrl(r.mint),
+    volume_sources: Array.from({ length: PRICE_SOURCES }, (_, i) => marketDataUrl(r.mint, i)),
     min_daily_volume_usd: MIN_DAILY_VOLUME_USD,
     max_price_gap_bps: MAX_PRICE_GAP_BPS,
   };

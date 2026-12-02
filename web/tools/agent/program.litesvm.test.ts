@@ -147,7 +147,7 @@ describe.skipIf(!ready)("the app's transactions against the program (LiteSVM)", 
     const spec: EventSpec = {
       version: 1,
       closeTs,
-      rule: { kind: "web_proof", url: d.url, check: d.check, witnesses, threshold: 3, maxAgeSecs: d.maxAgeSecs, graceSecs: d.graceSecs, mode: d.mode, observeAfter: closeTs + 9_000 },
+      rule: { kind: "web_proof", sources: d.sources, sourcesNeeded: 1, witnesses, threshold: 3, maxAgeSecs: d.maxAgeSecs, graceSecs: d.graceSecs, mode: d.mode, observeAfter: closeTs + 9_000 },
     };
     const params: CreateParams = {
       b: 100n * USDC,

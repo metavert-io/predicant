@@ -1,13 +1,26 @@
-import { CheckCircle, Code, FileMagnifyingGlass, Robot, SealCheck, ShieldWarning, Terminal, UsersThree, Warning, XCircle } from "@phosphor-icons/react";
+import { CheckCircle, Code, FileMagnifyingGlass, Globe, Robot, SealCheck, ShieldWarning, Terminal, UsersThree, Warning, XCircle } from "@phosphor-icons/react";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useData, useLoad } from "../lib/data";
 import { duration, relative, shortAddr, usd, utcDate } from "../lib/format";
 import { ruleSymbolic, webRule } from "../lib/render";
-import type { EvidenceView, MarketView, SightingView, WitnessView } from "../lib/types";
+import type { EvidenceView, MarketView, SightingView, SourceEvidenceView, SourceView, WebSourceView, WitnessView } from "../lib/types";
 import { config } from "../lib/config";
 import { MAX_EXTRACTED_BYTES, STATEMENT_VERSION } from "../lib/eventspec";
-import { claimResults, faultTolerance, settleExamples, SignatureCheck, verifySightings, WITNESS_PAY_WINDOW_SECS } from "../lib/webproof";
+import {
+  agreementLine,
+  claimResults,
+  evidenceBySource,
+  evidenceComplete,
+  faultTolerance,
+  ruleSources,
+  settleExamples,
+  SignatureCheck,
+  sourcesNeeded,
+  urlHost,
+  verifySightings,
+  WITNESS_PAY_WINDOW_SECS,
+} from "../lib/webproof";
 import { ExplorerLink, Hint } from "./bits";
 import { CopyButton } from "./CodeBlock";
 
@@ -175,39 +188,71 @@ function Fact({ k, children }: { k: string; children: ReactNode }) {
   );
 }
 
-const OUTCOME_COLOR = { yes: "var(--yes)", no: "var(--no)", invalid: "var(--p-accent)" } as const;
+const OUTCOME_COLOR = { yes: "var(--yes)", no: "var(--no)", invalid: "var(--p-accent)", waiting: "var(--p-muted)" } as const;
 
-/** What the evidence settles the market as: the claim, or INVALID once f + 1 witnesses challenged it. */
-export function settlesAs(e: EvidenceView): "yes" | "no" | "invalid" {
-  return e.settles ?? (e.challenged ? "invalid" : e.claim_outcome);
+/** What the evidence settles the market as: the claim, INVALID once f + 1 witnesses challenged it, or "waiting" until enough sources showed it. */
+export function settlesAs(e: EvidenceView): "yes" | "no" | "invalid" | "waiting" {
+  if (e.challenged) return "invalid";
+  if (!evidenceComplete(e)) return "waiting";
+  const s = e.settles;
+  return s === "yes" || s === "no" || s === "invalid" ? s : e.claim_outcome;
+}
+
+/** "statsapi.mlb.com and site.api.espn.com", "a, b and c". */
+function andList(items: string[]): string {
+  return items.length <= 2 ? items.join(" and ") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
 /** Where the evidence stands now, in one line, with what (and when) comes next. */
 function phase(m: MarketView, e: EvidenceView, slot: number, now: number): { title: string; body: ReactNode; cmd?: string } {
   const claim = e.claim_outcome.toUpperCase();
   const r = webRule(m.rule);
+  const count = ruleSources(r).length;
+  const need = sourcesNeeded(r);
+  const shown = evidenceBySource(e).length;
+  const complete = evidenceComplete(e);
+  const challengedOn = e.challenge_source != null && count > 1 ? ` on source ${e.challenge_source + 1}` : "";
   if (m.status === "settled") {
     return {
-      title: e.challenged ? "Settled INVALID after a challenge" : `Settled ${m.outcome.toUpperCase()}`,
+      title: e.challenged ? "Settled INVALID after a challenge" : !complete ? "Settled INVALID: too few sources" : `Settled ${m.outcome.toUpperCase()}`,
       body: e.challenged
-        ? `${e.challenge_sightings.length} listed witnesses signed the opposite reading within the same minute as the claim, so at least one honest witness disagreed. Nothing was forfeited.`
-        : "No f + 1 listed witnesses contradicted the claim in its window.",
+        ? `${e.challenge_sightings.length} listed witnesses signed the opposite reading${challengedOn} within the same minute as the claim, so at least one honest witness disagreed. Nothing was forfeited.`
+        : !complete
+          ? `Only ${shown} of the ${need} sources needed showed the claim before the evidence deadline, so nobody showed the outcome. Every token pays 0.50.`
+          : "No f + 1 listed witnesses contradicted the claim in its window.",
     };
   }
   const end = m.observation?.challenge_end_slot ?? 0;
-  const open = slot > 0 && slot < end;
+  const open = complete && slot > 0 && slot < end;
   if (e.challenged) {
     return {
       title: "Challenged: settles INVALID",
       body: open ? (
         <>
-          {e.challenge_sightings.length} listed witnesses signed the opposite within the same minute as the claim. Anyone can settle once the window ends in{" "}
+          {e.challenge_sightings.length} listed witnesses signed the opposite{challengedOn} within the same minute as the claim. Anyone can settle once the window ends in{" "}
           <TsCountdown until={now + ((end - slot) * 400) / 1000} />; every token then pays 0.50.
         </>
       ) : (
-        `${e.challenge_sightings.length} listed witnesses signed the opposite within the same minute as the claim. Anyone can settle now; every token pays 0.50.`
+        `${e.challenge_sightings.length} listed witnesses signed the opposite${challengedOn} within the same minute as the claim. Anyone can settle now; every token pays 0.50.`
       ),
       cmd: open ? undefined : `predicant settle ${m.address}`,
+    };
+  }
+  if (!complete) {
+    const deadline = m.close_ts + r.grace_secs;
+    const late = now > deadline;
+    return {
+      title: `${claim} shown on ${shown} of ${need} sources needed`,
+      body: late ? (
+        `Too few sources showed the claim before the evidence deadline (${utcDate(deadline)}). Anyone can settle the market INVALID now; every token pays 0.50.`
+      ) : (
+        <>
+          Trading has stopped. The challenge window starts once {need} sources have each shown {claim}; readings from the others can be posted for{" "}
+          <TsCountdown until={deadline} /> more. If too few sources show it by then, the market settles INVALID. A challenge with f + 1 = {r.challenge_threshold} opposite
+          readings on any listed source voids it at once.
+        </>
+      ),
+      cmd: late ? `predicant settle ${m.address}` : `predicant prove ${m.address}`,
     };
   }
   if (open) {
@@ -215,8 +260,9 @@ function phase(m: MarketView, e: EvidenceView, slot: number, now: number): { tit
       title: `${claim} claimed: challenge window open`,
       body: (
         <>
+          {count > 1 && <>{need === count ? `All ${count}` : `${shown} of ${count}`} sources have shown it. </>}
           For about <TsCountdown until={now + ((end - slot) * 400) / 1000} />, {r.challenge_threshold} listed witness{r.challenge_threshold === 1 ? "" : "es"} who saw the opposite
-          within the same minute can challenge it. A challenge makes the market settle INVALID.
+          {count > 1 ? " on any listed source" : ""} within the same minute can challenge it. A challenge makes the market settle INVALID.
         </>
       ),
       cmd: `predicant challenge ${m.address}`,
@@ -225,22 +271,189 @@ function phase(m: MarketView, e: EvidenceView, slot: number, now: number): { tit
   return { title: `${claim} claimed: window closed`, body: "No challenge arrived in time. Anyone can settle the market now.", cmd: `predicant settle ${m.address}` };
 }
 
-/** The evidence a web-proof market was (or is being) settled on, and an in-browser check of every signature. */
+/** The readings of one result a source's on-chain record has counted, as a thin bar. */
+export function SourceReadingsBar({ s }: { s: WebSourceView }) {
+  const parts: Array<[number, string, string]> = [
+    [s.sightings.holds, "var(--yes)", "check held"],
+    [s.sightings.does_not_hold, "var(--no)", "did not hold"],
+    [s.sightings.malformed, "var(--p-accent)", "unreadable"],
+    [s.sightings.fetch_failed, "var(--p-muted)", "fetch failed"],
+  ];
+  const total = parts.reduce((a, [n]) => a + n, 0);
+  if (!total) return null;
+  return (
+    <div className="flex h-1.5 w-full overflow-hidden rounded-full" role="img" aria-label={parts.map(([n, , l]) => `${n} ${l}`).join(", ")}>
+      {parts.map(([n, c, l]) => (n ? <div key={l} style={{ width: `${(n / total) * 100}%`, background: c }} /> : null))}
+    </div>
+  );
+}
+
+/** A listed source's lowercase host, as its on-chain record (WebSource, seeded by sha256(host)) is keyed. */
+const recordHost = (src: SourceView) => urlHost(src.url) ?? src.host.toLowerCase();
+
+/** Where one source stands in the posted evidence. */
+function sourceState(e: EvidenceView | null | undefined, index: number): { posted: SourceEvidenceView | null; challenged: boolean } {
+  if (!e) return { posted: null, challenged: false };
+  return { posted: evidenceBySource(e).find((g) => g.source === index) ?? null, challenged: e.challenged && (e.challenge_source ?? 0) === index };
+}
+
+/**
+ * Every source a web market reads, exactly: the host, the full URL, what is
+ * checked there, the source's public record on chain, and the agreement rule
+ * that turns their readings into an outcome.
+ */
+export function SourcesPanel({ m }: { m: MarketView }) {
+  const r = webRule(m.rule);
+  const sources = ruleSources(r);
+  const need = sourcesNeeded(r);
+  const records = useLoad((s) => s.sources(), [], { refreshMs: 60_000 });
+  const e = m.evidence;
+  const claim = e?.claim_outcome.toUpperCase();
+  const sharedHost = new Set(sources.map(recordHost)).size < sources.length;
+  return (
+    <section className="card p-5 sm:p-6" aria-labelledby="sources">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Globe size={22} style={{ color: "var(--p-accent)" }} aria-hidden />
+          <h2 id="sources" className="text-[24px]">
+            {sources.length === 1 ? "What it reads" : `What it reads: ${sources.length} sources`}
+          </h2>
+        </div>
+        {sources.length > 1 && (
+          <span className="num rounded-sm px-2 py-1 text-[13px] font-medium text-soft" style={{ background: "rgb(255 255 255 / .06)" }}>
+            {need === sources.length ? `${need} of ${sources.length} must agree` : need === 1 ? `any 1 of ${sources.length}` : `${need} of ${sources.length} must agree`}
+          </span>
+        )}
+      </div>
+      <p className="mt-3 text-[16px] leading-relaxed text-soft">{agreementLine(r)}</p>
+      <p className="mt-1 text-[14px] leading-relaxed text-muted">
+        {sources.length === 1
+          ? `The same ${r.witnesses.length} listed witnesses fetch this one page; ${r.threshold} of them must sign the same result.`
+          : `The same ${r.witnesses.length} listed witnesses fetch every source, and each source needs its own ${r.threshold} signed readings of the same result. The creator chose these sources; whether they are truly independent is for you to judge.`}
+      </p>
+
+      <ol className="mt-5 grid list-none grid-cols-1 gap-3 p-0">
+        {sources.map((src, i) => {
+          const host = recordHost(src);
+          const rec = records.data?.find((x) => x.host.toLowerCase() === host) ?? null;
+          const st = sourceState(e, i);
+          return (
+            <li key={`${i}-${src.url}`} className="min-w-0 rounded-md border border-line p-4">
+              <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+                <p className="min-w-0">
+                  {sources.length > 1 && <span className="label mr-2">Source {i + 1}</span>}
+                  <span className="num break-all text-[17px]">{src.host}</span>
+                </p>
+                {e && (
+                  <span className="shrink-0 text-[13px]">
+                    {st.challenged ? (
+                      <span className="inline-flex items-center gap-1" style={{ color: "var(--p-accent)" }}>
+                        <ShieldWarning size={15} weight="fill" aria-hidden /> showed the opposite
+                      </span>
+                    ) : st.posted ? (
+                      <span className="inline-flex items-center gap-1" style={{ color: e.claim_outcome === "yes" ? "var(--yes)" : "var(--no)" }}>
+                        <CheckCircle size={15} weight="fill" aria-hidden /> showed {claim} ({st.posted.sightings.length} readings)
+                      </span>
+                    ) : (
+                      <span className="text-muted">no readings posted</span>
+                    )}
+                  </span>
+                )}
+              </div>
+              <div className="mt-2 flex min-w-0 items-start gap-1">
+                <a className="link num min-w-0 flex-1 break-all text-[13px]" href={src.url} target="_blank" rel="noreferrer">
+                  GET {src.url}
+                </a>
+                <CopyButton text={src.url} label="source URL" />
+              </div>
+              <p className="mt-2 text-[15px] leading-relaxed [overflow-wrap:anywhere]">
+                <span className="text-muted">Checks that </span>
+                {src.check_text}.
+              </p>
+              <div className="mt-3 border-t border-line pt-3">
+                {records.error && !records.data ? (
+                  <p className="text-[13px] text-muted">The source records couldn't be loaded: {records.error}</p>
+                ) : !records.data ? (
+                  <p className="text-[13px] text-muted">Loading this source's record…</p>
+                ) : !rec ? (
+                  <p className="text-[13px] text-muted">
+                    No record on chain yet: witness-signed evidence from {host} has never been posted. The record starts with the first evidence.
+                  </p>
+                ) : (
+                  <>
+                    <p className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-muted">
+                      <span>
+                        Record of {host}
+                        <Hint>
+                          An observation history written only by witness-signed evidence, shared by every market that reads this host. Counts, not a rating: it has no effect on how
+                          any market settles.
+                        </Hint>
+                      </span>
+                      <ExplorerLink id={rec.account}>record account</ExplorerLink>
+                    </p>
+                    <dl className="mt-2 grid grid-cols-3 gap-3 text-[14px]">
+                      <div>
+                        <dt className="text-[12px] leading-tight text-muted">Settled YES</dt>
+                        <dd className="num m-0">{rec.proofs}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[12px] leading-tight text-muted">Disagreements</dt>
+                        <dd className="num m-0" style={rec.disagreements ? { color: "var(--p-accent)" } : undefined}>
+                          {rec.disagreements}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[12px] leading-tight text-muted">Retractions</dt>
+                        <dd className="num m-0" style={rec.retractions ? { color: "var(--p-accent)" } : undefined}>
+                          {rec.retractions}
+                        </dd>
+                      </div>
+                    </dl>
+                    <div className="mt-3">
+                      <SourceReadingsBar s={rec} />
+                    </div>
+                    <p className="num mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-soft">
+                      <span style={{ color: "var(--yes)" }}>{rec.sightings.holds} held</span>
+                      <span style={{ color: "var(--no)" }}>{rec.sightings.does_not_hold} did not hold</span>
+                      <span style={{ color: "var(--p-accent)" }}>{rec.sightings.malformed} unreadable</span>
+                      <span className="text-muted">{rec.sightings.fetch_failed} fetch failed</span>
+                    </p>
+                  </>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {sharedHost && <p className="mt-3 text-[13px] text-muted">Two sources share a host, so they share one record: its counts cover both.</p>}
+      <p className="mt-3 text-[13px] text-muted">
+        <Link to="/sources" className="link">
+          Every web source
+        </Link>{" "}
+        and what witnesses have seen there.
+      </p>
+    </section>
+  );
+}
+
+/** The evidence a web-proof market was (or is being) settled on, per source, and an in-browser check of every signature. */
 export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
   const { read } = useData();
   const now = useClock();
   const e = m.evidence;
   const witnesses = useLoad((s) => s.witnesses(), [], { refreshMs: 120_000 });
-  const [checks, setChecks] = useState<{ claim: SignatureCheck[]; challenge: SignatureCheck[] } | null>(null);
+  const [checks, setChecks] = useState<{ claim: Record<number, SignatureCheck[]>; challenge: SignatureCheck[] } | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const rule = webRule(m.rule);
-  const key = e ? `${e.posted_slot}-${e.challenged_ts}` : "";
+  const sources = ruleSources(rule);
+  const need = sourcesNeeded(rule);
+  const key = e ? `${e.posted_slot}-${e.challenged_ts}-${evidenceBySource(e).length}` : "";
   useEffect(() => setChecks(null), [key]);
 
   const verified = useMemo(() => {
     if (!checks) return null;
-    const all = [...checks.claim, ...checks.challenge];
+    const all = [...Object.values(checks.claim).flat(), ...checks.challenge];
     return { ok: all.filter((c) => c.ok && c.listed).length, total: all.length };
   }, [checks]);
 
@@ -248,6 +461,9 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
     const closed = m.close_ts <= now;
     const grace = m.close_ts + rule.grace_secs;
     const from = rule.observe_after > 0 ? rule.observe_after : 0;
+    const hosts = andList([...new Set(sources.map((x) => x.host))]);
+    const where = sources.length === 1 ? hosts : need === sources.length ? `each of ${hosts}` : need === 1 ? `any of ${hosts}` : `${need} of ${hosts}`;
+    const perSource = sources.length > 1 ? " for each source" : "";
     return (
       <section className="card p-5 sm:p-6" aria-labelledby="evidence">
         <div className="flex items-center gap-2">
@@ -258,10 +474,10 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
         </div>
         <p className="mt-3 text-soft">
           {rule.mode === "final_result"
-            ? `No evidence yet. Once ${rule.host} publishes the final record, any keeper can collect ${rule.threshold} of ${rule.witnesses.length} witness signatures and post them; the first evidence stops trading.`
+            ? `No evidence yet. Once ${where} publishes the final record, any keeper can collect ${rule.threshold} of ${rule.witnesses.length} witness signatures${perSource} and post them; the first evidence stops trading.`
             : closed
               ? `No evidence yet. NO evidence can be posted from ${utcDate(m.close_ts + rule.max_age_secs)}; YES evidence must have been fetched before close.`
-              : `No evidence yet. YES evidence is ${rule.threshold} signed readings fetched before close showing the check holds.`}{" "}
+              : `No evidence yet. YES evidence is ${rule.threshold} signed readings${perSource} fetched before close showing the check holds.`}{" "}
           {from > 0 && <>Readings fetched before {utcDate(from)} don't count. </>}
           {now > grace ? "The grace period is over, so the market can be settled INVALID." : closed ? <>Evidence can be posted for <TsCountdown until={grace} /> more.</> : null}
         </p>
@@ -275,6 +491,11 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
   const { claim: claimResult, challenge: challengeResult } = claimResults(e);
   const p = phase(m, e, slot, now);
   const outcome = settlesAs(e);
+  const groups = evidenceBySource(e);
+  const complete = evidenceComplete(e);
+  const readings = groups.reduce((a, g) => a + g.sightings.length, 0);
+  const challengeSrc = e.challenge_source ?? 0;
+  const multi = sources.length > 1;
 
   async function verify() {
     setVerifying(true);
@@ -283,7 +504,16 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
       // Signatures come from the record on chain (the gateway's view leaves them out).
       const full = await read((s) => s.evidence(m));
       if (!full) throw new Error("No evidence record was found on chain for this market.");
-      setChecks({ claim: verifySightings(rule, full.sightings, claimResult), challenge: verifySightings(rule, full.challenge_sightings, challengeResult) });
+      // Each reading is checked against the statement of the source it read.
+      const claim: Record<number, SignatureCheck[]> = {};
+      for (const g of evidenceBySource(full)) {
+        const src = sources[g.source];
+        if (!src) throw new Error(`The evidence names source ${g.source + 1}, which this market doesn't list.`);
+        claim[g.source] = verifySightings({ url: src.url, check: src.check, witnesses: rule.witnesses }, g.sightings, claimResult);
+      }
+      const cs = sources[full.challenge_source ?? 0];
+      const challenge = cs ? verifySightings({ url: cs.url, check: cs.check, witnesses: rule.witnesses }, full.challenge_sightings, challengeResult) : [];
+      setChecks({ claim, challenge });
     } catch (err) {
       setVerifyError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -301,7 +531,7 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
           </h2>
         </div>
         <span className="rounded-sm px-2 py-1 text-[13px] font-medium" style={{ color: OUTCOME_COLOR[outcome], background: "rgb(255 255 255 / .06)" }}>
-          Settles {outcome.toUpperCase()}
+          {outcome === "waiting" ? "Waiting for more sources" : `Settles ${outcome.toUpperCase()}`}
         </span>
       </div>
 
@@ -325,22 +555,66 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
         <Fact k="Posted by">
           <ExplorerLink id={e.posted_by} />
         </Fact>
-        <Fact k="Posted">{relative(e.posted_ts)}</Fact>
-        <Fact k="Readings">
-          <span className="num">
-            {e.sightings.length} (needs {rule.threshold} of {rule.witnesses.length})
-          </span>
-        </Fact>
+        <Fact k="First posted">{relative(e.posted_ts)}</Fact>
+        {multi ? (
+          <Fact k="Sources shown">
+            <span className="num">
+              {groups.length} of {need} needed
+            </span>
+            <span className="block text-[13px]" style={{ color: complete ? "var(--yes)" : "var(--p-muted)" }}>
+              {complete ? "complete" : "not complete yet"}
+            </span>
+          </Fact>
+        ) : (
+          <Fact k="Readings">
+            <span className="num">
+              {readings} (needs {rule.threshold} of {rule.witnesses.length})
+            </span>
+          </Fact>
+        )}
       </dl>
 
-      <h3 className="mt-6 text-[18px]">Claim readings</h3>
-      <SightingTable rows={e.sightings} witnesses={witnesses.data} checks={checks?.claim ?? null} label="Claim readings" />
+      {multi && (
+        <ol className="mt-5 grid list-none grid-cols-1 gap-2 p-0 sm:grid-cols-3" aria-label="Sources in this claim">
+          {sources.map((src, i) => {
+            const st = sourceState(e, i);
+            const color = st.challenged ? "var(--p-accent)" : st.posted ? (e.claim_outcome === "yes" ? "var(--yes)" : "var(--no)") : "var(--line-strong)";
+            return (
+              <li key={i} className="min-w-0 rounded-md border border-line px-3 py-2.5" style={{ borderLeft: `3px solid ${color}` }}>
+                <p className="label">Source {i + 1}</p>
+                <p className="num truncate text-[14px]" title={src.url}>
+                  {src.host}
+                </p>
+                <p className="text-[13px]" style={{ color: st.posted || st.challenged ? color : undefined }}>
+                  {st.challenged ? "showed the opposite" : st.posted ? `showed ${e.claim_outcome.toUpperCase()}, ${st.posted.sightings.length} readings` : <span className="text-muted">not posted yet</span>}
+                </p>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      {groups.map((g) => {
+        const src = sources[g.source];
+        return (
+          <div key={g.source} className={multi ? "mt-6 border-t border-line pt-5" : "mt-6"}>
+            <h3 className="text-[18px]">{multi ? `Claim readings · source ${g.source + 1}` : "Claim readings"}</h3>
+            {multi && src && (
+              <p className="num mt-1 break-all text-[13px] text-muted">
+                GET {src.url} · {g.sightings.length} of {rule.threshold} needed
+              </p>
+            )}
+            <SightingTable rows={g.sightings} witnesses={witnesses.data} checks={checks?.claim[g.source] ?? null} label={multi ? `Claim readings, source ${g.source + 1}` : "Claim readings"} />
+          </div>
+        );
+      })}
 
       {e.challenged && (
         <div className="mt-6 border-t border-line pt-5">
           <h3 className="flex items-center gap-2 text-[18px]">
-            <ShieldWarning size={20} style={{ color: "var(--p-accent)" }} aria-hidden /> Challenge readings
+            <ShieldWarning size={20} style={{ color: "var(--p-accent)" }} aria-hidden /> Challenge readings{multi ? ` · source ${challengeSrc + 1}` : ""}
           </h3>
+          {multi && sources[challengeSrc] && <p className="num mt-1 break-all text-[13px] text-muted">GET {sources[challengeSrc].url}</p>}
           <dl className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-4">
             <Fact k="Challenger">{e.challenger ? <ExplorerLink id={e.challenger} /> : "–"}</Fact>
             <Fact k="Challenged">{relative(e.challenged_ts)}</Fact>
@@ -373,9 +647,9 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
         )}
       </div>
       <p className="mt-2 text-[13px] leading-relaxed text-muted">
-        Your browser rebuilds each statement (version {STATEMENT_VERSION}, value at most {MAX_EXTRACTED_BYTES} bytes) from the market's rule and the witness's reading, hashes it as
-        keccak256("predicant-witness-statement-v2" ‖ borsh(statement)) and recovers the secp256k1 key that signed it. No server is trusted: the signatures are read from the
-        evidence account on Solana. <ExplorerLink id={m.address}>Market account</ExplorerLink>
+        Your browser rebuilds each statement (version {STATEMENT_VERSION}, value at most {MAX_EXTRACTED_BYTES} bytes) from the URL and check of the source it read and the witness's
+        reading, hashes it as keccak256("predicant-witness-statement-v2" ‖ borsh(statement)) and recovers the secp256k1 key that signed it. No server is trusted: the signatures are
+        read from the evidence account on Solana. <ExplorerLink id={m.address}>Market account</ExplorerLink>
       </p>
     </section>
   );
@@ -431,14 +705,14 @@ export function TrustPanel({ m }: { m: MarketView }) {
         <div>
           <dt className="label">A claim needs</dt>
           <dd className="num m-0 mt-1 text-[20px]">n − f = {r.threshold}</dd>
-          <dd className="m-0 text-[13px] text-muted">signed readings of one result</dd>
+          <dd className="m-0 text-[13px] text-muted">signed readings of one result{ruleSources(r).length > 1 ? ", on each source that counts" : ""}</dd>
         </div>
         <div>
           <dt className="label">A challenge needs</dt>
           <dd className="num m-0 mt-1 text-[20px]" style={{ color: "var(--p-accent)" }}>
             f + 1 = {r.challenge_threshold}
           </dd>
-          <dd className="m-0 text-[13px] text-muted">opposite readings, same minute → INVALID</dd>
+          <dd className="m-0 text-[13px] text-muted">opposite readings{ruleSources(r).length > 1 ? " on any listed source" : ""}, same minute → INVALID</dd>
         </div>
       </dl>
 

@@ -44,8 +44,11 @@ export interface PythRuleView {
   /** How many of them each check needs (n − f). */
   threshold: number;
   fault_tolerance?: number;
-  /** The public source both checks read (CoinGecko's token price and 24-hour volume). */
-  volume_source?: string;
+  /**
+   * The fixed public sources the opening checks may read (any one is enough):
+   * 0 = CoinGecko's token price and 24-hour volume, 1 = GeckoTerminal's token endpoint.
+   */
+  volume_sources?: string[];
   min_daily_volume_usd?: number;
   max_price_gap_bps?: number;
 }
@@ -76,11 +79,27 @@ export type CheckJson =
   | { type: "text_contains"; text: string; marker: string; visible: boolean; case_insensitive: boolean }
   | { type: "json"; guard: { select: SelectJson; equals: string } | null; select: SelectJson; test: TestJson };
 
-export interface WebRuleView {
+/** One public source a web market reads (view::rule_json's `sources` items): where, and exactly what is checked there. */
+export interface SourceView {
   url: string;
   host: string;
   check: CheckJson;
   check_text: string;
+}
+
+export interface WebRuleView {
+  /** The first listed source (for clients that show one); `sources` lists all of them. */
+  url: string;
+  host: string;
+  check: CheckJson;
+  check_text: string;
+  /** Every listed source (1 to 3), each with its own check. Absent from views written before sources were lists. */
+  sources: SourceView[];
+  /**
+   * How many listed sources must each show the claimed result (n − f readings each):
+   * 1 = any one source, sources.length = every source agrees.
+   */
+  sources_needed: number;
   /** 0x-prefixed witness addresses. */
   witnesses: string[];
   threshold: number;
@@ -124,12 +143,26 @@ export interface SightingView {
   signature?: string;
 }
 
+/** One listed source's readings in a claim (state::SourceEvidence). */
+export interface SourceEvidenceView {
+  /** Index into the rule's `sources`. */
+  source: number;
+  /** n − f readings of the claimed result from this source. */
+  sightings: SightingView[];
+}
+
 /** The evidence posted on a web-proof market (WebProofRecord), as GET /v1/markets/{a} shows it. */
 export interface EvidenceView {
   claim: WebResultName;
   claim_outcome: "yes" | "no";
-  /** The claim's n − f readings. */
+  /** The first posted source's readings (the gateway's view keeps this field; `evidence` has every source). */
   sightings: SightingView[];
+  /** Readings per source, in the order posted. Absent from views written before sources were lists. */
+  evidence?: SourceEvidenceView[];
+  /** Enough sources (sources_needed) have shown the claim; the challenge window runs from then. */
+  complete?: boolean;
+  /** Which listed source the challenge's readings came from (null when not challenged). */
+  challenge_source?: number | null;
   posted_by: string;
   posted_slot: number;
   posted_ts: number;
@@ -138,8 +171,8 @@ export interface EvidenceView {
   challenger: string | null;
   challenged_ts: number;
   challenge_sightings: SightingView[];
-  /** What settlement will be (the gateway adds it; derived from `challenged` otherwise). */
-  settles?: "yes" | "no" | "invalid";
+  /** What settlement will be (the gateway adds it; derived otherwise). "waiting for more sources" until enough sources showed the claim. */
+  settles?: "yes" | "no" | "invalid" | "waiting for more sources";
 }
 
 /** Whether a listed witness has been paid its fee for a market (receipt ["receipt", "witness-pay", market, address]). */

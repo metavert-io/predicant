@@ -50,7 +50,7 @@ describe("asking witnesses from the browser", () => {
   const key = sha256(new TextEncoder().encode("browser-witness"));
   const address = witnessAddressOf(key);
   const mint = "So11111111111111111111111111111111111111112";
-  const check = priceCheck(mint);
+  const check = priceCheck(mint, 0);
   const url = "https://api.coingecko.com/x";
 
   function answer(signWith: Uint8Array, extracted = "146.4") {

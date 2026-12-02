@@ -40,6 +40,8 @@ import {
   MAX_PRICE_GAP_BPS,
   MIN_DAILY_VOLUME_USD,
   OPEN_PRICE_MAX_AGE_SECS,
+  PRICE_SOURCE_NAMES,
+  PRICE_SOURCES,
   PriceReading,
   priceCheck,
   priceEvidence,
@@ -241,8 +243,8 @@ export class ChainSource implements DataSource {
       kind = "web_proof";
       const mode = Object.keys(r.mode ?? {})[0] === "beforeDeadline" ? "before_deadline" : "final_result";
       rule = webRuleView({
-        url: r.url,
-        check: checkFrom(r.check),
+        sources: (r.sources as Decoded[]).map((x) => ({ url: x.url as string, check: checkFrom(x.check) })),
+        sources_needed: r.sourcesNeeded,
         witnesses: (r.witnesses as number[][]).map((w) => addressHex(Uint8Array.from(w))),
         threshold: r.threshold,
         max_age_secs: r.maxAgeSecs,
@@ -589,10 +591,15 @@ export class ChainSource implements DataSource {
   decodeEvidence(data: Buffer): EvidenceView {
     const r: Decoded = this.program.coder.accounts.decode("webProofRecord", data);
     const outcome = r.claim === 1 ? "yes" : "no";
+    const evidence = (r.evidence as Decoded[]).map((e) => ({ source: e.source as number, sightings: sightingsFrom(e.sightings) }));
+    const complete = !!r.complete;
     return {
       claim: resultName(r.claim),
       claim_outcome: outcome,
-      sightings: sightingsFrom(r.sightings),
+      sightings: evidence[0]?.sightings ?? [],
+      evidence,
+      complete,
+      challenge_source: r.challenged ? (r.challengeSource as number) : null,
       posted_by: r.postedBy.toBase58(),
       posted_slot: n(r.postedSlot),
       posted_ts: n(r.postedTs),
@@ -600,7 +607,7 @@ export class ChainSource implements DataSource {
       challenger: r.challenged ? r.challenger.toBase58() : null,
       challenged_ts: n(r.challengedTs),
       challenge_sightings: sightingsFrom(r.challengeSightings),
-      settles: r.challenged ? "invalid" : outcome,
+      settles: r.challenged ? "invalid" : complete ? outcome : "waiting for more sources",
     };
   }
 
@@ -882,14 +889,15 @@ export class ChainSource implements DataSource {
         const settler = new PublicKey(a.settler);
         // Who earns the keeper bounty: whoever posted the deciding reading or
         // evidence (on a web-proof market, the challenger when a challenge made
-        // it INVALID); the settler when it settles INVALID for lack of one.
+        // it INVALID); the settler when it settles INVALID for lack of one, or
+        // because too few sources showed the claim in time (resolve::settle).
         let bountyOwner = a.market.observation ? new PublicKey(a.market.observation.by) : settler;
         let webRecord: PublicKey | null = null;
         if (a.market.rule_kind === "web_proof" && a.market.observation) {
           webRecord = pda.webProofPda(k.market);
           const e = a.market.evidence ?? (await this.evidence(a.market));
           if (!e) throw new Error("This market's evidence record is missing.");
-          bountyOwner = new PublicKey(e.challenged && e.challenger ? e.challenger : e.posted_by);
+          bountyOwner = e.challenged && e.challenger ? new PublicKey(e.challenger) : e.complete === false ? settler : new PublicKey(e.posted_by);
         }
         const ix = await methods
           .settle()
@@ -963,8 +971,8 @@ export class ChainSource implements DataSource {
                 ? { tokenBalance: { account: new PublicKey(r.account), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()) } }
                 : {
                     webProof: {
-                      url: r.url,
-                      check: checkTo(r.check),
+                      sources: r.sources.map((x) => ({ url: x.url, check: checkTo(x.check) })),
+                      sourcesNeeded: r.sourcesNeeded,
                       witnesses: r.witnesses.map((w) => Array.from(addressBytes(w))),
                       threshold: r.threshold,
                       maxAgeSecs: r.maxAgeSecs,
@@ -1038,7 +1046,6 @@ export class ChainSource implements DataSource {
         const registry = await this.witnesses();
         const submitter = new PublicKey(a.submitter);
         const market = new PublicKey(m.address);
-        const url = marketDataUrl(rule.mint);
         const sightingsOf = (rs: PriceReading[]) =>
           rs.map((x) => ({
             fetchedAt: new BN(x.fetchedAt),
@@ -1049,15 +1056,25 @@ export class ChainSource implements DataSource {
           }));
         const signers = (rs: PriceReading[]) => rs.map((x) => ({ pubkey: pda.witnessPda(x.witness), isSigner: false, isWritable: true }));
         const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 1_000_000 });
+        // Either fixed source is enough (instructions/price.rs): CoinGecko first, then GeckoTerminal.
+        const answers: string[] = [];
         if (a.type === "check_volume") {
-          const g = await gather(rule.witnesses, registry, url, volumeCheck(rule.mint));
-          const picked = volumeEvidence(g.readings, rule.threshold, await this.chainTime());
-          if (!picked) throw new Error(`The volume check needs ${rule.threshold} witnesses showing at least $${MIN_DAILY_VOLUME_USD.toLocaleString("en-US")} of daily volume. They answered: ${gatheredLines(g) || "nothing"}.`);
-          this.lastExtra = { readings: g.readings, errors: g.errors, source: url };
-          const ix = await methods.checkVolume(sightingsOf(picked)).accountsStrict({ submitter, market }).remainingAccounts(signers(picked)).instruction();
-          return [[budget, ix]];
+          for (let src = 0; src < PRICE_SOURCES; src++) {
+            const url = marketDataUrl(rule.mint, src);
+            const g = await gather(rule.witnesses, registry, url, volumeCheck(rule.mint, src));
+            const picked = volumeEvidence(g.readings, rule.threshold, await this.chainTime());
+            if (!picked) {
+              answers.push(`${PRICE_SOURCE_NAMES[src]}: ${gatheredLines(g) || "nothing"}`);
+              continue;
+            }
+            this.lastExtra = { readings: g.readings, errors: g.errors, source: url, source_index: src };
+            const ix = await methods.checkVolume(src, sightingsOf(picked)).accountsStrict({ submitter, market }).remainingAccounts(signers(picked)).instruction();
+            return [[budget, ix]];
+          }
+          throw new Error(
+            `The volume check needs ${rule.threshold} witnesses on one source showing at least $${MIN_DAILY_VOLUME_USD.toLocaleString("en-US")} of daily volume. They answered: ${answers.join(" / ")}.`,
+          );
         }
-        const g = await gather(rule.witnesses, registry, url, priceCheck(rule.mint));
         const account = rule.feed_account ?? feedById(rule.feed_id)?.account;
         if (!account) throw new Error("This market's Pyth feed has no known price account.");
         const info = await this.connection.getAccountInfo(new PublicKey(account), "confirmed");
@@ -1067,16 +1084,33 @@ export class ChainSource implements DataSource {
         if (now - pyth.publishTime > OPEN_PRICE_MAX_AGE_SECS - 10)
           throw new Error(`Pyth's price was last updated ${now - pyth.publishTime} seconds ago; the opening price must be at most ${OPEN_PRICE_MAX_AGE_SECS} seconds old. Try again in a moment.`);
         if (pyth.price <= 0n || pyth.conf * 10_000n > BigInt(rule.max_conf_bps) * pyth.price) throw new Error("Pyth's confidence interval is wider than this market accepts right now. Try again in a moment.");
-        const picked = priceEvidence(g.readings, rule.threshold, rule.expo, pyth.price, pyth.publishTime);
-        if (!picked)
-          throw new Error(`The opening price needs ${rule.threshold} witnesses whose price is within ${MAX_PRICE_GAP_BPS / 100}% of Pyth's ${fmtScaled(pyth.price, pyth.expo)}. They answered: ${gatheredLines(g) || "nothing"}.`);
-        this.lastExtra = { readings: g.readings, errors: g.errors, source: url, pyth_price: pyth.price.toString(), pyth_price_display: fmtScaled(pyth.price, pyth.expo), pyth_publish_time: pyth.publishTime };
-        const ix = await methods
-          .recordOpenPrice(sightingsOf(picked))
-          .accountsStrict({ submitter, market, priceUpdate: new PublicKey(account) })
-          .remainingAccounts(signers(picked))
-          .instruction();
-        return [[budget, ix]];
+        for (let src = 0; src < PRICE_SOURCES; src++) {
+          const url = marketDataUrl(rule.mint, src);
+          const g = await gather(rule.witnesses, registry, url, priceCheck(rule.mint, src));
+          const picked = priceEvidence(g.readings, rule.threshold, rule.expo, pyth.price, pyth.publishTime);
+          if (!picked) {
+            answers.push(`${PRICE_SOURCE_NAMES[src]}: ${gatheredLines(g) || "nothing"}`);
+            continue;
+          }
+          this.lastExtra = {
+            readings: g.readings,
+            errors: g.errors,
+            source: url,
+            source_index: src,
+            pyth_price: pyth.price.toString(),
+            pyth_price_display: fmtScaled(pyth.price, pyth.expo),
+            pyth_publish_time: pyth.publishTime,
+          };
+          const ix = await methods
+            .recordOpenPrice(src, sightingsOf(picked))
+            .accountsStrict({ submitter, market, priceUpdate: new PublicKey(account) })
+            .remainingAccounts(signers(picked))
+            .instruction();
+          return [[budget, ix]];
+        }
+        throw new Error(
+          `The opening price needs ${rule.threshold} witnesses on one source whose price is within ${MAX_PRICE_GAP_BPS / 100}% of Pyth's ${fmtScaled(pyth.price, pyth.expo)}. They answered: ${answers.join(" / ")}.`,
+        );
       }
     }
   }

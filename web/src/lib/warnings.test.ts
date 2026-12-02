@@ -5,7 +5,7 @@
  * checked on both sides: the Rust test fails if the file is out of date.
  */
 import { describe, expect, it } from "vitest";
-import type { MarketView, WitnessView } from "./types";
+import type { MarketView, SourceView, WitnessView } from "./types";
 import vectors from "./warning-vectors.json";
 import { endpointHost, listedByDefault, marketWarnings, worst } from "./warnings";
 
@@ -21,7 +21,36 @@ describe("market warnings match the Rust SDK", () => {
   }
 
   // Codes the Rust vectors don't reach yet; checked against the Rust texts below instead.
-  const CHECKED_HERE = ["volume_check_no_tolerance", "collateral_not_stablecoin"];
+  const CHECKED_HERE = ["volume_check_no_tolerance", "collateral_not_stablecoin", "single_source", "any_one_source"];
+
+  it("web markets: one source, or any one of several, is noted (warnings.rs one_source_or_any_one_of_several_is_noted)", () => {
+    const web = vectors.vectors.find((v) => (v.market as { rule_kind: string }).rule_kind === "web_proof" && v.expected.length === 0)
+      ?? vectors.vectors.find((v) => (v.market as { rule_kind: string }).rule_kind === "web_proof")!;
+    const base = web.market as unknown as MarketView;
+    const sources = base.rule.sources as SourceView[];
+    expect(sources.length).toBeGreaterThan(1);
+    const codes = (m: MarketView) => marketWarnings(m).map((w) => w.code);
+    expect(codes(base)).not.toContain("single_source");
+    expect(codes(base)).not.toContain("any_one_source");
+    const anyOne = { ...base, rule: { ...base.rule, sources_needed: 1 } };
+    expect(marketWarnings(anyOne).find((w) => w.code === "any_one_source")).toEqual({
+      code: "any_one_source",
+      severity: "info",
+      text: `Any one of its ${sources.length} sources can show the result (another stands in if one is down); a listed source showing the opposite voids it.`,
+    });
+    const one = { ...base, rule: { ...base.rule, sources: sources.slice(0, 1), sources_needed: 1 } };
+    expect(marketWarnings(one).find((w) => w.code === "single_source")).toEqual({
+      code: "single_source",
+      severity: "info",
+      text: "It reads one source. If that source publishes something wrong, the witnesses will report it faithfully; a market that lists more sources can catch it.",
+    });
+    expect(codes(one)).not.toContain("any_one_source");
+    // A view from before sources were lists: one source.
+    const old = { ...base, rule: { ...base.rule } };
+    delete (old.rule as Record<string, unknown>).sources;
+    delete (old.rule as Record<string, unknown>).sources_needed;
+    expect(codes(old)).toContain("single_source");
+  });
 
   it("covers every code the Rust side knows, and only those", () => {
     const seen = new Set([...vectors.vectors.flatMap((v) => v.expected.map((w) => w.code)), ...CHECKED_HERE]);

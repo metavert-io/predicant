@@ -9,7 +9,7 @@
  * warning are listed only under "Show all".
  */
 import { FEEDS } from "./constants";
-import type { MarketView, WitnessView } from "./types";
+import type { CheckJson, MarketView, WitnessView } from "./types";
 
 export type Severity = "info" | "caution" | "serious";
 
@@ -111,6 +111,21 @@ export function marketWarnings(m: MarketView, ctx: WarningContext = {}): Warning
   } else if (m.rule_kind === "token_supply") {
     add("controllable_outcome", "serious", "Whoever controls this token can mint or burn it just before the reading, so they can choose the outcome.");
   } else if (m.rule_kind === "web_proof") {
+    // A view without `sources` (older gateway) has one source: its url and check.
+    const sources = (r.sources as Array<{ check: CheckJson }> | undefined)?.length ? (r.sources as Array<{ check: CheckJson }>) : r.check ? [{ check: r.check as CheckJson }] : [];
+    if (sources.length === 1) {
+      add(
+        "single_source",
+        "info",
+        "It reads one source. If that source publishes something wrong, the witnesses will report it faithfully; a market that lists more sources can catch it.",
+      );
+    } else if (Number(r.sources_needed ?? sources.length) === 1) {
+      add(
+        "any_one_source",
+        "info",
+        `Any one of its ${sources.length} sources can show the result (another stands in if one is down); a listed source showing the opposite voids it.`,
+      );
+    }
     const listed = (r.witnesses as string[] | undefined) ?? [];
     const n = listed.length;
     const k = Number(r.threshold ?? 0);
@@ -177,7 +192,8 @@ export function marketWarnings(m: MarketView, ctx: WarningContext = {}): Warning
         }
       }
     }
-    const check = r.check;
+    // The first source that is read for words, if any (warnings::market_warnings).
+    const check = sources.map((x) => x.check).find((c) => c?.type === "text_contains");
     const finalResult = r.mode === "final_result";
     const fromCreation = Number(r.observe_after ?? 0) === 0;
     if (check?.type === "text_contains") {

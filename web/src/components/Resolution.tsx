@@ -6,7 +6,7 @@ import { cents, duration, fmtScaled, parseAmount, relative, shares as fmtShares,
 import { priceTestWords, testOf } from "../lib/price";
 import { CMP_WORDS, feedName, sourceLine, tokenAmount, webRule } from "../lib/render";
 import type { MarketView, PortfolioView } from "../lib/types";
-import { fmtDuration } from "../lib/webproof";
+import { agreementLine, evidenceBySource, evidenceComplete, fmtDuration, ruleSources, sourcesNeeded } from "../lib/webproof";
 import { ExplorerLink, Hint, SlotCountdown } from "./bits";
 import { FinalityTimer, useTx } from "./tx";
 import { CliCommand, TsCountdown, WitnessLink } from "./WebProof";
@@ -24,15 +24,36 @@ function Row({ k, children }: { k: string; children: ReactNode }) {
 
 function WebRows({ m }: { m: MarketView }) {
   const r = webRule(m.rule);
+  const sources = ruleSources(r);
   const witnesses = useLoad((s) => s.witnesses(), [], { refreshMs: 120_000 });
   return (
     <>
-      <Row k="The reading that counts">
-        A plain GET of{" "}
-        <a className="link break-all" href={r.url} target="_blank" rel="noreferrer">
-          {r.url}
-        </a>{" "}
-        where {r.check_text}.{" "}
+      <Row k={sources.length > 1 ? "The readings that count" : "The reading that counts"}>
+        {sources.length === 1 ? (
+          <>
+            A plain GET of{" "}
+            <a className="link break-all" href={sources[0].url} target="_blank" rel="noreferrer">
+              {sources[0].url}
+            </a>{" "}
+            where {sources[0].check_text}.{" "}
+          </>
+        ) : (
+          <>
+            A plain GET of each listed source, where its own check holds:
+            <ol className="my-2 grid list-none gap-1.5 p-0">
+              {sources.map((s, i) => (
+                <li key={i} className="text-[15px]">
+                  <span className="num text-muted">({i + 1})</span>{" "}
+                  <a className="link break-all" href={s.url} target="_blank" rel="noreferrer">
+                    {s.url}
+                  </a>
+                  , where {s.check_text}.
+                </li>
+              ))}
+            </ol>
+            {agreementLine(r)}{" "}
+          </>
+        )}
         {r.mode === "final_result"
           ? `This is a final record: evidence either way counts from ${r.observe_after > 0 ? utcDate(r.observe_after) : "creation"} until ${fmtDuration(r.grace_secs)} after close, and the first evidence posted stops trading.`
           : `YES needs a reading fetched before close${r.observe_after > 0 ? ` (and after ${utcDate(r.observe_after)})` : ""}; NO needs readings fetched after close, posted between ${r.max_age_secs} seconds and ${fmtDuration(r.grace_secs)} after it.`}{" "}
@@ -50,9 +71,11 @@ function WebRows({ m }: { m: MarketView }) {
         </span>
       </Row>
       <Row k="If it's challenged">
-        During the challenge window ({duration(slotsToSeconds(m.challenge_slots))}), f + 1 = {r.challenge_threshold} listed witness{r.challenge_threshold === 1 ? "" : "es"} who signed the
-        opposite reading within the same minute as the claim make the market settle INVALID: at least one honest witness disagrees, so the source or the claim is in doubt.
-        Nothing is forfeited.
+        During the challenge window ({duration(slotsToSeconds(m.challenge_slots))}
+        {sources.length > 1 ? ", which starts once enough sources have shown the claim" : ""}), f + 1 = {r.challenge_threshold} listed witness
+        {r.challenge_threshold === 1 ? "" : "es"} who signed the opposite reading{sources.length > 1 ? " on any listed source" : ""} within the same minute as the claim make the market
+        settle INVALID: at least one honest witness disagrees, so the source or the claim is in doubt. Nothing is forfeited.
+        {sources.length > 1 && " A challenge before enough sources have shown the claim settles it INVALID at once."}
       </Row>
     </>
   );
@@ -97,14 +120,18 @@ export function HowItSettles({ m }: { m: MarketView }) {
           {m.rule_kind === "question"
             ? "There is no reading to post."
             : m.rule_kind === "web_proof"
-              ? `The creator's ${usd(m.keeper_bounty)} USDC bounty goes to whoever posted the claim, or to the challenger if a challenge made it INVALID.`
+              ? `The creator's ${usd(m.keeper_bounty)} USDC bounty goes to whoever posted the claim, or to the challenger if a challenge made it INVALID${
+                  ruleSources(webRule(m.rule)).length > 1 ? ", or to whoever settles if too few sources showed the claim in time" : ""
+                }.`
               : `The person who posts the deciding reading earns a ${usd(m.keeper_bounty)} USDC bounty from the creator.`}
         </Row>
         <Row k="If there's no valid result">
           {m.rule_kind === "pyth_price"
             ? `If no acceptable reading is posted within ${m.rule.max_delay_secs} seconds of close (plus a 10-minute grace period to post one), the market settles INVALID.`
             : m.rule_kind === "web_proof"
-              ? `If no readable evidence arrives by ${fmtDuration(webRule(m.rule).grace_secs)} after close (the site was down, or the page changed shape), the market settles INVALID. A page that can't be read never counts as YES or NO.`
+              ? `If no readable evidence arrives by ${fmtDuration(webRule(m.rule).grace_secs)} after close (the site was down, or the page changed shape)${
+                  ruleSources(webRule(m.rule)).length > 1 ? `, or fewer than ${sourcesNeeded(webRule(m.rule))} sources show the claim by then` : ""
+                }, the market settles INVALID. A page that can't be read never counts as YES or NO.`
               : m.rule_kind === "question"
                 ? "Always: a retired question market settles INVALID."
                 : "Token readings never fail, so this market always settles YES or NO."}{" "}
@@ -183,6 +210,31 @@ function WebSettle({ m, onDone }: { m: MarketView; onDone: () => void }) {
       </div>
     );
   }
+  if (!e.challenged && !evidenceComplete(e)) {
+    // Some sources have shown the claim, not enough yet: the challenge window hasn't started.
+    const shown = evidenceBySource(e).length;
+    const need = sourcesNeeded(r);
+    const late = now > grace;
+    return (
+      <div className="card p-5">
+        <p className="label">Evidence posted</p>
+        <p className="mt-1 text-[20px]" style={{ color: late ? "var(--p-accent)" : undefined }}>
+          {late ? "Too few sources: settles INVALID" : `${e.claim_outcome.toUpperCase()} shown on ${shown} of ${need} sources`}
+        </p>
+        <p className="mt-2 text-soft">
+          {late ? (
+            "Not enough sources showed the claim before the evidence deadline. Anyone can settle the market INVALID: every token pays half."
+          ) : (
+            <>
+              Trading has stopped. {need - shown} more source{need - shown === 1 ? "" : "s"} must show it within <TsCountdown until={grace} />; the challenge window starts then. If
+              they don't, the market settles INVALID.
+            </>
+          )}
+        </p>
+        <div className="mt-4 grid gap-2">{late ? <SettleButton m={m} onDone={onDone} label="Settle as INVALID" /> : <CliCommand cmd={`predicant prove ${m.address}`} />}</div>
+      </div>
+    );
+  }
   const windowOpen = !!m.observation && slot > 0 && slot < m.observation.challenge_end_slot;
   const settles = e.challenged ? "invalid" : e.claim_outcome;
   const color = settles === "yes" ? "var(--yes)" : settles === "no" ? "var(--no)" : "var(--p-accent)";
@@ -241,7 +293,11 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
               m.evidence &&
               (m.evidence.challenged
                 ? ` A claim of ${m.evidence.claim_outcome.toUpperCase()} was challenged by ${m.evidence.challenge_sightings.length} listed witnesses who saw the opposite in the same minute.`
-                : ` Settled on ${m.evidence.sightings.length} signed witness readings posted ${relative(m.evidence.posted_ts)}.`)}
+                : !evidenceComplete(m.evidence)
+                  ? ` Only ${evidenceBySource(m.evidence).length} of the ${sourcesNeeded(webRule(m.rule))} sources needed showed the claim in time.`
+                  : ` Settled on ${evidenceBySource(m.evidence).reduce((a, g) => a + g.sightings.length, 0)} signed witness readings${
+                      evidenceBySource(m.evidence).length > 1 ? ` from ${evidenceBySource(m.evidence).length} sources` : ""
+                    }, first posted ${relative(m.evidence.posted_ts)}.`)}
           </p>
         </div>
         <div className="p-5">

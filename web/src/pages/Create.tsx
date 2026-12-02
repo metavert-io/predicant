@@ -141,12 +141,22 @@ export function CreatePage() {
     const spec: EventSpec = {
       version: 1,
       closeTs,
-      rule: { kind: "web_proof", url: d.url, check: d.check, witnesses: web.witnesses, threshold: web.threshold, maxAgeSecs: d.maxAgeSecs, graceSecs: d.graceSecs, mode: d.mode, observeAfter: d.observeAfter },
+      rule: {
+        kind: "web_proof",
+        sources: d.sources,
+        sourcesNeeded: d.sourcesNeeded,
+        witnesses: web.witnesses,
+        threshold: web.threshold,
+        maxAgeSecs: d.maxAgeSecs,
+        graceSecs: d.graceSecs,
+        mode: d.mode,
+        observeAfter: d.observeAfter,
+      },
     };
     const problem = spec.rule.kind === "web_proof" ? webRuleProblem(spec.rule, closeTs) : null;
     const rule = webRuleView({
-      url: d.url,
-      check: d.check,
+      sources: d.sources,
+      sources_needed: d.sourcesNeeded,
       witnesses: web.witnesses,
       threshold: web.threshold,
       max_age_secs: d.maxAgeSecs,

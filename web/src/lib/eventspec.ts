@@ -12,8 +12,9 @@
  *     1 TokenSupply  { mint: Pubkey, cmp: Cmp, threshold: u64 }
  *     2 TokenBalance { account: Pubkey, cmp: Cmp, threshold: u64 }
  *     3 Question     (retired: no new ones can be created)
- *     4 WebProof     { url: String, check: WebCheck, witnesses: Vec<[u8;20]>, threshold: u8,
- *                      max_age_secs: u32, grace_secs: u32, mode: WebMode, observe_after: i64 }
+ *     4 WebProof     { sources: Vec<SourceSpec { url: String, check: WebCheck }> (1-3), sources_needed: u8,
+ *                      witnesses: Vec<[u8;20]>, threshold: u8, max_age_secs: u32, grace_secs: u32,
+ *                      mode: WebMode, observe_after: i64 }
  *   WebCheck: 0 TextContains { text, marker: String, visible, case_insensitive: bool }
  *             1 Json { guard: Option<JsonGuard { select, value: String }>, select: JsonSelect, test: JsonTest }
  *   JsonSelect: 0 Pointer { pointer }  1 Find { array, key, key_value, field }
@@ -34,10 +35,18 @@ export const CMP_INDEX: Record<Cmp, number> = { gte: 0, gt: 1, lte: 2, lt: 3, eq
 export const CMP_BY_INDEX: Cmp[] = ["gte", "gt", "lte", "lt", "eq", "ne"];
 export const MODE_INDEX: Record<WebMode, number> = { final_result: 0, before_deadline: 1 };
 
-export interface WebRuleSpec {
-  kind: "web_proof";
+/** One public source a web market reads (state::SourceSpec): where, and what is checked there. */
+export interface SourceSpec {
   url: string;
   check: CheckJson;
+}
+
+export interface WebRuleSpec {
+  kind: "web_proof";
+  /** 1 to 3 sources, each with its own check. */
+  sources: SourceSpec[];
+  /** How many listed sources must each show the claimed result: 1 = any one, sources.length = every one. */
+  sourcesNeeded: number;
   /** 0x-prefixed 20-byte witness addresses. */
   witnesses: string[];
   threshold: number;
@@ -242,8 +251,12 @@ export function encodeRule(w: Writer, r: RuleSpec): void {
       return;
     case "web_proof":
       w.u8(4);
-      w.string(r.url);
-      encodeCheck(w, r.check);
+      w.int(BigInt(r.sources.length), 4, false);
+      for (const src of r.sources) {
+        w.string(src.url);
+        encodeCheck(w, src.check);
+      }
+      w.u8(r.sourcesNeeded);
       w.int(BigInt(r.witnesses.length), 4, false);
       for (const a of r.witnesses) w.bytes(addressBytes(a));
       w.u8(r.threshold);

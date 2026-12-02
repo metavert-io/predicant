@@ -10,6 +10,8 @@
     "witness_slashed",
     "witness_unregistered",
     "small_witness_stake",
+    "single_source",
+    "any_one_source",
     "text_check",
     "short_match_text",
     "before_deadline",
@@ -87,6 +89,55 @@
           "max_age_secs": 300,
           "mode": "final_result",
           "observe_after": 1799000500,
+          "sources": [
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "statsapi.example.org",
+              "url": "https://statsapi.example.org/game/1"
+            },
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "scores.example.net",
+              "url": "https://scores.example.net/game/1"
+            }
+          ],
+          "sources_needed": 2,
           "threshold": 3,
           "url": "https://statsapi.example.org/game/1",
           "witnesses": [
@@ -97,12 +148,12 @@
           ]
         },
         "rule_kind": "web_proof",
-        "rule_symbolic": "rule        web_proof\nrequest     GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\n            (unreadable or failed fetches are never evidence either way)\ncheck       json_pointer(\"/winner\") == \"BOS\"\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2027-01-03 18:21:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite, fetched >= 2027-01-03 18:21:40 UTC and within\n            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
-        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching https://statsapi.example.org/game/1 (plain GET, no login) returned a successful response where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first one stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite within 60 seconds of the claim's readings settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
+        "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-03 18:21:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-03 18:21:40 UTC and within\n            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
+        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source within 60 seconds of the claim's readings settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
-        "title": "statsapi.example.org — /winner = \"BOS\" by 2027-01-03 18:13:20 UTC",
+        "title": "statsapi.example.org — /winner = \"BOS\" by 2027-01-03 18:13:20 UTC (and 1 more source)",
         "trades": 0,
         "vault_balance": 50000000,
         "volume": 0,
@@ -232,6 +283,55 @@
           "max_age_secs": 300,
           "mode": "final_result",
           "observe_after": 1799000500,
+          "sources": [
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "statsapi.example.org",
+              "url": "https://statsapi.example.org/game/1"
+            },
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "scores.example.net",
+              "url": "https://scores.example.net/game/1"
+            }
+          ],
+          "sources_needed": 2,
           "threshold": 3,
           "url": "https://statsapi.example.org/game/1",
           "witnesses": [
@@ -242,12 +342,12 @@
           ]
         },
         "rule_kind": "web_proof",
-        "rule_symbolic": "rule        web_proof\nrequest     GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\n            (unreadable or failed fetches are never evidence either way)\ncheck       json_pointer(\"/winner\") == \"BOS\"\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2027-01-03 18:21:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite, fetched >= 2027-01-03 18:21:40 UTC and within\n            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
-        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching https://statsapi.example.org/game/1 (plain GET, no login) returned a successful response where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first one stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite within 60 seconds of the claim's readings settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
+        "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-03 18:21:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-03 18:21:40 UTC and within\n            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
+        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source within 60 seconds of the claim's readings settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
-        "title": "statsapi.example.org — /winner = \"BOS\" by 2027-01-03 18:13:20 UTC",
+        "title": "statsapi.example.org — /winner = \"BOS\" by 2027-01-03 18:13:20 UTC (and 1 more source)",
         "trades": 0,
         "vault_balance": 900000000,
         "volume": 0,
@@ -377,6 +477,55 @@
           "max_age_secs": 300,
           "mode": "final_result",
           "observe_after": 1799000500,
+          "sources": [
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "statsapi.example.org",
+              "url": "https://statsapi.example.org/game/1"
+            },
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "scores.example.net",
+              "url": "https://scores.example.net/game/1"
+            }
+          ],
+          "sources_needed": 2,
           "threshold": 3,
           "url": "https://statsapi.example.org/game/1",
           "witnesses": [
@@ -387,12 +536,12 @@
           ]
         },
         "rule_kind": "web_proof",
-        "rule_symbolic": "rule        web_proof\nrequest     GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\n            (unreadable or failed fetches are never evidence either way)\ncheck       json_pointer(\"/winner\") == \"BOS\"\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2027-01-03 18:21:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite, fetched >= 2027-01-03 18:21:40 UTC and within\n            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
-        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching https://statsapi.example.org/game/1 (plain GET, no login) returned a successful response where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first one stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite within 60 seconds of the claim's readings settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
+        "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-03 18:21:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-03 18:21:40 UTC and within\n            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
+        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source within 60 seconds of the claim's readings settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
-        "title": "statsapi.example.org — /winner = \"BOS\" by 2027-01-03 18:13:20 UTC",
+        "title": "statsapi.example.org — /winner = \"BOS\" by 2027-01-03 18:13:20 UTC (and 1 more source)",
         "trades": 0,
         "vault_balance": 10000000000,
         "volume": 0,
@@ -516,6 +665,33 @@
           "max_age_secs": 300,
           "mode": "before_deadline",
           "observe_after": 0,
+          "sources": [
+            {
+              "check": {
+                "case_insensitive": true,
+                "marker": "Box score",
+                "text": "W",
+                "type": "text_contains",
+                "visible": true
+              },
+              "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count",
+              "host": "statsapi.example.org",
+              "url": "https://statsapi.example.org/game/1"
+            },
+            {
+              "check": {
+                "case_insensitive": true,
+                "marker": "Box score",
+                "text": "W",
+                "type": "text_contains",
+                "visible": true
+              },
+              "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count",
+              "host": "scores.example.net",
+              "url": "https://scores.example.net/game/1"
+            }
+          ],
+          "sources_needed": 2,
           "threshold": 3,
           "url": "https://statsapi.example.org/game/1",
           "witnesses": [
@@ -525,12 +701,12 @@
           ]
         },
         "rule_kind": "web_proof",
-        "rule_symbolic": "rule        web_proof\nrequest     GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and lowercase(visible_text(body)) contains \"Box score\"\n            (unreadable or failed fetches are never evidence either way)\ncheck       lowercase(visible_text(body)) contains \"W\"\nwitnesses   n = 3, tolerates f = 0 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\nfreshness   posted_at - fetched_at <= 300s\nmode        before_deadline\nYES  iff    >= 3 witnesses sign check == true, fetched in [2027-01-02 14:26:40 UTC, 2027-01-03 18:13:20 UTC)\nNO   iff    >= 3 witnesses sign check == false, fetched >= 2027-01-03 18:13:20 UTC,\n            posted in [close + 300s, close + 1800s]\nchallenge   >= 1 (f + 1) witnesses sign check == opposite, fetched >= 2027-01-02 14:26:40 UTC and\n            against YES: in [claim's first reading, its last + 60s], before 2027-01-03 18:13:20 UTC\n            against NO:  within 60s of the claim's readings\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 1800s",
-        "rule_text": "YES if 3 of these 3 registered witnesses sign that, before 2027-01-03 18:13:20 UTC, fetching https://statsapi.example.org/game/1 (plain GET, no login) returned a successful response where the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count. NO if 3 sign that it did not, fetched after 2027-01-03 18:13:20 UTC and posted within 30 minutes of it. Readings must be posted within 300 seconds of being fetched. Every listed witness must sign, so the market trusts all 3 of them; any one dissenting reading voids it. During the challenge window, 1 listed witnesses who saw the opposite (against a YES claim, fetched from the claim's first reading until 60 seconds after its last, and before 2027-01-03 18:13:20 UTC; against a NO claim, within 60 seconds of the claim's readings) settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303.",
+        "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and lowercase(visible_text(body)) contains \"Box score\"\ncheck       lowercase(visible_text(body)) contains \"W\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and lowercase(visible_text(body)) contains \"Box score\"\ncheck       lowercase(visible_text(body)) contains \"W\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 3, tolerates f = 0 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\nfreshness   posted_at - fetched_at <= 300s\nmode        before_deadline\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings), fetched in [2027-01-02 14:26:40 UTC, 2027-01-03 18:13:20 UTC)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings), fetched >= 2027-01-03 18:13:20 UTC,\n            posted in [close + 300s, close + 1800s]\nchallenge   >= 1 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-02 14:26:40 UTC and\n            against YES: in [claim's first reading, its last + 60s], before 2027-01-03 18:13:20 UTC\n            against NO:  within 60s of the claim's readings\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 1800s",
+        "rule_text": "YES if 3 of these 3 registered witnesses sign that, before 2027-01-03 18:13:20 UTC, fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count; (2) https://scores.example.net/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count. NO if 3 sign that it did not, on each of these 2 sources, fetched after 2027-01-03 18:13:20 UTC and posted within 30 minutes of it. Readings must be posted within 300 seconds of being fetched. Every listed witness must sign, so the market trusts all 3 of them; any one dissenting reading voids it. During the challenge window, 1 listed witnesses who saw the opposite on any listed source (against a YES claim, fetched from the claim's first reading until 60 seconds after its last, and before 2027-01-03 18:13:20 UTC; against a NO claim, within 60 seconds of the claim's readings) settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
-        "title": "statsapi.example.org — page shows \"W\" by 2027-01-03 18:13:20 UTC",
+        "title": "statsapi.example.org — page shows \"W\" by 2027-01-03 18:13:20 UTC (and 1 more source)",
         "trades": 0,
         "vault_balance": 0,
         "volume": 0,
@@ -613,6 +789,33 @@
           "max_age_secs": 300,
           "mode": "final_result",
           "observe_after": 0,
+          "sources": [
+            {
+              "check": {
+                "case_insensitive": false,
+                "marker": "FINAL",
+                "text": "Final score",
+                "type": "text_contains",
+                "visible": true
+              },
+              "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count",
+              "host": "statsapi.example.org",
+              "url": "https://statsapi.example.org/game/1"
+            },
+            {
+              "check": {
+                "case_insensitive": false,
+                "marker": "FINAL",
+                "text": "Final score",
+                "type": "text_contains",
+                "visible": true
+              },
+              "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count",
+              "host": "scores.example.net",
+              "url": "https://scores.example.net/game/1"
+            }
+          ],
+          "sources_needed": 2,
           "threshold": 1,
           "url": "https://statsapi.example.org/game/1",
           "witnesses": [
@@ -620,12 +823,12 @@
           ]
         },
         "rule_kind": "web_proof",
-        "rule_symbolic": "rule        web_proof\nrequest     GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and nfc(visible_text(body)) contains \"FINAL\"\n            (unreadable or failed fetches are never evidence either way)\ncheck       nfc(visible_text(body)) contains \"Final score\"\nwitnesses   n = 1, tolerates f = 0 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 1 witnesses sign check == true\nNO   iff    >= 1 witnesses sign check == false\n            fetched >= 2027-01-02 14:26:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 1 (f + 1) witnesses sign check == opposite, fetched >= 2027-01-02 14:26:40 UTC and within\n            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
-        "rule_text": "This market reads a final record. YES if 1 of these 1 registered witnesses sign that fetching https://statsapi.example.org/game/1 (plain GET, no login) returned a successful response where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count; NO if 1 sign that it did not. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first one stops trading. Readings must be posted within 300 seconds of being fetched. Every listed witness must sign, so the market trusts all 1 of them; any one dissenting reading voids it. During the challenge window, 1 listed witnesses who saw the opposite within 60 seconds of the claim's readings settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101.",
+        "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and nfc(visible_text(body)) contains \"FINAL\"\ncheck       nfc(visible_text(body)) contains \"Final score\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and nfc(visible_text(body)) contains \"FINAL\"\ncheck       nfc(visible_text(body)) contains \"Final score\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 1, tolerates f = 0 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 1 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 1 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-02 14:26:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 1 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-02 14:26:40 UTC and within\n            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
+        "rule_text": "This market reads a final record. YES if 1 of these 1 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count; (2) https://scores.example.net/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count; NO if 1 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings must be posted within 300 seconds of being fetched. Every listed witness must sign, so the market trusts all 1 of them; any one dissenting reading voids it. During the challenge window, 1 listed witnesses who saw the opposite on any listed source within 60 seconds of the claim's readings settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
-        "title": "statsapi.example.org — page shows \"Final score\" by 2027-01-03 18:13:20 UTC",
+        "title": "statsapi.example.org — page shows \"Final score\" by 2027-01-03 18:13:20 UTC (and 1 more source)",
         "trades": 0,
         "vault_balance": null,
         "volume": 0,
@@ -720,6 +923,55 @@
           "max_age_secs": 300,
           "mode": "final_result",
           "observe_after": 0,
+          "sources": [
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "statsapi.example.org",
+              "url": "https://statsapi.example.org/game/1"
+            },
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "scores.example.net",
+              "url": "https://scores.example.net/game/1"
+            }
+          ],
+          "sources_needed": 2,
           "threshold": 3,
           "url": "https://statsapi.example.org/game/1",
           "witnesses": [
@@ -730,12 +982,12 @@
           ]
         },
         "rule_kind": "web_proof",
-        "rule_symbolic": "rule        web_proof\nrequest     GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\n            (unreadable or failed fetches are never evidence either way)\ncheck       json_pointer(\"/winner\") == \"BOS\"\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2027-01-02 14:26:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite, fetched >= 2027-01-02 14:26:40 UTC and within\n            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
-        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching https://statsapi.example.org/game/1 (plain GET, no login) returned a successful response where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first one stops trading. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite within 60 seconds of the claim's readings settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
+        "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-02 14:26:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-02 14:26:40 UTC and within\n            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
+        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source within 60 seconds of the claim's readings settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
-        "title": "statsapi.example.org — /winner = \"BOS\" by 2027-01-03 18:13:20 UTC",
+        "title": "statsapi.example.org — /winner = \"BOS\" by 2027-01-03 18:13:20 UTC (and 1 more source)",
         "trades": 0,
         "vault_balance": 0,
         "volume": 0,
@@ -867,7 +1119,10 @@
           },
           "test_text": "at or above 80.00",
           "threshold": 3,
-          "volume_source": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+          "volume_sources": [
+            "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+            "https://api.geckoterminal.com/api/v2/networks/solana/tokens/So11111111111111111111111111111111111111112"
+          ],
           "witnesses": [
             "0x0101010101010101010101010101010101010101",
             "0x0202020202020202020202020202020202020202",
@@ -957,7 +1212,10 @@
           },
           "test_text": "at or above 80.00",
           "threshold": 3,
-          "volume_source": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+          "volume_sources": [
+            "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+            "https://api.geckoterminal.com/api/v2/networks/solana/tokens/So11111111111111111111111111111111111111112"
+          ],
           "witnesses": [
             "0x0101010101010101010101010101010101010101",
             "0x0202020202020202020202020202020202020202",
@@ -1042,7 +1300,10 @@
           },
           "test_text": "at or above 80.00",
           "threshold": 3,
-          "volume_source": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+          "volume_sources": [
+            "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+            "https://api.geckoterminal.com/api/v2/networks/solana/tokens/So11111111111111111111111111111111111111112"
+          ],
           "witnesses": [
             "0x0101010101010101010101010101010101010101",
             "0x0202020202020202020202020202020202020202",

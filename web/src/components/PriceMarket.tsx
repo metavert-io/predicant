@@ -3,7 +3,7 @@ import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { Action } from "../lib/actions";
 import { useData } from "../lib/data";
 import { relative, shortAddr, utcDate } from "../lib/format";
-import { marketDataUrl, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, pythRule, usdWhole, VOLUME_MAX_AGE_SECS } from "../lib/price";
+import { marketDataUrl, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, PRICE_SOURCES, pythRule, usdWhole, VOLUME_MAX_AGE_SECS } from "../lib/price";
 import type { MarketView } from "../lib/types";
 import { ExplorerLink } from "./bits";
 import { FinalityTimer, useTx } from "./tx";
@@ -23,7 +23,7 @@ export function PriceFacts({ m }: { m: MarketView }) {
   const n = (r.witnesses ?? []).length;
   const checked = m.volume_checked_ts ?? 0;
   const opened = m.open_publish_time ?? 0;
-  const source = r.volume_source ?? marketDataUrl(r.mint);
+  const sources = r.volume_sources?.length ? r.volume_sources : Array.from({ length: PRICE_SOURCES }, (_, i) => marketDataUrl(r.mint, i));
   return (
     <section className="card p-5 sm:p-6" aria-labelledby="token">
       <div className="flex items-center gap-2">
@@ -46,10 +46,16 @@ export function PriceFacts({ m }: { m: MarketView }) {
             <>Not done yet. {r.threshold} of {n} witnesses must read at least {usdWhole(MIN_DAILY_VOLUME_USD)} of trading in the previous day before the market opens.</>
           )}
           <span className="mt-1 block text-[13px] text-muted">
-            Source:{" "}
-            <a className="link break-all" href={source} target="_blank" rel="noreferrer">
-              CoinGecko token price and 24-hour volume
-            </a>
+            Either fixed source is enough:{" "}
+            {sources.map((url, i) => (
+              <span key={url}>
+                {i > 0 && " or "}
+                <a className="link break-all" href={url} target="_blank" rel="noreferrer">
+                  {i === 0 ? "CoinGecko's token price and 24-hour volume (every venue)" : "GeckoTerminal's token page (Solana's on-chain pools)"}
+                </a>
+              </span>
+            ))}
+            .
           </span>
         </Fact>
         <Fact k="Opening price">
