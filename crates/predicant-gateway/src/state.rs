@@ -103,7 +103,24 @@ impl Cache {
             vault_balance: vault,
             sol_price: self.sol_price,
         };
-        view::market_view_with(k, m, vault, self.open_batch(k), slot, &ctx)
+        let mut v = view::market_view_with(k, m, vault, self.open_batch(k), slot, &ctx);
+        add_price_opening(&mut v, m);
+        v
+    }
+}
+
+/// Price markets: when the volume check passed and the opening price (feed
+/// exponent, as text) with its publish time; 0 / "0" until recorded.
+pub fn add_price_opening(v: &mut serde_json::Value, m: &Market) {
+    if let predicant_sdk::Rule::PythPrice { expo, .. } = &m.rule {
+        v["volume_checked_ts"] = serde_json::json!(m.volume_checked_ts);
+        v["open_price"] = serde_json::json!(m.open_price.to_string());
+        v["open_price_display"] = if m.open_publish_time > 0 {
+            serde_json::json!(predicant_sdk::render::fmt_scaled(m.open_price as i128, *expo))
+        } else {
+            serde_json::Value::Null
+        };
+        v["open_publish_time"] = serde_json::json!(m.open_publish_time);
     }
 }
 

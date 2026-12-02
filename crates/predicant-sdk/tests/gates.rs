@@ -54,14 +54,7 @@ fn sol_feed() -> [u8; 32] {
 fn price_spec() -> EventSpec {
     EventSpec {
         version: 1,
-        rule: Rule::PythPrice {
-            feed_id: sol_feed(),
-            cmp: Cmp::Gte,
-            threshold: 100 * 100_000_000,
-            expo: -8,
-            max_conf_bps: 100,
-            max_delay_secs: 60,
-        },
+        rule: sol_price_rule(predicant_sdk::PriceTest::Level { cmp: Cmp::Gte, level: 100 * 100_000_000 }),
         close_ts: NOW + 86_400,
     }
 }
@@ -99,9 +92,8 @@ impl Mkt {
         let keeper = h.user(0);
         let relayer = h.user(0);
         let usdc = h.usdc;
-        let (market, ixs) = ix::create_and_open(&creator.pubkey(), &price_spec(), p, &usdc, &TOKEN_PROGRAM);
-        h.ok(&ixs, &creator, &[]);
-        let k = MarketKeys::from_market(market, &h.market(&market));
+        let _ = usdc;
+        let k = h.open_market(&creator, &price_spec(), p, 72 * 100_000_000);
         Mkt { h, k, creator, keeper, relayer }
     }
 

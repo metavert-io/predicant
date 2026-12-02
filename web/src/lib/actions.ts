@@ -31,7 +31,13 @@ export type Action =
   | { type: "observe"; observer: string; market: MarketView }
   | { type: "settle"; settler: string; market: MarketView }
   | { type: "redeem"; owner: string; market: MarketView; yes: bigint; no: bigint }
-  | { type: "create"; creator: string; spec: EventSpec; params: CreateParams; collateralMint: string };
+  | { type: "create"; creator: string; spec: EventSpec; params: CreateParams; collateralMint: string }
+  /** Price markets, step 2 of 4: witnesses show the token's 24-hour volume meets the minimum. Anyone may send it. */
+  | { type: "check_volume"; submitter: string; market: MarketView }
+  /** Price markets, step 3 of 4: a fresh Pyth price, with witness prices that agree, becomes the opening price. */
+  | { type: "open_price"; submitter: string; market: MarketView }
+  /** Open (fund) a created market; price markets: step 4 of 4. The creator signs. */
+  | { type: "open"; creator: string; market: MarketView };
 
 /** What the action does, in words, for the wallet step and the activity line. */
 export function describe(a: Action): string {
@@ -49,7 +55,13 @@ export function describe(a: Action): string {
     case "redeem":
       return "Redeem outcome tokens for USDC";
     case "create":
-      return "Create and fund the market";
+      return a.spec.rule.kind === "pyth_price" ? "Create the price market (step 1 of 4)" : "Create and fund the market";
+    case "check_volume":
+      return "Post the witnesses' volume check (step 2 of 4)";
+    case "open_price":
+      return "Record the opening price (step 3 of 4)";
+    case "open":
+      return "Open and fund the market";
   }
 }
 

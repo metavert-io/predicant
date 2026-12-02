@@ -19,19 +19,25 @@ fn cmp_name(c: Cmp) -> &'static str {
 
 pub fn rule_json(rule: &Rule) -> Value {
     match rule {
-        Rule::PythPrice { feed_id, cmp, threshold, expo, max_conf_bps, max_delay_secs } => {
+        Rule::PythPrice { feed_id, test, expo, mint, max_conf_bps, max_delay_secs, witnesses, threshold } => {
             let feed = feeds::by_id(feed_id);
             json!({
                 "kind": "pyth_price",
                 "feed_id": hex::encode(feed_id),
                 "feed_symbol": feed.map(|f| f.symbol),
                 "feed_account": feed.map(|f| f.account),
-                "cmp": cmp_name(*cmp),
-                "threshold": threshold,
+                "mint": mint.to_string(),
                 "expo": expo,
-                "threshold_display": render::fmt_scaled(*threshold as i128, *expo),
+                "test": price_test_json(test, *expo),
+                "test_text": render::price_test_words(test, *expo),
                 "max_conf_bps": max_conf_bps,
                 "max_delay_secs": max_delay_secs,
+                "witnesses": witnesses.iter().map(crate::witness::address_hex).collect::<Vec<_>>(),
+                "threshold": threshold,
+                "fault_tolerance": crate::fault_tolerance(witnesses.len(), *threshold),
+                "volume_source": predicant::instructions::price::market_data_url(mint),
+                "min_daily_volume_usd": predicant::instructions::price::MIN_DAILY_VOLUME_USD,
+                "max_price_gap_bps": predicant::instructions::price::MAX_PRICE_GAP_BPS as i64,
             })
         }
         Rule::TokenSupply { mint, cmp, threshold } => {
@@ -76,6 +82,7 @@ pub fn check_json(c: &crate::WebCheck) -> Value {
                     "type": "number", "cmp": cmp_name(*cmp), "value": exact_i64(*value), "decimals": decimals,
                     "allow_string": allow_string,
                 }),
+                crate::JsonTest::Floor { cmp, value } => json!({"type": "floor", "cmp": cmp_name(*cmp), "value": exact_i64(*value)}),
             },
         }),
     }
@@ -103,16 +110,47 @@ pub fn mode_name(m: crate::WebMode) -> &'static str {
     }
 }
 
+/// A price test as JSON: {type: level, cmp, level} | {type: move, bps} | {type: range, low, high}.
+pub fn price_test_json(t: &crate::PriceTest, expo: i32) -> Value {
+    match *t {
+        crate::PriceTest::Level { cmp, level } => json!({"type": "level", "cmp": cmp_name(cmp), "level": level.to_string(), "level_display": render::fmt_scaled(level as i128, expo)}),
+        crate::PriceTest::Move { bps } => json!({"type": "move", "bps": bps}),
+        crate::PriceTest::Range { low, high } => json!({"type": "range", "low": low.to_string(), "high": high.to_string(),
+            "low_display": render::fmt_scaled(low as i128, expo), "high_display": render::fmt_scaled(high as i128, expo)}),
+    }
+}
+
+/// A price test from JSON (prices as decimal text in the feed's units, e.g. "80.5", or integers in its exponent as strings).
+pub fn price_test_from_json(v: &Value, expo: i32) -> Result<crate::PriceTest, String> {
+    let price = |k: &str| -> Result<i64, String> {
+        let raw = v.get(k).ok_or(format!("missing {k}"))?;
+        let s = raw.as_str().map(str::to_string).unwrap_or_else(|| raw.to_string());
+        predicant::instructions::price::decimal_in_expo(&s, expo)
+            .and_then(|x| i64::try_from(x).ok())
+            .ok_or(format!("{k} must be a positive decimal price"))
+    };
+    match v.get("type").and_then(Value::as_str) {
+        Some("level") => Ok(crate::PriceTest::Level { cmp: cmp_from_name(Some(v.get("cmp").and_then(Value::as_str).unwrap_or("gte")))?, level: price("level")? }),
+        Some("move") => Ok(crate::PriceTest::Move { bps: v.get("bps").and_then(Value::as_i64).ok_or("move needs bps")? as i32 }),
+        Some("range") => Ok(crate::PriceTest::Range { low: price("low")?, high: price("high")? }),
+        _ => Err("test.type must be level, move or range".into()),
+    }
+}
+
+
 /// The rule as a deterministic, symbolic listing: exactly what code checks.
 pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
     let close = render::fmt_time(close_ts);
     match rule {
-        Rule::PythPrice { feed_id, cmp, threshold, expo, max_conf_bps, max_delay_secs } => format!(
-            "rule        pyth_price\nfeed        {}\nreading     first PriceUpdateV2 with publish_time >= {close}\n            and publish_time <= close + {max_delay_secs}s, verified by the Pyth receiver\n            conf <= {:.2}% of price; earliest valid reading replaces later ones\nYES  iff    price {} {}\nINVALID     if no valid reading is posted by close + {max_delay_secs}s + 600s",
+        Rule::PythPrice { feed_id, test, expo, mint, max_conf_bps, max_delay_secs, witnesses, threshold } => format!(
+            "rule        pyth_price\nfeed        {}\nmint        {mint}\nopen        {k} of {n} witnesses: 24h volume >= ${min} and price within {gap:.2}% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= {close}\n            and publish_time <= close + {max_delay_secs}s, verified by the Pyth receiver\n            conf <= {:.2}% of price; earliest valid reading replaces later ones\nYES  iff    price {}\nINVALID     if no valid reading is posted by close + {max_delay_secs}s + 600s",
             crate::feeds::by_id(feed_id).map(|f| f.symbol.to_string()).unwrap_or_else(|| hex::encode(feed_id)),
             *max_conf_bps as f64 / 100.0,
-            render::cmp_symbol(*cmp),
-            render::fmt_scaled(*threshold as i128, *expo),
+            render::price_test_symbol(test, *expo),
+            k = threshold,
+            n = witnesses.len(),
+            min = predicant::instructions::price::MIN_DAILY_VOLUME_USD,
+            gap = predicant::instructions::price::MAX_PRICE_GAP_BPS as f64 / 100.0,
         ),
         Rule::TokenSupply { mint, cmp, threshold } => format!(
             "rule        token_supply\nmint        {mint}\nreading     supply at the first observation at or after {close}\n            (observation must be alone in its transaction; closed mint reads 0)\nYES  iff    supply {} {threshold}",
@@ -149,6 +187,9 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
                             select_expr(select),
                             render::cmp_symbol(*cmp)
                         ),
+                        crate::JsonTest::Floor { cmp, value } => {
+                            format!("floor(number({})) {} {value}", select_expr(select), render::cmp_symbol(*cmp))
+                        }
                     };
                     (pre, line)
                 }
@@ -404,7 +445,11 @@ pub fn check_from_json(c: &Value) -> Result<crate::WebCheck, String> {
                         allow_string: flag(t, "allow_string", false),
                     }
                 }
-                _ => return Err(bad("check.test.type must be equals or number")),
+                Some("floor") => crate::JsonTest::Floor {
+                    cmp: cmp_from_name(t.get("cmp").and_then(|v| v.as_str()))?,
+                    value: t.get("value").and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|x| x.parse().ok()))).ok_or_else(|| bad("check.test.value must be an integer"))?,
+                },
+                _ => return Err(bad("check.test.type must be equals, number or floor")),
             };
             crate::WebCheck::Json { guard, select, test }
         }

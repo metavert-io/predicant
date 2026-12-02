@@ -63,17 +63,41 @@ fn feed_name(feed_id: &[u8; 32]) -> String {
         .unwrap_or_else(|| format!("Pyth feed {}…", &hex::encode(feed_id)[..12]))
 }
 
+/// A price market's test in words: "at or above 80.00", "at least 5.00% above
+/// its opening price", "at least 70.00 and below 80.00".
+pub fn price_test_words(test: &crate::PriceTest, expo: i32) -> String {
+    match *test {
+        crate::PriceTest::Level { cmp, level } => format!("{} {}", cmp_words(cmp), fmt_scaled(level as i128, expo)),
+        crate::PriceTest::Move { bps } => format!(
+            "at least {:.2}% {} its opening price",
+            (bps.unsigned_abs() as f64) / 100.0,
+            if bps > 0 { "above" } else { "below" }
+        ),
+        crate::PriceTest::Range { low, high } => {
+            format!("at least {} and below {}", fmt_scaled(low as i128, expo), fmt_scaled(high as i128, expo))
+        }
+    }
+}
+
+/// A price market's test as a symbol: "≥ 80.00", "≥ +5.00% from open", "in [70.00, 80.00)".
+pub fn price_test_symbol(test: &crate::PriceTest, expo: i32) -> String {
+    match *test {
+        crate::PriceTest::Level { cmp, level } => format!("{} {}", cmp_symbol(cmp), fmt_scaled(level as i128, expo)),
+        crate::PriceTest::Move { bps } => format!(
+            "{} open {} {:.2}%",
+            if bps > 0 { "≥" } else { "≤" },
+            if bps > 0 { "+" } else { "−" },
+            (bps.unsigned_abs() as f64) / 100.0
+        ),
+        crate::PriceTest::Range { low, high } => format!("in [{}, {})", fmt_scaled(low as i128, expo), fmt_scaled(high as i128, expo)),
+    }
+}
+
 /// One-line title, e.g. "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC".
 pub fn title(rule: &Rule, close_ts: i64, collateral_decimals: u8) -> String {
     let when = fmt_time(close_ts);
     match rule {
-        Rule::PythPrice { feed_id, cmp, threshold, expo, .. } => format!(
-            "{} {} {} at {}",
-            feed_name(feed_id),
-            cmp_symbol(*cmp),
-            fmt_scaled(*threshold as i128, *expo),
-            when
-        ),
+        Rule::PythPrice { feed_id, test, expo, .. } => format!("{} {} at {}", feed_name(feed_id), price_test_symbol(test, *expo), when),
         Rule::TokenSupply { mint, cmp, threshold } => format!(
             "Supply of {}… {} {} at {}",
             &mint.to_string()[..8],
@@ -119,6 +143,7 @@ pub fn check_short(c: &crate::WebCheck) -> String {
                 cmp_symbol(*cmp),
                 fmt_scaled(*value as i128, -(*decimals as i32))
             ),
+            crate::JsonTest::Floor { cmp, value } => format!("⌊{}⌋ {} {value}", select_short(select), cmp_symbol(*cmp)),
         },
     }
 }
@@ -159,6 +184,10 @@ pub fn check_text(c: &crate::WebCheck) -> String {
                     cmp_words(*cmp),
                     fmt_scaled(*value as i128, -(*decimals as i32))
                 ),
+                crate::JsonTest::Floor { cmp, value } => format!(
+                    "the response is strict JSON and {what} is a number whose whole part is {} {value}",
+                    cmp_words(*cmp)
+                ),
             };
             format!("{body}{guard_words}")
         }
@@ -170,17 +199,22 @@ pub fn check_text(c: &crate::WebCheck) -> String {
 pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
     let when = fmt_time(close_ts);
     match rule {
-        Rule::PythPrice { feed_id, cmp, threshold, expo, max_conf_bps, max_delay_secs } => format!(
-            "YES if the {feed} price is {words} {price} in the first Pyth reading published at or after {when}. \
+        Rule::PythPrice { feed_id, test, expo, mint, max_conf_bps, max_delay_secs, witnesses, threshold } => format!(
+            "YES if the {feed} price is {words} in the first Pyth reading published at or after {when}. \
              The reading must be verified on-chain by the Pyth receiver program, published no later than {delay} seconds \
              after close, and have a confidence interval no wider than {conf:.2}% of the price. If several readings are \
              posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles \
-             INVALID and every YES and NO token redeems for half.",
+             INVALID and every YES and NO token redeems for half. Before it opened, {k} of its {n} listed witnesses \
+             showed that the token (Solana mint {mint}) traded at least ${min} in the previous day and that its price \
+             agreed with the feed to within {gap}%; the opening price is the verified Pyth reading recorded then.",
             feed = feed_name(feed_id),
-            words = cmp_words(*cmp),
-            price = fmt_scaled(*threshold as i128, *expo),
+            words = price_test_words(test, *expo),
             delay = max_delay_secs,
             conf = *max_conf_bps as f64 / 100.0,
+            k = threshold,
+            n = witnesses.len(),
+            min = predicant::instructions::price::MIN_DAILY_VOLUME_USD / 1_000_000 * 1_000_000,
+            gap = predicant::instructions::price::MAX_PRICE_GAP_BPS as f64 / 100.0,
         ),
         Rule::TokenSupply { mint, cmp, threshold } => format!(
             "YES if the total supply of SPL mint {mint} is {} {threshold} (base units) when it is first read on-chain \

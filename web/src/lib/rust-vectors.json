@@ -5322,73 +5322,345 @@
       "yes_mint": "HFsEZ9swEWWYmxx3g3WwJc5jgSfwVe5VEZ1x8anBxpyn"
     },
     "pyth": {
-      "batch3": "gdpfEzcf9r6vvwQ62EStBAo91YaeQSbE6jTKtrrkyoL",
-      "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d000050d6dc01000000f8ffffff64003c00000000c90c6b00000000",
-      "event_id": "adf0369c13f28004d6895f733f01da1190062b9bdf7a6721897730e0b0d2a21c",
-      "market": "9SF98oiCPZNfMp2SQtSFdjnKnV2gQJqQ4goj3DXYFkeY",
+      "batch3": "U31Lv9AJBv8WxyYFLb3tVh9epwqjpe6KcpNrMwvqV79",
+      "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56df8ffffff069b8857feab8184fb687f634618c035dac439dc1aeb3b5598a0f0000000000100000050d6dc0100000064003c0000000400000011111111111111111111111111111111111111112222222222222222222222222222222222222222333333333333333333333333333333333333333344444444444444444444444444444444444444440300c90c6b00000000",
+      "event_id": "e62113789b6788550588ca8271afbb15c337be7a027f7cae268bf089de821b3b",
+      "market": "4NA3JXZAZv9pfqKX4uV5WS8LPufLqVJ6Y99QcawPcXiH",
       "rule_json": {
-        "cmp": "gte",
         "expo": -8,
+        "fault_tolerance": 1,
         "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
         "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
         "feed_symbol": "SOL/USD",
         "kind": "pyth_price",
         "max_conf_bps": 100,
         "max_delay_secs": 60,
-        "threshold": 8000000000,
-        "threshold_display": "80.00"
+        "max_price_gap_bps": 200,
+        "min_daily_volume_usd": 50000000,
+        "mint": "So11111111111111111111111111111111111111112",
+        "test": {
+          "cmp": "gte",
+          "level": "8000000000",
+          "level_display": "80.00",
+          "type": "level"
+        },
+        "test_text": "at or above 80.00",
+        "threshold": 3,
+        "volume_source": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333",
+          "0x4444444444444444444444444444444444444444"
+        ]
       },
-      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nreading     first PriceUpdateV2 with publish_time >= 2026-11-30 00:53:20 UTC\n            and publish_time <= close + 60s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 80.00\nINVALID     if no valid reading is posted by close + 60s + 600s",
-      "rule_text": "YES if the SOL/USD price is at or above 80.00 in the first Pyth reading published at or after 2026-11-30 00:53:20 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 60 seconds after close, and have a confidence interval no wider than 1.00% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half.",
+      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        So11111111111111111111111111111111111111112\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-11-30 00:53:20 UTC\n            and publish_time <= close + 60s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 80.00\nINVALID     if no valid reading is posted by close + 60s + 600s",
+      "rule_text": "YES if the SOL/USD price is at or above 80.00 in the first Pyth reading published at or after 2026-11-30 00:53:20 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 60 seconds after close, and have a confidence interval no wider than 1.00% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
       "title": "SOL/USD ≥ 80.00 at 2026-11-30 00:53:20 UTC",
-      "web_record": "8QTEckUUpY8UJ3V3Emb5SMTf17gv6BS1webEKaHX2Rhq",
-      "yes_mint": "3aHFoi4qAmEH4Xqmn7628RHfB9caVmBiEjdt1QTwnpG5"
+      "web_record": "cHLhLqEMDm8XXTomE2iUzrz53CzuVcteAFBySWiNFgM",
+      "yes_mint": "7KaTcH1EoaA6x31WDTjodjxpwWer3xmMRutGC8ECy8oN"
     },
     "pyth_lt": {
-      "batch3": "Fw5n47Q2c7UHsMJBMbuXTW1Df6MS9bp31V57EuUSws15",
-      "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d0385fffffffffffffffefffffffa00100e0000bbc3336900000000",
-      "event_id": "2e25a6722793adf23e219ebeb47cbd21d82395d62ad2342fccdaa10401b2a76d",
-      "market": "J1UXYiA7DtFHwuNKzk8j33RdgDK92p8zcH2nnGDQg9kf",
+      "batch3": "4xGq5uFAbzJR1YpzBhHvdYJM23YzJuxGfui1NRQBnczc",
+      "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56dfeffffff091e73d17a5526d448e589aea5afe7c22cd61c5b66a86a427ab262309514e55c000385fffffffffffffffa00100e000001000000010101010101010101010101010101010101010101bbc3336900000000",
+      "event_id": "5c808c9a7ab9f16346e410f9c34675f59c667f0c13a14ad9faef8b1db163528b",
+      "market": "7y4s8964DRS83Hyc41mW2DYkFGG2hZ8WrJzZenzXLQFw",
       "rule_json": {
-        "cmp": "lt",
         "expo": -2,
+        "fault_tolerance": 0,
         "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
         "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
         "feed_symbol": "SOL/USD",
         "kind": "pyth_price",
         "max_conf_bps": 250,
         "max_delay_secs": 3600,
-        "threshold": -123,
-        "threshold_display": "-1.23"
+        "max_price_gap_bps": 200,
+        "min_daily_volume_usd": 50000000,
+        "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+        "test": {
+          "cmp": "lt",
+          "level": "-123",
+          "level_display": "-1.23",
+          "type": "level"
+        },
+        "test_text": "below -1.23",
+        "threshold": 1,
+        "volume_source": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij&vs_currencies=usd&include_24hr_vol=true",
+        "witnesses": [
+          "0x0101010101010101010101010101010101010101"
+        ]
       },
-      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nreading     first PriceUpdateV2 with publish_time >= 2025-12-06 05:48:43 UTC\n            and publish_time <= close + 3600s, verified by the Pyth receiver\n            conf <= 2.50% of price; earliest valid reading replaces later ones\nYES  iff    price < -1.23\nINVALID     if no valid reading is posted by close + 3600s + 600s",
-      "rule_text": "YES if the SOL/USD price is below -1.23 in the first Pyth reading published at or after 2025-12-06 05:48:43 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 3600 seconds after close, and have a confidence interval no wider than 2.50% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half.",
+      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij\nopen        1 of 1 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2025-12-06 05:48:43 UTC\n            and publish_time <= close + 3600s, verified by the Pyth receiver\n            conf <= 2.50% of price; earliest valid reading replaces later ones\nYES  iff    price < -1.23\nINVALID     if no valid reading is posted by close + 3600s + 600s",
+      "rule_text": "YES if the SOL/USD price is below -1.23 in the first Pyth reading published at or after 2025-12-06 05:48:43 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 3600 seconds after close, and have a confidence interval no wider than 2.50% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 1 of its 1 listed witnesses showed that the token (Solana mint cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
       "title": "SOL/USD < -1.23 at 2025-12-06 05:48:43 UTC",
-      "web_record": "DHTqXhvyVSd3hfj771QDScBiErSkGs8uoJT8Dsq2oZ6S",
-      "yes_mint": "HAT4UJR3UpVUbZ6esBDq28V4DwUA1DaNg4reDsJw9BXN"
+      "web_record": "J1EbUYeG7CpVCgpMX9W6vUfDc9JuBDa5skhBKroCNgNN",
+      "yes_mint": "Bu75kSeY8psRaSsyu663bLWxji5rBt2ns8k1vgmMPREg"
+    },
+    "pyth_move_big_fall": {
+      "batch3": "CuxjtUjoS5i3VJHcwmGcxjBfzTJ8DbYTEA5yF1MNn3A2",
+      "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56df8ffffff069b8857feab8184fb687f634618c035dac439dc1aeb3b5598a0f0000000000101f1d8ffff64007800000004000000111111111111111111111111111111111111111122222222222222222222222222222222222222223333333333333333333333333333333333333333444444444444444444444444444444444444444404e15c116b00000000",
+      "event_id": "340de3a156094412c55c2dd777299ec3a51298bdada7735059a953165701cb8d",
+      "market": "4D3canVYCYeNA5ecE4fTTwyAh3ZL6tuHZS3NeNd1wQjz",
+      "rule_json": {
+        "expo": -8,
+        "fault_tolerance": 0,
+        "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+        "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+        "feed_symbol": "SOL/USD",
+        "kind": "pyth_price",
+        "max_conf_bps": 100,
+        "max_delay_secs": 120,
+        "max_price_gap_bps": 200,
+        "min_daily_volume_usd": 50000000,
+        "mint": "So11111111111111111111111111111111111111112",
+        "test": {
+          "bps": -9999,
+          "type": "move"
+        },
+        "test_text": "at least 99.99% below its opening price",
+        "threshold": 4,
+        "volume_source": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333",
+          "0x4444444444444444444444444444444444444444"
+        ]
+      },
+      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        So11111111111111111111111111111111111111112\nopen        4 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-12-03 12:13:21 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≤ open − 99.99%\nINVALID     if no valid reading is posted by close + 120s + 600s",
+      "rule_text": "YES if the SOL/USD price is at least 99.99% below its opening price in the first Pyth reading published at or after 2026-12-03 12:13:21 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 1.00% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 4 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+      "title": "SOL/USD ≤ open − 99.99% at 2026-12-03 12:13:21 UTC",
+      "web_record": "8t1MxiEZj2caevp64Ga7dW7KHSqBEKRToLvDzcXkjTtP",
+      "yes_mint": "DyvGzrAPr5RxiFZ5gyVRqkwXsGuurqG372LJbeWJoTDG"
+    },
+    "pyth_move_down": {
+      "batch3": "DZyh6c5bHhYfQUhGgsKPFy6dabNFtsTsbHYS8v2s1St2",
+      "borsh": "0100e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43f8ffffff091e73d17a5526d448e589aea5afe7c22cd61c5b66a86a427ab262309514e55c0106ffffff320078000000030000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333330340d60f6b00000000",
+      "event_id": "856ffbe43f61c0363c0c573b81f152ca269b82b0f0cbf4050472a1789b455445",
+      "market": "CVEeKmcC4n8m2K38Skow9fPyvGe6gUhuWGo59m8j19dH",
+      "rule_json": {
+        "expo": -8,
+        "fault_tolerance": 0,
+        "feed_account": "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+        "feed_id": "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+        "feed_symbol": "BTC/USD",
+        "kind": "pyth_price",
+        "max_conf_bps": 50,
+        "max_delay_secs": 120,
+        "max_price_gap_bps": 200,
+        "min_daily_volume_usd": 50000000,
+        "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+        "test": {
+          "bps": -250,
+          "type": "move"
+        },
+        "test_text": "at least 2.50% below its opening price",
+        "threshold": 3,
+        "volume_source": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij&vs_currencies=usd&include_24hr_vol=true",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333"
+        ]
+      },
+      "rule_symbolic": "rule        pyth_price\nfeed        BTC/USD\nmint        cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij\nopen        3 of 3 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-12-02 08:26:40 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 0.50% of price; earliest valid reading replaces later ones\nYES  iff    price ≤ open − 2.50%\nINVALID     if no valid reading is posted by close + 120s + 600s",
+      "rule_text": "YES if the BTC/USD price is at least 2.50% below its opening price in the first Pyth reading published at or after 2026-12-02 08:26:40 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 0.50% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 3 of its 3 listed witnesses showed that the token (Solana mint cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+      "title": "BTC/USD ≤ open − 2.50% at 2026-12-02 08:26:40 UTC",
+      "web_record": "CmRCfBDkrLh6MzooeoH4HzBvDsxPZ6KyksWwia47Bbm9",
+      "yes_mint": "EU2s8XPxhHJ7eeJjvVtTSG3tyQCtHyqneri12PkANYLK"
+    },
+    "pyth_move_tiny": {
+      "batch3": "CpiHmw9CxGwsK5eS7V3cvVEAp9p9EfvEkJBoAUhhMM9j",
+      "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56df8ffffff069b8857feab8184fb687f634618c035dac439dc1aeb3b5598a0f00000000001010100000010278051010005000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbccccccccccccccccccccccccccccccccccccccccddddddddddddddddddddddddddddddddddddddddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee04e05c116b00000000",
+      "event_id": "d57a0d634d59087ea06977649facd8cb4c0eceb4f360196ea0bbd04820bd0150",
+      "market": "EsL36VVKAbUYcFNxKCs3Ve53fSSrgcDkfcDUTCSZxLbg",
+      "rule_json": {
+        "expo": -8,
+        "fault_tolerance": 1,
+        "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+        "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+        "feed_symbol": "SOL/USD",
+        "kind": "pyth_price",
+        "max_conf_bps": 10000,
+        "max_delay_secs": 86400,
+        "max_price_gap_bps": 200,
+        "min_daily_volume_usd": 50000000,
+        "mint": "So11111111111111111111111111111111111111112",
+        "test": {
+          "bps": 1,
+          "type": "move"
+        },
+        "test_text": "at least 0.01% above its opening price",
+        "threshold": 4,
+        "volume_source": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+        "witnesses": [
+          "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "0xcccccccccccccccccccccccccccccccccccccccc",
+          "0xdddddddddddddddddddddddddddddddddddddddd",
+          "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        ]
+      },
+      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        So11111111111111111111111111111111111111112\nopen        4 of 5 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-12-03 12:13:20 UTC\n            and publish_time <= close + 86400s, verified by the Pyth receiver\n            conf <= 100.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ open + 0.01%\nINVALID     if no valid reading is posted by close + 86400s + 600s",
+      "rule_text": "YES if the SOL/USD price is at least 0.01% above its opening price in the first Pyth reading published at or after 2026-12-03 12:13:20 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 86400 seconds after close, and have a confidence interval no wider than 100.00% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 4 of its 5 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+      "title": "SOL/USD ≥ open + 0.01% at 2026-12-03 12:13:20 UTC",
+      "web_record": "2JfodBPfGYakBmvkx9sikf1h3hGNUJHTQp8MrHDsNhS8",
+      "yes_mint": "9s3ALKQAKxPpH7GppxySy3Uethyo9pJzBCkgXBTQrp4n"
+    },
+    "pyth_move_up": {
+      "batch3": "6ZCvtMgXv7G9QQJQqbxYbYi5AG2AWAaNun3WReS4NQ5b",
+      "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56df8ffffff069b8857feab8184fb687f634618c035dac439dc1aeb3b5598a0f0000000000101f401000064007800000004000000111111111111111111111111111111111111111122222222222222222222222222222222222222223333333333333333333333333333333333333333444444444444444444444444444444444444444403a04f0e6b00000000",
+      "event_id": "5b8a34c69884a585436a3d6a572a6f0d1667eac35b7ba9c9cf12b5df085937f8",
+      "market": "3azuAp5Auxq294KJFtfoJ38bQTTzVSVz7Gtk8q5ag33m",
+      "rule_json": {
+        "expo": -8,
+        "fault_tolerance": 1,
+        "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+        "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+        "feed_symbol": "SOL/USD",
+        "kind": "pyth_price",
+        "max_conf_bps": 100,
+        "max_delay_secs": 120,
+        "max_price_gap_bps": 200,
+        "min_daily_volume_usd": 50000000,
+        "mint": "So11111111111111111111111111111111111111112",
+        "test": {
+          "bps": 500,
+          "type": "move"
+        },
+        "test_text": "at least 5.00% above its opening price",
+        "threshold": 3,
+        "volume_source": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333",
+          "0x4444444444444444444444444444444444444444"
+        ]
+      },
+      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        So11111111111111111111111111111111111111112\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-12-01 04:40:00 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ open + 5.00%\nINVALID     if no valid reading is posted by close + 120s + 600s",
+      "rule_text": "YES if the SOL/USD price is at least 5.00% above its opening price in the first Pyth reading published at or after 2026-12-01 04:40:00 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 1.00% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+      "title": "SOL/USD ≥ open + 5.00% at 2026-12-01 04:40:00 UTC",
+      "web_record": "u87mBteV5oapG7DZqyns1X6HBWDaa3DEQ9NjkLp1Wdk",
+      "yes_mint": "F35ZMACQnLJFCq6bDPqjhewTbqmWzjwR1N9Tm2V9c7Fd"
     },
     "pyth_ne": {
-      "batch3": "67LTefRdYKdkMFaMJKtkBEV8KuB2Qm6Jf27ruWVmrv7t",
-      "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d0505000000000000000000000001000100000040c3336900000000",
-      "event_id": "aaf0861919653d00c9c1a63d8ffca2dc9da23ed1ed88d368cb29233b93b57c74",
-      "market": "Bhnc7a2L9yukefZGbyngo4URpSQAzjQ6q4j7GMbh7xB",
+      "batch3": "GJYYeEtm6PUbMA2pefP4dWah7cZsm3F8UW9WrrKBiYsm",
+      "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d00000000069b8857feab8184fb687f634618c035dac439dc1aeb3b5598a0f0000000000100050500000000000000010001000000030000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333330340c3336900000000",
+      "event_id": "55d77a3560244c9a9d1fa6b857d95336bf5af14494fb0deaeb14a74ffef927f0",
+      "market": "3dRPXUFnFX7PZ94M4yC1zk1zg5NJGZwu72aEo75sNvKk",
       "rule_json": {
-        "cmp": "ne",
         "expo": 0,
+        "fault_tolerance": 0,
         "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
         "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
         "feed_symbol": "SOL/USD",
         "kind": "pyth_price",
         "max_conf_bps": 1,
         "max_delay_secs": 1,
-        "threshold": 5,
-        "threshold_display": "5"
+        "max_price_gap_bps": 200,
+        "min_daily_volume_usd": 50000000,
+        "mint": "So11111111111111111111111111111111111111112",
+        "test": {
+          "cmp": "ne",
+          "level": "5",
+          "level_display": "5",
+          "type": "level"
+        },
+        "test_text": "anything but 5",
+        "threshold": 3,
+        "volume_source": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333"
+        ]
       },
-      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nreading     first PriceUpdateV2 with publish_time >= 2025-12-06 05:46:40 UTC\n            and publish_time <= close + 1s, verified by the Pyth receiver\n            conf <= 0.01% of price; earliest valid reading replaces later ones\nYES  iff    price ≠ 5\nINVALID     if no valid reading is posted by close + 1s + 600s",
-      "rule_text": "YES if the SOL/USD price is anything but 5 in the first Pyth reading published at or after 2025-12-06 05:46:40 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 1 seconds after close, and have a confidence interval no wider than 0.01% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half.",
+      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        So11111111111111111111111111111111111111112\nopen        3 of 3 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2025-12-06 05:46:40 UTC\n            and publish_time <= close + 1s, verified by the Pyth receiver\n            conf <= 0.01% of price; earliest valid reading replaces later ones\nYES  iff    price ≠ 5\nINVALID     if no valid reading is posted by close + 1s + 600s",
+      "rule_text": "YES if the SOL/USD price is anything but 5 in the first Pyth reading published at or after 2025-12-06 05:46:40 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 1 seconds after close, and have a confidence interval no wider than 0.01% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 3 of its 3 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
       "title": "SOL/USD ≠ 5 at 2025-12-06 05:46:40 UTC",
-      "web_record": "8MBmh26zxZrZ4wXFfx1AaWEwxRJb1hJ4k6tmxEnUWTzi",
-      "yes_mint": "F1tuJMApkuB4c5DBCcHZ4RoGj2BguiqmJz2CXvZLQWZ"
+      "web_record": "5UbMkt2LRLXifVLb2dK8Fhg2NRHvPaZrpyTa9gVHKbUT",
+      "yes_mint": "AehDYo2YomyozQSQTzprMt74ZUwuQ82KfjmBTLZtC3EM"
+    },
+    "pyth_range": {
+      "batch3": "736REEMqVNa7UvGgLkcRCn3j12AwE6EKan3GE6owR5ZD",
+      "borsh": "0100e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43f8ffffff091e73d17a5526d448e589aea5afe7c22cd61c5b66a86a427ab262309514e55c020090cd792f0800003434fcc3a60800006400780000000400000011111111111111111111111111111111111111112222222222222222222222222222222222222222333333333333333333333333333333333333333344444444444444444444444444444444444444440380e3126b00000000",
+      "event_id": "02535cdea2ba198be6c30e7b6e4b92425bd90816ac766c74f00f9e250b2bff6a",
+      "market": "4gMacxDczDuwFDAj4JYBBsUJr6spCMuZRPVgTpvnDLPD",
+      "rule_json": {
+        "expo": -8,
+        "fault_tolerance": 1,
+        "feed_account": "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+        "feed_id": "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+        "feed_symbol": "BTC/USD",
+        "kind": "pyth_price",
+        "max_conf_bps": 100,
+        "max_delay_secs": 120,
+        "max_price_gap_bps": 200,
+        "min_daily_volume_usd": 50000000,
+        "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+        "test": {
+          "high": "9512345678900",
+          "high_display": "95123.456789",
+          "low": "9000000000000",
+          "low_display": "90000.00",
+          "type": "range"
+        },
+        "test_text": "at least 90000.00 and below 95123.456789",
+        "threshold": 3,
+        "volume_source": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij&vs_currencies=usd&include_24hr_vol=true",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333",
+          "0x4444444444444444444444444444444444444444"
+        ]
+      },
+      "rule_symbolic": "rule        pyth_price\nfeed        BTC/USD\nmint        cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-12-04 16:00:00 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price in [90000.00, 95123.456789)\nINVALID     if no valid reading is posted by close + 120s + 600s",
+      "rule_text": "YES if the BTC/USD price is at least 90000.00 and below 95123.456789 in the first Pyth reading published at or after 2026-12-04 16:00:00 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 1.00% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+      "title": "BTC/USD in [90000.00, 95123.456789) at 2026-12-04 16:00:00 UTC",
+      "web_record": "6rDNg1bUkCRBKrvNEmMKRN7UZMECVLvczzY93kWJRUqg",
+      "yes_mint": "6r7RdN93ca23GkxcyVxEZ8giphsegafJVMksBQgXWVzc"
+    },
+    "pyth_range_unknown_feed": {
+      "batch3": "EC5TtueGcZpzqtV2Kc4jCi8R2fQDHzpSxknDmVigCWLD",
+      "borsh": "0100ababababababababababababababababababababababababababababababababfaffffff3b442cb3912157f13a933d0134282d032b5ffecd01a2dbf1b7790608df002ea7020000000000000000010000000000000064007800000004000000111111111111111111111111111111111111111122222222222222222222222222222222222222223333333333333333333333333333333333333333444444444444444444444444444444444444444403206a146b00000000",
+      "event_id": "95d269c9c19a70061b29329c50597317258d53212c09bec7c289168197e377ee",
+      "market": "3CaPAsydVZiejKWEZ2D2hHnbgRQ7caoLuPURWY2UVJjX",
+      "rule_json": {
+        "expo": -6,
+        "fault_tolerance": 1,
+        "feed_account": null,
+        "feed_id": "abababababababababababababababababababababababababababababababab",
+        "feed_symbol": null,
+        "kind": "pyth_price",
+        "max_conf_bps": 100,
+        "max_delay_secs": 120,
+        "max_price_gap_bps": 200,
+        "min_daily_volume_usd": 50000000,
+        "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+        "test": {
+          "high": "1",
+          "high_display": "0.000001",
+          "low": "0",
+          "low_display": "0.00",
+          "type": "range"
+        },
+        "test_text": "at least 0.00 and below 0.000001",
+        "threshold": 3,
+        "volume_source": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU&vs_currencies=usd&include_24hr_vol=true",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333",
+          "0x4444444444444444444444444444444444444444"
+        ]
+      },
+      "rule_symbolic": "rule        pyth_price\nfeed        abababababababababababababababababababababababababababababababab\nmint        4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-12-05 19:46:40 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price in [0.00, 0.000001)\nINVALID     if no valid reading is posted by close + 120s + 600s",
+      "rule_text": "YES if the Pyth feed abababababab… price is at least 0.00 and below 0.000001 in the first Pyth reading published at or after 2026-12-05 19:46:40 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 1.00% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+      "title": "Pyth feed abababababab… in [0.00, 0.000001) at 2026-12-05 19:46:40 UTC",
+      "web_record": "9MtSrGhybTsxxEgHYJ3Jx2RyPsxWrrNH9wpSaDUXueJC",
+      "yes_mint": "3WxeeDrunaTwtmox4P64BtUXQQTqpi6XdUyBNG769SjA"
     },
     "supply": {
       "batch3": "68HjXXDq8VhKBRRFAWuQi6qXaZVwr2HEgUYwUBHTZ1uj",
@@ -5458,11 +5730,97 @@
       "web_record": "6Z12uJ5ooqyvnXPVg6154pHe7G1c2WizQ5rkv8hdek1M",
       "yes_mint": "2PgAwasHWr5CwXackNDgwGpzGoxLd3VgceKEJihB1bwf"
     },
+    "web_floor": {
+      "batch3": "CS4BmyjhZE5xc5gRG8k7PvG3hwRbJTZUeC5edCxxHE6n",
+      "borsh": "0104a100000068747470733a2f2f6170692e636f696e6765636b6f2e636f6d2f6170692f76332f73696d706c652f746f6b656e5f70726963652f736f6c616e613f636f6e74726163745f6164647265737365733d536f31313131313131313131313131313131313131313131313131313131313131313131313131313131322676735f63757272656e636965733d75736426696e636c7564655f323468725f766f6c3d74727565010000380000002f536f31313131313131313131313131313131313131313131313131313131313131313131313131313131322f7573645f3234685f766f6c010080f0fa02000000000400000011111111111111111111111111111111111111112222222222222222222222222222222222222222333333333333333333333333333333333333333344444444444444444444444444444444444444440358020000100e0000000000000000000000c0f0156b00000000",
+      "event_id": "017a3d1256db5a685245c47c4f42a3fe4f998461a72e3b48335b1bb5fba9953f",
+      "market": "aJbr2AvBTh41dYM9YQcddDGskRWLv9Gmf1MvPGfMtKw",
+      "rule_json": {
+        "challenge_threshold": 2,
+        "check": {
+          "guard": null,
+          "select": {
+            "pointer": "/So11111111111111111111111111111111111111112/usd_24h_vol",
+            "type": "pointer"
+          },
+          "test": {
+            "cmp": "gte",
+            "type": "floor",
+            "value": 50000000
+          },
+          "type": "json"
+        },
+        "check_text": "the response is strict JSON and the value at /So11111111111111111111111111111111111111112/usd_24h_vol is a number whose whole part is at or above 50000000",
+        "fault_tolerance": 1,
+        "grace_secs": 3600,
+        "host": "api.coingecko.com",
+        "kind": "web_proof",
+        "max_age_secs": 600,
+        "mode": "final_result",
+        "observe_after": 0,
+        "threshold": 3,
+        "url": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333",
+          "0x4444444444444444444444444444444444444444"
+        ]
+      },
+      "rule_symbolic": "rule        web_proof\nrequest     GET https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body)\n            (unreadable or failed fetches are never evidence either way)\ncheck       floor(number(json_pointer(\"/So11111111111111111111111111111111111111112/usd_24h_vol\"))) ≥ 50000000\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x1111111111111111111111111111111111111111\n              0x2222222222222222222222222222222222222222\n              0x3333333333333333333333333333333333333333\n              0x4444444444444444444444444444444444444444\nfreshness   posted_at - fetched_at <= 600s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2026-11-18 11:06:40 UTC, posted by close + 3600s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite, fetched >= 2026-11-18 11:06:40 UTC and within\n            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 3600s",
+      "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true (plain GET, no login) returned a successful response where the response is strict JSON and the value at /So11111111111111111111111111111111111111112/usd_24h_vol is a number whose whole part is at or above 50000000; NO if 3 sign that it did not. Either can be posted until 1 hour after 2026-12-06 23:33:20 UTC; the first one stops trading. Readings must be posted within 600 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite within 60 seconds of the claim's readings settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x1111111111111111111111111111111111111111, 0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333, 0x4444444444444444444444444444444444444444.",
+      "title": "api.coingecko.com — ⌊/So11111111111111111111111111111111111111112/usd_24h_vol⌋ ≥ 50000000 by 2026-12-06 23:33:20 UTC",
+      "web_record": "7ChGCPhHkYNiooV3DBzKY2y6RCzYAhzMeuKmh585tGGu",
+      "yes_mint": "8JRUjxqHjmHW2vGYf46VuajDHVY22TJBeK9UGx5aqvC8"
+    },
+    "web_floor_lt": {
+      "batch3": "GZneEHCHawrh8u7Uuc4wkvGZk1E9QXzSVajNCmkvhqY6",
+      "borsh": "01042000000068747470733a2f2f6170692e6578616d706c652e6f72672f76312f6c6576656c010001060000002f6974656d73030000002f69640100000037060000002f76616c75650103d6ffffffffffffff010000000505050505050505050505050505050505050505012c010000580200000110b4166b000000006077176b00000000",
+      "event_id": "d1f77f3a42e4c81fe28f67baceb6ae502d43f4ca7f205602f0567fec7407d14f",
+      "market": "ADGBypoEPgWNNxCUnfvDEcJHBmndh4V7TkdmTqFmPdG5",
+      "rule_json": {
+        "challenge_threshold": 1,
+        "check": {
+          "guard": null,
+          "select": {
+            "array": "/items",
+            "field": "/value",
+            "key": "/id",
+            "key_value": "7",
+            "type": "find"
+          },
+          "test": {
+            "cmp": "lt",
+            "type": "floor",
+            "value": -42
+          },
+          "type": "json"
+        },
+        "check_text": "the response is strict JSON and in the list at /items, the one item whose /id is 7 (no match or several matches make the page unreadable), its value at /value is a number whose whole part is below -42",
+        "fault_tolerance": 0,
+        "grace_secs": 600,
+        "host": "api.example.org",
+        "kind": "web_proof",
+        "max_age_secs": 300,
+        "mode": "before_deadline",
+        "observe_after": 1796650000,
+        "threshold": 1,
+        "url": "https://api.example.org/v1/level",
+        "witnesses": [
+          "0x0505050505050505050505050505050505050505"
+        ]
+      },
+      "rule_symbolic": "rule        web_proof\nrequest     GET https://api.example.org/v1/level  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body)\n            (unreadable or failed fetches are never evidence either way)\ncheck       floor(number(json_pointer(only(item in json_pointer(\"/items\") where item/id == 7), \"/value\"))) < -42\nwitnesses   n = 1, tolerates f = 0 faulty (n >= 3f + 1):\n              0x0505050505050505050505050505050505050505\nfreshness   posted_at - fetched_at <= 300s\nmode        before_deadline\nYES  iff    >= 1 witnesses sign check == true, fetched in [2026-12-07 13:26:40 UTC, 2026-12-08 03:20:00 UTC)\nNO   iff    >= 1 witnesses sign check == false, fetched >= 2026-12-08 03:20:00 UTC,\n            posted in [close + 300s, close + 600s]\nchallenge   >= 1 (f + 1) witnesses sign check == opposite, fetched >= 2026-12-07 13:26:40 UTC and\n            against YES: in [claim's first reading, its last + 60s], before 2026-12-08 03:20:00 UTC\n            against NO:  within 60s of the claim's readings\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 600s",
+      "rule_text": "YES if 1 of these 1 registered witnesses sign that, before 2026-12-08 03:20:00 UTC, fetching https://api.example.org/v1/level (plain GET, no login) returned a successful response where the response is strict JSON and in the list at /items, the one item whose /id is 7 (no match or several matches make the page unreadable), its value at /value is a number whose whole part is below -42. NO if 1 sign that it did not, fetched after 2026-12-08 03:20:00 UTC and posted within 10 minutes of it. Readings fetched before 2026-12-07 13:26:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. Every listed witness must sign, so the market trusts all 1 of them; any one dissenting reading voids it. During the challenge window, 1 listed witnesses who saw the opposite (against a YES claim, fetched from the claim's first reading until 60 seconds after its last, and before 2026-12-08 03:20:00 UTC; against a NO claim, within 60 seconds of the claim's readings) settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0505050505050505050505050505050505050505.",
+      "title": "api.example.org — ⌊/items[/id=7]/value⌋ < -42 by 2026-12-08 03:20:00 UTC",
+      "web_record": "D3STVytc3hQbAh9yiAnSAbNWqLJdhEXvwLRqaTCzSyys",
+      "yes_mint": "82iQioXeenUWHCyKmhufsabtqRvG3wALNi18GtNQjpcJ"
+    },
     "web_number": {
-      "batch3": "9MuXN14tJVWFCQHVrbYnALkybATiQydQ59JY2pKFF8BV",
-      "borsh": "01043900000068747470733a2f2f6170692e776561746865722e676f762f73746174696f6e732f4b4e59432f6f62736572766174696f6e732f6c61746573740100001d0000002f70726f706572746965732f74656d70657261747572652f76616c7565010083ffffffffffffff01010100000001010101010101010101010101010101010101010158020000201c000001b0d93c6b00000000009d3d6b00000000",
-      "event_id": "15149bb0ea7932be7dfdbba246608032436c4168d804e89fec1b673cce236a49",
-      "market": "BfjZeWXRN5EA33GVDDW9gpr2RPxQGPTAjnNwFr6Niw3J",
+      "batch3": "ayub3ntusTy1PPZVzwtMeTgqdtuECtUwmj6vcpuZ7wQ",
+      "borsh": "01043900000068747470733a2f2f6170692e776561746865722e676f762f73746174696f6e732f4b4e59432f6f62736572766174696f6e732f6c61746573740100001d0000002f70726f706572746965732f74656d70657261747572652f76616c7565020083ffffffffffffff01010100000001010101010101010101010101010101010101010158020000201c000001b0d93c6b00000000009d3d6b00000000",
+      "event_id": "c31f3313e6b5d348b3211d816b2b71348e2210bb0ea058a10733cecfbd2836f9",
+      "market": "E7BYH6zQPevUXBbo35S8iqVszqAj3fGHoruGyo1gCaWe",
       "rule_json": {
         "challenge_threshold": 1,
         "check": {
@@ -5497,8 +5855,8 @@
       "rule_symbolic": "rule        web_proof\nrequest     GET https://api.weather.gov/stations/KNYC/observations/latest  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body)\n            (unreadable or failed fetches are never evidence either way)\ncheck       fixed_point(number_or_numeric_string(json_pointer(\"/properties/temperature/value\")), 1) ≥ -125\nwitnesses   n = 1, tolerates f = 0 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\nfreshness   posted_at - fetched_at <= 600s\nmode        before_deadline\nYES  iff    >= 1 witnesses sign check == true, fetched in [2027-01-05 11:53:20 UTC, 2027-01-06 01:46:40 UTC)\nNO   iff    >= 1 witnesses sign check == false, fetched >= 2027-01-06 01:46:40 UTC,\n            posted in [close + 600s, close + 7200s]\nchallenge   >= 1 (f + 1) witnesses sign check == opposite, fetched >= 2027-01-05 11:53:20 UTC and\n            against YES: in [claim's first reading, its last + 60s], before 2027-01-06 01:46:40 UTC\n            against NO:  within 60s of the claim's readings\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 7200s",
       "rule_text": "YES if 1 of these 1 registered witnesses sign that, before 2027-01-06 01:46:40 UTC, fetching https://api.weather.gov/stations/KNYC/observations/latest (plain GET, no login) returned a successful response where the response is strict JSON and the value at /properties/temperature/value is a number (or a string holding a plain decimal) at or above -12.5. NO if 1 sign that it did not, fetched after 2027-01-06 01:46:40 UTC and posted within 2 hours of it. Readings fetched before 2027-01-05 11:53:20 UTC don't count, a challenge's included. Readings must be posted within 600 seconds of being fetched. Every listed witness must sign, so the market trusts all 1 of them; any one dissenting reading voids it. During the challenge window, 1 listed witnesses who saw the opposite (against a YES claim, fetched from the claim's first reading until 60 seconds after its last, and before 2027-01-06 01:46:40 UTC; against a NO claim, within 60 seconds of the claim's readings) settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101.",
       "title": "api.weather.gov — /properties/temperature/value ≥ -12.5 by 2027-01-06 01:46:40 UTC",
-      "web_record": "BhdcEPwedpunMqLPtvSNDCqSCWZoRTpTHkEfE3P3ZMq4",
-      "yes_mint": "DCYDCG4URVWh4tusayDqbys146uDQyvBhVDUfkMiDe6n"
+      "web_record": "4xHWQDcczM9TEpjxBHj9CSJBK5P4WKTbsMJdgQmV4XiV",
+      "yes_mint": "7vrAJKF1kWJgfznFpvVsFiw4irrNSqUfmbv3cS9mv27B"
     },
     "web_text": {
       "batch3": "AetQmSZiJu4izQKRXG21RWzsfU2PMTa4enKSMHqUKuTr",
@@ -6407,6 +6765,151 @@
     "witness": "9XXfe1ZrvXdPe1Y62KPSDddZQDy7hEkDSvMjEvrVdhTb",
     "witness_address": "4a62316623ad457f02cdc5d997ded67a383ec569"
   },
+  "price": {
+    "decimals": [
+      {
+        "expo": -8,
+        "text": "59555",
+        "value": "5955500000000"
+      },
+      {
+        "expo": -8,
+        "text": "72.12",
+        "value": "7212000000"
+      },
+      {
+        "expo": -8,
+        "text": "0.241145",
+        "value": "24114500"
+      },
+      {
+        "expo": -8,
+        "text": "1.123456789123",
+        "value": "112345678"
+      },
+      {
+        "expo": -2,
+        "text": "146.37",
+        "value": "14637"
+      },
+      {
+        "expo": -2,
+        "text": "146.379",
+        "value": "14637"
+      },
+      {
+        "expo": 0,
+        "text": "7",
+        "value": "7"
+      },
+      {
+        "expo": 0,
+        "text": "7.9",
+        "value": "7"
+      },
+      {
+        "expo": -8,
+        "text": "",
+        "value": null
+      },
+      {
+        "expo": -8,
+        "text": "-1",
+        "value": null
+      },
+      {
+        "expo": -8,
+        "text": "1e5",
+        "value": null
+      },
+      {
+        "expo": -8,
+        "text": "1.2.3",
+        "value": null
+      },
+      {
+        "expo": -8,
+        "text": ".5",
+        "value": null
+      },
+      {
+        "expo": -8,
+        "text": "abc",
+        "value": null
+      },
+      {
+        "expo": -8,
+        "text": "1,000",
+        "value": null
+      },
+      {
+        "expo": -8,
+        "text": "5.",
+        "value": "500000000"
+      },
+      {
+        "expo": -8,
+        "text": "00012.50",
+        "value": "1250000000"
+      }
+    ],
+    "feeds": [
+      {
+        "account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+        "expo": -8,
+        "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+        "mint": "So11111111111111111111111111111111111111112",
+        "symbol": "SOL/USD"
+      },
+      {
+        "account": "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+        "expo": -8,
+        "feed_id": "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+        "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+        "symbol": "BTC/USD"
+      },
+      {
+        "account": "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC",
+        "expo": -8,
+        "feed_id": "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
+        "mint": "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs",
+        "symbol": "ETH/USD"
+      }
+    ],
+    "market_data_url": "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+    "max_price_gap_bps": 200,
+    "min_daily_volume_usd": 50000000,
+    "mint": "So11111111111111111111111111111111111111112",
+    "open_price_max_age_secs": 60,
+    "price_check": {
+      "guard": null,
+      "select": {
+        "pointer": "/So11111111111111111111111111111111111111112/usd",
+        "type": "pointer"
+      },
+      "test": {
+        "cmp": "gte",
+        "type": "floor",
+        "value": 0
+      },
+      "type": "json"
+    },
+    "price_witness_window_secs": 120,
+    "volume_check": {
+      "guard": null,
+      "select": {
+        "pointer": "/So11111111111111111111111111111111111111112/usd_24h_vol",
+        "type": "pointer"
+      },
+      "test": {
+        "cmp": "gte",
+        "type": "floor",
+        "value": 50000000
+      },
+      "type": "json"
+    },
+    "volume_max_age_secs": 600
+  },
   "quote_31_pending_ok": true,
   "quotes": [
     {
@@ -6767,6 +7270,18 @@
       "result": 2,
       "signature": "137d6f08252a683d4be052e8f3e6325a5af1abdb3e75325e1cd606c51eea4f0a52a26c84422464cfd65a51f9badc0e477e21def71b920fe9a4a46bcc8b6e06da1b",
       "spec": "web_espn"
+    },
+    {
+      "address": "4a62316623ad457f02cdc5d997ded67a383ec569",
+      "borsh": "02a100000068747470733a2f2f6170692e636f696e6765636b6f2e636f6d2f6170692f76332f73696d706c652f746f6b656e5f70726963652f736f6c616e613f636f6e74726163745f6164647265737365733d536f31313131313131313131313131313131313131313131313131313131313131313131313131313131322676735f63757272656e636965733d75736426696e636c7564655f323468725f766f6c3d74727565010000380000002f536f31313131313131313131313131313131313131313131313131313131313131313131313131313131322f7573645f3234685f766f6c010080f0fa020000000027903a6b00000000c8005d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d120000003239343031303238362e363338353830313401",
+      "content_sha256": "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+      "digest": "4737548c56f599e3f0c1d6bbadeb18ac541f8f0a43e24f746d2500f4d55619b6",
+      "extracted": "294010286.63858014",
+      "fetched_at": 1799000103,
+      "http_status": 200,
+      "result": 1,
+      "signature": "3302900229bb49b3570517e1d56e3a0133511aa0851223210f8108d29a1a653f0b154e53050c11295422eade6557ed942c449e6e3a000c9bd42e4d1f231736091c",
+      "spec": "web_floor"
     }
   ]
 }

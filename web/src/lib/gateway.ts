@@ -203,8 +203,8 @@ export class GatewaySource implements DataSource {
     };
   }
 
-  private async tx(path: string, body: unknown): Promise<BuiltTx> {
-    const res = await request<TxResponse>(this.base, `/v1/tx/${path}`, { method: "POST", body: stringifyExact(body) });
+  private async tx(path: string, body: unknown, timeoutMs = 6000): Promise<BuiltTx> {
+    const res = await request<TxResponse>(this.base, `/v1/tx/${path}`, { method: "POST", body: stringifyExact(body) }, timeoutMs);
     const list = res.transactions?.length ? res.transactions : res.transaction ? [res.transaction] : [];
     if (!list.length) throw new GatewayError("The gateway returned no transaction.", 500);
     const { transactions: _t, transaction: _one, message, ...extra } = res;
@@ -232,6 +232,21 @@ export class GatewaySource implements DataSource {
           shares: str(a.shares),
           limit: str(a.limit),
         });
+      case "check_volume":
+      case "open_price":
+      case "open": {
+        // The gateway asks the witnesses server-side; a gateway without these
+        // endpoints (older than price-market opening) leaves it to the browser.
+        const path = a.type === "check_volume" ? "check-volume" : a.type === "open_price" ? "open-price" : "open";
+        const submitter = a.type === "open" ? a.creator : a.submitter;
+        try {
+          // Witnesses get up to 45 seconds to answer.
+          return await this.tx(path, { submitter, market: a.market.address }, a.type === "open" ? 6000 : 60_000);
+        } catch (e) {
+          if (e instanceof GatewayError && (e.status === 404 || e.status === 405)) return this.chain.build(a);
+          throw e;
+        }
+      }
       case "claim":
         return this.tx("claim", { payer: a.payer, market: a.market.address, batch_id: a.batchId, index: a.index });
       case "sets":
@@ -246,7 +261,23 @@ export class GatewaySource implements DataSource {
         const r = a.spec.rule;
         const rule =
           r.kind === "pyth_price"
-            ? { kind: r.kind, feed_id: r.feedId, cmp: r.cmp, threshold: str(r.threshold), expo: r.expo, max_conf_bps: r.maxConfBps, max_delay_secs: r.maxDelaySecs, threshold_display: fmtScaled(r.threshold, r.expo) }
+            ? {
+                kind: r.kind,
+                feed_id: r.feedId,
+                expo: r.expo,
+                mint: r.mint,
+                // Prices as decimal text in the feed's units (view::price_test_from_json).
+                test:
+                  r.test.type === "level"
+                    ? { type: "level", cmp: r.test.cmp, level: fmtScaled(r.test.level, r.expo) }
+                    : r.test.type === "move"
+                      ? { type: "move", bps: r.test.bps }
+                      : { type: "range", low: fmtScaled(r.test.low, r.expo), high: fmtScaled(r.test.high, r.expo) },
+                witnesses: r.witnesses,
+                threshold: r.threshold,
+                max_conf_bps: r.maxConfBps,
+                max_delay_secs: r.maxDelaySecs,
+              }
             : r.kind === "token_supply"
               ? { kind: r.kind, mint: r.mint, cmp: r.cmp, threshold: str(r.threshold) }
               : r.kind === "token_balance"

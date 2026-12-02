@@ -101,11 +101,26 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
         require!(params.witness_fee == 0, PredicantError::BadRule);
     }
     match &spec.rule {
-        Rule::PythPrice { max_conf_bps, max_delay_secs, expo, .. } => {
+        Rule::PythPrice { max_conf_bps, max_delay_secs, expo, mint, test, witnesses, threshold, .. } => {
             require!(*max_conf_bps > 0 && *max_conf_bps <= 10_000, PredicantError::BadRule);
             require!(*max_delay_secs >= 1 && *max_delay_secs <= 86_400, PredicantError::BadRule);
-            require!((-18..=18).contains(expo), PredicantError::BadRule);
+            require!((-18..=0).contains(expo), PredicantError::BadRule);
             require!(params.challenge_slots >= MIN_PRICE_CHALLENGE_SLOTS, PredicantError::BadRule);
+            require!(*mint != Pubkey::default(), PredicantError::BadRule);
+            match *test {
+                PriceTest::Level { .. } => {}
+                PriceTest::Move { bps } => require!(bps != 0 && bps >= -9_999 && bps <= 100_000, PredicantError::BadRule),
+                PriceTest::Range { low, high } => require!(low >= 0 && low < high, PredicantError::BadRule),
+            }
+            // The same panel rules as web markets: n ≥ 3f + 1, n − f readings.
+            require!(!witnesses.is_empty() && witnesses.len() <= 5, PredicantError::BadRule);
+            for (i, w) in witnesses.iter().enumerate() {
+                require!(!witnesses[..i].contains(w), PredicantError::BadRule);
+            }
+            let n = witnesses.len();
+            require!(*threshold >= 1 && (*threshold as usize) <= n && *threshold <= 4, PredicantError::BadRule);
+            let f = n - *threshold as usize;
+            require!(n >= 3 * f + 1, PredicantError::BadRule);
         }
         // A balance or supply can be staged around the observation inside one
         // bundle (move in, observe, move out); retired until a manipulation-
@@ -136,6 +151,7 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
                     match test {
                         JsonTest::Equals { value } => require!(!value.is_empty() && value.len() <= 96, PredicantError::BadRule),
                         JsonTest::Number { decimals, .. } => require!(*decimals <= 18, PredicantError::BadRule),
+                        JsonTest::Floor { .. } => {}
                     }
                     match guard {
                         Some(g) => require!(select_ok(&g.select) && !g.value.is_empty() && g.value.len() <= 64, PredicantError::BadRule),
@@ -369,6 +385,7 @@ pub struct OpenMarket<'info> {
 
 pub fn open_handler(ctx: Context<OpenMarket>) -> Result<()> {
     require!(!ctx.accounts.market.opened, PredicantError::WrongPhase);
+    crate::instructions::price::require_qualified(&ctx.accounts.market, Clock::get()?.unix_timestamp)?;
     let decimals = ctx.accounts.collateral_mint.decimals;
     let subsidy = ctx.accounts.market.subsidy;
     let m0 = &ctx.accounts.market;

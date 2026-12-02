@@ -20,12 +20,14 @@ const GUIDE: Array<[string, Severity | "serious or caution", string]> = [
   ["before_deadline", "caution", "YES if the page shows the result at any moment before close, so an edit or a passing error can count."],
   ["no_observe_after", "caution", "Readings count from opening, so a text check relies on its marker appearing only on a final page (good to know for JSON with a final flag)."],
   ["short_challenge_window", "caution", "Little time to contradict posted evidence."],
+  ["volume_check_no_tolerance", "caution", "The check that the token trades enough relied on witnesses with no room for a faulty one."],
   ["unknown_feed", "caution", "A price feed this app doesn't recognise."],
   ["wide_confidence", "caution", "Accepts a fuzzy price reading."],
   ["late_reading_allowed", "caution", "The deciding price may be one published well after close."],
   ["short_grace", "info", "A short outage of the source after close makes it INVALID."],
   ["price_single_moment", "info", "One price at one moment: heavy trading around close can move it."],
   ["high_fee", "info", "High trading fees."],
+  ["collateral_not_stablecoin", "caution", "Settled in a token this app doesn't know as a dollar stablecoin."],
   ["thin_liquidity", "info", "Small orders move the price a lot."],
 ];
 

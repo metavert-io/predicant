@@ -12,6 +12,7 @@ import { FEEDS, PRE_CLOSE_HALT_SECS, SIDE } from "./constants";
 import { bytesToHex, eventIdHex, EventSpec, statementDigest, WebRuleSpec } from "./eventspec";
 import { fmtScaled } from "./format";
 import { LmsrState, opening, priceYes } from "./lmsr";
+import { pythRuleView } from "./price";
 import * as pda from "./pda";
 import { ruleSymbolic, ruleText, title } from "./render";
 import { applyFilter, BuiltTx, DataSource } from "./source";
@@ -51,7 +52,8 @@ import {
 const key = (seed: string) => new PublicKey(sha256(new TextEncoder().encode(seed))).toBase58();
 
 export const DEMO_WALLET = key("predicant-demo-wallet");
-const MOCK_USDC = key("predicant-mock-usdc");
+/** Predicant's devnet test USDC (a dollar stablecoin the warnings know). */
+const MOCK_USDC = "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv";
 const KEEPER = key("predicant-keeper");
 const BOTS = [key("bot-1"), key("bot-2"), key("bot-3"), key("bot-4")];
 const SOL = FEEDS[0];
@@ -177,27 +179,40 @@ export class MockSource implements DataSource {
     const now = this.now();
     const hour = 3600;
     const at21 = (days: number) => Math.floor((now + days * 86_400) / 86_400) * 86_400 + 21 * hour;
+    // Price markets name wrapped SOL and list four witnesses (3 of 4 for each opening check).
     const solRule = (cmp: "gte" | "lt", price: number, closeTs: number): { spec: EventSpec; rule: MarketView["rule"] } => {
-      const threshold = BigInt(Math.round(price * 1e8));
-      return {
-        spec: { version: 1, closeTs, rule: { kind: "pyth_price", feedId: SOL.feedIdHex, cmp, threshold, expo: -8, maxConfBps: 100, maxDelaySecs: 60 } },
-        rule: {
-          feed_id: SOL.feedIdHex,
-          feed_symbol: "SOL/USD",
-          feed_account: SOL.account,
-          cmp,
-          threshold: Number(threshold),
-          expo: -8,
-          threshold_display: fmtScaled(threshold, -8),
-          max_conf_bps: 100,
-          max_delay_secs: 60,
-        },
+      const level = BigInt(Math.round(price * 1e8));
+      const witnesses = WITNESS_ADDRS.slice(0, 4);
+      const spec: EventSpec = {
+        version: 1,
+        closeTs,
+        rule: { kind: "pyth_price", feedId: SOL.feedIdHex, expo: -8, mint: SOL.mint, test: { type: "level", cmp, level }, maxConfBps: 100, maxDelaySecs: 120, witnesses, threshold: 3 },
       };
+      const rule = pythRuleView({
+        feed_id: SOL.feedIdHex,
+        expo: -8,
+        mint: SOL.mint,
+        test: { type: "level", cmp, level: level.toString() },
+        max_conf_bps: 100,
+        max_delay_secs: 120,
+        witnesses,
+        threshold: 3,
+      }) as unknown as MarketView["rule"];
+      return { spec, rule };
+    };
+    /** What the opening checks recorded: volume checked, then a Pyth opening price, just before the market opened. */
+    const qualified = (v: MarketView, openPrice: number) => {
+      const p = BigInt(Math.round(openPrice * 1e8));
+      v.volume_checked_ts = v.created_ts - 95;
+      v.open_price = p.toString();
+      v.open_price_display = fmtScaled(p, -8);
+      v.open_publish_time = v.created_ts - 40;
     };
 
     // 1. SOL/USD price market, mid-trading, with an open batch.
     const a = solRule("gte", 150, at21(4));
     const m1 = this.make("sol-150", a.spec, a.rule, { b: 500 * U, bps: 4500, walk: 0.035, points: 64, seed: 11 });
+    qualified(m1.view, 146.37);
     this.markets.set(m1.view.address, m1);
     this.openBatch(m1, [
       { owner: BOTS[0], side: "yes", action: "buy", shares: 120 * U, limit: 60 * U },
@@ -236,6 +251,7 @@ export class MockSource implements DataSource {
       observation: { value: 13_752_310_000, value_display: "137.5231", publish_time: now - 2 * 86_400 + 1, by: KEEPER, challenge_end_slot: this.currentSlot() - 400_000 },
     });
     m2.view.created_ts = now - 9 * 86_400;
+    qualified(m2.view, 131.12);
     this.markets.set(m2.view.address, m2);
 
     // 4. Token-balance fundraising market.
@@ -730,6 +746,7 @@ export class MockSource implements DataSource {
     if (a.type === "create") {
       return { extra: { market: [...this.markets.keys()][0] } };
     }
+    if (a.type === "check_volume" || a.type === "open_price" || a.type === "open") return {};
     const m = this.markets.get(a.market.address);
     if (!m) throw new Error("Unknown demo market.");
     const v = m.view;

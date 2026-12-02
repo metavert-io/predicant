@@ -20,11 +20,38 @@ describe("market warnings match the Rust SDK", () => {
     });
   }
 
+  // Codes the Rust vectors don't reach yet; checked against the Rust texts below instead.
+  const CHECKED_HERE = ["volume_check_no_tolerance", "collateral_not_stablecoin"];
+
   it("covers every code the Rust side knows, and only those", () => {
-    const seen = new Set(vectors.vectors.flatMap((v) => v.expected.map((w) => w.code)));
+    const seen = new Set([...vectors.vectors.flatMap((v) => v.expected.map((w) => w.code)), ...CHECKED_HERE]);
     for (const code of seen) expect(vectors.codes).toContain(code);
     // Every code except the ones the vectors can't reach without odd inputs is exercised.
     expect(seen.size).toBeGreaterThanOrEqual(vectors.codes.length - 1);
+  });
+
+  it("price markets: a volume-check panel without fault tolerance, and collateral that isn't a known stablecoin", () => {
+    const plain = vectors.vectors.find((v) => v.name === "plain price market")!;
+    const base = plain.market as unknown as MarketView;
+    const codes = (m: MarketView) => marketWarnings(m).map((w) => w.code);
+    expect(codes(base)).not.toContain("volume_check_no_tolerance");
+    expect(codes(base)).not.toContain("collateral_not_stablecoin");
+    const three = { ...base, rule: { ...base.rule, witnesses: (base.rule.witnesses as string[]).slice(0, 3), threshold: 3 } };
+    expect(marketWarnings(three).find((w) => w.code === "volume_check_no_tolerance")).toEqual({
+      code: "volume_check_no_tolerance",
+      severity: "caution",
+      text: "The check that this token trades at least $50M a day relied on all 3 witnesses with no room for a faulty one.",
+    });
+    const one = { ...base, rule: { ...base.rule, witnesses: (base.rule.witnesses as string[]).slice(0, 1), threshold: 1 } };
+    expect(marketWarnings(one).find((w) => w.code === "volume_check_no_tolerance")?.text).toBe(
+      "The check that this token trades at least $50M a day relied on one witness with no room for a faulty one.",
+    );
+    const other = { ...base, collateral_mint: "So11111111111111111111111111111111111111112" };
+    expect(marketWarnings(other).find((w) => w.code === "collateral_not_stablecoin")).toEqual({
+      code: "collateral_not_stablecoin",
+      severity: "caution",
+      text: "It is settled in a token this app doesn't know as a dollar stablecoin, so payouts can gain or lose value on their own.",
+    });
   });
 
   it("applies the listing policy", () => {

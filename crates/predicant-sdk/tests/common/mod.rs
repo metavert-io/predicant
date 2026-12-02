@@ -185,3 +185,96 @@ pub fn spl_mint_to(mint: &Pubkey, to: &Pubkey, authority: &Pubkey, amount: u64) 
         data,
     }
 }
+
+// ---------------------------------------------------------------- price markets
+
+/// The witness price-market tests list (registered on first use).
+pub fn price_witness_key() -> k256::ecdsa::SigningKey {
+    k256::ecdsa::SigningKey::from_slice(&[201u8; 32]).unwrap()
+}
+
+pub fn price_witness_addr() -> [u8; 20] {
+    predicant_sdk::witness::address_of(price_witness_key().verifying_key())
+}
+
+/// A price rule on SOL/USD (wrapped SOL), listing the test witness.
+pub fn sol_price_rule(test: predicant_sdk::PriceTest) -> predicant_sdk::Rule {
+    let f = predicant_sdk::feeds::by_symbol("SOL/USD").unwrap();
+    predicant_sdk::Rule::PythPrice {
+        feed_id: f.id(),
+        expo: -8,
+        mint: f.mint(),
+        test,
+        max_conf_bps: 100,
+        max_delay_secs: 60,
+        witnesses: vec![price_witness_addr()],
+        threshold: 1,
+    }
+}
+
+/// A price as the source prints it ("72.12000000" for 7_212_000_000 at expo −8).
+pub fn price_text(price_e8: i64) -> String {
+    format!("{}.{:08}", price_e8 / 100_000_000, price_e8 % 100_000_000)
+}
+
+/// The test witness's signed reading of the program's fixed source for `mint`.
+pub fn price_sighting(mint: &Pubkey, volume: bool, fetched_at: i64, extracted: &str, result: u8) -> predicant_sdk::Sighting {
+    use predicant::instructions::price as p;
+    let check = if volume { p::volume_check(mint) } else { p::price_check(mint) };
+    let st = predicant_sdk::WebStatement {
+        version: 2,
+        url: p::market_data_url(mint),
+        check,
+        fetched_at,
+        http_status: 200,
+        content_sha256: [9; 32],
+        extracted: extracted.into(),
+        result,
+    };
+    predicant_sdk::Sighting {
+        fetched_at,
+        http_status: 200,
+        content_sha256: st.content_sha256,
+        extracted: extracted.into(),
+        signature: predicant_sdk::witness::sign_statement(&price_witness_key(), &st),
+    }
+}
+
+impl H {
+    /// Register the price-market test witness if it isn't yet.
+    pub fn ensure_price_witness(&mut self) {
+        let addr = price_witness_addr();
+        if self.svm.get_account(&pda::witness(&addr)).is_some() {
+            return;
+        }
+        let operator = self.user(0);
+        let proof = predicant_sdk::witness::registration_proof(&price_witness_key(), &operator.pubkey());
+        self.ok(&[ix::register_witness(&operator.pubkey(), addr, proof, "Price witness", "https://w.example/attest", 500_000_000, 0)], &operator, &[]);
+    }
+
+    /// Create a market and open it. Price markets go through the volume check
+    /// and the opening price first (at `open_price`, SOL/USD by default).
+    pub fn open_market(&mut self, creator: &Keypair, spec: &predicant_sdk::EventSpec, p: &predicant_sdk::MarketParams, open_price: i64) -> ix::MarketKeys {
+        let usdc = self.usdc;
+        let (market, ixs) = ix::create_and_open(&creator.pubkey(), spec, p, &usdc, &TOKEN_PROGRAM);
+        if let predicant_sdk::Rule::PythPrice { mint, feed_id, .. } = &spec.rule {
+            let mint = *mint;
+            let feed_id = *feed_id;
+            self.ok(&ixs[..1], creator, &[]);
+            self.ensure_price_witness();
+            let now = self.now();
+            let w = [price_witness_addr()];
+            let vol = price_sighting(&mint, true, now - 10, "294010286.63858014", predicant_sdk::web_result::HOLDS);
+            self.ok(&[ix::check_volume(&market, &creator.pubkey(), vec![vol], &w)], creator, &[]);
+            let feed_account = Pubkey::new_unique();
+            self.set_pyth(&feed_account, PriceReading { feed_id, price: open_price, conf: 1_000_000, expo: -8, publish_time: now - 5, prev_publish_time: now - 6 });
+            let px = price_sighting(&mint, false, now - 20, &price_text(open_price), predicant_sdk::web_result::HOLDS);
+            self.ok(&[ix::record_open_price(&market, &creator.pubkey(), &feed_account, vec![px], &w)], creator, &[]);
+            self.ok(&ixs[1..], creator, &[]);
+        } else {
+            self.ok(&ixs, creator, &[]);
+        }
+        let m = self.market(&market);
+        ix::MarketKeys::from_market(market, &m)
+    }
+}

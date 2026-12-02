@@ -511,3 +511,25 @@ pub fn report_retraction(reporter: &Pubkey, market: &Pubkey, statement: crate::W
     )
 }
 
+
+/// Price markets: post n − f witness readings showing the token's daily
+/// volume meets the minimum (before opening). `signers` in sighting order.
+pub fn check_volume(market: &Pubkey, submitter: &Pubkey, sightings: Vec<predicant::state::Sighting>, signers: &[[u8; 20]]) -> Instruction {
+    let mut metas = acc::CheckVolume { submitter: *submitter, market: *market }.to_account_metas(None);
+    witness_metas(&mut metas, signers);
+    ix(metas, data::CheckVolume { sightings }.data())
+}
+
+/// Price markets: record a fresh verified Pyth reading as the opening price,
+/// with n − f witness readings of the token's price that agree with it.
+pub fn record_open_price(
+    market: &Pubkey,
+    submitter: &Pubkey,
+    price_update: &Pubkey,
+    sightings: Vec<predicant::state::Sighting>,
+    signers: &[[u8; 20]],
+) -> Instruction {
+    let mut metas = acc::RecordOpenPrice { submitter: *submitter, market: *market, price_update: *price_update }.to_account_metas(None);
+    witness_metas(&mut metas, signers);
+    ix(metas, data::RecordOpenPrice { sightings }.data())
+}

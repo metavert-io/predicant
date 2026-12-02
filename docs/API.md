@@ -23,7 +23,17 @@ Prices are floats in [0, 1].
   "creator": "base58",
   "title": "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC",   // generated from the rule
   "rule_kind": "pyth_price" | "token_supply" | "token_balance" | "web_proof" | "question" (retired: settles INVALID),
-  "rule": { ... },                // rule fields, e.g. {"feed_id":"hex","feed_symbol":"SOL/USD","feed_account":"base58","cmp":"gte","threshold":8000000000,"expo":-8,"threshold_display":"80.00","max_conf_bps":100,"max_delay_secs":60}
+  "rule": { ... },                // rule fields; for pyth_price:
+  //   {"kind":"pyth_price","feed_id":"hex","feed_symbol":"SOL/USD","feed_account":"base58",
+  //    "mint":"So11111111111111111111111111111111111111112",   // the token on Solana the market names
+  //    "expo":-8,
+  //    "test": {"type":"level","cmp":"gte","level":"8000000000","level_display":"80.00"}
+  //          | {"type":"move","bps":500}            // at least +5% from the opening price (−500: at least 5% down)
+  //          | {"type":"range","low":"7000000000","high":"8000000000","low_display":"70.00","high_display":"80.00"},   // low ≤ price < high
+  //    "test_text":"at or above 80.00","max_conf_bps":100,"max_delay_secs":120,
+  //    "witnesses":["0x…"],"threshold":3,"fault_tolerance":1,
+  //    "volume_source":"https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=<mint>&vs_currencies=usd&include_24hr_vol=true",
+  //    "min_daily_volume_usd":50000000,"max_price_gap_bps":200}
   "rule_text": "YES if the SOL/USD price is at or above 80.00 in the first Pyth reading ...",
   "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\n...",   // exactly what code checks
   "close_ts": 1796000000,
@@ -41,6 +51,11 @@ Prices are floats in [0, 1].
   "vault_balance": 190000000,
   "open_batch": null | { "id": 3, "close_slot": 412345678, "orders": 2 },
   "next_batch_id": 4, "next_to_clear": 3,
+  // Price markets only: when n − f witnesses showed the token's 24-hour volume is at least
+  // min_daily_volume_usd (0 = not yet), and the verified Pyth price recorded before opening
+  // (feed exponent, as text; "0" and publish time 0 until recorded). A price market opens only
+  // within 10 minutes of both; a Move test is measured from open_price.
+  "volume_checked_ts": 1795990000, "open_price": "7990000000", "open_price_display": "79.90", "open_publish_time": 1795990030,
   "observation": null | { "value": 8123000000, "value_display": "81.23", "publish_time": 1796000002, "by": "base58", "challenge_end_slot": 412345900 },
   // Only in GET /v1/markets/{address}, for web_proof markets: the posted evidence (null until someone posts it)
   "evidence": null | { "claim": "holds" | "does_not_hold", "claim_outcome": "yes" | "no",
@@ -158,11 +173,23 @@ What the figures mean, and what they can't show:
 ## Writes (unsigned transactions)
 
 All return `{ transactions: ["base64", ...], transaction: "<transactions[0]>", message: "what this does, in words", ...extra }`.
-Sign and send `transactions` in order, waiting for each to confirm (create-market returns two).
+Sign and send `transactions` in order, waiting for each to confirm (create-market returns two, or one for a price market).
+
+Price markets open in four steps, each a request whose transactions you sign and send before the next:
+1. `create-market` (the creator); 2. `check-volume`: the gateway asks the market's witnesses for the
+token's 24-hour volume and returns a `check_volume` transaction with n − f readings showing at least
+$50,000,000; 3. `open-price`: the witnesses' prices plus the feed's Pyth account; the Pyth price becomes
+the opening price when every reading in the transaction is within 2% of it (send at once: the Pyth
+reading must be at most 60 s old when it lands); 4. `open` (the creator funds it), within 10 minutes of
+steps 2 and 3. Steps 2 and 3 may be signed by anyone. If the witnesses can't show what is needed, they
+answer 422 with each witness's reading.
 
 | Path | Body | Extra |
 |---|---|---|
-| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee }, collateral_mint? }`. Kinds: `pyth_price` and `web_proof` (`token_balance` and `token_supply` are retired). `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs?, mode?: "final_result" \| "before_deadline", observe_after? }` with `check` in the shape `rule.check` has in a MarketView: `text_contains` needs a `marker` (text that must be on the page for a reading to count), and a `json` check needs a `guard` (the page saying the result is final) when `mode` is `final_result`; `challenge_slots` defaults to 300 for them | `market, event_id, title, warnings` (what an interface would warn about this market) |
+| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee }, collateral_mint? }`. Kinds: `pyth_price` and `web_proof` (`token_balance` and `token_supply` are retired). `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs?, mode?: "final_result" \| "before_deadline", observe_after? }` with `check` in the shape `rule.check` has in a MarketView: `text_contains` needs a `marker` (text that must be on the page for a reading to count), and a `json` check needs a `guard` (the page saying the result is final) when `mode` is `final_result`; `challenge_slots` defaults to 300 for them. `pyth_price` rules take `{ feed: "SOL/USD" \| "BTC/USD" (or feed_id), mint?, test, witnesses: ["0x…"], threshold?, max_conf_bps?, max_delay_secs? }`: `mint` defaults to the feed's token (wrapped SOL, cbBTC); `test` is `{type: "level", cmp, level}`, `{type: "move", bps}` or `{type: "range", low, high}` with prices as decimal text in the feed's units ("180.25"); `threshold` defaults to the one tolerating the most faulty witnesses (n ≥ 3f + 1, f = n − k, k ≤ 4); on devnet only SOL/USD and BTC/USD have fresh Pyth accounts | `market, event_id, title, warnings` (what an interface would warn about this market); price markets also `next` (the three remaining steps) |
+| POST `/v1/tx/check-volume` | `{ submitter, market }` (an unopened price market; anyone may sign) | `readings` (each witness's answer), `source` |
+| POST `/v1/tx/open-price` | `{ submitter, market, price_update? }` (default: the feed's sponsored Pyth account) | `readings, price_update, pyth_price, pyth_price_display, pyth_publish_time` |
+| POST `/v1/tx/open` | `{ submitter, market }` (the market's creator; any created market that isn't open) | `market` |
 | POST `/v1/tx/order` | `{ owner, market, side, action, shares? , budget?, limit?, slippage_bps? }`. Every order also pays the market's non-refundable `order_fee`; a `budget` includes it | `batch_id, quote, limit, order_fee, max_spend` |
 | POST `/v1/tx/claim` | `{ payer, market, batch_id, index }` | |
 | POST `/v1/tx/sets` | `{ owner, market, amount, mint: bool }` | |
@@ -178,7 +205,8 @@ Sign and send `transactions` in order, waiting for each to confirm (create-marke
 ## Agents
 
 `POST /mcp` is a Model Context Protocol server (streamable HTTP, JSON responses). Tools:
-`find_markets`, `describe_market`, `quote`, `build_order`, `build_create_market`, `build_settle`,
+`find_markets`, `describe_market`, `quote`, `build_order`, `build_create_market`, `build_check_volume`,
+`build_record_open_price`, `build_open_market`, `build_settle`,
 `witnesses`, `web_sources`, `positions`, `live_prices`, `pilot_stats`. Build tools return unsigned transactions; agents sign with their own keys.
 
 ## Paid endpoints (x402)

@@ -1,3 +1,4 @@
+import { PriceFacts, PriceOpening } from "../components/PriceMarket";
 import { ArrowLeft, Timer, UsersThree } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -218,6 +219,20 @@ export function MarketPage() {
           </section>
           {!wide && trade}
           <OpenBatch m={m} batches={batches} />
+          {m.rule_kind === "pyth_price" && m.opened === false && (
+            <section className="card p-5 sm:p-6" aria-labelledby="opening">
+              <h2 id="opening" className="text-[24px]">
+                Not open yet
+              </h2>
+              <p className="mt-2 text-[15px] text-soft">
+                A price market opens once its witnesses show the token trades enough and a fresh opening price is recorded. Anyone can run those checks; the creator then opens it.
+              </p>
+              <div className="mt-4">
+                <PriceOpening address={m.address} onOpened={reload} />
+              </div>
+            </section>
+          )}
+          {m.rule_kind === "pyth_price" && <PriceFacts m={m} />}
           {m.rule_kind === "web_proof" && <EvidencePanel m={m} slot={slot} />}
           <WarningsPanel m={m} />
           {m.rule_kind === "web_proof" && <TrustPanel m={m} />}

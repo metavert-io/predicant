@@ -46,14 +46,15 @@ the rule doesn't do.
 
 | Rule | Decided by |
 |---|---|
-| `PythPrice` | The first Pyth reading published at or after close, verified on-chain by the Pyth receiver program. A reading whose previous update was before close is final at once; otherwise an earlier reading can replace a later one during a challenge window that never restarts. Readings with a wide confidence band are refused. |
+| `PythPrice` | A token that trades on Solana (its mint), priced by a Pyth feed. Three questions about the price at close: above/below a level, a move of at least ±X% from the opening price, or within a range [low, high). Decided by the first Pyth reading published at or after close, verified on-chain by the Pyth receiver program. A reading whose previous update was before close is final at once; otherwise an earlier reading can replace a later one during a challenge window that never restarts. Readings with a wide confidence band are refused. Before opening, the market's witnesses must show the token trades at least $50M a day and that its price agrees with Pyth (see below). |
 | `WebProof` | Public web data (JSON or page text) read by the market's listed witnesses: n witnesses tolerating f faulty ones (n ≥ 3f + 1); a claim needs n − f signed readings; f + 1 same-minute opposite readings settle INVALID. |
 | `TokenBalance`, `TokenSupply` | Retired for new markets: a balance or supply can be staged around the reading inside one bundle. |
 | `Question` | Retired: markets decided by votes. Existing ones settle INVALID. |
 
 Outcome tokens are Token-2022 mints owned by the market, with on-chain metadata
-naming the event id. Collateral is any classic SPL token mint (USDC on mainnet,
-a test mint on devnet).
+naming the event id. Collateral is chosen by the market's creator: any classic SPL token mint (USDC on mainnet,
+a test mint on devnet). The reference app creates markets in USDC and warns when a market's collateral
+isn't a known dollar stablecoin.
 
 ## Pricing: LMSR with a known worst case
 
@@ -119,6 +120,15 @@ There is no admin key, no oracle committee, no vote and no resolver role.
   of the deciding reading earns the keeper bounty. If no reading arrives, the
   market settles INVALID (every token redeems for half), but only after a
   grace period, so an in-time reading can always be posted first.
+- **Qualifying a price market.** A program can't see trading volume, so before a
+  price market opens, n − f of its listed witnesses (n ≥ 3f + 1) show, from a source
+  the program fixes (CoinGecko's price endpoint for the mint) and readings fetched in
+  the last 10 minutes, that the token's 24-hour volume is at least
+  `MIN_DAILY_VOLUME_USD` ($50M, a program constant) (`check_volume`). Then the same
+  witnesses read the token's price, each within 2% of a verified Pyth reading at most
+  a minute old, which becomes the market's opening price (`record_open_price`). That
+  ties the feed to the token, and move markets are measured from it. `open_market`
+  refuses until both are done (the volume reading at most 10 minutes old).
 - **Web-proof markets.** The creator lists 1–5 registered witnesses and the
   claim threshold k = n − f, with n ≥ 3f + 1 (1–3 witnesses must all sign; 4
   or 5 tolerate one faulty witness).

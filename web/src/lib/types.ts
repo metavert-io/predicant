@@ -16,16 +16,38 @@ export type Outcome = "none" | "yes" | "no" | "invalid";
 export type CmpName = "gte" | "gt" | "lte" | "lt" | "eq" | "ne";
 export type WebMode = "final_result" | "before_deadline";
 
+/**
+ * A price market's test (view::price_test_json). Prices are integers in the
+ * feed's exponent, as decimal text; the *_display fields are the same prices
+ * in the feed's units ("80.00").
+ */
+export type PriceTestJson =
+  | { type: "level"; cmp: CmpName; level: string; level_display?: string }
+  | { type: "move"; bps: number }
+  | { type: "range"; low: string; high: string; low_display?: string; high_display?: string };
+
+/** A price market's rule (view::rule_json for pyth_price). */
 export interface PythRuleView {
   feed_id: string;
   feed_symbol?: string;
   feed_account?: string;
-  cmp: CmpName;
-  threshold: number;
+  /** The token on Solana the market names (its volume and price are checked before opening). */
+  mint: string;
   expo: number;
-  threshold_display?: string;
+  test: PriceTestJson;
+  /** The test in words: "at or above 80.00", "at least 5.00% above its opening price". */
+  test_text?: string;
   max_conf_bps: number;
   max_delay_secs: number;
+  /** 0x witness addresses that checked volume and price before opening. */
+  witnesses: string[];
+  /** How many of them each check needs (n − f). */
+  threshold: number;
+  fault_tolerance?: number;
+  /** The public source both checks read (CoinGecko's token price and 24-hour volume). */
+  volume_source?: string;
+  min_daily_volume_usd?: number;
+  max_price_gap_bps?: number;
 }
 export interface TokenRuleView {
   mint?: string;
@@ -46,6 +68,8 @@ export type SelectJson = { type: "pointer"; pointer: string } | { type: "find"; 
 /** How a JSON check tests the value. Literals (`value`, `equals`, `key_value`) are JSON text: "true", "\"Final\"", "3". */
 export type TestJson =
   | { type: "equals"; value: string }
+  /** The number's whole part (rounded down) compared with an integer; any decimals. */
+  | { type: "floor"; cmp: CmpName; value: number | string }
   | { type: "number"; cmp: CmpName; value: number | string; decimals: number; allow_string: boolean };
 /** A web check in the shape view::check_json produces (and /v1/tx/create-market accepts). */
 export type CheckJson =
@@ -233,6 +257,14 @@ export interface MarketView {
   order_fee?: number;
   /** Web markets: earliest fetch time among the evidence's readings; batches that took orders at or after it are refunded. */
   obs_first_fetched?: number;
+  /** Price markets: when witnesses showed the token's 24-hour volume meets the minimum (0 = not yet). */
+  volume_checked_ts?: number;
+  /** Price markets: the verified Pyth price recorded before opening, in the feed's exponent (as text; "0" = not yet). */
+  open_price?: string;
+  /** The opening price in the feed's units ("79.90"); null until recorded. */
+  open_price_display?: string | null;
+  /** Publish time of that Pyth reading (0 = not yet). */
+  open_publish_time?: number;
   /**
    * Gateway only: plain-language warnings about the market's design (view::market_view).
    * The app computes the same list itself (lib/warnings.ts) whatever the source.

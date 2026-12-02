@@ -11,10 +11,24 @@ import { describe, expect, it } from "vitest";
 import idl from "../idl/predicant.json";
 import { E12, fee, findMask, MAX_ORDER_SHARES, maxBuyLimit, quote, sharesForBudget, sidePrice, PendingOrder } from "./clearing";
 import { SIDE } from "./constants";
-import { bytesToHex, encodeEventSpec, encodeStatement, eventIdHex, EventSpec, hexToBytes, statementDigest, WebRuleSpec } from "./eventspec";
+import { bytesToHex, encodeEventSpec, encodeStatement, eventIdHex, EventSpec, hexToBytes, PriceTestSpec, PythRuleSpec, statementDigest, WebRuleSpec } from "./eventspec";
 import { cost, costQ64, FX_ONE, netPriceYesFx, opening, priceYes, priceYesFx, priceYesQ64, split, stateFromPrice, worstCaseLoss } from "./lmsr";
 import { batchPda, hostHash, marketPda, sourcePda, webProofPda, witnessPda, yesMintPda } from "./pda";
 import { ruleSymbolic, ruleText, title } from "./render";
+import {
+  decimalInExpo,
+  marketDataUrl,
+  MAX_PRICE_GAP_BPS,
+  MIN_DAILY_VOLUME_USD,
+  OPEN_PRICE_MAX_AGE_SECS,
+  PRICE_WITNESS_WINDOW_SECS,
+  priceCheck,
+  priceTestFromSpec,
+  pythRuleView,
+  VOLUME_MAX_AGE_SECS,
+  volumeCheck,
+} from "./price";
+import { FEEDS } from "./constants";
 import v from "./rust-vectors.json";
 import type { RuleKind, RuleView } from "./types";
 import {
@@ -36,11 +50,37 @@ import {
 } from "./webproof";
 
 const SOL_FEED = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
+const BTC_FEED = "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43";
 const CREATOR = new PublicKey("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM");
+const WSOL = "So11111111111111111111111111111111111111112";
+const CBBTC = "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij";
+const FOUR = ["11", "22", "33", "44"].map((x) => "0x" + x.repeat(20));
+/** A price rule as the tool's `price(...)` builds it. */
+const price = (feedId: string, expo: number, mint: string, test: PriceTestSpec, maxConfBps: number, maxDelaySecs: number, witnesses: string[], threshold: number): PythRuleSpec => ({
+  kind: "pyth_price",
+  feedId,
+  expo,
+  mint,
+  test,
+  maxConfBps,
+  maxDelaySecs,
+  witnesses,
+  threshold,
+});
 
 const specs: Record<string, EventSpec> = {
-  pyth: { version: 1, closeTs: 1_796_000_000, rule: { kind: "pyth_price", feedId: SOL_FEED, cmp: "gte", threshold: 8_000_000_000n, expo: -8, maxConfBps: 100, maxDelaySecs: 60 } },
-  pyth_lt: { version: 1, closeTs: 1_765_000_123, rule: { kind: "pyth_price", feedId: SOL_FEED, cmp: "lt", threshold: -123n, expo: -2, maxConfBps: 250, maxDelaySecs: 3600 } },
+  pyth: { version: 1, closeTs: 1_796_000_000, rule: price(SOL_FEED, -8, WSOL, { type: "level", cmp: "gte", level: 8_000_000_000n }, 100, 60, FOUR, 3) },
+  pyth_lt: { version: 1, closeTs: 1_765_000_123, rule: price(SOL_FEED, -2, CBBTC, { type: "level", cmp: "lt", level: -123n }, 250, 3600, ["0x" + "01".repeat(20)], 1) },
+  pyth_move_up: { version: 1, closeTs: 1_796_100_000, rule: price(SOL_FEED, -8, WSOL, { type: "move", bps: 500 }, 100, 120, FOUR, 3) },
+  pyth_move_down: { version: 1, closeTs: 1_796_200_000, rule: price(BTC_FEED, -8, CBBTC, { type: "move", bps: -250 }, 50, 120, FOUR.slice(0, 3), 3) },
+  pyth_move_tiny: { version: 1, closeTs: 1_796_300_000, rule: price(SOL_FEED, -8, WSOL, { type: "move", bps: 1 }, 10_000, 86_400, ["aa", "bb", "cc", "dd", "ee"].map((x) => "0x" + x.repeat(20)), 4) },
+  pyth_move_big_fall: { version: 1, closeTs: 1_796_300_001, rule: price(SOL_FEED, -8, WSOL, { type: "move", bps: -9_999 }, 100, 120, FOUR, 4) },
+  pyth_range: { version: 1, closeTs: 1_796_400_000, rule: price(BTC_FEED, -8, CBBTC, { type: "range", low: 9_000_000_000_000n, high: 9_512_345_678_900n }, 100, 120, FOUR, 3) },
+  pyth_range_unknown_feed: {
+    version: 1,
+    closeTs: 1_796_500_000,
+    rule: price("ab".repeat(32), -6, "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", { type: "range", low: 0n, high: 1n }, 100, 120, FOUR, 3),
+  },
   supply: { version: 1, closeTs: 1_800_000_000, rule: { kind: "token_supply", mint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", cmp: "gt", threshold: 1_000_000_000_000n } },
   balance: { version: 1, closeTs: 1_797_000_000, rule: { kind: "token_balance", account: "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE", cmp: "gte", threshold: 10_000_000_000n } },
   web_text: {
@@ -87,7 +127,27 @@ const specs: Record<string, EventSpec> = {
       observeAfter: 1_799_150_000,
     },
   },
-  pyth_ne: { version: 1, closeTs: 1_765_000_000, rule: { kind: "pyth_price", feedId: SOL_FEED, cmp: "ne", threshold: 5n, expo: 0, maxConfBps: 1, maxDelaySecs: 1 } },
+  pyth_ne: { version: 1, closeTs: 1_765_000_000, rule: price(SOL_FEED, 0, WSOL, { type: "level", cmp: "ne", level: 5n }, 1, 1, FOUR.slice(0, 3), 3) },
+  web_floor: {
+    version: 1,
+    closeTs: 1_796_600_000,
+    rule: { kind: "web_proof", url: marketDataUrl(WSOL), check: volumeCheck(WSOL), witnesses: FOUR, threshold: 3, maxAgeSecs: 600, graceSecs: 3600, mode: "final_result", observeAfter: 0 },
+  },
+  web_floor_lt: {
+    version: 1,
+    closeTs: 1_796_700_000,
+    rule: {
+      kind: "web_proof",
+      url: "https://api.example.org/v1/level",
+      check: { type: "json", guard: null, select: { type: "find", array: "/items", key: "/id", key_value: "7", field: "/value" }, test: { type: "floor", cmp: "lt", value: -42 } },
+      witnesses: ["0x" + "05".repeat(20)],
+      threshold: 1,
+      maxAgeSecs: 300,
+      graceSecs: 600,
+      mode: "before_deadline",
+      observeAfter: 1_796_650_000,
+    },
+  },
 };
 
 describe("EventSpec borsh and event id", () => {
@@ -101,13 +161,48 @@ describe("EventSpec borsh and event id", () => {
 
   it("matches Anchor's borsh coder for the IDL's EventSpec type", () => {
     const coder = new BorshCoder(idl as unknown as Idl);
-    const anchorBytes = coder.types.encode("EventSpec", {
-      version: 1,
-      // The raw IDL keeps the Rust names (Program converts them to camelCase).
-      rule: { PythPrice: { feed_id: Array.from(hexToBytes(SOL_FEED)), cmp: { Gte: {} }, threshold: new BN(8_000_000_000), expo: -8, max_conf_bps: 100, max_delay_secs: 60 } },
-      close_ts: new BN(1_796_000_000),
+    const pythRule = (test: unknown) => ({
+      PythPrice: {
+        feed_id: Array.from(hexToBytes(SOL_FEED)),
+        expo: -8,
+        mint: new PublicKey(WSOL),
+        test,
+        max_conf_bps: 100,
+        max_delay_secs: 120,
+        witnesses: FOUR.map((w) => Array.from(hexToBytes(w))),
+        threshold: 3,
+      },
     });
-    expect(bytesToHex(new Uint8Array(anchorBytes))).toBe(bytesToHex(encodeEventSpec(specs.pyth)));
+    // The raw IDL keeps the Rust names (Program converts them to camelCase).
+    const cases: Array<[unknown, PriceTestSpec]> = [
+      [{ Level: { cmp: { Gte: {} }, level: new BN(8_000_000_000) } }, { type: "level", cmp: "gte", level: 8_000_000_000n }],
+      [{ Move: { bps: -250 } }, { type: "move", bps: -250 }],
+      [{ Range: { low: new BN(7_000_000_000), high: new BN(8_000_000_000) } }, { type: "range", low: 7_000_000_000n, high: 8_000_000_000n }],
+    ];
+    for (const [anchorTest, test] of cases) {
+      const anchorBytes = coder.types.encode("EventSpec", { version: 1, rule: pythRule(anchorTest), close_ts: new BN(1_796_000_000) });
+      const ours = encodeEventSpec({ version: 1, closeTs: 1_796_000_000, rule: price(SOL_FEED, -8, WSOL, test, 100, 120, FOUR, 3) });
+      expect(bytesToHex(new Uint8Array(anchorBytes))).toBe(bytesToHex(ours));
+    }
+    // A JSON check's Floor test (the volume check) sits between Equals and Number.
+    const web = specs.web_floor.rule as WebRuleSpec;
+    const anchorWeb = coder.types.encode("EventSpec", {
+      version: 1,
+      rule: {
+        WebProof: {
+          url: web.url,
+          check: { Json: { guard: null, select: { Pointer: { pointer: `/${WSOL}/usd_24h_vol` } }, test: { Floor: { cmp: { Gte: {} }, value: new BN(50_000_000) } } } },
+          witnesses: FOUR.map((w) => Array.from(hexToBytes(w))),
+          threshold: 3,
+          max_age_secs: 600,
+          grace_secs: 3600,
+          mode: { FinalResult: {} },
+          observe_after: new BN(0),
+        },
+      },
+      close_ts: new BN(1_796_600_000),
+    });
+    expect(bytesToHex(new Uint8Array(anchorWeb))).toBe(bytesToHex(encodeEventSpec(specs.web_floor)));
   });
 
   it("refuses values that do not fit their field", () => {
@@ -144,7 +239,19 @@ function viewOf(spec: EventSpec): { kind: RuleKind; rule: RuleView } {
     };
   }
   if (r.kind === "pyth_price")
-    return { kind: r.kind, rule: { feed_id: r.feedId, feed_symbol: "SOL/USD", cmp: r.cmp, threshold: Number(r.threshold), expo: r.expo, max_conf_bps: r.maxConfBps, max_delay_secs: r.maxDelaySecs } };
+    return {
+      kind: r.kind,
+      rule: pythRuleView({
+        feed_id: r.feedId,
+        expo: r.expo,
+        mint: r.mint,
+        test: priceTestFromSpec(r.test),
+        max_conf_bps: r.maxConfBps,
+        max_delay_secs: r.maxDelaySecs,
+        witnesses: r.witnesses,
+        threshold: r.threshold,
+      }) as unknown as RuleView,
+    };
   if (r.kind === "token_supply") return { kind: r.kind, rule: { mint: r.mint, cmp: r.cmp, threshold: Number(r.threshold) } };
   return { kind: r.kind, rule: { account: r.account, cmp: r.cmp, threshold: Number(r.threshold) } };
 }
@@ -160,8 +267,20 @@ describe("rules in words and as code (render.rs, view.rs)", () => {
     });
   }
 
+  it("price rules: the view's fields match rule_json exactly", () => {
+    for (const name of Object.keys(specs).filter((k) => k.startsWith("pyth"))) {
+      const { rule } = viewOf(specs[name]);
+      const want = { ...ev[name].rule_json };
+      delete want.kind;
+      // The SDK names unknown feeds' symbol and account null; the TypeScript view leaves them out.
+      const got = JSON.parse(JSON.stringify(rule)) as Record<string, unknown>;
+      for (const k of ["feed_symbol", "feed_account"]) if (want[k] === null) delete want[k];
+      expect(got, name).toEqual(want);
+    }
+  });
+
   it("web rules: the view's fields (check JSON, check_text, challenge threshold) match rule_json", () => {
-    for (const name of ["web_text", "web_espn", "web_number"]) {
+    for (const name of ["web_text", "web_espn", "web_number", "web_floor", "web_floor_lt"]) {
       const { rule } = viewOf(specs[name]);
       const want = ev[name].rule_json;
       for (const k of ["url", "host", "check", "check_text", "witnesses", "threshold", "max_age_secs", "grace_secs", "mode", "observe_after", "fault_tolerance", "challenge_threshold"]) {
@@ -234,6 +353,30 @@ describe("rules in words and as code (render.rs, view.rs)", () => {
     expect(webRuleProblem({ ...r, threshold: 2 })).toMatch(/3 to 4/);
     expect(webRuleProblem({ ...r, witnesses: [...r.witnesses, "0x" + "ee".repeat(20)], threshold: 5 })).toMatch(/4 must sign/);
     expect(webRuleProblem(r, r.observeAfter - r.graceSecs - 1)).toMatch(/earliest final/);
+  });
+});
+
+describe("price markets (instructions/price.rs)", () => {
+  const p = v.price;
+  it("the fixed source, checks and constants match the program", () => {
+    expect(marketDataUrl(p.mint)).toBe(p.market_data_url);
+    expect(volumeCheck(p.mint)).toEqual(p.volume_check);
+    expect(priceCheck(p.mint)).toEqual(p.price_check);
+    expect([MIN_DAILY_VOLUME_USD, VOLUME_MAX_AGE_SECS, PRICE_WITNESS_WINDOW_SECS, MAX_PRICE_GAP_BPS, OPEN_PRICE_MAX_AGE_SECS]).toEqual([
+      p.min_daily_volume_usd,
+      p.volume_max_age_secs,
+      p.price_witness_window_secs,
+      p.max_price_gap_bps,
+      p.open_price_max_age_secs,
+    ]);
+  });
+
+  it("decimal_in_expo reads witnessed prices exactly as the program does", () => {
+    for (const d of p.decimals) expect(decimalInExpo(d.text, d.expo)?.toString() ?? null, `${d.text} at ${d.expo}`).toBe(d.value);
+  });
+
+  it("the feed table names the same mints and accounts as feeds.rs", () => {
+    expect(FEEDS.map((f) => ({ symbol: f.symbol, feed_id: f.feedIdHex, account: f.account, expo: f.expo, mint: f.mint }))).toEqual(p.feeds);
   });
 });
 

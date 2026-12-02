@@ -45,11 +45,13 @@ Each warning has a stable code, a level and a sentence in plain words. The level
 | `no_observe_after` | caution (text) / info (JSON) | A final-result market that counts readings from the moment it opened. A text check then relies on its marker phrase only ever appearing on a final page; a JSON check on the page's own "final" flag. |
 | `short_challenge_window` | caution | Less than about 10 minutes (1,500 slots) to contradict posted evidence. |
 | `short_grace` | info | Less than an hour after close for readable evidence: a short outage of the source makes it INVALID. |
+| `volume_check_no_tolerance` | caution | A price market whose volume-check panel has no fault tolerance (f = 0: one witness, or all n must sign), so the check that its token trades at least $50M a day rests on every listed witness. |
 | `unknown_feed` | caution | A Pyth feed this app doesn't recognise. |
 | `wide_confidence` | caution | Accepts a Pyth reading whose confidence interval is wider than 1% of the price. |
 | `late_reading_allowed` | caution | The deciding Pyth price may be one published more than 5 minutes after close. |
 | `price_single_moment` | info | Every price market: one reading at one moment. Heavy trading in the underlying asset around close can move it. |
 | `high_fee` | info | A trading fee rate of 5% (500 bps) or more. |
+| `collateral_not_stablecoin` | caution | Collateral that isn't a dollar stablecoin this app knows (USDC, USDT, Circle's devnet USDC, Predicant's devnet test USDC): payouts can gain or lose value on their own. |
 | `thin_liquidity` | info | Liquidity (LMSR b) under 10 units of collateral: small orders move the price a lot. |
 
 ## What the app lists

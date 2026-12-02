@@ -19,6 +19,7 @@ import { FailedTransactionMetadata, LiteSVM } from "litesvm";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "@noble/hashes/sha2";
+import BN from "bn.js";
 import { describe, expect, it, vi } from "vitest";
 import { ChainSource } from "../../src/lib/chain";
 import { FEEDS, PROGRAM_ID, TOKEN_PROGRAM } from "../../src/lib/constants";
@@ -159,7 +160,17 @@ describe.skipIf(!ready)("agent mandate in LiteSVM (Predicant + Swig programs)", 
     h.put(pda.ata(h.payer.publicKey, mint, TOKEN_PROGRAM), TOKEN_PROGRAM, tokenAccountData(mint, h.payer.publicKey, 5_000n * USDC));
     const spec: EventSpec = {
       version: 1,
-      rule: { kind: "pyth_price", feedId: FEEDS[0].feedIdHex, cmp: "gte", threshold: 8_000_000_000n, expo: -8, maxConfBps: 100, maxDelaySecs: 60 },
+      rule: {
+        kind: "pyth_price",
+        feedId: FEEDS[0].feedIdHex,
+        expo: -8,
+        mint: FEEDS[0].mint,
+        test: { type: "level", cmp: "gte", level: 8_000_000_000n },
+        maxConfBps: 100,
+        maxDelaySecs: 60,
+        witnesses: ["0x" + "11".repeat(20), "0x" + "22".repeat(20), "0x" + "33".repeat(20), "0x" + "44".repeat(20)],
+        threshold: 3,
+      },
       closeTs: Math.floor(Date.now() / 1000) + 3600,
     };
     const create = await chain.instructions({
@@ -174,11 +185,28 @@ describe.skipIf(!ready)("agent mandate in LiteSVM (Predicant + Swig programs)", 
     const marketAddr = pda.marketPda(eventId(spec), h.payer.publicKey);
     const market = {
       address: marketAddr.toBase58(),
+      creator: h.payer.publicKey.toBase58(),
+      opened: false,
       collateral_mint: mint.toBase58(),
       collateral_program: TOKEN_PROGRAM.toBase58(),
       yes_mint: pda.yesMintPda(marketAddr).toBase58(),
       no_mint: pda.noMintPda(marketAddr).toBase58(),
     } as MarketView;
+    // A price market opens only after its witnesses' volume check and a recorded
+    // opening price. This test is about mandates, not those checks: write what
+    // check_volume and record_open_price would have recorded, then open.
+    {
+      const coder = chain.program.coder.accounts;
+      const raw = h.data(marketAddr)!;
+      const acct = coder.decode("market", Buffer.from(raw));
+      const now = new BN(Math.floor(Date.now() / 1000));
+      Object.assign(acct, { volumeCheckedTs: now, openPrice: new BN(8_000_000_000), openPublishTime: now });
+      const encoded = await coder.encode("market", acct);
+      const data = new Uint8Array(raw.length);
+      data.set(encoded);
+      h.put(marketAddr, PROGRAM_ID, data);
+      for (const group of await chain.instructions({ type: "open", creator: h.payer.publicKey.toBase58(), market })) h.ok(group, [h.payer]);
+    }
 
     // The owner's passkey stand-in: a P-256 key, signing what a passkey signs.
     const ownerSecret = p256.utils.randomPrivateKey();

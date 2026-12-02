@@ -1,5 +1,33 @@
 use anchor_lang::prelude::*;
 
+/// What a price market asks about the closing price.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub enum PriceTest {
+    /// `price <cmp> level`.
+    Level { cmp: Cmp, level: i64 },
+    /// The price moved from the market's opening price by at least `bps`
+    /// (basis points; +500 = up 5% or more, −500 = down 5% or more).
+    Move { bps: i32 },
+    /// `low ≤ price < high`.
+    Range { low: i64, high: i64 },
+}
+
+impl PriceTest {
+    /// Whether a closing price `price` satisfies the test, given the opening price.
+    pub fn holds(&self, price: i128, open: i128) -> bool {
+        match *self {
+            PriceTest::Level { cmp, level } => cmp.holds(price, level as i128),
+            PriceTest::Move { bps } => {
+                // price ≥ open·(1 + bps/10⁴) going up; ≤ going down (exact, no division).
+                let lhs = price * 10_000;
+                let rhs = open * (10_000 + bps as i128);
+                if bps > 0 { lhs >= rhs } else { lhs <= rhs }
+            }
+            PriceTest::Range { low, high } => price >= low as i128 && price < high as i128,
+        }
+    }
+}
+
 /// Comparison used by every machine-checkable rule: `observed <cmp> threshold`.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
 pub enum Cmp {
@@ -28,19 +56,28 @@ impl Cmp {
 /// part of its event id, so it can never change after anyone has traded.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
 pub enum Rule {
-    /// YES if the Pyth price (verified by the Pyth receiver program) at the first
-    /// update published at or after close satisfies `price <cmp> threshold`.
-    /// `threshold` is in the feed's own exponent. Readings whose confidence
-    /// interval is wider than `max_conf_bps` of the price are refused. If no
-    /// acceptable reading is published within `max_delay_secs` after close, the
-    /// market settles INVALID and every token redeems for half.
+    /// A price market on a token that trades on Solana (`mint`), priced by a
+    /// Pyth feed (verified by the Pyth receiver program). Decided by the first
+    /// update published at or after close (`test`). Readings whose confidence
+    /// interval is wider than `max_conf_bps` of the price are refused; with no
+    /// acceptable reading within `max_delay_secs` after close the market
+    /// settles INVALID and every token redeems for half.
+    ///
+    /// Before it opens, the listed witnesses (n ≥ 3f + 1; `threshold` = n − f
+    /// readings) must show that the mint trades at least
+    /// `price::MIN_DAILY_VOLUME_USD` a day and that its price agrees with the
+    /// feed (`price::check_volume`, `price::record_open_price`). Prices are in
+    /// the feed's exponent.
     PythPrice {
         feed_id: [u8; 32],
-        cmp: Cmp,
-        threshold: i64,
         expo: i32,
+        mint: Pubkey,
+        test: PriceTest,
         max_conf_bps: u16,
         max_delay_secs: u32,
+        #[max_len(5)]
+        witnesses: Vec<[u8; 20]>,
+        threshold: u8,
     },
     /// YES if the SPL mint's total supply, read on-chain at or after close, satisfies the comparison.
     TokenSupply { mint: Pubkey, cmp: Cmp, threshold: u64 },
@@ -163,6 +200,10 @@ pub enum JsonTest {
         #[max_len(96)]
         value: String,
     },
+    /// A number's whole part (rounded down), compared with `value`; any number
+    /// of decimals. Used where a source prints more decimals than matter
+    /// (a day's trading volume).
+    Floor { cmp: Cmp, value: i64 },
     /// A number, read exactly as fixed point with `decimals` digits, compared with `value`.
     Number {
         cmp: Cmp,
@@ -537,6 +578,13 @@ pub struct Market {
     /// Web markets: the earliest fetch time among the posted evidence's
     /// readings. Orders placed at or after it are refunded.
     pub obs_first_fetched: i64,
+    /// Price markets: when witnesses showed the mint's daily volume meets the
+    /// minimum (0 = not yet).
+    pub volume_checked_ts: i64,
+    /// Price markets: the verified Pyth price recorded at opening (feed
+    /// exponent) and its publish time (0 = not yet).
+    pub open_price: i64,
+    pub open_publish_time: i64,
 }
 
 impl Market {

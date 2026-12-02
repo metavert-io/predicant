@@ -27,6 +27,20 @@ export const SHORT_TEXT_CHARS = 4;
 export const HIGH_FEE_BPS = 500;
 export const THIN_LIQUIDITY_UNITS = 10;
 
+/** price::MIN_DAILY_VOLUME_USD */
+export const MIN_DAILY_VOLUME_USD = 50_000_000;
+/**
+ * Dollar stablecoins this app knows (warnings::STABLECOINS): USDC and USDT on
+ * mainnet, Circle's devnet USDC, and Predicant's devnet test USDC.
+ */
+export const STABLECOINS = [
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+  "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+  "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+];
+const DEFAULT_PUBKEY = "11111111111111111111111111111111";
+
 const RANK: Record<Severity, number> = { serious: 0, caution: 1, info: 2 };
 
 /** 3600 → "1 hour", 90 → "90 seconds" (render::fmt_duration). */
@@ -209,6 +223,15 @@ export function marketWarnings(m: MarketView, ctx: WarningContext = {}): Warning
       add("short_grace", "info", `If the page can't be read for ${fmtDuration(grace)} after close, the market settles INVALID and every token pays half.`);
     }
   } else if (m.rule_kind === "pyth_price") {
+    const panel = (r.witnesses as string[] | undefined) ?? [];
+    const pn = panel.length;
+    if (pn > 0 && Math.max(pn - Number(r.threshold ?? 0), 0) === 0) {
+      add(
+        "volume_check_no_tolerance",
+        "caution",
+        `The check that this token trades at least $${MIN_DAILY_VOLUME_USD / 1_000_000}M a day relied on ${pn === 1 ? "one witness" : `all ${pn} witnesses`} with no room for a faulty one.`,
+      );
+    }
     const feedId = String(r.feed_id ?? "").toLowerCase();
     if (!FEEDS.some((x) => x.feedIdHex === feedId)) {
       add(
@@ -233,6 +256,9 @@ export function marketWarnings(m: MarketView, ctx: WarningContext = {}): Warning
   }
 
   if (m.fee_bps >= HIGH_FEE_BPS) add("high_fee", "info", "Trading fees in this market are on the high side.");
+  if (m.collateral_mint && m.collateral_mint !== DEFAULT_PUBKEY && !STABLECOINS.includes(m.collateral_mint)) {
+    add("collateral_not_stablecoin", "caution", "It is settled in a token this app doesn't know as a dollar stablecoin, so payouts can gain or lose value on their own.");
+  }
   if (m.b < THIN_LIQUIDITY_UNITS * Math.pow(10, m.collateral_decimals)) add("thin_liquidity", "info", "Liquidity is thin, so even small orders move the price a lot.");
 
   return out.map((w, i) => [w, i] as const).sort((a, b) => RANK[a[0].severity] - RANK[b[0].severity] || a[1] - b[1]).map(([w]) => w);

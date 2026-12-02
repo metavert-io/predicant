@@ -44,9 +44,13 @@ export interface FeedInfo {
   expo: number;
   /** Whether Pyth keeps this account updated on devnet. */
   liveOnDevnet: boolean;
+  /** The token on Solana a price market on this feed names (feeds.rs: wrapped SOL, Coinbase's cbBTC, Wormhole ETH). */
+  mint: string;
+  /** The token's name, for people. */
+  token: string;
 }
 
-/** Same table as crates/predicant-sdk/src/feeds.rs. Only SOL/USD is updated on devnet. */
+/** Same table as crates/predicant-sdk/src/feeds.rs. On devnet Pyth keeps SOL/USD and BTC/USD fresh; ETH/USD's account is stale. */
 export const FEEDS: FeedInfo[] = [
   {
     symbol: "SOL/USD",
@@ -54,13 +58,17 @@ export const FEEDS: FeedInfo[] = [
     account: "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
     expo: -8,
     liveOnDevnet: true,
+    mint: "So11111111111111111111111111111111111111112",
+    token: "Wrapped SOL",
   },
   {
     symbol: "BTC/USD",
     feedIdHex: "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
     account: "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
     expo: -8,
-    liveOnDevnet: false,
+    liveOnDevnet: true,
+    mint: "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+    token: "Coinbase Wrapped BTC (cbBTC)",
   },
   {
     symbol: "ETH/USD",
@@ -68,6 +76,8 @@ export const FEEDS: FeedInfo[] = [
     account: "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC",
     expo: -8,
     liveOnDevnet: false,
+    mint: "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs",
+    token: "Wormhole ETH",
   },
 ];
 

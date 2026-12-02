@@ -127,7 +127,7 @@ fn statement_of(rule: &WebRule, s: &Sighting, result: u8) -> WebStatement {
 /// distinct listed witness that can attest. Returns each signer with its
 /// sighting and bumps the signers' attestation counters.
 #[allow(clippy::too_many_arguments)]
-fn verify_sightings<'info>(
+pub(crate) fn verify_sightings<'info>(
     remaining: &'info [AccountInfo<'info>],
     program_id: &Pubkey,
     rule: &WebRule,

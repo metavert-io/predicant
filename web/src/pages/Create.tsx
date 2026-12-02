@@ -1,17 +1,20 @@
 import { ChartLineUp, Globe } from "@phosphor-icons/react";
 import { PublicKey } from "@solana/web3.js";
-import { ReactNode, useMemo, useState } from "react";
+import { ReactNode, useCallback, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Hint } from "../components/bits";
 import { FinalityTimer, useTx } from "../components/tx";
 import { CreateParams, upfrontCost } from "../lib/actions";
 import { config } from "../lib/config";
-import { FEEDS, MAX_BATCH_SLOTS, MIN_BATCH_SLOTS } from "../lib/constants";
-import { useData, useLoad } from "../lib/data";
+import { MAX_BATCH_SLOTS, MIN_BATCH_SLOTS } from "../lib/constants";
+import { useData } from "../lib/data";
 import { WebRulePicker, WebPick } from "../components/WebRulePicker";
+import { PricePick, PriceRulePicker } from "../components/PriceRulePicker";
+import { PriceOpening } from "../components/PriceMarket";
+import { priceTestFromSpec, pythRuleView } from "../lib/price";
 import { feePerShare } from "../lib/clearing";
-import { Cmp, eventIdHex, EventSpec, hexToBytes } from "../lib/eventspec";
-import { duration, fmtScaled, parseAmount, pct, slotsToSeconds, usd, utcDate } from "../lib/format";
+import { eventIdHex, EventSpec, hexToBytes } from "../lib/eventspec";
+import { duration, parseAmount, pct, slotsToSeconds, usd, utcDate } from "../lib/format";
 import { worstCaseLoss } from "../lib/lmsr";
 import { marketPda } from "../lib/pda";
 import { headline, ruleSymbolic, ruleText } from "../lib/render";
@@ -22,15 +25,8 @@ import { MAX_FEE_RATE_BPS, MIN_WEB_CHALLENGE_SLOTS, webRuleProblem, webRuleView 
 type CreateKind = Extract<RuleKind, "pyth_price" | "web_proof">;
 
 const KINDS: Array<[CreateKind, string, string, ReactNode]> = [
-  ["pyth_price", "Price", "SOL/USD above or below a price at a set time, from Pyth.", <ChartLineUp size={22} key="p" />],
+  ["pyth_price", "Price", "SOL or BTC at a set time, from Pyth: above or below a price, a move from the opening price, or a range.", <ChartLineUp size={22} key="p" />],
   ["web_proof", "Web proof", "A game result, a weather reading or a public figure, read from the web by registered witnesses.", <Globe size={22} key="g" />],
-];
-
-const CMPS: Array<[Cmp, string]> = [
-  ["gte", "at or above"],
-  ["gt", "above"],
-  ["lte", "at or below"],
-  ["lt", "below"],
 ];
 
 /** Defaults (the same as the gateway's /v1/tx/create-market). */
@@ -81,8 +77,8 @@ export function CreatePage() {
   const { kind: sourceKind } = useData();
   const { run, progress, busy, actor } = useTx();
   const [kind, setKind] = useState<CreateKind>("web_proof");
-  const [cmp, setCmp] = useState<Cmp>("gte");
-  const [price, setPrice] = useState("150");
+  const [pricePick, setPricePick] = useState<PricePick | null>(null);
+  const onPricePick = useCallback((p: PricePick) => setPricePick(p), []);
   const [web, setWeb] = useState<WebPick | null>(null);
   const [close, setClose] = useState(defaultClose);
   const [openBps, setOpenBps] = useState(5000);
@@ -95,15 +91,13 @@ export function CreatePage() {
   const [batchSlots, setBatchSlots] = useState(10);
   const [webChallenge, setWebChallenge] = useState(MIN_WEB_CHALLENGE_SLOTS);
   const [created, setCreated] = useState<string | null>(null);
-
-  const feeds = useLoad((s) => s.feeds(), [], { refreshMs: 3000 });
-  const sol = feeds.data?.find((f) => f.symbol === "SOL/USD");
+  // A price market created but not open yet: its opening steps run next.
+  const [opening, setOpening] = useState<string | null>(null);
 
   const isWeb = kind === "web_proof";
   const typedClose = Math.floor(new Date(`${close}:00Z`).getTime() / 1000);
   // Event templates close trading at the event's scheduled start.
   const closeTs = isWeb && web?.closeTs != null ? web.closeTs : typedClose;
-  const sol0 = FEEDS[0];
   const b = parseAmount(liquidity) ?? 0n;
   const challengeSlots = isWeb ? webChallenge : 150;
   const rate = Number(feeRate);
@@ -125,10 +119,20 @@ export function CreatePage() {
     if (!Number.isFinite(closeTs)) return null;
     if (closeTs < Date.now() / 1000 + 120) error = "Pick a close time at least a few minutes from now.";
     if (kind === "pyth_price") {
-      const p = parseAmount(price, 8);
-      if (!p || p <= 0n) return { spec: null as never, rule: {}, error: "Write the price as a number, like 150 or 149.5." };
-      const rule: RuleView = { feed_id: sol0.feedIdHex, feed_symbol: "SOL/USD", feed_account: sol0.account, cmp, threshold: Number(p), expo: -8, threshold_display: fmtScaled(p, -8), max_conf_bps: 100, max_delay_secs: 60 };
-      return { spec: { version: 1, closeTs, rule: { kind, feedId: sol0.feedIdHex, cmp, threshold: p, expo: -8, maxConfBps: 100, maxDelaySecs: 60 } }, rule, error };
+      if (!pricePick) return null;
+      const r = pricePick.rule;
+      if (!r || pricePick.error) return { spec: null as never, rule: {}, error: pricePick.error ?? "Fill in the rule." };
+      const rule = pythRuleView({
+        feed_id: r.feedId,
+        expo: r.expo,
+        mint: r.mint,
+        test: priceTestFromSpec(r.test),
+        max_conf_bps: r.maxConfBps,
+        max_delay_secs: r.maxDelaySecs,
+        witnesses: r.witnesses,
+        threshold: r.threshold,
+      }) as unknown as RuleView;
+      return { spec: { version: 1, closeTs, rule: r }, rule, error };
     }
     // Web proof: the template (or the advanced editor) plus the chosen witnesses.
     if (!web) return null;
@@ -151,7 +155,7 @@ export function CreatePage() {
       observe_after: d.observeAfter,
     }) as unknown as RuleView;
     return { spec, rule, error: problem ?? error };
-  }, [kind, price, cmp, web, closeTs, sol0]);
+  }, [kind, pricePick, web, closeTs]);
 
   const p = openBps / 10_000;
   const worst = worstCaseLoss(Number(b), p);
@@ -185,8 +189,13 @@ export function CreatePage() {
     if (!collateralMint && sourceKind !== "mock") {
       return;
     }
-    const r = await run({ type: "create", creator: actor.address, spec: built.spec, params, collateralMint }, { success: "Market created and funded" });
-    if (r) setCreated((r.extra?.market as string) ?? marketAddr);
+    const isPrice = built.spec.rule.kind === "pyth_price";
+    const r = await run({ type: "create", creator: actor.address, spec: built.spec, params, collateralMint }, { success: isPrice ? "Market created: now its opening checks" : "Market created and funded" });
+    const addr = (r?.extra?.market as string | undefined) ?? marketAddr;
+    if (r && addr) {
+      if (isPrice) setOpening(addr);
+      else setCreated(addr);
+    }
   }
 
   return (
@@ -208,10 +217,7 @@ export function CreatePage() {
                   key={k}
                   type="button"
                   aria-pressed={kind === k}
-                  onClick={() => {
-                    setKind(k);
-                    setCmp("gte");
-                  }}
+                  onClick={() => setKind(k)}
                   className="rounded-lg border p-4 text-left transition-colors"
                   style={{ borderColor: kind === k ? "var(--p-accent)" : "var(--line)", background: kind === k ? "color-mix(in oklab, var(--p-accent) 8%, transparent)" : "transparent" }}
                 >
@@ -228,33 +234,7 @@ export function CreatePage() {
           </Step>
 
           <Step n={2} title="The rule">
-            {kind === "pyth_price" && (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line p-4">
-                  <div>
-                    <p className="label">SOL/USD now, from Pyth</p>
-                    <p className="num mt-1 text-[26px]">{sol ? `$${sol.price.toFixed(2)}` : "…"}</p>
-                  </div>
-                  <p className="max-w-[300px] text-[14px] text-muted">SOL/USD is the feed Pyth keeps updated on devnet. Its readings are verified on Solana by Pyth's receiver program.</p>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="field">
-                    <label htmlFor="cmp">YES if SOL/USD is</label>
-                    <select id="cmp" className="input" value={cmp} onChange={(e) => setCmp(e.target.value as Cmp)}>
-                      {CMPS.map(([v, l]) => (
-                        <option key={v} value={v}>
-                          {l}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="price">Price in US dollars</label>
-                    <input id="price" className="input input--num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
-                  </div>
-                </div>
-              </>
-            )}
+            {kind === "pyth_price" && <PriceRulePicker onChange={onPricePick} />}
             {isWeb && <WebRulePicker onChange={setWeb} closeTs={Number.isFinite(closeTs) ? closeTs : 0} challengeSlots={challengeSlots} />}
             {isWeb && web?.closeTs != null ? (
               <p className="text-[14px] text-soft">
@@ -406,7 +386,11 @@ export function CreatePage() {
                       Market address <span className="num break-all text-soft">{marketAddr}</span>
                     </div>
                   )}
-                  <div>Two instructions: create_market, then open_market (one transaction if it fits, otherwise two).</div>
+                  <div>
+                    {kind === "pyth_price"
+                      ? "Four transactions: create_market; check_volume and record_open_price (witness readings and a fresh Pyth price); then open_market, which takes your deposit. The last three within 10 minutes."
+                      : "Two instructions: create_market, then open_market (one transaction if it fits, otherwise two)."}
+                  </div>
                 </dl>
               </details>
             )}
@@ -415,16 +399,30 @@ export function CreatePage() {
             {!config.collateralMint && sourceKind !== "mock" && (
               <p className="mt-4 text-[14px] text-muted">This build has no collateral mint set (VITE_COLLATERAL_MINT), so markets cannot be created from it.</p>
             )}
-            {created ? (
+            {opening && !created ? (
+              <div className="mt-5 border-t border-line pt-4">
+                <p className="label">Opening your market</p>
+                <p className="mt-1 text-[14px] text-muted">Three more signatures. The witnesses are asked as each step runs; this can take up to a minute.</p>
+                <div className="mt-4">
+                  <PriceOpening address={opening} autoStart onOpened={() => setCreated(opening)} />
+                </div>
+              </div>
+            ) : created ? (
               <Link to={`/m/${created}`} className="btn btn--primary btn--block mt-5">
                 Open your market
               </Link>
             ) : (
               <button type="button" className="btn btn--primary btn--block mt-5" disabled={busy || !!error || !built} onClick={create}>
-                {!actor.address ? "Connect wallet to create" : busy ? "Waiting…" : `Create market, deposit ${usd(total)} USDC`}
+                {!actor.address
+                  ? "Connect wallet to create"
+                  : busy
+                    ? "Waiting…"
+                    : kind === "pyth_price"
+                      ? `Create market (4 signatures), deposit ${usd(total)} USDC`
+                      : `Create market, deposit ${usd(total)} USDC`}
               </button>
             )}
-            {progress && (
+            {progress && !opening && (
               <div className="mt-4">
                 <FinalityTimer progress={progress} />
               </div>

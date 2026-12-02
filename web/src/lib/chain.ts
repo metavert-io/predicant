@@ -33,7 +33,20 @@ import {
   ATA_PROGRAM,
   TX_LIMIT,
 } from "./constants";
+import { gather, gatheredLines } from "./attest";
 import { addressBytes, bytesToHex, CMP_BY_INDEX, encodeEventSpec, eventId, hexToBytes } from "./eventspec";
+import {
+  marketDataUrl,
+  MAX_PRICE_GAP_BPS,
+  MIN_DAILY_VOLUME_USD,
+  OPEN_PRICE_MAX_AGE_SECS,
+  PriceReading,
+  priceCheck,
+  priceEvidence,
+  pythRuleView,
+  volumeCheck,
+  volumeEvidence,
+} from "./price";
 import { fmtScaled } from "./format";
 import { priceYes } from "./lmsr";
 import * as pda from "./pda";
@@ -103,7 +116,9 @@ export function checkFrom(c: Decoded): CheckJson {
   const j = c.json;
   const test = j.test.equals
     ? { type: "equals" as const, value: j.test.equals.value as string }
-    : { type: "number" as const, cmp: cmpName(j.test.number.cmp), value: i64(j.test.number.value), decimals: j.test.number.decimals, allow_string: !!j.test.number.allowString };
+    : j.test.floor
+      ? { type: "floor" as const, cmp: cmpName(j.test.floor.cmp), value: i64(j.test.floor.value) }
+      : { type: "number" as const, cmp: cmpName(j.test.number.cmp), value: i64(j.test.number.value), decimals: j.test.number.decimals, allow_string: !!j.test.number.allowString };
   return { type: "json", guard: j.guard ? { select: selectFrom(j.guard.select), equals: j.guard.value } : null, select: selectFrom(j.select), test };
 }
 
@@ -117,7 +132,9 @@ export function checkTo(c: CheckJson): Decoded {
   const test =
     c.test.type === "equals"
       ? { equals: { value: c.test.value } }
-      : { number: { cmp: { [c.test.cmp]: {} }, value: new BN(String(c.test.value)), decimals: c.test.decimals, allowString: c.test.allow_string } };
+      : c.test.type === "floor"
+        ? { floor: { cmp: { [c.test.cmp]: {} }, value: new BN(String(c.test.value)) } }
+        : { number: { cmp: { [c.test.cmp]: {} }, value: new BN(String(c.test.value)), decimals: c.test.decimals, allowString: c.test.allow_string } };
   return { json: { guard: c.guard ? { select: selectTo(c.guard.select), value: c.guard.equals } : null, select: selectTo(c.select), test } };
 }
 
@@ -193,19 +210,24 @@ export class ChainSource implements DataSource {
     let rule: RuleView;
     if (key === "pythPrice") {
       kind = "pyth_price";
-      const feedId = bytesToHex(Uint8Array.from(r.feedId));
-      const feed = feedById(feedId);
-      rule = {
-        feed_id: feedId,
-        feed_symbol: feed?.symbol,
-        feed_account: feed?.account,
-        cmp: cmpName(r.cmp),
-        threshold: n(r.threshold),
+      const tk = Object.keys(r.test ?? {})[0];
+      const t = r.test[tk];
+      const test =
+        tk === "move"
+          ? { type: "move" as const, bps: Number(t.bps) }
+          : tk === "range"
+            ? { type: "range" as const, low: s(t.low), high: s(t.high) }
+            : { type: "level" as const, cmp: cmpName(t.cmp), level: s(t.level) };
+      rule = pythRuleView({
+        feed_id: bytesToHex(Uint8Array.from(r.feedId)),
         expo: r.expo,
-        threshold_display: fmtScaled(BigInt(s(r.threshold)), r.expo),
+        mint: r.mint.toBase58(),
+        test,
         max_conf_bps: r.maxConfBps,
         max_delay_secs: r.maxDelaySecs,
-      };
+        witnesses: (r.witnesses as number[][]).map((w) => addressHex(Uint8Array.from(w))),
+        threshold: r.threshold,
+      }) as unknown as RuleView;
     } else if (key === "tokenSupply" || key === "tokenBalance") {
       kind = key === "tokenSupply" ? "token_supply" : "token_balance";
       rule = { cmp: cmpName(r.cmp), threshold: n(r.threshold) };
@@ -292,6 +314,14 @@ export class ChainSource implements DataSource {
       clear_budget: n(m.clearBudget),
       order_fee: n(m.orderFee),
       obs_first_fetched: n(m.obsFirstFetched),
+      ...(kind === "pyth_price"
+        ? {
+            volume_checked_ts: n(m.volumeCheckedTs),
+            open_price: s(m.openPrice),
+            open_price_display: n(m.openPublishTime) > 0 ? fmtScaled(BigInt(s(m.openPrice)), Number(rule.expo)) : null,
+            open_publish_time: n(m.openPublishTime),
+          }
+        : {}),
       slot,
     } as MarketView;
   }
@@ -706,7 +736,9 @@ export class ChainSource implements DataSource {
             ? action.observer
             : action.type === "settle"
               ? action.settler
-              : action.creator,
+              : action.type === "check_volume" || action.type === "open_price"
+                ? action.submitter
+                : action.creator,
     );
     const { blockhash, lastValidBlockHeight } = await this.connection.getLatestBlockhash("confirmed");
     const transactions = groups.map((ixs) => {
@@ -714,7 +746,8 @@ export class ChainSource implements DataSource {
       tx.add(...ixs);
       return tx;
     });
-    const extra: Record<string, unknown> = {};
+    const extra: Record<string, unknown> = { ...(this.lastExtra ?? {}) };
+    this.lastExtra = null;
     if (action.type === "create") {
       extra.market = pda.marketPda(eventId(action.spec), new PublicKey(action.creator)).toBase58();
       extra.event_id = bytesToHex(eventId(action.spec));
@@ -907,7 +940,23 @@ export class ChainSource implements DataSource {
         const r = a.spec.rule;
         const rule =
           r.kind === "pyth_price"
-            ? { pythPrice: { feedId: Array.from(hexToBytes(r.feedId)), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()), expo: r.expo, maxConfBps: r.maxConfBps, maxDelaySecs: r.maxDelaySecs } }
+            ? {
+                pythPrice: {
+                  feedId: Array.from(hexToBytes(r.feedId)),
+                  expo: r.expo,
+                  mint: new PublicKey(r.mint),
+                  test:
+                    r.test.type === "level"
+                      ? { level: { cmp: { [r.test.cmp]: {} }, level: new BN(r.test.level.toString()) } }
+                      : r.test.type === "move"
+                        ? { move: { bps: r.test.bps } }
+                        : { range: { low: new BN(r.test.low.toString()), high: new BN(r.test.high.toString()) } },
+                  maxConfBps: r.maxConfBps,
+                  maxDelaySecs: r.maxDelaySecs,
+                  witnesses: r.witnesses.map((w) => Array.from(addressBytes(w))),
+                  threshold: r.threshold,
+                },
+              }
             : r.kind === "token_supply"
               ? { tokenSupply: { mint: new PublicKey(r.mint), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()) } }
               : r.kind === "token_balance"
@@ -955,26 +1004,10 @@ export class ChainSource implements DataSource {
           })
           .remainingAccounts(witnessAccounts)
           .instruction();
-        const open = await methods
-          .openMarket()
-          .accountsStrict({
-            creator,
-            market,
-            collateralMint,
-            yesMint,
-            noMint,
-            vault: pda.vaultPda(market),
-            feeVault: pda.feeVaultPda(market),
-            escrow: pda.escrowPda(market),
-            escrowYes: pda.escrowYesPda(market),
-            escrowNo: pda.escrowNoPda(market),
-            creatorCollateral: pda.ata(creator, collateralMint, collateralProgram),
-            collateralProgram,
-            outcomeProgram: TOKEN_2022_PROGRAM,
-            systemProgram: SYSTEM_PROGRAM,
-          })
-          .instruction();
+        const open = await this.openIx(creator, market, collateralMint, collateralProgram);
         const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 });
+        // A price market opens only after its witnesses' checks: create it alone.
+        if (r.kind === "pyth_price") return [[budget, create]];
         // One transaction when it fits the legacy size limit, otherwise two.
         const probe = new Transaction({ feePayer: creator, blockhash: PublicKey.default.toBase58(), lastValidBlockHeight: 0 }).add(budget, create, open);
         // web3.js throws (rather than returning a size) once a transaction passes the limit.
@@ -988,7 +1021,97 @@ export class ChainSource implements DataSource {
         if (encodeEventSpec(a.spec).length === 0) throw new Error("empty event spec");
         return size <= TX_LIMIT ? [[budget, create, open]] : [[budget, create], [open]];
       }
+      case "open": {
+        const m = a.market;
+        if (m.opened) throw new Error("This market is already open.");
+        const creator = new PublicKey(a.creator);
+        if (m.creator !== a.creator) throw new Error("Only the market's creator can open it.");
+        const ix = await this.openIx(creator, new PublicKey(m.address), new PublicKey(m.collateral_mint), new PublicKey(m.collateral_program ?? TOKEN_PROGRAM));
+        return [[ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix]];
+      }
+      case "check_volume":
+      case "open_price": {
+        const m = a.market;
+        if (m.rule_kind !== "pyth_price") throw new Error("Only price markets have opening checks.");
+        if (m.opened) throw new Error("This market is already open.");
+        const rule = m.rule as unknown as { mint: string; witnesses: string[]; threshold: number; expo: number; max_conf_bps: number; feed_account?: string; feed_id: string };
+        const registry = await this.witnesses();
+        const submitter = new PublicKey(a.submitter);
+        const market = new PublicKey(m.address);
+        const url = marketDataUrl(rule.mint);
+        const sightingsOf = (rs: PriceReading[]) =>
+          rs.map((x) => ({
+            fetchedAt: new BN(x.fetchedAt),
+            httpStatus: x.httpStatus,
+            contentSha256: Array.from(hexToBytes(x.contentSha256)),
+            extracted: x.extracted,
+            signature: Array.from(hexToBytes(x.signature)),
+          }));
+        const signers = (rs: PriceReading[]) => rs.map((x) => ({ pubkey: pda.witnessPda(x.witness), isSigner: false, isWritable: true }));
+        const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 1_000_000 });
+        if (a.type === "check_volume") {
+          const g = await gather(rule.witnesses, registry, url, volumeCheck(rule.mint));
+          const picked = volumeEvidence(g.readings, rule.threshold, await this.chainTime());
+          if (!picked) throw new Error(`The volume check needs ${rule.threshold} witnesses showing at least $${MIN_DAILY_VOLUME_USD.toLocaleString("en-US")} of daily volume. They answered: ${gatheredLines(g) || "nothing"}.`);
+          this.lastExtra = { readings: g.readings, errors: g.errors, source: url };
+          const ix = await methods.checkVolume(sightingsOf(picked)).accountsStrict({ submitter, market }).remainingAccounts(signers(picked)).instruction();
+          return [[budget, ix]];
+        }
+        const g = await gather(rule.witnesses, registry, url, priceCheck(rule.mint));
+        const account = rule.feed_account ?? feedById(rule.feed_id)?.account;
+        if (!account) throw new Error("This market's Pyth feed has no known price account.");
+        const info = await this.connection.getAccountInfo(new PublicKey(account), "confirmed");
+        const pyth = info ? parsePriceUpdate(info.data) : null;
+        if (!pyth) throw new Error("Couldn't read the feed's Pyth price account.");
+        const now = await this.chainTime();
+        if (now - pyth.publishTime > OPEN_PRICE_MAX_AGE_SECS - 10)
+          throw new Error(`Pyth's price was last updated ${now - pyth.publishTime} seconds ago; the opening price must be at most ${OPEN_PRICE_MAX_AGE_SECS} seconds old. Try again in a moment.`);
+        if (pyth.price <= 0n || pyth.conf * 10_000n > BigInt(rule.max_conf_bps) * pyth.price) throw new Error("Pyth's confidence interval is wider than this market accepts right now. Try again in a moment.");
+        const picked = priceEvidence(g.readings, rule.threshold, rule.expo, pyth.price, pyth.publishTime);
+        if (!picked)
+          throw new Error(`The opening price needs ${rule.threshold} witnesses whose price is within ${MAX_PRICE_GAP_BPS / 100}% of Pyth's ${fmtScaled(pyth.price, pyth.expo)}. They answered: ${gatheredLines(g) || "nothing"}.`);
+        this.lastExtra = { readings: g.readings, errors: g.errors, source: url, pyth_price: pyth.price.toString(), pyth_price_display: fmtScaled(pyth.price, pyth.expo), pyth_publish_time: pyth.publishTime };
+        const ix = await methods
+          .recordOpenPrice(sightingsOf(picked))
+          .accountsStrict({ submitter, market, priceUpdate: new PublicKey(account) })
+          .remainingAccounts(signers(picked))
+          .instruction();
+        return [[budget, ix]];
+      }
     }
+  }
+
+  /** Extra output of the last instructions() call (the witnesses' readings), handed to build(). */
+  private lastExtra: Record<string, unknown> | null = null;
+
+  /** The chain's clock (unix seconds), which the program checks freshness against. */
+  async chainTime(): Promise<number> {
+    const clock = await this.connection.getAccountInfo(new PublicKey("SysvarC1ock11111111111111111111111111111111"), "confirmed");
+    if (!clock) return Math.floor(Date.now() / 1000);
+    return Number(Buffer.from(clock.data).readBigInt64LE(32));
+  }
+
+  private async openIx(creator: PublicKey, market: PublicKey, collateralMint: PublicKey, collateralProgram: PublicKey): Promise<TransactionInstruction> {
+    const methods = this.program.methods as Decoded;
+    return methods
+      .openMarket()
+      .accountsStrict({
+        creator,
+        market,
+        collateralMint,
+        yesMint: pda.yesMintPda(market),
+        noMint: pda.noMintPda(market),
+        vault: pda.vaultPda(market),
+        feeVault: pda.feeVaultPda(market),
+        escrow: pda.escrowPda(market),
+        escrowYes: pda.escrowYesPda(market),
+        escrowNo: pda.escrowNoPda(market),
+        creatorCollateral: pda.ata(creator, collateralMint, collateralProgram),
+        collateralProgram,
+        outcomeProgram: TOKEN_2022_PROGRAM,
+        systemProgram: SYSTEM_PROGRAM,
+      })
+      .instruction();
   }
 }
 

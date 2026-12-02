@@ -13,15 +13,17 @@ import BN from "bn.js";
 import { FailedTransactionMetadata, LiteSVM } from "litesvm";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { sha256 } from "@noble/hashes/sha2";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CreateParams, upfrontCost } from "../../src/lib/actions";
 import { ChainSource } from "../../src/lib/chain";
 import { maxBuyLimit, quote } from "../../src/lib/clearing";
-import { PROGRAM_ID, TOKEN_PROGRAM } from "../../src/lib/constants";
-import { eventId, type EventSpec } from "../../src/lib/eventspec";
+import { FEEDS, PRICE_UPDATE_V2_DISCRIMINATOR, PROGRAM_ID, PYTH_RECEIVER, TOKEN_PROGRAM } from "../../src/lib/constants";
+import { bytesToHex, eventId, hexToBytes, statementDigest, type EventSpec } from "../../src/lib/eventspec";
+import type { CheckJson } from "../../src/lib/types";
 import { opening } from "../../src/lib/lmsr";
 import * as pda from "../../src/lib/pda";
-import { espnTemplate } from "../../src/lib/webproof";
+import { espnTemplate, signDigest, witnessAddressOf } from "../../src/lib/webproof";
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const PREDICANT_SO = process.env.PREDICANT_SO ?? here("../../../target/deploy/predicant.so");
@@ -197,5 +199,132 @@ describe.skipIf(!ready)("the app's transactions against the program (LiteSVM)", 
     h.setTime(closeTs - 10);
     const late = await chain.instructions({ type: "order", owner: me.toBase58(), market: view, batchId: 0, side: "no", action: "buy", shares: 1n * USDC, limit: 1n * USDC, slippageBps: 0 });
     expect(h.logs(h.send(late[0]))).toMatch(/TradingClosed|closed/i);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("opens a price market the way the create page does: create, volume check, opening price from Pyth, open", async () => {
+    const h = new Harness();
+    const me = h.payer.publicKey;
+    const now = Math.floor(Date.now() / 1000);
+    const feed = FEEDS[0];
+
+    const mint = Keypair.generate().publicKey;
+    h.put(mint, TOKEN_PROGRAM, mintData(me, 10_000n * USDC));
+    const myUsdc = pda.ata(me, mint, TOKEN_PROGRAM);
+    h.put(myUsdc, TOKEN_PROGRAM, tokenAccountData(mint, me, 5_000n * USDC));
+
+    // Four registered witnesses whose keys this test holds; they answer through a stubbed fetch.
+    const keys = [0, 1, 2, 3].map((i) => sha256(new TextEncoder().encode(`price-test-witness-${i}`)));
+    const witnesses = keys.map(witnessAddressOf);
+    const probe = h.chain();
+    const registry: Array<{ pubkey: PublicKey; account: { data: Buffer; owner: PublicKey; lamports: number; executable: boolean } }> = [];
+    for (const [i, w] of witnesses.entries()) {
+      const data = await probe.program.coder.accounts.encode("witness", {
+        address: Array.from(hexToBytes(w)),
+        operator: Keypair.generate().publicKey,
+        bump: 255,
+        name: `Witness ${i}`,
+        endpoint: `https://w${i}.example`,
+        stake: new BN(LAMPORTS_PER_SOL),
+        registeredSlot: new BN(i),
+        unbondAtSlot: new BN(0),
+        slashed: false,
+        attestations: new BN(0),
+        lastAttestedSlot: new BN(0),
+        obligationsUntil: new BN(0),
+        maxObligationSecs: 0,
+      });
+      const padded = Buffer.alloc(400);
+      data.copy(padded);
+      h.put(pda.witnessPda(w), PROGRAM_ID, padded);
+      registry.push({ pubkey: pda.witnessPda(w), account: { data: padded, owner: PROGRAM_ID, lamports: LAMPORTS_PER_SOL, executable: false } });
+    }
+    // The browser's reads: accounts from LiteSVM, the witness registry, the clock.
+    const chain = new ChainSource({
+      getAccountInfo: async (k: PublicKey) => {
+        const a = h.svm.getAccount(addr(k));
+        return a.exists ? { data: Buffer.from(a.data), owner: new PublicKey(a.programAddress), lamports: Number(a.lamports), executable: a.executable } : null;
+      },
+      getProgramAccounts: async () => registry,
+    } as unknown as Connection);
+
+    // Pyth's sponsored SOL/USD account: a fully verified update published 5 s ago at $146.37.
+    const pythPrice = 14_637_000_000n;
+    const putPyth = (publishTime: number) => {
+      const d = Buffer.alloc(134);
+      Buffer.from(PRICE_UPDATE_V2_DISCRIMINATOR).copy(d, 0);
+      d[40] = 1; // Full
+      Buffer.from(hexToBytes(feed.feedIdHex)).copy(d, 41);
+      d.writeBigInt64LE(pythPrice, 73);
+      d.writeBigUInt64LE(5_000_000n, 81);
+      d.writeInt32LE(-8, 89);
+      d.writeBigInt64LE(BigInt(publishTime), 93);
+      d.writeBigInt64LE(BigInt(publishTime - 1), 101);
+      h.put(new PublicKey(feed.account), PYTH_RECEIVER, d);
+    };
+    putPyth(now - 5);
+
+    // Each witness reads CoinGecko: a day's volume of ~$294M and a price near Pyth's
+    // (witness 3 is 6% off, so it can't be one of the price readings).
+    const prices = ["146.40", "146.21", "146.9", "155.20"];
+    let answered = 0;
+    vi.stubGlobal("fetch", async (input: string, init: { body: string }) => {
+      const i = Number(/w(\d)\.example/.exec(String(input))![1]);
+      const { url, check } = JSON.parse(init.body) as { url: string; check: CheckJson };
+      const volume = check.type === "json" && check.select.type === "pointer" && check.select.pointer.endsWith("usd_24h_vol");
+      const statement = { url, check, fetchedAt: now - 3 + i, httpStatus: 200, contentSha256: "ab".repeat(32), extracted: volume ? "294010286.63858014" : prices[i], result: 1 };
+      const signature = bytesToHex(signDigest(keys[i], statementDigest(statement)));
+      answered++;
+      return new Response(
+        JSON.stringify({ statement: { version: 2, url, fetched_at: statement.fetchedAt, http_status: 200, content_sha256: statement.contentSha256, extracted: statement.extracted, result: 1 }, signature: `0x${signature}`, reason: "" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const spec: EventSpec = {
+      version: 1,
+      closeTs: now + 3600,
+      rule: { kind: "pyth_price", feedId: feed.feedIdHex, expo: -8, mint: feed.mint, test: { type: "move", bps: 500 }, maxConfBps: 100, maxDelaySecs: 60, witnesses, threshold: 3 },
+    };
+    const params: CreateParams = { b: 100n * USDC, initialPriceBps: 5000, feeBps: 200, batchSlots: 10, challengeSlots: 150, keeperBounty: 2n * USDC, maxVault: 0n, witnessFee: 0n, clearReward: 10_000n, clearReserve: 1n * USDC, orderFee: 10_000n };
+    const before = h.tokens(myUsdc);
+    const created = await chain.instructions({ type: "create", creator: me.toBase58(), spec, params, collateralMint: mint.toBase58() });
+    expect(created).toHaveLength(1); // a price market is created alone
+    for (const group of created) h.ok(group);
+    const market = pda.marketPda(eventId(spec), me);
+    const view = () => chain.decodeMarket(market, h.data(market)!, 0);
+    expect(view()).toMatchObject({ opened: false, volume_checked_ts: 0, open_publish_time: 0 });
+    expect(h.tokens(myUsdc)).toBe(before);
+
+    // Opening before the checks is refused.
+    const early = await chain.instructions({ type: "open", creator: me.toBase58(), market: view() });
+    expect(h.logs(h.send(early[0]))).toMatch(/VolumeNotChecked|daily volume/);
+
+    // 2. The volume check: three of the four witnesses' readings.
+    for (const group of await chain.instructions({ type: "check_volume", submitter: me.toBase58(), market: view() })) h.ok(group);
+    expect(answered).toBe(4);
+    expect(view().volume_checked_ts).toBe(now - 3);
+
+    // 3. The opening price: Pyth's price, with the three witnesses within 2% of it.
+    for (const group of await chain.instructions({ type: "open_price", submitter: me.toBase58(), market: view() })) h.ok(group);
+    expect(view()).toMatchObject({ open_price: pythPrice.toString(), open_price_display: "146.37", open_publish_time: now - 5 });
+
+    // 4. Open: the creator funds it and trading starts.
+    for (const group of await chain.instructions({ type: "open", creator: me.toBase58(), market: view() })) h.ok(group);
+    expect(view().opened).toBe(true);
+    expect(view().rule_text).toContain("at least 5.00% above its opening price");
+    expect(before - h.tokens(myUsdc)).toBe(upfrontCost(BigInt(opening(Number(params.b), params.initialPriceBps).subsidy), params, 0));
+
+    // A stale Pyth account is refused before anything is sent.
+    const spec2: EventSpec = { ...spec, closeTs: spec.closeTs + 1 };
+    for (const group of await chain.instructions({ type: "create", creator: me.toBase58(), spec: spec2, params, collateralMint: mint.toBase58() })) h.ok(group);
+    const market2 = chain.decodeMarket(pda.marketPda(eventId(spec2), me), h.data(pda.marketPda(eventId(spec2), me))!, 0);
+    putPyth(now - 300);
+    await expect(chain.instructions({ type: "open_price", submitter: me.toBase58(), market: market2 })).rejects.toThrow(/seconds ago/);
+    // Only two witnesses agree with a Pyth price of $146.37 once a second one is far off: not enough.
+    putPyth(now - 5);
+    prices[2] = "160";
+    await expect(chain.instructions({ type: "open_price", submitter: me.toBase58(), market: market2 })).rejects.toThrow(/needs 3 witnesses/);
   });
 });

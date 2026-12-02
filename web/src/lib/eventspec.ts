@@ -7,7 +7,8 @@
  *
  *   EventSpec { version: u8, rule: Rule, close_ts: i64 }
  *   Rule (borsh enum: u8 variant index, then fields)
- *     0 PythPrice    { feed_id: [u8;32], cmp: Cmp, threshold: i64, expo: i32, max_conf_bps: u16, max_delay_secs: u32 }
+ *     0 PythPrice    { feed_id: [u8;32], expo: i32, mint: Pubkey, test: PriceTest, max_conf_bps: u16,
+ *                      max_delay_secs: u32, witnesses: Vec<[u8;20]>, threshold: u8 }
  *     1 TokenSupply  { mint: Pubkey, cmp: Cmp, threshold: u64 }
  *     2 TokenBalance { account: Pubkey, cmp: Cmp, threshold: u64 }
  *     3 Question     (retired: no new ones can be created)
@@ -16,7 +17,9 @@
  *   WebCheck: 0 TextContains { text, marker: String, visible, case_insensitive: bool }
  *             1 Json { guard: Option<JsonGuard { select, value: String }>, select: JsonSelect, test: JsonTest }
  *   JsonSelect: 0 Pointer { pointer }  1 Find { array, key, key_value, field }
- *   JsonTest:   0 Equals { value }     1 Number { cmp: Cmp, value: i64, decimals: u8, allow_string: bool }
+ *   PriceTest:  0 Level { cmp: Cmp, level: i64 }  1 Move { bps: i32 }  2 Range { low: i64, high: i64 }
+ *   JsonTest:   0 Equals { value }     1 Floor { cmp: Cmp, value: i64 }
+ *               2 Number { cmp: Cmp, value: i64, decimals: u8, allow_string: bool }
  *   WebMode: FinalResult = 0, BeforeDeadline = 1
  *   Cmp: Gte = 0, Gt = 1, Lte = 2, Lt = 3, Eq = 4, Ne = 5
  *   String: u32 little-endian byte length, then UTF-8 bytes; Vec: u32 length, then items
@@ -24,7 +27,7 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { keccak_256 } from "@noble/hashes/sha3";
 import { PublicKey } from "@solana/web3.js";
-import type { CheckJson, CmpName, SelectJson, TestJson, WebMode } from "./types";
+import type { CheckJson, CmpName, PriceTestJson, SelectJson, TestJson, WebMode } from "./types";
 
 export type Cmp = CmpName;
 export const CMP_INDEX: Record<Cmp, number> = { gte: 0, gt: 1, lte: 2, lt: 3, eq: 4, ne: 5 };
@@ -45,8 +48,25 @@ export interface WebRuleSpec {
   observeAfter: number;
 }
 
+/** What a price market asks about the closing price (state::PriceTest); prices are integers in the feed's exponent. */
+export type PriceTestSpec = { type: "level"; cmp: Cmp; level: bigint } | { type: "move"; bps: number } | { type: "range"; low: bigint; high: bigint };
+
+export interface PythRuleSpec {
+  kind: "pyth_price";
+  feedId: string;
+  expo: number;
+  /** The token on Solana the market names (base58 mint). */
+  mint: string;
+  test: PriceTestSpec;
+  maxConfBps: number;
+  maxDelaySecs: number;
+  /** 0x-prefixed witness addresses that check volume and price before opening. */
+  witnesses: string[];
+  threshold: number;
+}
+
 export type RuleSpec =
-  | { kind: "pyth_price"; feedId: string; cmp: Cmp; threshold: bigint; expo: number; maxConfBps: number; maxDelaySecs: number }
+  | PythRuleSpec
   | { kind: "token_supply"; mint: string; cmp: Cmp; threshold: bigint }
   | { kind: "token_balance"; account: string; cmp: Cmp; threshold: bigint }
   | WebRuleSpec;
@@ -128,7 +148,13 @@ function encodeTest(w: Writer, t: TestJson): void {
     w.string(t.value);
     return;
   }
-  w.u8(1);
+  if (t.type === "floor") {
+    w.u8(1);
+    w.u8(CMP_INDEX[t.cmp]);
+    w.int(BigInt(t.value), 8, true);
+    return;
+  }
+  w.u8(2);
   w.u8(CMP_INDEX[t.cmp]);
   w.int(BigInt(t.value), 8, true);
   w.u8(t.decimals);
@@ -154,6 +180,37 @@ export function encodeCheck(w: Writer, c: CheckJson): void {
   encodeTest(w, c.test);
 }
 
+export function encodePriceTest(w: Writer, t: PriceTestSpec): void {
+  switch (t.type) {
+    case "level":
+      w.u8(0);
+      w.u8(CMP_INDEX[t.cmp]);
+      w.int(t.level, 8, true);
+      return;
+    case "move":
+      w.u8(1);
+      w.int(BigInt(t.bps), 4, true);
+      return;
+    case "range":
+      w.u8(2);
+      w.int(t.low, 8, true);
+      w.int(t.high, 8, true);
+      return;
+  }
+}
+
+/** A price test as the market view shows it (view::price_test_json): prices as integer text in the feed's exponent. */
+export function priceTestJson(t: PriceTestSpec): PriceTestJson {
+  switch (t.type) {
+    case "level":
+      return { type: "level", cmp: t.cmp, level: t.level.toString() };
+    case "move":
+      return { type: "move", bps: t.bps };
+    case "range":
+      return { type: "range", low: t.low.toString(), high: t.high.toString() };
+  }
+}
+
 export function encodeRule(w: Writer, r: RuleSpec): void {
   switch (r.kind) {
     case "pyth_price": {
@@ -161,11 +218,14 @@ export function encodeRule(w: Writer, r: RuleSpec): void {
       if (id.length !== 32) throw new Error("feed id must be 32 bytes");
       w.u8(0);
       w.bytes(id);
-      w.u8(CMP_INDEX[r.cmp]);
-      w.int(r.threshold, 8, true);
       w.int(BigInt(r.expo), 4, true);
+      w.bytes(new PublicKey(r.mint).toBytes());
+      encodePriceTest(w, r.test);
       w.int(BigInt(r.maxConfBps), 2, false);
       w.int(BigInt(r.maxDelaySecs), 4, false);
+      w.int(BigInt(r.witnesses.length), 4, false);
+      for (const a of r.witnesses) w.bytes(addressBytes(a));
+      w.u8(r.threshold);
       return;
     }
     case "token_supply":

@@ -128,4 +128,10 @@ pub enum PredicantError {
     OrderTooLarge,
     #[msg("collateral with more than 6 decimals isn't supported")]
     TooManyDecimals,
+    #[msg("a price market opens only after witnesses show the token's daily volume meets the minimum, recently")]
+    VolumeNotChecked,
+    #[msg("the token's witnessed price doesn't agree with the Pyth feed")]
+    PriceMismatch,
+    #[msg("a price market opens only with a fresh verified opening price")]
+    OpenPriceMissing,
 }

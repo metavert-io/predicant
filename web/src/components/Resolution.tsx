@@ -3,6 +3,7 @@ import { ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { useLoad, useSlot } from "../lib/data";
 import { cents, duration, fmtScaled, parseAmount, relative, shares as fmtShares, slotsToSeconds, usd, utcDate } from "../lib/format";
+import { priceTestWords, testOf } from "../lib/price";
 import { CMP_WORDS, feedName, sourceLine, tokenAmount, webRule } from "../lib/render";
 import type { MarketView, PortfolioView } from "../lib/types";
 import { fmtDuration } from "../lib/webproof";
@@ -73,8 +74,9 @@ export function HowItSettles({ m }: { m: MarketView }) {
         <Row k="Follows from">{sourceLine(m)}</Row>
         {m.rule_kind === "pyth_price" && (
           <Row k="The reading that counts">
-            The first {feedName(m.rule)} reading published at or after {utcDate(m.close_ts)}. A reading posted later can be replaced by an earlier one for{" "}
-            {duration(challengeSecs)}; earliest wins. Readings with a confidence band wider than {(Number(m.rule.max_conf_bps) / 100).toFixed(2)}% are refused.
+            The first {feedName(m.rule)} reading published at or after {utcDate(m.close_ts)}: YES if it is {priceTestWords(testOf(m.rule), Number(m.rule.expo ?? 0))}
+            {testOf(m.rule).type === "move" && m.open_price_display ? ` (the opening price was $${m.open_price_display})` : ""}. A reading posted later can be replaced by an
+            earlier one for {duration(challengeSecs)}; earliest wins. Readings with a confidence band wider than {(Number(m.rule.max_conf_bps) / 100).toFixed(2)}% are refused.
           </Row>
         )}
         {(m.rule_kind === "token_balance" || m.rule_kind === "token_supply") && (

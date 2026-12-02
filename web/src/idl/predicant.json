@@ -46,6 +46,44 @@
       ]
     },
     {
+      "name": "check_volume",
+      "docs": [
+        "Price markets: witnesses show the token's daily volume meets the minimum."
+      ],
+      "discriminator": [
+        3,
+        3,
+        79,
+        41,
+        69,
+        198,
+        99,
+        231
+      ],
+      "accounts": [
+        {
+          "name": "submitter",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "sightings",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "Sighting"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "claim_order",
       "docs": [
         "Deliver a cleared order's tokens or collateral to its owner. Anyone may call."
@@ -1514,6 +1552,48 @@
       ]
     },
     {
+      "name": "record_open_price",
+      "docs": [
+        "Price markets: a fresh verified Pyth reading becomes the opening price,",
+        "with witnesses showing the token's price agrees with it."
+      ],
+      "discriminator": [
+        115,
+        40,
+        135,
+        25,
+        30,
+        123,
+        43,
+        205
+      ],
+      "accounts": [
+        {
+          "name": "submitter",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "price_update"
+        }
+      ],
+      "args": [
+        {
+          "name": "sightings",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "Sighting"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "redeem",
       "docs": [
         "Exchange outcome tokens for collateral after settlement."
@@ -2468,6 +2548,19 @@
       ]
     },
     {
+      "name": "OpenPriceRecorded",
+      "discriminator": [
+        202,
+        90,
+        226,
+        59,
+        47,
+        209,
+        22,
+        251
+      ]
+    },
+    {
       "name": "OrderClaimed",
       "discriminator": [
         216,
@@ -2569,6 +2662,19 @@
         202,
         180,
         122
+      ]
+    },
+    {
+      "name": "VolumeChecked",
+      "discriminator": [
+        121,
+        233,
+        200,
+        162,
+        221,
+        223,
+        99,
+        0
       ]
     },
     {
@@ -2952,6 +3058,21 @@
       "code": 6062,
       "name": "TooManyDecimals",
       "msg": "collateral with more than 6 decimals isn't supported"
+    },
+    {
+      "code": 6063,
+      "name": "VolumeNotChecked",
+      "msg": "a price market opens only after witnesses show the token's daily volume meets the minimum, recently"
+    },
+    {
+      "code": 6064,
+      "name": "PriceMismatch",
+      "msg": "the token's witnessed price doesn't agree with the Pyth feed"
+    },
+    {
+      "code": 6065,
+      "name": "OpenPriceMissing",
+      "msg": "a price market opens only with a fresh verified opening price"
     }
   ],
   "types": [
@@ -3242,6 +3363,23 @@
               {
                 "name": "value",
                 "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "Floor",
+            "fields": [
+              {
+                "name": "cmp",
+                "type": {
+                  "defined": {
+                    "name": "Cmp"
+                  }
+                }
+              },
+              {
+                "name": "value",
+                "type": "i64"
               }
             ]
           },
@@ -3557,6 +3695,26 @@
               "readings. Orders placed at or after it are refunded."
             ],
             "type": "i64"
+          },
+          {
+            "name": "volume_checked_ts",
+            "docs": [
+              "Price markets: when witnesses showed the mint's daily volume meets the",
+              "minimum (0 = not yet)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "open_price",
+            "docs": [
+              "Price markets: the verified Pyth price recorded at opening (feed",
+              "exponent) and its publish time (0 = not yet)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "open_publish_time",
+            "type": "i64"
           }
         ]
       }
@@ -3728,6 +3886,26 @@
       }
     },
     {
+      "name": "OpenPriceRecorded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "price",
+            "type": "i64"
+          },
+          {
+            "name": "publish_time",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
       "name": "Order",
       "type": {
         "kind": "struct",
@@ -3887,6 +4065,56 @@
       }
     },
     {
+      "name": "PriceTest",
+      "docs": [
+        "What a price market asks about the closing price."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Level",
+            "fields": [
+              {
+                "name": "cmp",
+                "type": {
+                  "defined": {
+                    "name": "Cmp"
+                  }
+                }
+              },
+              {
+                "name": "level",
+                "type": "i64"
+              }
+            ]
+          },
+          {
+            "name": "Move",
+            "fields": [
+              {
+                "name": "bps",
+                "type": "i32"
+              }
+            ]
+          },
+          {
+            "name": "Range",
+            "fields": [
+              {
+                "name": "low",
+                "type": "i64"
+              },
+              {
+                "name": "high",
+                "type": "i64"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "name": "Receipt",
       "docs": [
         "Marks a piece of evidence as already counted (one account per statement)."
@@ -3951,20 +4179,20 @@
                 }
               },
               {
-                "name": "cmp",
-                "type": {
-                  "defined": {
-                    "name": "Cmp"
-                  }
-                }
-              },
-              {
-                "name": "threshold",
-                "type": "i64"
-              },
-              {
                 "name": "expo",
                 "type": "i32"
+              },
+              {
+                "name": "mint",
+                "type": "pubkey"
+              },
+              {
+                "name": "test",
+                "type": {
+                  "defined": {
+                    "name": "PriceTest"
+                  }
+                }
               },
               {
                 "name": "max_conf_bps",
@@ -3973,6 +4201,21 @@
               {
                 "name": "max_delay_secs",
                 "type": "u32"
+              },
+              {
+                "name": "witnesses",
+                "type": {
+                  "vec": {
+                    "array": [
+                      "u8",
+                      20
+                    ]
+                  }
+                }
+              },
+              {
+                "name": "threshold",
+                "type": "u8"
               }
             ]
           },
@@ -4298,6 +4541,26 @@
                 20
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "VolumeChecked",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "checked_ts",
+            "type": "i64"
           }
         ]
       }

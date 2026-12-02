@@ -177,6 +177,45 @@ pub async fn gather(
     let Rule::WebProof { url, check, witnesses, .. } = &m.rule else {
         return Err(AttestError::Bad("not a web-proof market".into()));
     };
+    gather_from(rpc, http, witnesses, url, check, overrides).await
+}
+
+/// Which reading a price market needs before it opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PriceCheck {
+    /// The token's 24-hour volume meets the protocol minimum.
+    Volume,
+    /// The token's price (compared with Pyth by the program).
+    Price,
+}
+
+/// Ask a price market's witnesses for the reading the program fixes for it.
+pub async fn gather_price(
+    rpc: &Rpc,
+    http: &reqwest::Client,
+    m: &Market,
+    which: PriceCheck,
+    overrides: &HashMap<String, String>,
+) -> Result<Gathered, AttestError> {
+    use predicant::instructions::price as p;
+    let Rule::PythPrice { mint, witnesses, .. } = &m.rule else {
+        return Err(AttestError::Bad("not a price market".into()));
+    };
+    let check = match which {
+        PriceCheck::Volume => p::volume_check(mint),
+        PriceCheck::Price => p::price_check(mint),
+    };
+    gather_from(rpc, http, witnesses, &p::market_data_url(mint), &check, overrides).await
+}
+
+async fn gather_from(
+    rpc: &Rpc,
+    http: &reqwest::Client,
+    witnesses: &[[u8; 20]],
+    url: &str,
+    check: &crate::WebCheck,
+    overrides: &HashMap<String, String>,
+) -> Result<Gathered, AttestError> {
     let keys: Vec<Pubkey> = witnesses.iter().map(pda::witness).collect();
     let accounts = rpc.multiple_accounts(&keys).await?;
     let mut asks = Vec::new();

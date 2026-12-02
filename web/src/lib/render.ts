@@ -7,6 +7,7 @@ import { config } from "./config";
 import { feedById } from "./constants";
 import { fmtScaled, shortAddr } from "./format";
 import type { CmpName, MarketView, RuleKind, RuleView, WebRuleView } from "./types";
+import { bpsPercent, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceTestSymbol, priceTestWords, pythRule, testOf } from "./price";
 import { CMP_SYMBOL, CMP_WORDS, checkShort, fmtTimeUtc, hostOf, recognize, webRuleSymbolic, webRuleText, webTitle } from "./webproof";
 
 export { CMP_SYMBOL, CMP_WORDS, fmtTimeUtc };
@@ -38,9 +39,7 @@ export function tokenAmount(rule: RuleView, value: number): string {
   return `${(value / 10 ** dec).toLocaleString("en-US", { maximumFractionDigits: dec })}${sym}`;
 }
 
-function priceDisplay(rule: RuleView): string {
-  return rule.threshold_display ? String(rule.threshold_display) : fmtScaled(Number(rule.threshold ?? 0), Number(rule.expo ?? 0));
-}
+const expoOf = (rule: RuleView) => Number(rule.expo ?? 0);
 
 /** One-line title in the gateway's format, e.g. "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC". */
 export function title(kind: RuleKind, rule: RuleView, closeTs: number): string {
@@ -48,7 +47,7 @@ export function title(kind: RuleKind, rule: RuleView, closeTs: number): string {
   const cmp = (rule.cmp ?? "gte") as CmpName;
   switch (kind) {
     case "pyth_price":
-      return `${feedName(rule)} ${CMP_SYMBOL[cmp]} ${priceDisplay(rule)} at ${when}`;
+      return `${feedName(rule)} ${priceTestSymbol(testOf(rule), expoOf(rule))} at ${when}`;
     case "token_supply":
       return `Supply of ${String(rule.mint).slice(0, 8)}… ${CMP_SYMBOL[cmp]} ${rule.threshold} at ${when}`;
     case "token_balance":
@@ -65,14 +64,18 @@ export function ruleText(kind: RuleKind, rule: RuleView, closeTs: number): strin
   const when = fmtTimeUtc(closeTs);
   const cmp = (rule.cmp ?? "gte") as CmpName;
   switch (kind) {
-    case "pyth_price":
+    case "pyth_price": {
+      const p = pythRule(rule);
       return (
-        `YES if the ${feedName(rule)} price is ${CMP_WORDS[cmp]} ${priceDisplay(rule)} in the first Pyth reading published at or after ${when}. ` +
+        `YES if the ${feedName(rule)} price is ${priceTestWords(testOf(rule), expoOf(rule))} in the first Pyth reading published at or after ${when}. ` +
         `The reading must be verified on-chain by the Pyth receiver program, published no later than ${rule.max_delay_secs} seconds ` +
-        `after close, and have a confidence interval no wider than ${(Number(rule.max_conf_bps) / 100).toFixed(2)}% of the price. If several readings are ` +
+        `after close, and have a confidence interval no wider than ${bpsPercent(Number(rule.max_conf_bps))}% of the price. If several readings are ` +
         `posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles ` +
-        `INVALID and every YES and NO token redeems for half.`
+        `INVALID and every YES and NO token redeems for half. Before it opened, ${p.threshold} of its ${(p.witnesses ?? []).length} listed witnesses ` +
+        `showed that the token (Solana mint ${p.mint}) traded at least $${MIN_DAILY_VOLUME_USD} in the previous day and that its price ` +
+        `agreed with the feed to within ${MAX_PRICE_GAP_BPS / 100}%; the opening price is the verified Pyth reading recorded then.`
       );
+    }
     case "token_supply":
       return `YES if the total supply of SPL mint ${rule.mint} is ${CMP_WORDS[cmp]} ${rule.threshold} (base units) when it is first read on-chain at or after ${when}. Anyone can post the reading; the first one is final.`;
     case "token_balance":
@@ -91,13 +94,17 @@ export function ruleSymbolic(kind: RuleKind, rule: RuleView, closeTs: number, cr
   switch (kind) {
     case "pyth_price": {
       const feed = rule.feed_id ? feedById(String(rule.feed_id))?.symbol ?? String(rule.feed_id) : "";
+      const p = pythRule(rule);
       return [
         "rule        pyth_price",
         `feed        ${feed}`,
+        `mint        ${p.mint}`,
+        `open        ${p.threshold} of ${(p.witnesses ?? []).length} witnesses: 24h volume >= $${MIN_DAILY_VOLUME_USD} and price within ${bpsPercent(MAX_PRICE_GAP_BPS)}% of`,
+        "            a verified Pyth reading (<= 60s old), recorded as the opening price",
         `reading     first PriceUpdateV2 with publish_time >= ${close}`,
         `            and publish_time <= close + ${rule.max_delay_secs}s, verified by the Pyth receiver`,
-        `            conf <= ${(Number(rule.max_conf_bps) / 100).toFixed(2)}% of price; earliest valid reading replaces later ones`,
-        `YES  iff    price ${CMP_SYMBOL[cmp]} ${priceDisplay(rule)}`,
+        `            conf <= ${bpsPercent(Number(rule.max_conf_bps))}% of price; earliest valid reading replaces later ones`,
+        `YES  iff    price ${priceTestSymbol(testOf(rule), expoOf(rule))}`,
         `INVALID     if no valid reading is posted by close + ${rule.max_delay_secs}s + 600s`,
       ].join("\n");
     }
@@ -133,7 +140,11 @@ export function headline(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts">)
     case "pyth_price": {
       const name = feedName(r);
       const usd = name.endsWith("/USD") ? "$" : "";
-      return `Will ${name} be ${CMP_WORDS[cmp]} ${usd}${priceDisplay(r)} on ${when}?`;
+      const t = testOf(r);
+      const e = expoOf(r);
+      if (t.type === "level") return `Will ${name} be ${CMP_WORDS[t.cmp]} ${usd}${fmtScaled(BigInt(t.level), e)} on ${when}?`;
+      if (t.type === "move") return `Will ${name} be at least ${bpsPercent(t.bps)}% ${t.bps > 0 ? "above" : "below"} its opening price on ${when}?`;
+      return `Will ${name} be at least ${usd}${fmtScaled(BigInt(t.low), e)} and below ${usd}${fmtScaled(BigInt(t.high), e)} on ${when}?`;
     }
     case "token_balance": {
       const who = `token account ${shortAddr(String(r.account))}`;
@@ -174,8 +185,11 @@ export function isCollateral(mint: string): boolean {
 /** What the outcome follows from, in a sentence. */
 export function sourceLine(m: MarketView): string {
   switch (m.rule_kind) {
-    case "pyth_price":
-      return `The ${feedName(m.rule)} price from Pyth, verified on Solana by the Pyth receiver program.`;
+    case "pyth_price": {
+      const p = pythRule(m.rule);
+      const n = (p.witnesses ?? []).length;
+      return `The ${feedName(m.rule)} price from Pyth, verified on Solana by the Pyth receiver program. Before it opened, ${p.threshold} of ${n} listed witnesses showed the token trades at least $50M a day and that its price agreed with Pyth.`;
+    }
     case "token_balance":
       return "The token account's balance, read straight from Solana at or after close. (Balance markets are retired: no new ones can be created.)";
     case "token_supply":

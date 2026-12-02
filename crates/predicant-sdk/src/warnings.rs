@@ -74,8 +74,10 @@ pub const CODES: &[&str] = &[
     "unknown_feed",
     "wide_confidence",
     "late_reading_allowed",
+    "volume_check_no_tolerance",
     "price_single_moment",
     "high_fee",
+    "collateral_not_stablecoin",
     "thin_liquidity",
 ];
 
@@ -103,6 +105,8 @@ pub struct Subject<'a> {
     pub fee_bps: u16,
     pub b: u64,
     pub collateral_decimals: u8,
+    /// The collateral token (default = unknown: the stablecoin check is skipped).
+    pub collateral_mint: Pubkey,
     /// The creator's funded subsidy (0 for a market not created yet).
     pub subsidy: u64,
 }
@@ -116,6 +120,7 @@ impl<'a> Subject<'a> {
             fee_bps: m.fee_bps,
             b: m.b,
             collateral_decimals: m.collateral_decimals,
+            collateral_mint: m.collateral_mint,
             subsidy: m.subsidy,
         }
     }
@@ -129,10 +134,26 @@ impl<'a> Subject<'a> {
             fee_bps: params.fee_bps,
             b: params.b,
             collateral_decimals,
+            collateral_mint: Pubkey::default(),
             subsidy: 0,
         }
     }
+
+    /// The collateral token, so the stablecoin check can run.
+    pub fn with_collateral(mut self, mint: Pubkey) -> Self {
+        self.collateral_mint = mint;
+        self
+    }
 }
+
+/// Dollar stablecoins markets are normally settled in: USDC and USDT on
+/// mainnet, Circle's devnet USDC, and Predicant's devnet test USDC.
+pub const STABLECOINS: &[&str] = &[
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+    "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+    "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+];
 
 /// Outside facts that sharpen the warnings. Everything is optional: without
 /// witness records, the checks that need them are skipped (see `basis`).
@@ -383,7 +404,20 @@ pub fn warnings(s: &Subject, ctx: &Context) -> Vec<Warning> {
                 );
             }
         }
-        Rule::PythPrice { feed_id, max_conf_bps, max_delay_secs, .. } => {
+        Rule::PythPrice { feed_id, max_conf_bps, max_delay_secs, witnesses, threshold, .. } => {
+            let n = witnesses.len();
+            let f = crate::fault_tolerance(n, *threshold);
+            if f == 0 && n > 0 {
+                add(
+                    "volume_check_no_tolerance",
+                    Severity::Caution,
+                    format!(
+                        "The check that this token trades at least ${}M a day relied on {} with no room for a faulty one.",
+                        predicant::instructions::price::MIN_DAILY_VOLUME_USD / 1_000_000,
+                        if n == 1 { "one witness".to_string() } else { format!("all {n} witnesses") }
+                    ),
+                );
+            }
             if feeds::by_id(feed_id).is_none() {
                 add(
                     "unknown_feed",
@@ -420,6 +454,13 @@ pub fn warnings(s: &Subject, ctx: &Context) -> Vec<Warning> {
         }
     }
 
+    if s.collateral_mint != Pubkey::default() && !STABLECOINS.contains(&s.collateral_mint.to_string().as_str()) {
+        add(
+            "collateral_not_stablecoin",
+            Severity::Caution,
+            "It is settled in a token this app doesn't know as a dollar stablecoin, so payouts can gain or lose value on their own.".into(),
+        );
+    }
     if s.fee_bps >= HIGH_FEE_BPS {
         add("high_fee", Severity::Info, "Trading fees in this market are on the high side.".into());
     }
@@ -470,7 +511,7 @@ mod tests {
         m.fee_bps = 200;
         m.batch_slots = 10;
         m.challenge_slots = 150;
-        m.collateral_mint = pk(7);
+        m.collateral_mint = STABLECOINS[3].parse().unwrap();
         m.yes_mint = pk(5);
         m.no_mint = pk(6);
         m.max_vault = u64::MAX;
@@ -523,7 +564,16 @@ mod tests {
     fn pyth(max_conf_bps: u16, max_delay_secs: u32, feed: &str) -> Rule {
         let mut feed_id = [0u8; 32];
         feed_id.copy_from_slice(&hex::decode(feed).unwrap());
-        Rule::PythPrice { feed_id, cmp: Cmp::Gte, threshold: 8_000_000_000, expo: -8, max_conf_bps, max_delay_secs }
+        Rule::PythPrice {
+            feed_id,
+            expo: -8,
+            mint: crate::feeds::by_symbol("SOL/USD").unwrap().mint(),
+            test: crate::PriceTest::Level { cmp: Cmp::Gte, level: 8_000_000_000 },
+            max_conf_bps,
+            max_delay_secs,
+            witnesses: vec![[1; 20], [2; 20], [3; 20], [4; 20]],
+            threshold: 3,
+        }
     }
 
     /// A well-built web market: 4 independent witnesses, JSON with a guard and a start time, long windows.
@@ -738,5 +788,13 @@ mod tests {
         }
         let have: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("warning-vectors.json")).unwrap();
         assert_eq!(have, want, "web/src/lib/warning-vectors.json is out of date: rerun with PREDICANT_WRITE_VECTORS=1");
+    }
+
+    #[test]
+    fn collateral_that_isnt_a_stablecoin_is_flagged() {
+        let mut m = good_web();
+        assert!(!codes(&market_warnings(&m, &Context::default())).contains(&"collateral_not_stablecoin"));
+        m.collateral_mint = pk(7);
+        assert!(codes(&market_warnings(&m, &Context::default())).contains(&"collateral_not_stablecoin"));
     }
 }

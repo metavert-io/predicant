@@ -189,8 +189,8 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
     } else if m.has_observation && m.status == status::OBSERVED {
         require!(clock.slot >= m.challenge_end_slot, PredicantError::ChallengeWindowOpen);
         let result = match &m.rule {
-            Rule::PythPrice { cmp, threshold, .. } => {
-                if cmp.holds(m.obs_value, *threshold as i128) { outcome::YES } else { outcome::NO }
+            Rule::PythPrice { test, .. } => {
+                if test.holds(m.obs_value, m.open_price as i128) { outcome::YES } else { outcome::NO }
             }
             Rule::TokenSupply { cmp, threshold, .. } | Rule::TokenBalance { cmp, threshold, .. } => {
                 if cmp.holds(m.obs_value, *threshold as i128) { outcome::YES } else { outcome::NO }

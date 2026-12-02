@@ -23,7 +23,7 @@ pub mod witness;
 pub use predicant::clearing;
 pub use predicant::lmsr;
 pub use predicant::state::{
-    batch_status, order_state, outcome, side, status, Batch, Cmp, EventSpec, Market, MarketParams, Order, Rule, WebCheck,
+    batch_status, order_state, outcome, side, status, Batch, Cmp, EventSpec, Market, MarketParams, Order, PriceTest, Rule, WebCheck,
     web_result, JsonGuard, JsonSelect, JsonTest, Sighting, WebMode, WebSource, WitnessSighting, WebProofRecord, WebStatement, Witness,
 };
 pub use predicant::ID as PROGRAM_ID;

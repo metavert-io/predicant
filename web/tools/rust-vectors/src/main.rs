@@ -91,6 +91,31 @@ fn budget(state: &lmsr::State, pending: &[Order], fee_bps: u16, side: u8, budget
 }
 
 const FEE: u16 = 200;
+
+/// Price markets: the fixed source and checks, constants, and decimal_in_expo.
+fn price_vectors(mint: &Pubkey) -> Value {
+    use predicant::instructions::price as p;
+    let decimals: Vec<Value> = [
+        ("59555", -8), ("72.12", -8), ("0.241145", -8), ("1.123456789123", -8), ("146.37", -2), ("146.379", -2), ("7", 0), ("7.9", 0),
+        ("", -8), ("-1", -8), ("1e5", -8), ("1.2.3", -8), (".5", -8), ("abc", -8), ("1,000", -8), ("5.", -8), ("00012.50", -8),
+    ]
+    .iter()
+    .map(|(t, e)| json!({"text": t, "expo": e, "value": p::decimal_in_expo(t, *e).map(|v| v.to_string())}))
+    .collect();
+    json!({
+        "mint": mint.to_string(),
+        "market_data_url": p::market_data_url(mint),
+        "volume_check": predicant_sdk::view::check_json(&p::volume_check(mint)),
+        "price_check": predicant_sdk::view::check_json(&p::price_check(mint)),
+        "min_daily_volume_usd": p::MIN_DAILY_VOLUME_USD,
+        "volume_max_age_secs": p::VOLUME_MAX_AGE_SECS,
+        "price_witness_window_secs": p::PRICE_WITNESS_WINDOW_SECS,
+        "max_price_gap_bps": p::MAX_PRICE_GAP_BPS as i64,
+        "open_price_max_age_secs": p::OPEN_PRICE_MAX_AGE_SECS,
+        "decimals": decimals,
+        "feeds": predicant_sdk::feeds::FEEDS.iter().map(|f| json!({"symbol": f.symbol, "feed_id": f.feed_id_hex, "account": f.account, "expo": f.expo, "mint": f.mint})).collect::<Vec<_>>(),
+    })
+}
 const CREATED_TS: i64 = 1_795_000_000;
 
 fn main() {
@@ -100,9 +125,23 @@ fn main() {
     let mint = Pubkey::from_str("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU").unwrap();
     let acct = Pubkey::from_str("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE").unwrap();
     let creator = Pubkey::from_str("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM").unwrap();
+    let wsol = Pubkey::from_str("So11111111111111111111111111111111111111112").unwrap();
+    let cbbtc = Pubkey::from_str("cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij").unwrap();
+    let btc_feed = predicant_sdk::feeds::by_symbol("BTC/USD").unwrap().id();
+    let four = vec![[0x11; 20], [0x22; 20], [0x33; 20], [0x44; 20]];
+    // A price rule: feed, exponent, mint, test, limits and the opening panel.
+    let price = |feed_id: [u8; 32], expo: i32, mint: Pubkey, test: PriceTest, max_conf_bps: u16, max_delay_secs: u32, witnesses: Vec<[u8; 20]>, threshold: u8| Rule::PythPrice {
+        feed_id, expo, mint, test, max_conf_bps, max_delay_secs, witnesses, threshold,
+    };
     let specs = vec![
-        ("pyth", EventSpec { version: 1, rule: Rule::PythPrice { feed_id, cmp: Cmp::Gte, threshold: 8_000_000_000, expo: -8, max_conf_bps: 100, max_delay_secs: 60 }, close_ts: 1_796_000_000 }),
-        ("pyth_lt", EventSpec { version: 1, rule: Rule::PythPrice { feed_id, cmp: Cmp::Lt, threshold: -123, expo: -2, max_conf_bps: 250, max_delay_secs: 3600 }, close_ts: 1_765_000_123 }),
+        ("pyth", EventSpec { version: 1, rule: price(feed_id, -8, wsol, PriceTest::Level { cmp: Cmp::Gte, level: 8_000_000_000 }, 100, 60, four.clone(), 3), close_ts: 1_796_000_000 }),
+        ("pyth_lt", EventSpec { version: 1, rule: price(feed_id, -2, cbbtc, PriceTest::Level { cmp: Cmp::Lt, level: -123 }, 250, 3600, vec![[0x01; 20]], 1), close_ts: 1_765_000_123 }),
+        ("pyth_move_up", EventSpec { version: 1, rule: price(feed_id, -8, wsol, PriceTest::Move { bps: 500 }, 100, 120, four.clone(), 3), close_ts: 1_796_100_000 }),
+        ("pyth_move_down", EventSpec { version: 1, rule: price(btc_feed, -8, cbbtc, PriceTest::Move { bps: -250 }, 50, 120, four[..3].to_vec(), 3), close_ts: 1_796_200_000 }),
+        ("pyth_move_tiny", EventSpec { version: 1, rule: price(feed_id, -8, wsol, PriceTest::Move { bps: 1 }, 10_000, 86_400, vec![[0xaa; 20], [0xbb; 20], [0xcc; 20], [0xdd; 20], [0xee; 20]], 4), close_ts: 1_796_300_000 }),
+        ("pyth_move_big_fall", EventSpec { version: 1, rule: price(feed_id, -8, wsol, PriceTest::Move { bps: -9_999 }, 100, 120, four.clone(), 4), close_ts: 1_796_300_001 }),
+        ("pyth_range", EventSpec { version: 1, rule: price(btc_feed, -8, cbbtc, PriceTest::Range { low: 9_000_000_000_000, high: 9_512_345_678_900 }, 100, 120, four.clone(), 3), close_ts: 1_796_400_000 }),
+        ("pyth_range_unknown_feed", EventSpec { version: 1, rule: price([0xab; 32], -6, mint, PriceTest::Range { low: 0, high: 1 }, 100, 120, four.clone(), 3), close_ts: 1_796_500_000 }),
         ("supply", EventSpec { version: 1, rule: Rule::TokenSupply { mint, cmp: Cmp::Gt, threshold: 1_000_000_000_000 }, close_ts: 1_800_000_000 }),
         ("balance", EventSpec { version: 1, rule: Rule::TokenBalance { account: acct, cmp: Cmp::Gte, threshold: 10_000_000_000 }, close_ts: 1_797_000_000 }),
         ("web_text", EventSpec { version: 1, rule: Rule::WebProof {
@@ -131,7 +170,24 @@ fn main() {
             witnesses: vec![[0x01; 20]],
             threshold: 1, max_age_secs: 600, grace_secs: 7200, mode: WebMode::BeforeDeadline, observe_after: 1_799_150_000,
         }, close_ts: 1_799_200_000 }),
-        ("pyth_ne", EventSpec { version: 1, rule: Rule::PythPrice { feed_id, cmp: Cmp::Ne, threshold: 5, expo: 0, max_conf_bps: 1, max_delay_secs: 1 }, close_ts: 1_765_000_000 }),
+        ("pyth_ne", EventSpec { version: 1, rule: price(feed_id, 0, wsol, PriceTest::Level { cmp: Cmp::Ne, level: 5 }, 1, 1, four[..3].to_vec(), 3), close_ts: 1_765_000_000 }),
+        // The program's own volume check (JsonTest::Floor), read by a price market's witnesses.
+        ("web_floor", EventSpec { version: 1, rule: Rule::WebProof {
+            url: predicant::instructions::price::market_data_url(&wsol),
+            check: predicant::instructions::price::volume_check(&wsol),
+            witnesses: four.clone(),
+            threshold: 3, max_age_secs: 600, grace_secs: 3600, mode: WebMode::FinalResult, observe_after: 0,
+        }, close_ts: 1_796_600_000 }),
+        ("web_floor_lt", EventSpec { version: 1, rule: Rule::WebProof {
+            url: "https://api.example.org/v1/level".into(),
+            check: WebCheck::Json {
+                guard: None,
+                select: JsonSelect::Find { array: "/items".into(), key: "/id".into(), key_value: "7".into(), field: "/value".into() },
+                test: JsonTest::Floor { cmp: Cmp::Lt, value: -42 },
+            },
+            witnesses: vec![[0x05; 20]],
+            threshold: 1, max_age_secs: 300, grace_secs: 600, mode: WebMode::BeforeDeadline, observe_after: 1_796_650_000,
+        }, close_ts: 1_796_700_000 }),
     ];
     let mut ev = serde_json::Map::new();
     for (name, s) in &specs {
@@ -237,11 +293,13 @@ fn main() {
     let by = |name: &str| specs.iter().find(|(n, _)| *n == name).unwrap().1.rule.clone();
     let espn = match &by("web_espn") { Rule::WebProof { url, check, .. } => (url.clone(), check.clone()), _ => unreachable!() };
     let text = match &by("web_text") { Rule::WebProof { url, check, .. } => (url.clone(), check.clone()), _ => unreachable!() };
+    let floor = match &by("web_floor") { Rule::WebProof { url, check, .. } => (url.clone(), check.clone()), _ => unreachable!() };
     let mut witness_vectors = vec![];
     for (i, (url, check, extracted, result)) in [
         (espn.0.clone(), espn.1.clone(), "true".to_string(), web_result::HOLDS),
         (text.0.clone(), text.1.clone(), "Launched ✓ Café".to_string(), web_result::HOLDS),
         (espn.0.clone(), espn.1.clone(), "false".to_string(), web_result::DOES_NOT_HOLD),
+        (floor.0.clone(), floor.1.clone(), "294010286.63858014".to_string(), web_result::HOLDS),
     ].into_iter().enumerate() {
         let statement = WebStatement {
             version: 2,
@@ -260,7 +318,7 @@ fn main() {
         assert_eq!(recovered, address);
         witness_vectors.push(json!({"fetched_at": statement.fetched_at, "http_status": statement.http_status,
             "content_sha256": hex::encode(statement.content_sha256), "extracted": statement.extracted, "result": result,
-            "spec": if i == 1 { "web_text" } else { "web_espn" },
+            "spec": match i { 1 => "web_text", 3 => "web_floor", _ => "web_espn" },
             "borsh": hex::encode(&bytes), "digest": hex::encode(digest), "signature": hex::encode(sig), "address": hex::encode(address)}));
     }
     let host = "Site.API.ESPN.com";
@@ -397,6 +455,7 @@ fn main() {
         "hosts": hosts,
         "exact": exact,
         "clearings": clearings,
+        "price": price_vectors(&wsol),
     });
     println!("{}", serde_json::to_string_pretty(&out).unwrap());
 }

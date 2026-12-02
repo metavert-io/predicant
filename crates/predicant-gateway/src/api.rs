@@ -14,7 +14,7 @@ use predicant_sdk::ix::{self, MarketKeys};
 use anchor_lang::{AccountDeserialize, Discriminator};
 use predicant::state::{web_result, WebMode, WebSource};
 use predicant_sdk::{
-    client, feeds, outcome, pda, quote, render, side, status, status_name, tx, view, witness, Cmp, EventSpec,
+    client, feeds, outcome, pda, quote, render, side, status, status_name, tx, view, witness, EventSpec,
     Market, MarketParams, Rule, WebCheck, WebProofRecord, Witness, WitnessSighting, TOKEN_PROGRAM,
 };
 use serde::Deserialize;
@@ -431,51 +431,90 @@ pub struct CreateBody {
     collateral_mint: Option<String>,
 }
 
-fn cmp_of(s: Option<&str>) -> Result<Cmp, ApiError> {
-    Ok(match s.unwrap_or("gte") {
-        "gte" => Cmp::Gte,
-        "gt" => Cmp::Gt,
-        "lte" => Cmp::Lte,
-        "lt" => Cmp::Lt,
-        "eq" => Cmp::Eq,
-        "ne" => Cmp::Ne,
-        other => return Err(bad(format!("unknown cmp {other}"))),
-    })
+/// A list of 1–5 distinct 0x witness addresses and a threshold k the program
+/// accepts (n ≥ 3f + 1 with f = n − k, k ≤ 4). Without a threshold: the one
+/// that tolerates the most faulty witnesses.
+fn witness_panel(r: &Value) -> Result<(Vec<[u8; 20]>, u8), ApiError> {
+    let witnesses = r
+        .get("witnesses")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| bad("witnesses: a list of 0x addresses"))?
+        .iter()
+        .map(|w| w.as_str().ok_or_else(|| bad("witnesses: a list of 0x addresses")).and_then(|w| witness::parse_address(w).map_err(bad)))
+        .collect::<Result<Vec<_>, _>>()?;
+    if witnesses.is_empty() || witnesses.len() > 5 {
+        return Err(bad("list between 1 and 5 witnesses"));
+    }
+    if witnesses.iter().enumerate().any(|(i, w)| witnesses[..i].contains(w)) {
+        return Err(bad("a witness is listed twice"));
+    }
+    let n = witnesses.len();
+    let default_k = (n - (n.saturating_sub(1)) / 3) as u64;
+    let threshold = u8::try_from(r.get("threshold").and_then(|v| v.as_u64()).unwrap_or(default_k)).map_err(|_| bad("threshold is out of range"))?;
+    let f = n.saturating_sub(threshold as usize);
+    if threshold == 0 || (threshold as usize) > n || threshold > 4 || n < 3 * f + 1 {
+        return Err(bad("threshold k must leave f = n − k faulty witnesses with n ≥ 3f + 1, and k ≤ 4 (1–3 witnesses: all sign; 4: 3; 5: 4)"));
+    }
+    Ok((witnesses, threshold))
 }
 
 pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
     let kind = r.get("kind").and_then(|k| k.as_str()).ok_or_else(|| bad("rule.kind is required"))?;
-    let cmp = cmp_of(r.get("cmp").and_then(|c| c.as_str()))?;
     let u = |k: &str| r.get(k).and_then(|v| v.as_u64());
     let u16_of = |k: &str, d: u64| u16::try_from(u(k).unwrap_or(d)).map_err(|_| bad(format!("{k} is out of range")));
     let u32_of = |k: &str, d: u64| u32::try_from(u(k).unwrap_or(d)).map_err(|_| bad(format!("{k} is out of range")));
     Ok(match kind {
         "pyth_price" => {
-            let feed = match (r.get("feed_symbol").and_then(|v| v.as_str()), r.get("feed_id").and_then(|v| v.as_str())) {
-                (Some(sym), _) => feeds::by_symbol(sym).ok_or_else(|| bad("unknown feed"))?.id(),
+            // The feed by symbol ("feed" or "feed_symbol") or by id.
+            let sym = r.get("feed").or_else(|| r.get("feed_symbol")).and_then(|v| v.as_str());
+            let known = match (sym, r.get("feed_id").and_then(|v| v.as_str())) {
+                (Some(sym), _) => Some(feeds::by_symbol(sym).ok_or_else(|| bad(format!("unknown feed {sym}")))?),
+                (None, Some(_)) => None,
+                _ => return Err(bad("feed (e.g. \"SOL/USD\") or feed_id")),
+            };
+            let feed_id: [u8; 32] = match (known, r.get("feed_id").and_then(|v| v.as_str())) {
+                (Some(f), _) => f.id(),
                 (None, Some(h)) => {
-                    let b = hex::decode(h).map_err(|_| bad("feed_id hex"))?;
+                    let b = hex::decode(h.trim_start_matches("0x")).map_err(|_| bad("feed_id hex"))?;
                     b.try_into().map_err(|_| bad("feed_id must be 32 bytes"))?
                 }
-                _ => return Err(bad("feed_symbol or feed_id")),
+                _ => unreachable!(),
             };
-            let expo = r.get("expo").and_then(|v| v.as_i64()).unwrap_or(-8);
-            if !(-18..=18).contains(&expo) {
-                return Err(bad("expo must be between -18 and 18"));
+            let known = known.or_else(|| feeds::by_id(&feed_id));
+            let expo = match r.get("expo").and_then(|v| v.as_i64()) {
+                Some(e) => e,
+                None => known.map(|f| f.expo as i64).unwrap_or(-8),
+            };
+            if !(-18..=0).contains(&expo) {
+                return Err(bad("expo must be between -18 and 0"));
             }
             let expo = expo as i32;
-            let threshold = match (r.get("threshold").and_then(|v| v.as_i64()), r.get("price").and_then(|v| v.as_f64())) {
-                (Some(t), _) => t,
-                (None, Some(p)) => (p * 10f64.powi(-expo)).round() as i64,
-                _ => return Err(bad("threshold (raw) or price (decimal)")),
+            let mint = match (r.get("mint").and_then(|v| v.as_str()), known) {
+                (Some(m), _) => key(m)?,
+                (None, Some(f)) => f.mint(),
+                (None, None) => return Err(bad("mint: the token on Solana this feed prices (no default for an unknown feed)")),
             };
+            if r.get("cmp").is_some() || r.get("price").is_some() {
+                return Err(bad("price rules take test: {type: level, cmp, level} | {type: move, bps} | {type: range, low, high} (prices as decimal text, e.g. \"180.25\")"));
+            }
+            let test = view::price_test_from_json(r.get("test").ok_or_else(|| bad("test: {type: level | move | range, ...}"))?, expo).map_err(bad)?;
+            match test {
+                predicant_sdk::PriceTest::Move { bps } if bps == 0 || !(-9_999..=100_000).contains(&bps) => {
+                    return Err(bad("move bps must be non-zero, above -10000 (a fall of less than 100%) and at most 100000"))
+                }
+                predicant_sdk::PriceTest::Range { low, high } if low >= high => return Err(bad("range low must be below high")),
+                _ => {}
+            }
+            let (witnesses, threshold) = witness_panel(r)?;
             Rule::PythPrice {
-                feed_id: feed,
-                cmp,
-                threshold,
+                feed_id,
                 expo,
+                mint,
+                test,
                 max_conf_bps: u16_of("max_conf_bps", 100)?,
                 max_delay_secs: u32_of("max_delay_secs", 120)?,
+                witnesses,
+                threshold,
             }
         }
         // The program refuses new token-state markets (TokenStateRetired): a
@@ -488,26 +527,7 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
             if url.len() > 200 || predicant::state::url_host(&url).is_none() {
                 return Err(bad("url must be an https URL of at most 200 characters"));
             }
-            let witnesses = r
-                .get("witnesses")
-                .and_then(|v| v.as_array())
-                .ok_or_else(|| bad("witnesses: a list of 0x addresses"))?
-                .iter()
-                .map(|w| w.as_str().ok_or_else(|| bad("witnesses: a list of 0x addresses")).and_then(|w| witness::parse_address(w).map_err(bad)))
-                .collect::<Result<Vec<_>, _>>()?;
-            if witnesses.is_empty() || witnesses.len() > 5 {
-                return Err(bad("list between 1 and 5 witnesses"));
-            }
-            if witnesses.iter().enumerate().any(|(i, w)| witnesses[..i].contains(w)) {
-                return Err(bad("a witness is listed twice"));
-            }
-            let n = witnesses.len();
-            let default_k = (n - (n.saturating_sub(1)) / 3) as u64;
-            let threshold = u8::try_from(u("threshold").unwrap_or(default_k)).map_err(|_| bad("threshold is out of range"))?;
-            let f = n.saturating_sub(threshold as usize);
-            if threshold == 0 || (threshold as usize) > n || threshold > 4 || n < 3 * f + 1 {
-                return Err(bad("threshold k must leave f = n − k faulty witnesses with n ≥ 3f + 1, and k ≤ 4 (1–3 witnesses: all sign; 4: 3; 5: 4)"));
-            }
+            let (witnesses, threshold) = witness_panel(r)?;
             let mode = match r.get("mode").and_then(|v| v.as_str()).unwrap_or("final_result") {
                 "final_result" => WebMode::FinalResult,
                 "before_deadline" => WebMode::BeforeDeadline,
@@ -579,7 +599,7 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
     // What an interface would warn about this market, before it exists.
     let warnings = {
         let c = st.cache.read().await;
-        let mut subject = predicant_sdk::warnings::Subject::of_new(creator, &spec.rule, &params, cmint.data[44]);
+        let mut subject = predicant_sdk::warnings::Subject::of_new(creator, &spec.rule, &params, cmint.data[44]).with_collateral(mint);
         subject.subsidy = subsidy;
         let ctx = predicant_sdk::warnings::Context {
             witnesses: c.registry_loaded.then_some(c.witnesses.as_slice()),
@@ -588,12 +608,32 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
         };
         predicant_sdk::warnings::warnings_json(&predicant_sdk::warnings::warnings(&subject, &ctx))
     };
+    let extra = json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": title, "subsidy": subsidy, "rule_text": render::rule_text(&spec.rule, spec.close_ts), "warnings": warnings});
+    if matches!(spec.rule, Rule::PythPrice { .. }) {
+        // A price market opens only after its witnesses show the token
+        // qualifies and an opening price is recorded: create it now, then
+        // check-volume, open-price and open, each a separate request.
+        let mut extra = extra;
+        extra["next"] = json!(["/v1/tx/check-volume", "/v1/tx/open-price", "/v1/tx/open"]);
+        return unsigned(
+            st,
+            vec![vec![ixs[0].clone()]],
+            &creator,
+            format!(
+                "Create the price market \"{title}\" (step 1 of 4). It opens once its witnesses show the token trades at least ${} a day and an opening price is recorded (POST /v1/tx/check-volume, /v1/tx/open-price, then /v1/tx/open, which funds its worst-case loss of {subsidy} base units plus a keeper bounty of {}).",
+                predicant::instructions::price::MIN_DAILY_VOLUME_USD,
+                params.keeper_bounty
+            ),
+            extra,
+        )
+        .await;
+    }
     unsigned(
         st,
         vec![vec![ixs[0].clone()], vec![ixs[1].clone()]],
         &creator,
         format!("Create the market \"{title}\" and fund its worst-case loss of {subsidy} base units plus a keeper bounty of {}.", params.keeper_bounty),
-        json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": title, "subsidy": subsidy, "rule_text": render::rule_text(&spec.rule, spec.close_ts), "warnings": warnings}),
+        extra,
     )
     .await
 }
@@ -728,6 +768,205 @@ pub async fn tx_observe(State(st): State<Shared>, Json(b): Json<ObserveBody>) ->
     unsigned(&st, vec![vec![ixx]], &obs, "Post the deciding reading.".into(), json!({})).await
 }
 
+// ---------------------------------------------------------------- opening price markets
+
+#[derive(Deserialize)]
+pub struct PriceStepBody {
+    /// Who signs and pays (anyone; the market's creator for /v1/tx/open).
+    pub submitter: String,
+    pub market: String,
+    /// open-price only: a PriceUpdateV2 account other than the feed's sponsored one.
+    pub price_update: Option<String>,
+}
+
+/// An unopened price market, read fresh from chain.
+async fn unopened_price_market(st: &Shared, mk: &Pubkey) -> Result<Market, ApiError> {
+    let m = fresh_market(st, mk).await?;
+    if !matches!(m.rule, Rule::PythPrice { .. }) {
+        return Err(bad("not a price market"));
+    }
+    if m.opened {
+        return Err(bad("the market is already open"));
+    }
+    Ok(m)
+}
+
+fn http_client() -> reqwest::Client {
+    reqwest::Client::builder().user_agent("predicant-gateway").build().unwrap_or_default()
+}
+
+/// The witnesses' answers, for the response.
+fn readings_json(g: &predicant_sdk::attest::Gathered) -> Value {
+    let mut out: Vec<Value> = g
+        .attestations
+        .iter()
+        .map(|a| json!({"witness": witness::address_hex(&a.address), "result": result_name(a.result), "extracted": a.sighting.extracted, "fetched_at": a.sighting.fetched_at, "reason": a.reason}))
+        .collect();
+    out.extend(g.errors.iter().map(|(w, e)| json!({"witness": w, "error": e})));
+    json!(out)
+}
+
+/// The chain's clock (unix seconds), which the program checks freshness against.
+async fn chain_now(st: &Shared) -> Result<i64, ApiError> {
+    let sysvar = Pubkey::from_str("SysvarC1ock11111111111111111111111111111111").expect("clock sysvar");
+    let a = st.rpc.account(&sysvar).await?.ok_or_else(|| bad("no clock"))?;
+    Ok(i64::from_le_bytes(a.data[32..40].try_into().map_err(|_| bad("clock"))?))
+}
+
+/// n − f volume readings the program accepts now (a minute's room for signing and sending).
+pub fn volume_evidence(g: &predicant_sdk::attest::Gathered, k: usize, now: i64) -> Option<(Vec<predicant_sdk::Sighting>, Vec<[u8; 20]>)> {
+    use predicant::instructions::{price::VOLUME_MAX_AGE_SECS, web::CLOCK_SKEW_SECS};
+    let (s, w) = g.saying_within(web_result::HOLDS, (now - VOLUME_MAX_AGE_SECS + 60, now + CLOCK_SKEW_SECS), k);
+    (w.len() >= k).then_some((s, w))
+}
+
+/// n − f price readings within the program's gap of a Pyth reading and
+/// fetched within its window (with room for the account to move on a little).
+pub fn price_evidence(g: &predicant_sdk::attest::Gathered, k: usize, expo: i32, price: i64, publish: i64) -> Option<(Vec<predicant_sdk::Sighting>, Vec<[u8; 20]>)> {
+    use predicant::instructions::price as pm;
+    let pyth = price as i128;
+    let picked: Vec<_> = g
+        .all_signed()
+        .into_iter()
+        .filter(|a| {
+            a.result == web_result::HOLDS
+                && a.sighting.fetched_at >= publish - pm::PRICE_WITNESS_WINDOW_SECS + 30
+                && a.sighting.fetched_at <= publish + pm::PRICE_WITNESS_WINDOW_SECS
+                && pm::decimal_in_expo(&a.sighting.extracted, expo).is_some_and(|seen| (seen - pyth).abs() * 10_000 <= pm::MAX_PRICE_GAP_BPS * pyth)
+        })
+        .take(k)
+        .collect();
+    (picked.len() >= k).then(|| picked.iter().map(|a| (a.sighting.clone(), a.address)).unzip())
+}
+
+/// Step 2 of 4: ask the market's witnesses (server-side) for the token's
+/// 24-hour volume and return a check_volume transaction with n − f readings.
+pub async fn build_check_volume(st: &Shared, b: PriceStepBody) -> R {
+    use predicant::instructions::price as pm;
+    let submitter = key(&b.submitter)?;
+    let mk = key(&b.market)?;
+    let m = unopened_price_market(st, &mk).await?;
+    let Rule::PythPrice { mint, threshold, .. } = &m.rule else { unreachable!() };
+    let g = predicant_sdk::attest::gather_price(&st.rpc, &http_client(), &m, predicant_sdk::attest::PriceCheck::Volume, &Default::default())
+        .await
+        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let now = chain_now(st).await?;
+    let Some((sightings, signers)) = volume_evidence(&g, *threshold as usize, now) else {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("the volume check needs {threshold} witnesses showing at least ${} of daily volume; they answered: {}", pm::MIN_DAILY_VOLUME_USD, readings_json(&g)),
+        ));
+    };
+    let n = signers.len();
+    unsigned(
+        st,
+        vec![vec![ix::check_volume(&mk, &submitter, sightings, &signers)]],
+        &submitter,
+        format!("Post {n} witness readings showing token {mint} traded at least ${} in the last day (step 2 of 4). Send within a few minutes: the readings must be under 10 minutes old.", pm::MIN_DAILY_VOLUME_USD),
+        json!({"readings": readings_json(&g), "source": pm::market_data_url(mint)}),
+    )
+    .await
+}
+
+pub async fn tx_check_volume(State(st): State<Shared>, Json(b): Json<PriceStepBody>) -> R {
+    build_check_volume(&st, b).await
+}
+
+/// Step 3 of 4: ask the witnesses for the token's price, read the feed's
+/// Pyth account, and return a record_open_price transaction. Send it at once:
+/// the Pyth reading must be at most 60 seconds old when it lands.
+pub async fn build_open_price(st: &Shared, b: PriceStepBody) -> R {
+    use predicant::instructions::price as pm;
+    let submitter = key(&b.submitter)?;
+    let mk = key(&b.market)?;
+    let m = unopened_price_market(st, &mk).await?;
+    let Rule::PythPrice { threshold, expo, max_conf_bps, .. } = m.rule.clone() else { unreachable!() };
+    let g = predicant_sdk::attest::gather_price(&st.rpc, &http_client(), &m, predicant_sdk::attest::PriceCheck::Price, &Default::default())
+        .await
+        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let acct = match b.price_update.as_deref() {
+        Some(s) => key(s)?,
+        None => client::pyth_account_for(&m.rule).ok_or_else(|| bad("no known Pyth account for this feed; pass price_update"))?,
+    };
+    let a = st.rpc.account(&acct).await?.ok_or_else(|| bad(format!("Pyth account {acct} not found")))?;
+    let r = predicant::pyth::parse_price_update(&a.data).map_err(|_| bad(format!("{acct} is not a Pyth price update")))?;
+    let now = chain_now(st).await?;
+    if now - r.publish_time > pm::OPEN_PRICE_MAX_AGE_SECS - 10 {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("Pyth's account {acct} was last updated {} s ago; the opening price must be at most {} s old. Try again shortly.", now - r.publish_time, pm::OPEN_PRICE_MAX_AGE_SECS),
+        ));
+    }
+    if r.price <= 0 || (r.conf as u128) * 10_000 > (max_conf_bps as u128) * (r.price as u128) {
+        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "Pyth's confidence interval is wider than this market accepts right now; try again shortly".into()));
+    }
+    let Some((sightings, signers)) = price_evidence(&g, threshold as usize, expo, r.price, r.publish_time) else {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "the opening price needs {threshold} witnesses within {}% of Pyth's {}; they answered: {}",
+                pm::MAX_PRICE_GAP_BPS as f64 / 100.0,
+                render::fmt_scaled(r.price as i128, r.expo),
+                readings_json(&g)
+            ),
+        ));
+    };
+    let shown = render::fmt_scaled(r.price as i128, r.expo);
+    unsigned(
+        st,
+        vec![vec![ix::record_open_price(&mk, &submitter, &acct, sightings, &signers)]],
+        &submitter,
+        format!("Record Pyth's {shown} as the opening price, with {} witness readings that agree (step 3 of 4). Send now: the Pyth reading must be at most 60 seconds old when it lands.", signers.len()),
+        json!({"readings": readings_json(&g), "price_update": acct.to_string(), "pyth_price": r.price.to_string(), "pyth_price_display": shown, "pyth_publish_time": r.publish_time}),
+    )
+    .await
+}
+
+pub async fn tx_open_price(State(st): State<Shared>, Json(b): Json<PriceStepBody>) -> R {
+    build_open_price(&st, b).await
+}
+
+/// Step 4 of 4 (or a market whose open failed): the creator funds and opens it.
+pub async fn build_open(st: &Shared, b: PriceStepBody) -> R {
+    let submitter = key(&b.submitter)?;
+    let mk = key(&b.market)?;
+    let m = fresh_market(st, &mk).await?;
+    if m.opened {
+        return Err(bad("the market is already open"));
+    }
+    if m.creator != submitter {
+        return Err(bad(format!("only the market's creator ({}) can open it", m.creator)));
+    }
+    let spec = EventSpec { version: 1, rule: m.rule.clone(), close_ts: m.close_ts };
+    // Only the accounts matter for open_market; the parameters are on the market.
+    let params = MarketParams {
+        b: m.b,
+        initial_price_bps: m.initial_price_bps,
+        fee_bps: m.fee_bps,
+        batch_slots: m.batch_slots,
+        challenge_slots: m.challenge_slots,
+        keeper_bounty: m.keeper_bounty,
+        max_vault: 0,
+        witness_fee: m.witness_fee,
+        clear_reward: m.clear_reward,
+        clear_reserve: m.clear_budget,
+        order_fee: m.order_fee,
+    };
+    let (derived, ixs) = ix::create_and_open(&m.creator, &spec, &params, &m.collateral_mint, &m.collateral_program);
+    if derived != mk {
+        return Err(bad("can't rebuild this market's address from its rule"));
+    }
+    let mut words = format!("Open the market and fund its worst-case loss of {} base units plus a keeper bounty of {}.", m.subsidy, m.keeper_bounty);
+    if matches!(m.rule, Rule::PythPrice { .. }) {
+        words += " A price market opens only within 10 minutes of its volume check and opening price.";
+    }
+    unsigned(st, vec![vec![ixs[1].clone()]], &submitter, words, json!({"market": mk.to_string()})).await
+}
+
+pub async fn tx_open(State(st): State<Shared>, Json(b): Json<PriceStepBody>) -> R {
+    build_open(&st, b).await
+}
+
 #[derive(Deserialize)]
 pub struct SettleBody {
     settler: String,
@@ -834,7 +1073,7 @@ pub async fn faucet(State(st): State<Shared>, Json(b): Json<FaucetBody>) -> Resu
 mod tests {
     use super::*;
     use predicant::state::JsonGuard;
-    use predicant_sdk::{JsonSelect, JsonTest};
+    use predicant_sdk::{Cmp, JsonSelect, JsonTest};
 
     #[test]
     fn parses_web_checks_in_the_view_shape() {
@@ -897,6 +1136,63 @@ mod tests {
         let mint = Pubkey::new_unique().to_string();
         assert!(rule_from_json(&json!({"kind": "token_balance", "account": mint, "cmp": "gte", "threshold": 1})).is_err());
         assert!(rule_from_json(&json!({"kind": "token_supply", "mint": mint, "cmp": "gte", "threshold": 1})).is_err());
+    }
+
+    #[test]
+    fn parses_price_rules() {
+        use predicant_sdk::PriceTest;
+        let ws: Vec<String> = ["11", "22", "33", "44"].iter().map(|x| "0x".to_string() + &x.repeat(20)).collect();
+        let rule = |test: Value| json!({"kind": "pyth_price", "feed": "SOL/USD", "test": test, "witnesses": ws});
+        let sol = feeds::by_symbol("SOL/USD").unwrap();
+        match rule_from_json(&rule(json!({"type": "level", "cmp": "gte", "level": "180.25"}))).unwrap_or_else(|e| panic!("{}", e.message())) {
+            Rule::PythPrice { feed_id, expo, mint, test, witnesses, threshold, max_conf_bps, max_delay_secs } => {
+                assert_eq!((feed_id, expo, mint), (sol.id(), -8, sol.mint()));
+                assert_eq!(test, PriceTest::Level { cmp: Cmp::Gte, level: 18_025_000_000 });
+                assert_eq!((witnesses.len(), threshold, max_conf_bps, max_delay_secs), (4, 3, 100, 120), "threshold defaults to the most fault-tolerant");
+            }
+            other => panic!("{other:?}"),
+        }
+        let Rule::PythPrice { test, .. } = rule_from_json(&rule(json!({"type": "move", "bps": -500}))).ok().unwrap() else { panic!() };
+        assert_eq!(test, PriceTest::Move { bps: -500 });
+        let Rule::PythPrice { test, .. } = rule_from_json(&rule(json!({"type": "range", "low": "170", "high": 190.5}))).ok().unwrap() else { panic!() };
+        assert_eq!(test, PriceTest::Range { low: 17_000_000_000, high: 19_050_000_000 });
+        // An explicit mint and a feed by id.
+        let mint = Pubkey::new_unique();
+        let r = rule_from_json(&json!({"kind": "pyth_price", "feed_id": sol.feed_id_hex, "mint": mint.to_string(), "test": {"type": "move", "bps": 250}, "witnesses": ws, "threshold": 4})).ok().unwrap();
+        assert!(matches!(r, Rule::PythPrice { mint: m, threshold: 4, .. } if m == mint));
+        for bad_rule in [
+            rule(json!({"type": "range", "low": "190", "high": "170"})),
+            rule(json!({"type": "move", "bps": 0})),
+            rule(json!({"type": "move", "bps": -10_000})),
+            rule(json!({"type": "spread"})),
+            json!({"kind": "pyth_price", "feed": "SOL/USD", "cmp": "gte", "price": 180, "witnesses": ws}),
+            json!({"kind": "pyth_price", "feed": "SOL/USD", "test": {"type": "move", "bps": 100}}),
+            json!({"kind": "pyth_price", "feed": "SOL/USD", "test": {"type": "move", "bps": 100}, "witnesses": ws, "threshold": 2}),
+            json!({"kind": "pyth_price", "feed_id": "ab".repeat(32), "test": {"type": "move", "bps": 100}, "witnesses": ws}),
+        ] {
+            assert!(rule_from_json(&bad_rule).is_err(), "{bad_rule}");
+        }
+    }
+
+    fn att(addr: u8, fetched_at: i64, extracted: &str) -> predicant_sdk::attest::Attestation {
+        predicant_sdk::attest::Attestation {
+            address: [addr; 20],
+            result: web_result::HOLDS,
+            reason: String::new(),
+            sighting: predicant_sdk::Sighting { fetched_at, http_status: 200, content_sha256: [0; 32], extracted: extracted.into(), signature: [0; 65] },
+        }
+    }
+
+    #[test]
+    fn picks_readings_the_program_accepts() {
+        let g = predicant_sdk::attest::Gathered {
+            attestations: vec![att(1, 990, "150.1"), att(2, 995, "160"), att(3, 1_100, "149.5"), att(4, 850, "150"), att(5, 1_010, "151.2")],
+            errors: vec![],
+        };
+        assert_eq!(price_evidence(&g, 3, -8, 15_000_000_000, 1_000).map(|x| x.1), Some(vec![[1; 20], [3; 20], [5; 20]]));
+        assert!(price_evidence(&g, 4, -8, 15_000_000_000, 1_000).is_none());
+        assert_eq!(volume_evidence(&g, 2, 1_100).map(|x| x.1), Some(vec![[1; 20], [2; 20]]));
+        assert!(volume_evidence(&g, 2, 1_700).is_none());
     }
 
     #[test]

@@ -14,14 +14,7 @@ fn sol_feed() -> [u8; 32] {
 fn price_spec(close_ts: i64, threshold_usd: i64) -> EventSpec {
     EventSpec {
         version: 1,
-        rule: Rule::PythPrice {
-            feed_id: sol_feed(),
-            cmp: Cmp::Gte,
-            threshold: threshold_usd * 100_000_000,
-            expo: -8,
-            max_conf_bps: 100,
-            max_delay_secs: 60,
-        },
+        rule: sol_price_rule(predicant_sdk::PriceTest::Level { cmp: Cmp::Gte, level: threshold_usd * 100_000_000 }),
         close_ts,
     }
 }
@@ -47,11 +40,7 @@ fn reading(price_usd_e8: i64, publish_time: i64) -> PriceReading {
 }
 
 fn create(h: &mut H, creator: &Keypair, spec: &EventSpec, p: &MarketParams) -> MarketKeys {
-    let usdc = h.usdc;
-    let (market, ixs) = ix::create_and_open(&creator.pubkey(), spec, p, &usdc, &predicant_sdk::TOKEN_PROGRAM);
-    h.ok(&ixs, creator, &[]);
-    let m = h.market(&market);
-    MarketKeys::from_market(market, &m)
+    h.open_market(creator, spec, p, 72 * 100_000_000)
 }
 
 /// Clear the batch (the program decides what fills), then push every claim.

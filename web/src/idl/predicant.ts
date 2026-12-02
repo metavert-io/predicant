@@ -52,6 +52,44 @@ export type Predicant = {
       ]
     },
     {
+      "name": "checkVolume",
+      "docs": [
+        "Price markets: witnesses show the token's daily volume meets the minimum."
+      ],
+      "discriminator": [
+        3,
+        3,
+        79,
+        41,
+        69,
+        198,
+        99,
+        231
+      ],
+      "accounts": [
+        {
+          "name": "submitter",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "sightings",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "sighting"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "claimOrder",
       "docs": [
         "Deliver a cleared order's tokens or collateral to its owner. Anyone may call."
@@ -1520,6 +1558,48 @@ export type Predicant = {
       ]
     },
     {
+      "name": "recordOpenPrice",
+      "docs": [
+        "Price markets: a fresh verified Pyth reading becomes the opening price,",
+        "with witnesses showing the token's price agrees with it."
+      ],
+      "discriminator": [
+        115,
+        40,
+        135,
+        25,
+        30,
+        123,
+        43,
+        205
+      ],
+      "accounts": [
+        {
+          "name": "submitter",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "priceUpdate"
+        }
+      ],
+      "args": [
+        {
+          "name": "sightings",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "sighting"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "redeem",
       "docs": [
         "Exchange outcome tokens for collateral after settlement."
@@ -2474,6 +2554,19 @@ export type Predicant = {
       ]
     },
     {
+      "name": "openPriceRecorded",
+      "discriminator": [
+        202,
+        90,
+        226,
+        59,
+        47,
+        209,
+        22,
+        251
+      ]
+    },
+    {
       "name": "orderClaimed",
       "discriminator": [
         216,
@@ -2575,6 +2668,19 @@ export type Predicant = {
         202,
         180,
         122
+      ]
+    },
+    {
+      "name": "volumeChecked",
+      "discriminator": [
+        121,
+        233,
+        200,
+        162,
+        221,
+        223,
+        99,
+        0
       ]
     },
     {
@@ -2958,6 +3064,21 @@ export type Predicant = {
       "code": 6062,
       "name": "tooManyDecimals",
       "msg": "collateral with more than 6 decimals isn't supported"
+    },
+    {
+      "code": 6063,
+      "name": "volumeNotChecked",
+      "msg": "a price market opens only after witnesses show the token's daily volume meets the minimum, recently"
+    },
+    {
+      "code": 6064,
+      "name": "priceMismatch",
+      "msg": "the token's witnessed price doesn't agree with the Pyth feed"
+    },
+    {
+      "code": 6065,
+      "name": "openPriceMissing",
+      "msg": "a price market opens only with a fresh verified opening price"
     }
   ],
   "types": [
@@ -3248,6 +3369,23 @@ export type Predicant = {
               {
                 "name": "value",
                 "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "floor",
+            "fields": [
+              {
+                "name": "cmp",
+                "type": {
+                  "defined": {
+                    "name": "cmp"
+                  }
+                }
+              },
+              {
+                "name": "value",
+                "type": "i64"
               }
             ]
           },
@@ -3563,6 +3701,26 @@ export type Predicant = {
               "readings. Orders placed at or after it are refunded."
             ],
             "type": "i64"
+          },
+          {
+            "name": "volumeCheckedTs",
+            "docs": [
+              "Price markets: when witnesses showed the mint's daily volume meets the",
+              "minimum (0 = not yet)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "openPrice",
+            "docs": [
+              "Price markets: the verified Pyth price recorded at opening (feed",
+              "exponent) and its publish time (0 = not yet)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "openPublishTime",
+            "type": "i64"
           }
         ]
       }
@@ -3734,6 +3892,26 @@ export type Predicant = {
       }
     },
     {
+      "name": "openPriceRecorded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "price",
+            "type": "i64"
+          },
+          {
+            "name": "publishTime",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
       "name": "order",
       "type": {
         "kind": "struct",
@@ -3893,6 +4071,56 @@ export type Predicant = {
       }
     },
     {
+      "name": "priceTest",
+      "docs": [
+        "What a price market asks about the closing price."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "level",
+            "fields": [
+              {
+                "name": "cmp",
+                "type": {
+                  "defined": {
+                    "name": "cmp"
+                  }
+                }
+              },
+              {
+                "name": "level",
+                "type": "i64"
+              }
+            ]
+          },
+          {
+            "name": "move",
+            "fields": [
+              {
+                "name": "bps",
+                "type": "i32"
+              }
+            ]
+          },
+          {
+            "name": "range",
+            "fields": [
+              {
+                "name": "low",
+                "type": "i64"
+              },
+              {
+                "name": "high",
+                "type": "i64"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "name": "receipt",
       "docs": [
         "Marks a piece of evidence as already counted (one account per statement)."
@@ -3957,20 +4185,20 @@ export type Predicant = {
                 }
               },
               {
-                "name": "cmp",
-                "type": {
-                  "defined": {
-                    "name": "cmp"
-                  }
-                }
-              },
-              {
-                "name": "threshold",
-                "type": "i64"
-              },
-              {
                 "name": "expo",
                 "type": "i32"
+              },
+              {
+                "name": "mint",
+                "type": "pubkey"
+              },
+              {
+                "name": "test",
+                "type": {
+                  "defined": {
+                    "name": "priceTest"
+                  }
+                }
               },
               {
                 "name": "maxConfBps",
@@ -3979,6 +4207,21 @@ export type Predicant = {
               {
                 "name": "maxDelaySecs",
                 "type": "u32"
+              },
+              {
+                "name": "witnesses",
+                "type": {
+                  "vec": {
+                    "array": [
+                      "u8",
+                      20
+                    ]
+                  }
+                }
+              },
+              {
+                "name": "threshold",
+                "type": "u8"
               }
             ]
           },
@@ -4304,6 +4547,26 @@ export type Predicant = {
                 20
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "volumeChecked",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "checkedTs",
+            "type": "i64"
           }
         ]
       }

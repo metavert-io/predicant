@@ -172,6 +172,17 @@ pub mod predicant {
         web::contradict_web(ctx, host_hash, sightings)
     }
 
+    /// Price markets: witnesses show the token's daily volume meets the minimum.
+    pub fn check_volume<'info>(ctx: Context<'info, CheckVolume<'info>>, sightings: Vec<state::Sighting>) -> Result<()> {
+        price::check_volume(ctx, sightings)
+    }
+
+    /// Price markets: a fresh verified Pyth reading becomes the opening price,
+    /// with witnesses showing the token's price agrees with it.
+    pub fn record_open_price<'info>(ctx: Context<'info, RecordOpenPrice<'info>>, sightings: Vec<state::Sighting>) -> Result<()> {
+        price::record_open_price(ctx, sightings)
+    }
+
     /// Pay a listed witness its fixed fee for one timely signed reading (any result).
     pub fn pay_witness(ctx: Context<PayWitness>, address: [u8; 20], result: u8, sighting: state::Sighting) -> Result<()> {
         web::pay_witness(ctx, address, result, sighting)

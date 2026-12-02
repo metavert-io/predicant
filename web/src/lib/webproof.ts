@@ -121,6 +121,7 @@ export function selectShort(sel: SelectJson): string {
 export function checkShort(c: CheckJson): string {
   if (c.type === "text_contains") return `page shows "${c.text}"`;
   if (c.test.type === "equals") return `${selectShort(c.select)} = ${c.test.value}`;
+  if (c.test.type === "floor") return `⌊${selectShort(c.select)}⌋ ${CMP_SYMBOL[c.test.cmp]} ${c.test.value}`;
   return `${selectShort(c.select)} ${CMP_SYMBOL[c.test.cmp]} ${fmtScaled(BigInt(c.test.value), -c.test.decimals)}`;
 }
 
@@ -143,7 +144,9 @@ export function checkText(c: CheckJson): string {
   const body =
     c.test.type === "equals"
       ? `the response is strict JSON and ${what} is exactly ${c.test.value}`
-      : `the response is strict JSON and ${what} is a number${c.test.allow_string ? " (or a string holding a plain decimal)" : ""} ${CMP_WORDS[c.test.cmp]} ${fmtScaled(
+      : c.test.type === "floor"
+        ? `the response is strict JSON and ${what} is a number whose whole part is ${CMP_WORDS[c.test.cmp]} ${c.test.value}`
+        : `the response is strict JSON and ${what} is a number${c.test.allow_string ? " (or a string holding a plain decimal)" : ""} ${CMP_WORDS[c.test.cmp]} ${fmtScaled(
           BigInt(c.test.value),
           -c.test.decimals,
         )}`;
@@ -211,7 +214,9 @@ export function webRuleSymbolic(r: WebRuleFields, closeTs: number, createdTs: nu
     line =
       c.test.type === "equals"
         ? `${selectExpr(c.select)} == ${c.test.value}`
-        : `fixed_point(${c.test.allow_string ? "number_or_numeric_string" : "number"}(${selectExpr(c.select)}), ${c.test.decimals}) ${CMP_SYMBOL[c.test.cmp]} ${c.test.value}`;
+        : c.test.type === "floor"
+          ? `floor(number(${selectExpr(c.select)})) ${CMP_SYMBOL[c.test.cmp]} ${c.test.value}`
+          : `fixed_point(${c.test.allow_string ? "number_or_numeric_string" : "number"}(${selectExpr(c.select)}), ${c.test.decimals}) ${CMP_SYMBOL[c.test.cmp]} ${c.test.value}`;
   }
   const n = r.witnesses.length;
   const k = r.threshold;
@@ -476,7 +481,12 @@ export function sameCheck(a: CheckJson, b: CheckJson): boolean {
           type: "json",
           guard: c.guard ? { select: sel(c.guard.select), equals: c.guard.equals } : null,
           select: sel(c.select),
-          test: c.test.type === "equals" ? { type: "equals", value: c.test.value } : { type: "number", cmp: c.test.cmp, value: c.test.value, decimals: c.test.decimals, allow_string: c.test.allow_string },
+          test:
+            c.test.type === "equals"
+              ? { type: "equals", value: c.test.value }
+              : c.test.type === "floor"
+                ? { type: "floor", cmp: c.test.cmp, value: c.test.value }
+                : { type: "number", cmp: c.test.cmp, value: c.test.value, decimals: c.test.decimals, allow_string: c.test.allow_string },
         };
   const sel = (s: SelectJson): SelectJson => (s.type === "pointer" ? { type: "pointer", pointer: s.pointer } : { type: "find", array: s.array, key: s.key, key_value: s.key_value, field: s.field });
   return norm(keys(a)) === norm(keys(b));
@@ -640,7 +650,13 @@ export function parseCheck(v: unknown): CheckJson {
       if (!(typeof value === "number" && Number.isInteger(value)) && !(typeof value === "string" && /^-?\d+$/.test(value)))
         throw new Error("check.test.value must be an integer (fixed point with decimals)");
       test = { type: "number", cmp, value, decimals: Number(t.decimals ?? 0), allow_string: !!t.allow_string };
-    } else throw new Error("check.test.type must be equals or number");
+    } else if (t.type === "floor") {
+      const cmp = String(t.cmp ?? "gte") as CmpName;
+      if (!(cmp in CMP_SYMBOL)) throw new Error(`unknown cmp ${cmp}`);
+      const value = t.value;
+      if (!(typeof value === "number" && Number.isInteger(value)) && !(typeof value === "string" && /^-?\d+$/.test(value))) throw new Error("check.test.value must be an integer");
+      test = { type: "floor", cmp, value };
+    } else throw new Error("check.test.type must be equals, number or floor");
     return {
       type: "json",
       guard: g ? { select: selectOf(g.select, "check.guard.select"), equals: literal(g.equals, "check.guard.equals") } : null,

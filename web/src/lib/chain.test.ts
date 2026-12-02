@@ -24,7 +24,18 @@ function marketAccount() {
     bump: 254,
     eventId: Array.from({ length: 32 }, (_, i) => i),
     creator,
-    rule: { pythPrice: { feedId: Array.from(hexToBytes(feed.feedIdHex)), cmp: { gte: {} }, threshold: new BN(8_000_000_000), expo: -8, maxConfBps: 100, maxDelaySecs: 60 } },
+    rule: {
+      pythPrice: {
+        feedId: Array.from(hexToBytes(feed.feedIdHex)),
+        expo: -8,
+        mint: new PublicKey(feed.mint),
+        test: { level: { cmp: { gte: {} }, level: new BN(8_000_000_000) } },
+        maxConfBps: 100,
+        maxDelaySecs: 60,
+        witnesses: [0x11, 0x22, 0x33, 0x44].map((b) => Array(20).fill(b)),
+        threshold: 3,
+      },
+    },
     closeTs: new BN(1_796_000_000),
     createdTs: new BN(1_795_990_000),
     createdSlot: new BN(1000),
@@ -78,6 +89,9 @@ function marketAccount() {
     clearBudget: new BN(990_000),
     orderFee: new BN(10_000),
     obsFirstFetched: new BN(0),
+    volumeCheckedTs: new BN(1_795_989_900),
+    openPrice: new BN(7_912_345_678),
+    openPublishTime: new BN(1_795_989_960),
   };
 }
 
@@ -87,7 +101,11 @@ describe("direct-to-chain decoding", () => {
     const v = chain.decodeMarket(market, data, 4321, { vault: 190_000_000, openBatchOrders: 2 });
     expect(v.rule_kind).toBe("pyth_price");
     expect(v.rule.feed_symbol).toBe("SOL/USD");
-    expect(v.rule.threshold_display).toBe("80.00");
+    expect(v.rule.test).toEqual({ type: "level", cmp: "gte", level: "8000000000", level_display: "80.00" });
+    expect(v.rule.mint).toBe(FEEDS[0].mint);
+    expect(v.rule.witnesses).toEqual(["0x" + "11".repeat(20), "0x" + "22".repeat(20), "0x" + "33".repeat(20), "0x" + "44".repeat(20)]);
+    expect(v.rule.threshold).toBe(3);
+    expect(v).toMatchObject({ volume_checked_ts: 1_795_989_900, open_price: "7912345678", open_price_display: "79.12345678", open_publish_time: 1_795_989_960 });
     expect(v.title).toBe("SOL/USD ≥ 80.00 at 2026-11-30 00:53:20 UTC");
     expect(v.status).toBe("trading");
     expect(v.price_yes).toBeCloseTo(priceYes({ qYes: o.qYes, qNo: o.qNo, b: 100_000_000 }), 12);

@@ -162,7 +162,37 @@ fn apply_test(found: &Json, test: &JsonTest) -> Outcome {
                 None => out(web_result::MALFORMED, raw, format!("not a plain decimal with at most {decimals} decimals")),
             }
         }
+        JsonTest::Floor { cmp, value } => {
+            let raw = match found {
+                Json::Number(n) => n.clone(),
+                _ => return out(web_result::MALFORMED, found.canonical(), "value is not a number"),
+            };
+            match floor_of(&raw) {
+                Some(v) => {
+                    let holds = cmp_holds(*cmp, v, *value as i128);
+                    out(if holds { web_result::HOLDS } else { web_result::DOES_NOT_HOLD }, raw, "")
+                }
+                None => out(web_result::MALFORMED, raw, "number out of range"),
+            }
+        }
     }
+}
+
+/// The whole part of a JSON number, rounded down (−2.5 → −3); None if it
+/// is unreadable or too large.
+fn floor_of(raw: &str) -> Option<i128> {
+    let (neg, digits, pos) = decimal_norm(raw)?;
+    if pos > 30 {
+        return None;
+    }
+    let whole_digits = if pos <= 0 { String::new() } else if (pos as usize) <= digits.len() {
+        digits[..pos as usize].to_string()
+    } else {
+        format!("{digits}{}", "0".repeat(pos as usize - digits.len()))
+    };
+    let whole: i128 = if whole_digits.is_empty() { 0 } else { whole_digits.parse().ok()? };
+    let has_frac = pos < digits.len() as i64;
+    Some(if neg { -whole - i128::from(has_frac) } else { whole })
 }
 
 fn cmp_holds(c: Cmp, a: i128, b: i128) -> bool {
@@ -832,5 +862,16 @@ mod tests {
         assert_eq!(ev(&c, r#"{"status":"Final","home":6}"#), web_result::DOES_NOT_HOLD);
         assert_eq!(ev(&c, r#"{"status":"Live","home":6}"#), web_result::MALFORMED, "mid-game is not evidence of NO");
         assert_eq!(ev(&c, r#"{"home":6}"#), web_result::MALFORMED);
+    }
+
+    #[test]
+    fn floor_reads_any_decimals() {
+        assert_eq!(floor_of("294010286.63858014"), Some(294_010_286));
+        assert_eq!(floor_of("59555"), Some(59_555));
+        assert_eq!(floor_of("0.241145"), Some(0));
+        assert_eq!(floor_of("-2.5"), Some(-3));
+        assert_eq!(floor_of("-2"), Some(-2));
+        assert_eq!(floor_of("1.5e3"), Some(1_500));
+        assert_eq!(floor_of("1e40"), None);
     }
 }

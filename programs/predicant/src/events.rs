@@ -180,3 +180,19 @@ pub struct WitnessPaid {
     pub result: u8,
     pub amount: u64,
 }
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct VolumeChecked {
+    pub market: Pubkey,
+    pub mint: Pubkey,
+    pub checked_ts: i64,
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct OpenPriceRecorded {
+    pub market: Pubkey,
+    pub price: i64,
+    pub publish_time: i64,
+}
