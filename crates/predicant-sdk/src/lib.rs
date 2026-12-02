@@ -41,6 +41,16 @@ pub fn decode_batch(data: &[u8]) -> Option<Batch> {
     Batch::try_deserialize(&mut d).ok()
 }
 
+pub fn decode_bond(data: &[u8]) -> Option<predicant::state::Bond> {
+    let mut d = data;
+    predicant::state::Bond::try_deserialize(&mut d).ok()
+}
+
+pub fn decode_vote(data: &[u8]) -> Option<predicant::state::Vote> {
+    let mut d = data;
+    predicant::state::Vote::try_deserialize(&mut d).ok()
+}
+
 pub fn market_discriminator() -> &'static [u8] {
     Market::DISCRIMINATOR
 }

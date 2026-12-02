@@ -115,3 +115,77 @@ fn disputes_escalate_to_a_vote_and_losers_pay_winners() {
     h.ok(&[ix::claim_vote(&k, &v3.pubkey())], &creator, &[]);
     assert_eq!(h.usdc_of(&v3.pubkey()), b);
 }
+
+#[test]
+fn a_tied_vote_returns_every_stake_and_bond() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let a = h.user(100 * USDC);
+    let b = h.user(100 * USDC);
+    let c = h.user(100 * USDC);
+    let v1 = h.user(100 * USDC);
+    let v2 = h.user(100 * USDC);
+    let close = NOW + 600;
+    let k = question_market(&mut h, &creator, close);
+    h.set_time(close);
+    h.ok(&[ix::post_bond(&k, &a.pubkey(), 0, outcome::YES)], &a, &[]);
+    h.ok(&[ix::post_bond(&k, &b.pubkey(), 1, outcome::NO)], &b, &[]);
+    h.ok(&[ix::post_bond(&k, &c.pubkey(), 2, outcome::YES)], &c, &[]);
+    let (s1, s2) = ([7u8; 32], [8u8; 32]);
+    h.ok(&[ix::commit_vote(&k, &v1.pubkey(), ix::vote_commitment(outcome::YES, &s1, &v1.pubkey()), 25 * USDC)], &v1, &[]);
+    h.ok(&[ix::commit_vote(&k, &v2.pubkey(), ix::vote_commitment(outcome::NO, &s2, &v2.pubkey()), 25 * USDC)], &v2, &[]);
+    h.warp(30);
+    h.ok(&[ix::reveal_vote(&k, &v1.pubkey(), outcome::YES, s1)], &v1, &[]);
+    h.ok(&[ix::reveal_vote(&k, &v2.pubkey(), outcome::NO, s2)], &v2, &[]);
+    h.warp(30);
+    h.ok(&[ix::settle_question(&k, &v1.pubkey())], &v1, &[]);
+    let m = h.market(&k.market);
+    assert_eq!(m.outcome, outcome::INVALID);
+    assert!(m.tied);
+    for (who, round, amount) in [(&a, 0u8, 10 * USDC), (&b, 1, 20 * USDC), (&c, 2, 40 * USDC)] {
+        let before = h.usdc_of(&who.pubkey());
+        h.ok(&[ix::claim_bond(&k, &who.pubkey(), round)], &creator, &[]);
+        assert_eq!(h.usdc_of(&who.pubkey()) - before, amount);
+    }
+    for v in [&v1, &v2] {
+        let before = h.usdc_of(&v.pubkey());
+        h.ok(&[ix::claim_vote(&k, &v.pubkey())], &creator, &[]);
+        assert_eq!(h.usdc_of(&v.pubkey()) - before, 25 * USDC);
+    }
+}
+
+#[test]
+fn bonds_are_returned_when_nobody_bonded_the_result() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let a = h.user(100 * USDC);
+    let b = h.user(100 * USDC);
+    let c = h.user(100 * USDC);
+    let v = h.user(100 * USDC);
+    let close = NOW + 600;
+    let k = question_market(&mut h, &creator, close);
+    h.set_time(close);
+    h.ok(&[ix::post_bond(&k, &a.pubkey(), 0, outcome::YES)], &a, &[]);
+    h.ok(&[ix::post_bond(&k, &b.pubkey(), 1, outcome::INVALID)], &b, &[]);
+    h.ok(&[ix::post_bond(&k, &c.pubkey(), 2, outcome::YES)], &c, &[]);
+    let s = [9u8; 32];
+    h.ok(&[ix::commit_vote(&k, &v.pubkey(), ix::vote_commitment(outcome::NO, &s, &v.pubkey()), 5 * USDC)], &v, &[]);
+    h.warp(30);
+    h.ok(&[ix::reveal_vote(&k, &v.pubkey(), outcome::NO, s)], &v, &[]);
+    h.warp(30);
+    h.ok(&[ix::settle_question(&k, &v.pubkey())], &v, &[]);
+    assert_eq!(h.market(&k.market).outcome, outcome::NO);
+    let before = h.usdc_of(&b.pubkey());
+    h.ok(&[ix::claim_bond(&k, &b.pubkey(), 1)], &creator, &[]);
+    assert_eq!(h.usdc_of(&b.pubkey()) - before, 20 * USDC, "no bond backed NO, so every bond comes back");
+}
+
+#[test]
+fn complete_sets_respect_the_security_budget() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let whale = h.user(1_000 * USDC);
+    let k = question_market(&mut h, &creator, NOW + 600);
+    h.fails_with(&[ix::sets(&k, &whale.pubkey(), 300 * USDC, true)], &whale, &[], "SecurityBudgetFull");
+    h.ok(&[ix::sets(&k, &whale.pubkey(), 100 * USDC, true)], &whale, &[]);
+}

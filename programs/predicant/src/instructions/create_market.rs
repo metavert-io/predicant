@@ -13,6 +13,8 @@ use crate::state::*;
 use crate::util;
 
 pub const MAX_CHALLENGE_SLOTS: u32 = 216_000; // ~12 hours at 200 ms
+/// Price markets need a real window for an earlier reading to replace a later one.
+pub const MIN_PRICE_CHALLENGE_SLOTS: u32 = 10;
 pub const QUESTION_BUDGET_MULTIPLE: u64 = 25;
 
 #[derive(Accounts)]
@@ -71,6 +73,7 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
         PredicantError::BadCloseTime
     );
     require!(params.b >= 1_000, PredicantError::LiquidityTooSmall);
+    require!(params.b <= crate::lmsr::MAX_B, PredicantError::BadRule);
     require!(
         (100..=9900).contains(&params.initial_price_bps),
         PredicantError::BadOpeningPrice
@@ -82,9 +85,11 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
     );
     require!(params.challenge_slots <= MAX_CHALLENGE_SLOTS, PredicantError::BadRule);
     match &spec.rule {
-        Rule::PythPrice { max_conf_bps, max_delay_secs, .. } => {
+        Rule::PythPrice { max_conf_bps, max_delay_secs, expo, .. } => {
             require!(*max_conf_bps > 0 && *max_conf_bps <= 10_000, PredicantError::BadRule);
             require!(*max_delay_secs >= 1 && *max_delay_secs <= 86_400, PredicantError::BadRule);
+            require!((-18..=18).contains(expo), PredicantError::BadRule);
+            require!(params.challenge_slots >= MIN_PRICE_CHALLENGE_SLOTS, PredicantError::BadRule);
         }
         Rule::TokenSupply { .. } | Rule::TokenBalance { .. } => {}
         Rule::Question { text, proposal_bond, .. } => {
@@ -109,6 +114,13 @@ pub fn handler(
 ) -> Result<()> {
     let clock = Clock::get()?;
     require!(spec.event_id() == event_id, PredicantError::EventIdMismatch);
+    // Classic SPL Token collateral only: Token-2022 extensions (transfer fees,
+    // hooks, permanent delegates) would break the market's accounting.
+    require_keys_eq!(
+        ctx.accounts.collateral_program.key(),
+        anchor_spl::token::ID,
+        PredicantError::UnsupportedCollateral
+    );
     validate(&spec, &params, clock.unix_timestamp)?;
 
     let (q_yes, q_no, subsidy) = lmsr::opening(params.b, params.initial_price_bps);

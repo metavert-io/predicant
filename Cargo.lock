@@ -3167,6 +3167,7 @@ dependencies = [
  "anchor-spl",
  "fixed",
  "litesvm",
+ "solana-instructions-sysvar 3.0.1",
  "solana-keypair",
  "solana-message",
  "solana-security-txt",

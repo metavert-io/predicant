@@ -244,7 +244,12 @@ pub fn settle_question(ctx: Context<SettleQuestion>) -> Result<()> {
                 outcome::YES
             } else if n > y && n > i {
                 outcome::NO
+            } else if i > y && i > n {
+                outcome::INVALID
             } else {
+                // A tie for first place (or no votes): INVALID, and every
+                // stake and bond is returned to whoever posted it.
+                m.tied = true;
                 outcome::INVALID
             }
         }
@@ -326,7 +331,8 @@ pub fn claim_bond<'info>(ctx: Context<'info, ClaimStake<'info>>, round: u8) -> R
     require!(!bond.claimed, PredicantError::AlreadyClaimed);
     require_keys_eq!(ctx.accounts.to.owner, bond.poster, PredicantError::WrongOwner);
     let total: u128 = m.bond_totals.iter().map(|x| *x as u128).sum();
-    let payout = if m.outcome == outcome::INVALID && m.bond_totals[outcome::INVALID as usize] == 0 {
+    let payout = if m.tied || m.bond_totals[m.outcome as usize] == 0 {
+        // Nobody bonded the result (or the vote tied): every bond is returned.
         bond.amount
     } else if bond.outcome == m.outcome {
         let winners = m.bond_totals[m.outcome as usize] as u128;
@@ -358,7 +364,7 @@ pub fn claim_vote<'info>(ctx: Context<'info, ClaimStake<'info>>, voter: Pubkey) 
     require!(!vote.claimed, PredicantError::AlreadyClaimed);
     require_keys_eq!(ctx.accounts.to.owner, vote.voter, PredicantError::WrongOwner);
     let winners = m.votes[m.outcome as usize] as u128;
-    let payout = if winners == 0 {
+    let payout = if winners == 0 || m.tied {
         vote.stake
     } else if vote.revealed && vote.choice == m.outcome {
         let losers = m.total_stake as u128 - winners;

@@ -28,18 +28,20 @@ impl GroupPrice {
     }
 }
 
-/// Price for a group that moved `net` shares and pays `cost` (signed).
+/// Price per share for a group that moved `net` shares and pays `cost`
+/// (signed), on a 1e-12 grid. It is rounded in the market's favour: up when
+/// the group buys on net (buyers pay at least the LMSR cost), down when it
+/// sells on net (the market pays out at most the LMSR cost). Buyers in the
+/// group then pay ceil(shares·p) and sellers receive floor(shares·p), so the
+/// market always collects at least what the curve charges.
 pub fn group_price(net: i128, cost: Fx, mid_price: Fx) -> GroupPrice {
     if net == 0 {
         return GroupPrice::from_fx(mid_price);
     }
-    // Round the group's payment in the market's favour: up when it pays, and
-    // towards zero when the market pays it.
-    let paid = cost.ceil();
-    if paid != Fx::ZERO && ((paid > Fx::ZERO) != (net > 0)) {
-        return GroupPrice { num: 0, den: 1 };
-    }
-    GroupPrice { num: paid.unsigned_abs().to_num::<u128>(), den: net.unsigned_abs() }
+    let p = (cost / Fx::from_num(net)).max(Fx::ZERO).min(Fx::ONE);
+    let scaled = p * Fx::from_num(E12 as u64);
+    let num = if net > 0 { scaled.ceil() } else { scaled.floor() };
+    GroupPrice { num: num.to_num::<u128>(), den: E12 }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,14 +96,27 @@ fn mul_div_floor(a: u128, b: u128, c: u128) -> Result<u128, ClearError> {
 
 /// Clear `orders` against `state`, leaving out the orders whose bit is set in `mask`.
 pub fn clear(state: &lmsr::State, orders: &[Order], mask: u32, fee_bps: u16) -> Result<Clearing, ClearError> {
-    let n = orders.len();
-    let left_out = |i: usize| i < 32 && mask & (1u32 << i) != 0;
-    let fee_bps = fee_bps as u128;
+    let (c, violators) = evaluate(state, orders, mask, fee_bps)?;
+    if violators != 0 {
+        return Err(ClearError::LimitNotMet(violators.trailing_zeros() as usize));
+    }
+    check_exclusions(orders, mask)?;
+    Ok(c)
+}
 
+fn left_out(mask: u32, i: usize) -> bool {
+    i < 32 && mask & (1u32 << i) != 0
+}
+
+/// Price every included order; returns the clearing and the set of included
+/// orders whose limit is not met at their group's price.
+fn evaluate(state: &lmsr::State, orders: &[Order], mask: u32, fee_bps: u16) -> Result<(Clearing, u32), ClearError> {
+    let n = orders.len();
+    let fee_bps = fee_bps as u128;
     let mut d_yes: i128 = 0;
     let mut d_no: i128 = 0;
     for (i, o) in orders.iter().enumerate() {
-        if left_out(i) {
+        if left_out(mask, i) {
             continue;
         }
         let s = if o.is_buy { o.shares as i128 } else { -(o.shares as i128) };
@@ -111,11 +126,9 @@ pub fn clear(state: &lmsr::State, orders: &[Order], mask: u32, fee_bps: u16) -> 
             d_no += s;
         }
     }
-
     let split = lmsr::split(state, d_yes, d_no);
     let price_yes = group_price(d_yes, split.yes, split.mid_price_yes);
     let price_no = group_price(d_no, split.no, Fx::ONE - split.mid_price_yes);
-
     let mut c = Clearing {
         fills: vec![Fill::default(); n],
         d_yes,
@@ -134,9 +147,9 @@ pub fn clear(state: &lmsr::State, orders: &[Order], mask: u32, fee_bps: u16) -> 
         yes_traded: false,
         no_traded: false,
     };
-
+    let mut violators = 0u32;
     for (i, o) in orders.iter().enumerate() {
-        if left_out(i) {
+        if left_out(mask, i) {
             c.fills[i] = Fill { state: order_state::EXCLUDED, amount: 0, fee: 0 };
             c.excluded += 1;
             continue;
@@ -147,7 +160,7 @@ pub fn clear(state: &lmsr::State, orders: &[Order], mask: u32, fee_bps: u16) -> 
             let amount = mul_div_ceil(shares, p.num, p.den)?;
             let fee = mul_div_ceil(amount, fee_bps, 10_000)?;
             if amount + fee > o.limit as u128 {
-                return Err(ClearError::LimitNotMet(i));
+                violators |= 1u32 << i;
             }
             c.buys_total += amount;
             if o.side == side::YES {
@@ -160,7 +173,7 @@ pub fn clear(state: &lmsr::State, orders: &[Order], mask: u32, fee_bps: u16) -> 
             let amount = mul_div_floor(shares, p.num, p.den)?;
             let fee = mul_div_ceil(amount, fee_bps, 10_000)?;
             if amount < fee + o.limit as u128 {
-                return Err(ClearError::LimitNotMet(i));
+                violators |= 1u32 << i;
             }
             c.sells_total += amount;
             if o.side == side::YES {
@@ -183,61 +196,86 @@ pub fn clear(state: &lmsr::State, orders: &[Order], mask: u32, fee_bps: u16) -> 
         };
         c.filled += 1;
     }
+    Ok((c, violators))
+}
 
-    // Only the strictest-limit orders of a group may be left out.
+/// Per-share limit of `a` is stricter than `b`'s (buy: lower; sell: higher).
+fn stricter(a: &Order, b: &Order) -> bool {
+    let lhs = a.limit as u128 * b.shares as u128;
+    let rhs = b.limit as u128 * a.shares as u128;
+    if a.is_buy { lhs < rhs } else { lhs > rhs }
+}
+
+/// Only the strictest-limit orders of a group may be left out.
+fn check_exclusions(orders: &[Order], mask: u32) -> Result<(), ClearError> {
     for (e, x) in orders.iter().enumerate() {
-        if !left_out(e) {
+        if !left_out(mask, e) {
             continue;
         }
         for (i, o) in orders.iter().enumerate() {
-            if left_out(i) || o.side != x.side || o.is_buy != x.is_buy {
+            if left_out(mask, i) || o.side != x.side || o.is_buy != x.is_buy {
                 continue;
             }
-            let lhs = x.limit as u128 * o.shares as u128;
-            let rhs = o.limit as u128 * x.shares as u128;
-            let ok = if x.is_buy { lhs <= rhs } else { lhs >= rhs };
-            if !ok {
+            if stricter(o, x) {
                 return Err(ClearError::BadExclusion(e));
             }
         }
     }
-    Ok(c)
+    Ok(())
 }
 
-/// Find the smallest set of strictest-limit orders to leave out so the batch
-/// clears. Keepers call this; the program only verifies the result.
+/// Decide which orders cannot fill. Within a group (same side, same
+/// direction) everyone pays one price, so the orders that fill are always the
+/// ones with the loosest limits; when a group has an unmet limit, binary
+/// search finds the fewest strictest orders to leave out of it. Repeat until
+/// every remaining limit is met. The program runs this itself at clearing.
 pub fn find_mask(state: &lmsr::State, orders: &[Order], fee_bps: u16) -> (u32, Clearing) {
+    assert!(orders.len() <= 32, "a batch holds at most 32 orders");
+    let all = if orders.len() >= 32 { u32::MAX } else { (1u32 << orders.len()) - 1 };
     let mut mask = 0u32;
-    loop {
-        match clear(state, orders, mask, fee_bps) {
-            Ok(c) => return (mask, c),
-            Err(ClearError::LimitNotMet(i)) => {
-                // Leave out the strictest order of i's group that is still in.
-                let g = orders[i];
-                let mut worst = i;
-                for (j, o) in orders.iter().enumerate() {
-                    if mask & (1 << j) != 0 || o.side != g.side || o.is_buy != g.is_buy {
-                        continue;
-                    }
-                    let w = orders[worst];
-                    let stricter = if g.is_buy {
-                        (o.limit as u128) * (w.shares as u128) < (w.limit as u128) * (o.shares as u128)
-                    } else {
-                        (o.limit as u128) * (w.shares as u128) > (w.limit as u128) * (o.shares as u128)
-                    };
-                    if stricter {
-                        worst = j;
-                    }
-                }
-                mask |= 1 << worst;
+    for _ in 0..16 {
+        let violators = match evaluate(state, orders, mask, fee_bps) {
+            Ok((c, 0)) => return (mask, c),
+            Ok((_, v)) => v,
+            Err(_) => break,
+        };
+        // The group of the first unmet order.
+        let g = orders[violators.trailing_zeros() as usize];
+        let mut members: Vec<usize> = (0..orders.len())
+            .filter(|&j| !left_out(mask, j) && orders[j].side == g.side && orders[j].is_buy == g.is_buy)
+            .collect();
+        // Loosest first, strictest last (stable on ties).
+        members.sort_by(|&a, &b| {
+            if stricter(&orders[a], &orders[b]) {
+                core::cmp::Ordering::Greater
+            } else if stricter(&orders[b], &orders[a]) {
+                core::cmp::Ordering::Less
+            } else {
+                core::cmp::Ordering::Equal
             }
-            Err(_) => {
-                let all = if orders.len() >= 32 { u32::MAX } else { (1u32 << orders.len()) - 1 };
-                let c = clear(state, orders, all, fee_bps).expect("empty batch clears");
-                return (all, c);
+        });
+        let drop_mask = |keep: usize| members[keep..].iter().fold(0u32, |m, &j| m | (1u32 << j));
+        let group_ok = |keep: usize| -> bool {
+            match evaluate(state, orders, mask | drop_mask(keep), fee_bps) {
+                Ok((_, v)) => members[..keep].iter().all(|&j| v & (1u32 << j) == 0),
+                Err(_) => false,
+            }
+        };
+        // Largest `keep` in [0, len) whose loosest `keep` orders all fill.
+        let (mut lo, mut hi) = (0usize, members.len() - 1);
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            if group_ok(mid) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
             }
         }
+        mask |= drop_mask(lo);
     }
+    // Could not settle on a set: leave everything out (always clears).
+    let (c, _) = evaluate(state, orders, all, fee_bps).expect("an empty batch always clears");
+    (all, c)
 }
 
 #[cfg(test)]
@@ -286,6 +324,19 @@ mod tests {
         assert_eq!(c.filled, 2);
         // Leaving out a loose order instead is rejected.
         assert!(matches!(clear(&s, &orders, 0b001, 0), Err(_)));
+    }
+
+    #[test]
+    fn nearly_cancelling_group_trades_near_the_mid_price() {
+        let s = lmsr::State { q_yes: 0, q_no: 0, b: 50_000_000 };
+        let orders = vec![
+            order(side::YES, true, 10_000_000, 10_000_000),
+            order(side::YES, false, 9_999_999, 0),
+        ];
+        let c = clear(&s, &orders, 0, 0).unwrap();
+        let p = c.fills[0].amount as f64 / 10_000_000.0;
+        assert!((p - 0.5).abs() < 0.01, "price {p} should be near 0.5, not 0 or 1");
+        assert!(c.buys_total >= c.sells_total);
     }
 
     #[test]

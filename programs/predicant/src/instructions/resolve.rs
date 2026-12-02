@@ -12,6 +12,10 @@ use crate::pyth;
 use crate::state::*;
 use crate::util;
 
+/// After a price market's reading window closes, readings published inside it
+/// can still be posted for this long before the market may settle INVALID.
+pub const INVALID_GRACE_SECS: i64 = 600;
+
 // ---------------------------------------------------------------- observe_pyth
 
 #[derive(Accounts)]
@@ -64,7 +68,7 @@ pub fn observe_pyth(ctx: Context<ObservePyth>) -> Result<()> {
     m.status = status::OBSERVED;
     emit!(Observed {
         market: m.key(),
-        value: r.price,
+        value: r.price as i128,
         publish_time: r.publish_time,
         by: m.obs_by,
         challenge_end_slot: m.challenge_end_slot,
@@ -80,14 +84,20 @@ pub struct ObserveAccount<'info> {
     pub observer: Signer<'info>,
     #[account(mut)]
     pub market: Box<Account<'info, Market>>,
-    /// CHECK: must be the mint or token account named in the rule; owner checked in handler.
+    /// CHECK: must be the mint or token account named in the rule; owner and layout checked in handler.
     pub target: UncheckedAccount<'info>,
+    /// CHECK: the instructions sysvar, used to require that this observation is alone in its transaction.
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions: UncheckedAccount<'info>,
 }
 
 /// Read the rule's mint supply or token balance at the first moment anyone
-/// observes it after close. That reading is final.
+/// observes it after close. That reading is final. The observation must be
+/// alone in its transaction, so the observer cannot move the value in the same
+/// transaction. A closed token account (or mint) reads as zero.
 pub fn observe_account(ctx: Context<ObserveAccount>) -> Result<()> {
     let clock = Clock::get()?;
+    util::require_alone_in_transaction(&ctx.accounts.instructions.to_account_info(), ctx.program_id)?;
     let m = &mut ctx.accounts.market;
     require!(m.status == status::TRADING, PredicantError::AlreadySettled);
     require!(!m.has_observation, PredicantError::NotEarlier);
@@ -96,11 +106,11 @@ pub fn observe_account(ctx: Context<ObserveAccount>) -> Result<()> {
     let value = match &m.rule {
         Rule::TokenSupply { mint, .. } => {
             require_keys_eq!(target.key(), *mint, PredicantError::WrongObservedAccount);
-            util::read_token_u64(&target, util::MINT_SUPPLY_OFFSET)?
+            if util::is_closed(&target) { 0 } else { util::read_token_u64(&target, util::TokenKind::Mint)? }
         }
         Rule::TokenBalance { account, .. } => {
             require_keys_eq!(target.key(), *account, PredicantError::WrongObservedAccount);
-            util::read_token_u64(&target, util::TOKEN_AMOUNT_OFFSET)?
+            if util::is_closed(&target) { 0 } else { util::read_token_u64(&target, util::TokenKind::Account)? }
         }
         _ => return err!(PredicantError::WrongRule),
     };
@@ -113,7 +123,7 @@ pub fn observe_account(ctx: Context<ObserveAccount>) -> Result<()> {
     m.status = status::OBSERVED;
     emit!(Observed {
         market: m.key(),
-        value: value as i64,
+        value: value as i128,
         publish_time: clock.unix_timestamp,
         by: m.obs_by,
         challenge_end_slot: clock.slot,
@@ -159,8 +169,10 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
     } else {
         match &m.rule {
             Rule::PythPrice { max_delay_secs, .. } => {
+                // Readings published in the window may still be posted for a
+                // grace period after it, so nobody can rush INVALID through.
                 require!(
-                    clock.unix_timestamp > m.close_ts + *max_delay_secs as i64,
+                    clock.unix_timestamp > m.close_ts + *max_delay_secs as i64 + INVALID_GRACE_SECS,
                     PredicantError::NothingToSettle
                 );
                 (outcome::INVALID, settler)
@@ -175,7 +187,7 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
     m.status = status::SETTLED;
     m.outcome = result;
     m.settled_slot = clock.slot;
-    let value = m.obs_value as i64;
+    let value = m.obs_value;
 
     let m = &ctx.accounts.market;
     let bump = [m.bump];

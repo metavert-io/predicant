@@ -3,7 +3,7 @@ mod common;
 use common::*;
 use predicant::pyth::PriceReading;
 use predicant_sdk::ix::{self, MarketKeys};
-use predicant_sdk::{clearing, feeds, order_state, outcome, pda, side, status, Cmp, EventSpec, MarketParams, Rule};
+use predicant_sdk::{feeds, order_state, outcome, pda, side, status, Cmp, EventSpec, MarketParams, Rule};
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
@@ -50,18 +50,17 @@ fn create(h: &mut H, creator: &Keypair, spec: &EventSpec, p: &MarketParams) -> M
     MarketKeys::from_market(market, &m)
 }
 
-/// Clear the batch with the mask a keeper would choose, then push every claim.
-fn clear_and_claim(h: &mut H, k: &MarketKeys, keeper: &Keypair, batch_id: u64) -> u32 {
-    let m = h.market(&k.market);
-    let b = h.batch(&k.market, batch_id);
-    let (mask, _) = clearing::find_mask(&m.lmsr(), &b.orders, m.fee_bps);
+/// Clear the batch (the program decides what fills), then push every claim.
+/// Returns the indexes of the orders the program left out.
+fn clear_and_claim(h: &mut H, k: &MarketKeys, keeper: &Keypair, batch_id: u64) -> Vec<usize> {
     let ata = ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &k.collateral_mint, &k.collateral_program);
-    h.ok(&[ata, ix::clear_batch(k, &keeper.pubkey(), batch_id, mask)], keeper, &[]);
+    h.ok(&[ata, ix::clear_batch(k, &keeper.pubkey(), batch_id)], keeper, &[]);
     let b = h.batch(&k.market, batch_id);
+    let left_out = b.orders.iter().enumerate().filter(|(_, o)| o.state == order_state::EXCLUDED).map(|(i, _)| i).collect();
     for (i, o) in b.orders.iter().enumerate() {
         h.ok(&[ix::claim_order(k, &keeper.pubkey(), batch_id, i as u8, &o.owner, o.side)], keeper, &[]);
     }
-    mask
+    left_out
 }
 
 #[test]
@@ -88,14 +87,11 @@ fn price_market_full_lifecycle() {
     h.ok(&[ix::place_order(&k, &bob.pubkey(), 0, side::NO, true, 20 * USDC, 15 * USDC)], &bob, &[]);
     h.ok(&[ix::place_order(&k, &carol.pubkey(), 0, side::YES, true, 30 * USDC, 3 * USDC)], &carol, &[]);
     // Not clearable before the batch closes.
-    h.fails_with(&[ix::clear_batch(&k, &keeper.pubkey(), 0, 0)], &keeper, &[], "BatchStillOpen");
+    h.fails_with(&[ix::clear_batch(&k, &keeper.pubkey(), 0)], &keeper, &[], "BatchStillOpen");
     h.warp(5);
-    // A keeper may not leave out Alice (a loose limit) instead of Carol.
-    let usdc = h.usdc;
-    h.fails_with(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM),
-        ix::clear_batch(&k, &keeper.pubkey(), 0, 0b001)], &keeper, &[], "LimitNotMet");
-    let mask = clear_and_claim(&mut h, &k, &keeper, 0);
-    assert_eq!(mask, 0b100, "only Carol's too-tight order is left out");
+    // The program, not the keeper, decides what fills.
+    let left_out = clear_and_claim(&mut h, &k, &keeper, 0);
+    assert_eq!(left_out, vec![2], "only Carol's too-tight order is left out");
 
     let b = h.batch(&k.market, 0);
     assert!(b.orders.iter().all(|o| o.state == order_state::CLAIMED));
@@ -180,7 +176,10 @@ fn no_reading_in_time_settles_invalid_and_pays_half() {
     clear_and_claim(&mut h, &k, &keeper, 0);
     h.set_time(close + 30);
     h.fails_with(&[ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[], "NothingToSettle");
+    // Past the reading window but inside the grace period: still too early for INVALID.
     h.set_time(close + 61);
+    h.fails_with(&[ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[], "NothingToSettle");
+    h.set_time(close + 60 + 601);
     h.ok(&[ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
     assert_eq!(h.market(&k.market).outcome, outcome::INVALID);
     let a0 = h.usdc_of(&alice.pubkey());
@@ -241,4 +240,101 @@ fn opening_price_sets_subsidy() {
     assert!((price - 0.2).abs() < 1e-6);
     // b·ln(1/0.2) ≈ 160.94 USDC
     assert!(m.subsidy >= 160_943_791 && m.subsidy <= 160_943_795, "subsidy {}", m.subsidy);
+}
+
+#[test]
+fn observation_of_chain_state_must_be_alone_and_closed_accounts_read_zero() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let keeper = h.user(0);
+    let saver = h.user(0); // an empty account that will be closed before close
+    let target = pda::ata(&saver.pubkey(), &h.usdc, &predicant_sdk::TOKEN_PROGRAM);
+    let close = NOW + 600;
+    let spec = EventSpec { version: 1, rule: Rule::TokenBalance { account: target, cmp: Cmp::Gte, threshold: 1 }, close_ts: close };
+    let k = create(&mut h, &creator, &spec, &params());
+    // Close the (empty) token account: CloseAccount = 9 [account, destination, owner].
+    let close_ix = anchor_lang::solana_program::instruction::Instruction {
+        program_id: predicant_sdk::TOKEN_PROGRAM,
+        accounts: vec![
+            anchor_lang::prelude::AccountMeta::new(target, false),
+            anchor_lang::prelude::AccountMeta::new(saver.pubkey(), false),
+            anchor_lang::prelude::AccountMeta::new_readonly(saver.pubkey(), true),
+        ],
+        data: vec![9],
+    };
+    h.ok(&[close_ix], &saver, &[]);
+    h.set_time(close);
+    // Bundling the observation with any other instruction is refused.
+    let transfer = anchor_lang::solana_program::instruction::Instruction {
+        program_id: anchor_lang::solana_program::system_program::ID,
+        accounts: vec![
+            anchor_lang::prelude::AccountMeta::new(keeper.pubkey(), true),
+            anchor_lang::prelude::AccountMeta::new(creator.pubkey(), false),
+        ],
+        data: { let mut d = vec![2u8, 0, 0, 0]; d.extend_from_slice(&1u64.to_le_bytes()); d },
+    };
+    h.fails_with(&[transfer, ix::observe_account(&k.market, &keeper.pubkey(), &target)], &keeper, &[], "ObservationNotAlone");
+    h.ok(&[ix::observe_account(&k.market, &keeper.pubkey(), &target)], &keeper, &[]);
+    let m = h.market(&k.market);
+    assert_eq!(m.obs_value, 0, "a closed account reads as zero");
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
+    assert_eq!(h.market(&k.market).outcome, outcome::NO);
+}
+
+#[test]
+fn price_markets_need_a_challenge_window() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let mut p = params();
+    p.challenge_slots = 0;
+    let usdc = h.usdc;
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &price_spec(NOW + 3_600, 90), &p, &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.fails_with(&ixs, &creator, &[], "BadRule");
+}
+
+fn worst_case_cu(n: u64) -> u64 {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let keeper = h.user(0);
+    let k = create(&mut h, &creator, &price_spec(NOW + 3_600, 80), &params());
+    for i in 0..n {
+        let u = h.user(10 * USDC);
+        let side = if i % 2 == 0 { side::YES } else { side::NO };
+        h.ok(&[ix::place_order(&k, &u.pubkey(), 0, side, true, 5 * USDC + i, USDC)], &u, &[]);
+    }
+    h.warp(5);
+    match h.send(&[ix::clear_batch(&k, &keeper.pubkey(), 0)], &keeper, &[]) {
+        Ok(m) => m.compute_units_consumed,
+        Err(_) => u64::MAX,
+    }
+}
+
+#[test]
+#[ignore]
+fn compute_profile() {
+    for n in [1u64, 2, 4, 8, 16, 24, 32] {
+        println!("{n} hopeless orders: {} CU", worst_case_cu(n));
+    }
+}
+
+#[test]
+fn worst_case_batch_fits_the_compute_budget() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let keeper = h.user(0);
+    let k = create(&mut h, &creator, &price_spec(NOW + 3_600, 80), &params());
+    // 32 orders, every one with a limit too tight to fill: the program must
+    // leave all of them out, one clearing pass at a time.
+    for i in 0..32u64 {
+        let u = h.user(10 * USDC);
+        let side = if i % 2 == 0 { side::YES } else { side::NO };
+        h.ok(&[ix::place_order(&k, &u.pubkey(), 0, side, true, 5 * USDC + i, USDC)], &u, &[]);
+    }
+    h.warp(5);
+    let meta = h.ok(&[ix::clear_batch(&k, &keeper.pubkey(), 0)], &keeper, &[]);
+    println!("worst-case clear used {} compute units", meta.compute_units_consumed);
+    assert!(meta.compute_units_consumed < 1_400_000);
+    let b = h.batch(&k.market, 0);
+    assert!(b.orders.iter().all(|o| o.state == order_state::EXCLUDED));
 }

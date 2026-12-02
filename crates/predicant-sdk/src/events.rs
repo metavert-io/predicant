@@ -39,11 +39,65 @@ pub fn decode_event(data: &[u8]) -> Option<Event> {
         .or_else(|| decode::<ev::VotingStarted>(data).map(Event::VotingStarted))
 }
 
-/// Every Predicant event in a transaction's logs, in order.
+/// Every Predicant event in a transaction's logs, in order. Only "Program
+/// data" lines written while the Predicant program itself is executing are
+/// accepted (tracked through the invoke/success/failed log frames), so another
+/// program in the same transaction cannot forge events.
 pub fn from_logs(logs: &[String]) -> Vec<Event> {
-    logs.iter()
-        .filter_map(|l| l.strip_prefix("Program data: "))
-        .filter_map(|b| B64.decode(b.trim()).ok())
-        .filter_map(|d| decode_event(&d))
-        .collect()
+    let me = crate::PROGRAM_ID.to_string();
+    let mut stack: Vec<String> = vec![];
+    let mut out = vec![];
+    for l in logs {
+        if let Some(rest) = l.strip_prefix("Program ") {
+            let mut parts = rest.split_whitespace();
+            let id = parts.next().unwrap_or("");
+            match parts.next() {
+                Some("invoke") => {
+                    stack.push(id.to_string());
+                    continue;
+                }
+                Some("success") | Some("failed:") | Some("failed") => {
+                    stack.pop();
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let Some(b) = l.strip_prefix("Program data: ") {
+            if stack.last().map(|s| s == &me).unwrap_or(false) {
+                if let Some(e) = B64.decode(b.trim()).ok().and_then(|d| decode_event(&d)) {
+                    out.push(e);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignores_data_from_other_programs() {
+        let me = crate::PROGRAM_ID.to_string();
+        let ev = predicant::events::SetsMinted {
+            market: Default::default(),
+            owner: Default::default(),
+            amount: 5,
+            minted: true,
+        };
+        let mut bytes = <predicant::events::SetsMinted as Discriminator>::DISCRIMINATOR.to_vec();
+        bytes.extend(anchor_lang::prelude::borsh::to_vec(&ev).unwrap());
+        let data = format!("Program data: {}", B64.encode(&bytes));
+        let logs = vec![
+            "Program Evil111111111111111111111111111111111111 invoke [1]".to_string(),
+            data.clone(),
+            "Program Evil111111111111111111111111111111111111 success".to_string(),
+            format!("Program {me} invoke [1]"),
+            data,
+            format!("Program {me} success"),
+        ];
+        assert_eq!(from_logs(&logs).len(), 1);
+    }
 }

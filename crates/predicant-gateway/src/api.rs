@@ -146,17 +146,22 @@ pub struct QuoteQ {
     slippage_bps: Option<u16>,
 }
 
+/// "buy" (default) or "sell"; anything else is an error, never a silent buy.
+fn is_sell(action: Option<&str>) -> Result<bool, ApiError> {
+    match action.map(|a| a.to_ascii_lowercase()) {
+        None => Ok(false),
+        Some(a) if a == "buy" => Ok(false),
+        Some(a) if a == "sell" => Ok(true),
+        Some(a) => Err(bad(format!("action must be buy or sell, not {a}"))),
+    }
+}
+
 fn side_code(s: &str) -> Result<u8, ApiError> {
-    match s {
+    match s.to_ascii_lowercase().as_str() {
         "yes" => Ok(side::YES),
         "no" => Ok(side::NO),
         _ => Err(bad("side must be yes or no")),
     }
-}
-
-async fn open_batch_of(st: &Shared, k: &Pubkey) -> Option<predicant_sdk::Batch> {
-    let c = st.cache.read().await;
-    c.batches.get(k).and_then(|v| v.iter().find(|(_, b)| b.status == 0 && c.slot < b.close_slot).map(|(_, b)| b.clone()))
 }
 
 async fn fresh_market(st: &Shared, k: &Pubkey) -> Result<Market, ApiError> {
@@ -167,16 +172,16 @@ async fn fresh_market(st: &Shared, k: &Pubkey) -> Result<Market, ApiError> {
 pub async fn get_quote(State(st): State<Shared>, Query(q): Query<QuoteQ>) -> R {
     let k = key(&q.market)?;
     let m = fresh_market(&st, &k).await?;
-    let open = open_batch_of(&st, &k).await;
+    let slot = st.rpc.slot("confirmed").await?;
+    let open = client::open_batch(&st.rpc, &k, &m, slot).await?;
     let sd = side_code(&q.side)?;
-    let sell = q.action.as_deref() == Some("sell");
+    let sell = is_sell(q.action.as_deref())?;
     let quote = match (q.shares, q.budget) {
         (Some(s), _) => quote::quote(&m, open.as_ref(), sd, !sell, s, q.slippage_bps.unwrap_or(300)),
-        (None, Some(b)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd, b),
+        (None, Some(b)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd, b, q.slippage_bps.unwrap_or(300)),
         _ => return Err(bad("give shares, or budget for a buy")),
     }
     .ok_or_else(|| bad("no fill possible at that size"))?;
-    let slot = st.cache.read().await.slot;
     Ok(Json(json!({"slot": slot, "quote": quote})))
 }
 
@@ -285,6 +290,8 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
     let kind = r.get("kind").and_then(|k| k.as_str()).ok_or_else(|| bad("rule.kind is required"))?;
     let cmp = cmp_of(r.get("cmp").and_then(|c| c.as_str()))?;
     let u = |k: &str| r.get(k).and_then(|v| v.as_u64());
+    let u16_of = |k: &str, d: u64| u16::try_from(u(k).unwrap_or(d)).map_err(|_| bad(format!("{k} is out of range")));
+    let u32_of = |k: &str, d: u64| u32::try_from(u(k).unwrap_or(d)).map_err(|_| bad(format!("{k} is out of range")));
     Ok(match kind {
         "pyth_price" => {
             let feed = match (r.get("feed_symbol").and_then(|v| v.as_str()), r.get("feed_id").and_then(|v| v.as_str())) {
@@ -295,7 +302,11 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
                 }
                 _ => return Err(bad("feed_symbol or feed_id")),
             };
-            let expo = r.get("expo").and_then(|v| v.as_i64()).unwrap_or(-8) as i32;
+            let expo = r.get("expo").and_then(|v| v.as_i64()).unwrap_or(-8);
+            if !(-18..=18).contains(&expo) {
+                return Err(bad("expo must be between -18 and 18"));
+            }
+            let expo = expo as i32;
             let threshold = match (r.get("threshold").and_then(|v| v.as_i64()), r.get("price").and_then(|v| v.as_f64())) {
                 (Some(t), _) => t,
                 (None, Some(p)) => (p * 10f64.powi(-expo)).round() as i64,
@@ -306,8 +317,8 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
                 cmp,
                 threshold,
                 expo,
-                max_conf_bps: u("max_conf_bps").unwrap_or(100) as u16,
-                max_delay_secs: u("max_delay_secs").unwrap_or(120) as u32,
+                max_conf_bps: u16_of("max_conf_bps", 100)?,
+                max_delay_secs: u32_of("max_delay_secs", 120)?,
             }
         }
         "token_balance" => Rule::TokenBalance {
@@ -337,17 +348,28 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
         None => st.cfg.collateral_mint.ok_or_else(|| bad("collateral_mint required"))?,
     };
     let cmint = st.rpc.account(&mint).await?.ok_or_else(|| bad("collateral mint not found"))?;
+    if cmint.owner != TOKEN_PROGRAM || cmint.data.len() != 82 {
+        return Err(bad("collateral must be a classic SPL token mint"));
+    }
     let p = b.params.unwrap_or(json!({}));
     let pu = |k: &str, d: u64| p.get(k).and_then(|v| v.as_u64()).unwrap_or(d);
+    let narrow16 = |k: &str, d: u64| u16::try_from(pu(k, d)).map_err(|_| bad(format!("{k} is out of range")));
+    let narrow32 = |k: &str, d: u64| u32::try_from(pu(k, d)).map_err(|_| bad(format!("{k} is out of range")));
     let params = MarketParams {
         b: pu("b", 100_000_000),
-        initial_price_bps: pu("initial_price_bps", 5000) as u16,
-        fee_bps: pu("fee_bps", 100) as u16,
-        batch_slots: pu("batch_slots", 10) as u16,
-        challenge_slots: pu("challenge_slots", 150) as u32,
+        initial_price_bps: narrow16("initial_price_bps", 5000)?,
+        fee_bps: narrow16("fee_bps", 100)?,
+        batch_slots: narrow16("batch_slots", 10)?,
+        challenge_slots: narrow32("challenge_slots", 150)?,
         keeper_bounty: pu("keeper_bounty", 1_000_000),
         max_vault: pu("max_vault", 0),
     };
+    if !(100..=9900).contains(&params.initial_price_bps) {
+        return Err(bad("initial_price_bps must be between 100 and 9900"));
+    }
+    if params.b < 1_000 {
+        return Err(bad("b (liquidity) is too small"));
+    }
     let spec = EventSpec { version: 1, rule, close_ts: b.close_ts };
     let (market, ixs) = ix::create_and_open(&creator, &spec, &params, &mint, &cmint.owner);
     let (q_yes, q_no, subsidy) = predicant_sdk::lmsr::opening(params.b, params.initial_price_bps);
@@ -384,16 +406,13 @@ pub async fn build_order(st: &Shared, b: OrderBody) -> R {
     let mk = key(&b.market)?;
     let m = fresh_market(st, &mk).await?;
     let sd = side_code(&b.side)?;
-    let sell = b.action.as_deref() == Some("sell");
+    let sell = is_sell(b.action.as_deref())?;
     let slot = st.rpc.slot("confirmed").await?;
     let open = client::open_batch(&st.rpc, &mk, &m, slot).await?;
     let slip = b.slippage_bps.unwrap_or(300);
     let q = match (b.shares, b.budget) {
         (Some(s), _) => quote::quote(&m, open.as_ref(), sd, !sell, s, slip),
-        (None, Some(budget)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd, budget).map(|mut q| {
-            q.suggested_limit = budget;
-            q
-        }),
+        (None, Some(budget)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd, budget, slip),
         _ => return Err(bad("give shares, or budget for a buy")),
     }
     .ok_or_else(|| bad("no fill possible at that size"))?;
@@ -602,4 +621,74 @@ pub async fn faucet(State(st): State<Shared>, Json(b): Json<FaucetBody>) -> Resu
     ];
     let sent = tx::send(&st.rpc, &ixs, kp, &[], false).await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
     Ok(Json(json!({"signature": sent.signature, "amount": amount, "mint": mint.to_string()})))
+}
+
+#[derive(Deserialize)]
+pub struct VoteCommitBody {
+    voter: String,
+    market: String,
+    /// hex sha256(choice || salt || voter); compute it yourself so the gateway never sees your vote.
+    commitment: String,
+    stake: u64,
+}
+
+pub async fn tx_vote_commit(State(st): State<Shared>, Json(b): Json<VoteCommitBody>) -> R {
+    let voter = key(&b.voter)?;
+    let mk = key(&b.market)?;
+    let m = fresh_market(&st, &mk).await?;
+    let c: [u8; 32] = hex::decode(&b.commitment).ok().and_then(|v| v.try_into().ok()).ok_or_else(|| bad("commitment must be 32 bytes of hex"))?;
+    let k = MarketKeys::from_market(mk, &m);
+    unsigned(&st, vec![vec![ix::commit_vote(&k, &voter, c, b.stake)]], &voter, format!("Commit a sealed vote with a stake of {}.", b.stake), json!({})).await
+}
+
+#[derive(Deserialize)]
+pub struct VoteRevealBody {
+    voter: String,
+    market: String,
+    choice: String,
+    salt: String,
+}
+
+pub async fn tx_vote_reveal(State(st): State<Shared>, Json(b): Json<VoteRevealBody>) -> R {
+    let voter = key(&b.voter)?;
+    let mk = key(&b.market)?;
+    let m = fresh_market(&st, &mk).await?;
+    let choice = match b.choice.to_ascii_lowercase().as_str() {
+        "yes" => outcome::YES,
+        "no" => outcome::NO,
+        "invalid" => outcome::INVALID,
+        _ => return Err(bad("choice must be yes, no or invalid")),
+    };
+    let salt: [u8; 32] = hex::decode(&b.salt).ok().and_then(|v| v.try_into().ok()).ok_or_else(|| bad("salt must be 32 bytes of hex"))?;
+    let k = MarketKeys::from_market(mk, &m);
+    unsigned(&st, vec![vec![ix::reveal_vote(&k, &voter, choice, salt)]], &voter, "Reveal your vote.".into(), json!({})).await
+}
+
+#[derive(Deserialize)]
+pub struct StakeClaimBody {
+    payer: String,
+    market: String,
+    /// claim-bond: the bond's round; claim-vote: ignored.
+    round: Option<u8>,
+    /// Owner of the bond or vote (defaults to the payer).
+    owner: Option<String>,
+}
+
+pub async fn tx_claim_bond(State(st): State<Shared>, Json(b): Json<StakeClaimBody>) -> R {
+    let payer = key(&b.payer)?;
+    let mk = key(&b.market)?;
+    let owner = match b.owner.as_deref() { Some(o) => key(o)?, None => payer };
+    let m = fresh_market(&st, &mk).await?;
+    let k = MarketKeys::from_market(mk, &m);
+    let round = b.round.ok_or_else(|| bad("round is required"))?;
+    unsigned(&st, vec![vec![ix::create_ata_idempotent(&payer, &owner, &k.collateral_mint, &k.collateral_program), ix::claim_bond(&k, &owner, round)]], &payer, "Pay out a bond.".into(), json!({})).await
+}
+
+pub async fn tx_claim_vote(State(st): State<Shared>, Json(b): Json<StakeClaimBody>) -> R {
+    let payer = key(&b.payer)?;
+    let mk = key(&b.market)?;
+    let owner = match b.owner.as_deref() { Some(o) => key(o)?, None => payer };
+    let m = fresh_market(&st, &mk).await?;
+    let k = MarketKeys::from_market(mk, &m);
+    unsigned(&st, vec![vec![ix::create_ata_idempotent(&payer, &owner, &k.collateral_mint, &k.collateral_program), ix::claim_vote(&k, &owner)]], &payer, "Pay out a vote.".into(), json!({})).await
 }

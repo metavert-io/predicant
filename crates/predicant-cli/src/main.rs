@@ -112,6 +112,10 @@ enum Cmd {
     VoteCommit { market: String, choice: ChoiceArg, stake: f64 },
     /// Question markets: reveal a committed vote.
     VoteReveal { market: String, choice: ChoiceArg, salt: String },
+    /// Question markets: collect a bond's payout after settlement.
+    ClaimBond { market: String, round: u8, #[arg(long)] poster: Option<String> },
+    /// Question markets: collect a vote's payout after settlement.
+    ClaimVote { market: String, #[arg(long)] voter: Option<String> },
     /// Your positions.
     Positions { owner: Option<String> },
     /// Live Pyth prices of known feeds.
@@ -319,6 +323,9 @@ fn display(x: u64, decimals: u8) -> f64 {
 
 fn parse_time(s: &str, now: i64) -> Result<i64> {
     if let Some(rel) = s.strip_prefix('+') {
+        if rel.len() < 2 || !rel.is_ascii() {
+            bail!("relative time looks like +10m, +2h or +3d");
+        }
         let (n, unit) = rel.split_at(rel.len() - 1);
         let n: i64 = n.parse().context("relative time")?;
         let mult = match unit {
@@ -518,7 +525,7 @@ async fn main() -> Result<()> {
             let d = m.collateral_decimals;
             let q = match (shares, budget) {
                 (Some(s), _) => quote::quote(&m, open.as_ref(), sd.code(), !sell, units(s, d), 300),
-                (None, Some(b)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd.code(), units(b, d)),
+                (None, Some(b)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd.code(), units(b, d), 300),
                 _ => bail!("give --shares, or --budget for a buy"),
             }
             .ok_or_else(|| anyhow!("no fill possible at that size"))?;
@@ -535,10 +542,7 @@ async fn main() -> Result<()> {
             let d = m.collateral_decimals;
             let q = match (shares, budget) {
                 (Some(s), _) => quote::quote(&m, open.as_ref(), sd.code(), true, units(s, d), slippage_bps),
-                (None, Some(b)) => quote::shares_for_budget(&m, open.as_ref(), sd.code(), units(b, d)).map(|mut q| {
-                    q.suggested_limit = units(b, d);
-                    q
-                }),
+                (None, Some(b)) => quote::shares_for_budget(&m, open.as_ref(), sd.code(), units(b, d), slippage_bps),
                 _ => bail!("give --shares or --budget"),
             }
             .ok_or_else(|| anyhow!("no fill possible at that size"))?;
@@ -649,6 +653,12 @@ async fn main() -> Result<()> {
             let (key, m) = c.load(&market).await?;
             let salt: [u8; 32] = rand::random();
             let commitment = ix::vote_commitment(choice.code(), &salt, &kp.pubkey());
+            // Save the salt before sending: without it the vote cannot be revealed.
+            let dir = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".config/predicant/votes");
+            std::fs::create_dir_all(&dir)?;
+            let file = dir.join(format!("{}-{}.json", key, kp.pubkey()));
+            std::fs::write(&file, serde_json::to_string_pretty(&json!({"market": key.to_string(), "voter": kp.pubkey().to_string(), "choice": format!("{:?}", choice.code()), "salt": hex::encode(salt)}))?)?;
+            eprintln!("salt saved to {}", file.display());
             let s = c.send(vec![ix::commit_vote(&MarketKeys::from_market(key, &m), &kp.pubkey(), commitment, units(stake, m.collateral_decimals))], &kp, &[]).await?;
             let salt_hex = hex::encode(salt);
             c.out(|| format!("Vote committed. Keep this salt to reveal later:\n  {salt_hex}\n{}", sent_line(&s)), json!({"salt": salt_hex, "tx": sent_json(&s)}));
@@ -656,10 +666,26 @@ async fn main() -> Result<()> {
         Cmd::VoteReveal { market, choice, salt } => {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
-            let mut sb = [0u8; 32];
-            sb.copy_from_slice(&hex::decode(&salt).context("salt hex")?);
+            let raw = hex::decode(salt.trim()).context("salt must be hex")?;
+            let sb: [u8; 32] = raw.try_into().map_err(|_| anyhow!("salt must be 32 bytes (64 hex characters)"))?;
             let s = c.send(vec![ix::reveal_vote(&MarketKeys::from_market(key, &m), &kp.pubkey(), choice.code(), sb)], &kp, &[]).await?;
             c.out(|| format!("Vote revealed.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
+        }
+        Cmd::ClaimBond { market, round, poster } => {
+            let kp = c.signer()?;
+            let (key, m) = c.load(&market).await?;
+            let k = MarketKeys::from_market(key, &m);
+            let poster = match poster { Some(p) => parse_pubkey(&p).map_err(|e| anyhow!(e))?, None => kp.pubkey() };
+            let s = c.send(vec![ix::create_ata_idempotent(&kp.pubkey(), &poster, &k.collateral_mint, &k.collateral_program), ix::claim_bond(&k, &poster, round)], &kp, &[]).await?;
+            c.out(|| format!("Bond paid out.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
+        }
+        Cmd::ClaimVote { market, voter } => {
+            let kp = c.signer()?;
+            let (key, m) = c.load(&market).await?;
+            let k = MarketKeys::from_market(key, &m);
+            let voter = match voter { Some(p) => parse_pubkey(&p).map_err(|e| anyhow!(e))?, None => kp.pubkey() };
+            let s = c.send(vec![ix::create_ata_idempotent(&kp.pubkey(), &voter, &k.collateral_mint, &k.collateral_program), ix::claim_vote(&k, &voter)], &kp, &[]).await?;
+            c.out(|| format!("Vote paid out.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
         }
         Cmd::Positions { owner } => {
             let owner = match owner {
@@ -812,7 +838,7 @@ fn erf(x: f64) -> f64 {
 async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64) -> Result<()> {
     let (slot, now) = c.clock().await?;
     for (key, m) in client::markets(&c.rpc).await? {
-        if m.status != status::TRADING || now >= m.close_ts - 5 {
+        if !m.opened || m.status != status::TRADING || now >= m.close_ts - 5 {
             continue;
         }
         let Rule::PythPrice { cmp, threshold, expo, .. } = m.rule.clone() else { continue };
@@ -831,11 +857,29 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64) -> 
             Cmp::Gte | Cmp::Gt => p_above,
             Cmp::Lte | Cmp::Lt => 1.0 - p_above,
         };
-        let market_p = predicant_sdk::price_yes(&m);
-        let (sd, gap) = if fair > market_p + edge { (side::YES, fair - market_p) } else if fair < market_p - edge { (side::NO, market_p - fair) } else { continue };
+        // Wait while any of our orders is still in an uncleared batch.
+        let pending = client::batches(&c.rpc, &key).await?;
+        if pending.iter().any(|(_, b)| b.status == predicant_sdk::batch_status::OPEN && b.orders.iter().any(|o| o.owner == kp.pubkey())) {
+            continue;
+        }
         let open = client::open_batch(&c.rpc, &key, &m, slot).await?;
+        // The price the market will be at once orders already waiting clear.
+        let market_p = match open.as_ref() {
+            Some(b) if !b.orders.is_empty() => {
+                let (_, cl) = predicant_sdk::clearing::find_mask(&m.lmsr(), &b.orders, m.fee_bps);
+                predicant_sdk::lmsr::price_yes(&m.lmsr().shifted(cl.d_yes, cl.d_no)).to_num::<f64>()
+            }
+            _ => predicant_sdk::price_yes(&m),
+        };
+        let (sd, gap) = if fair > market_p + edge { (side::YES, fair - market_p) } else if fair < market_p - edge { (side::NO, market_p - fair) } else { continue };
         let budget = units(max_spend * (gap / 0.2).min(1.0), m.collateral_decimals).max(10_000);
-        let Some(q) = quote::shares_for_budget(&m, open.as_ref(), sd, budget) else { continue };
+        let Some(q) = quote::shares_for_budget(&m, open.as_ref(), sd, budget, 300) else { continue };
+        // Don't push the price past fair value.
+        let after = if sd == side::YES { q.price_yes_after } else { 1.0 - q.price_yes_after };
+        let fair_side = if sd == side::YES { fair } else { 1.0 - fair };
+        if after > fair_side {
+            continue;
+        }
         let kk = MarketKeys::from_market(key, &m);
         let batch_id = client::batch_for_new_order(&m, slot);
         match c.send(vec![ix::place_order(&kk, &kp.pubkey(), batch_id, sd, true, q.shares, budget)], kp, &[]).await {

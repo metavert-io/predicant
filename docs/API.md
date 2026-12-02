@@ -33,7 +33,9 @@ Prices are floats in [0, 1].
   "b": 100000000, "subsidy": 69314721, "initial_price_bps": 5000,
   "fee_bps": 100, "batch_slots": 5, "challenge_slots": 150, "keeper_bounty": 2000000,
   "volume": 123000000, "trades": 14,
-  "collateral_mint": "base58", "collateral_decimals": 6,
+  "collateral_mint": "base58", "collateral_decimals": 6, "collateral_program": "base58",
+  "q_yes": "decimal string", "q_no": "decimal string",   // LMSR state (with the opening offset), for exact local quotes
+  "max_vault": null | 250000000, "opened": true,
   "yes_mint": "base58", "no_mint": "base58",
   "vault_balance": 190000000,
   "open_batch": null | { "id": 3, "close_slot": 412345678, "orders": 2 },
@@ -50,7 +52,7 @@ Prices are floats in [0, 1].
   "orders": [ { "index": 0, "owner": "base58", "side": "yes"|"no", "action": "buy"|"sell", "shares": 1000000, "limit": 700000,
                 "state": "pending"|"filled"|"excluded"|"claimed", "amount": 610000, "fee": 6100 } ] }
 
-// Quote
+// Quote (unchanged shape; side and action are strings)
 { "side": "yes", "action": "buy", "shares": 10000000, "amount": 6100000, "fee": 61000,
   "avg_price": 0.61, "price_yes_after": 0.64, "batch_orders": 2, "suggested_limit": 6222000 }
 ```
@@ -83,7 +85,11 @@ Sign and send `transactions` in order, waiting for each to confirm (create-marke
 | POST `/v1/tx/observe` | `{ observer, market, price_update? }` | |
 | POST `/v1/tx/settle` | `{ settler, market }` | |
 | POST `/v1/tx/redeem` | `{ owner, market }` (redeems everything the owner holds) | `paid` |
-| POST `/v1/tx/bond` | `{ poster, market, choice }` | `round, amount` |
+| POST `/v1/tx/bond` | `{ poster, market, choice }` (the gateway works out the round) | `round, amount` |
+| POST `/v1/tx/vote-commit` | `{ voter, market, commitment, stake }` — commitment = hex sha256(choice_u8 ‖ salt ‖ voter); computed by the client so the gateway never sees the vote | |
+| POST `/v1/tx/vote-reveal` | `{ voter, market, choice, salt }` | |
+| POST `/v1/tx/claim-bond` | `{ payer, market, round, owner? }` | |
+| POST `/v1/tx/claim-vote` | `{ payer, market, owner? }` | |
 | POST `/v1/faucet` | `{ owner }` devnet only: the gateway mints 1,000 test USDC and sends it | `signature` |
 
 ## Streams
@@ -98,7 +104,7 @@ Sign and send `transactions` in order, waiting for each to confirm (create-marke
 
 ## Paid endpoints (x402)
 
-`GET /v1/premium/history/{address}?full=1` returns the complete fill-by-fill history.
+`GET /v1/premium/history/{address}` returns every delivered order (`fills`: owner, side, action, shares, amount, fee) plus the per-batch price points.
 Without payment it answers `402 Payment Required` with x402 V2 payment requirements
 (Solana, USDC). Retry with the `PAYMENT-SIGNATURE` header carrying a signed payment
 transaction. Everything a trader needs stays free; payment only buys bulk data from

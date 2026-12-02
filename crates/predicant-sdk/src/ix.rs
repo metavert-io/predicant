@@ -9,6 +9,8 @@ use predicant::{accounts as acc, instruction as data};
 use crate::pda;
 use crate::{EventSpec, Market, MarketParams, ATA_PROGRAM, PROGRAM_ID, TOKEN_2022_PROGRAM};
 
+pub const INSTRUCTIONS_SYSVAR: Pubkey = Pubkey::from_str_const("Sysvar1nstructions1111111111111111111111111");
+
 fn ix(accounts: Vec<AccountMeta>, data: Vec<u8>) -> Instruction {
     Instruction { program_id: PROGRAM_ID, accounts, data }
 }
@@ -140,7 +142,7 @@ pub fn place_order(
     )
 }
 
-pub fn clear_batch(k: &MarketKeys, keeper: &Pubkey, batch_id: u64, excluded_mask: u32) -> Instruction {
+pub fn clear_batch(k: &MarketKeys, keeper: &Pubkey, batch_id: u64) -> Instruction {
     ix(
         acc::ClearBatch {
             keeper: *keeper,
@@ -159,7 +161,7 @@ pub fn clear_batch(k: &MarketKeys, keeper: &Pubkey, batch_id: u64, excluded_mask
             outcome_program: TOKEN_2022_PROGRAM,
         }
         .to_account_metas(None),
-        data::ClearBatch { excluded_mask }.data(),
+        data::ClearBatch {}.data(),
     )
 }
 
@@ -225,7 +227,8 @@ pub fn observe_pyth(market: &Pubkey, observer: &Pubkey, price_update: &Pubkey) -
 
 pub fn observe_account(market: &Pubkey, observer: &Pubkey, target: &Pubkey) -> Instruction {
     ix(
-        acc::ObserveAccount { observer: *observer, market: *market, target: *target }.to_account_metas(None),
+        acc::ObserveAccount { observer: *observer, market: *market, target: *target, instructions: INSTRUCTIONS_SYSVAR }
+            .to_account_metas(None),
         data::ObserveAccount {}.data(),
     )
 }

@@ -2,6 +2,7 @@
 
 use anchor_lang::prelude::Pubkey;
 use anchor_lang::solana_program::instruction::Instruction;
+use anchor_lang::Discriminator;
 use std::str::FromStr;
 
 use crate::ix::{self, MarketKeys};
@@ -90,18 +91,21 @@ pub async fn keeper_actions(
 ) -> Result<Vec<KeeperAction>, RpcError> {
     let k = MarketKeys::from_market(*market_key, m);
     let mut out = vec![];
+    if !m.opened {
+        return Ok(out); // never funded: nothing to clear, observe or settle
+    }
 
     // 1. Clear the next batch if its window has passed, then push its claims.
     for (bkey, b) in batches(rpc, market_key).await? {
         let _ = bkey;
         if b.status == batch_status::OPEN && b.id == m.next_to_clear && slot >= b.close_slot {
-            let (mask, c) = clearing::find_mask(&m.lmsr(), &b.orders, m.fee_bps);
+            let (_, c) = clearing::find_mask(&m.lmsr(), &b.orders, m.fee_bps);
             out.push(KeeperAction {
                 market: *market_key,
                 what: format!("clear batch {} ({} filled, {} left out)", b.id, c.filled, c.excluded),
                 ixs: vec![
                     ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
-                    ix::clear_batch(&k, keeper, b.id, mask),
+                    ix::clear_batch(&k, keeper, b.id),
                 ],
             });
         }
@@ -195,6 +199,40 @@ pub async fn keeper_actions(
                         ixs: vec![
                             ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
                             ix::settle_question(&k, keeper),
+                        ],
+                    });
+                }
+            }
+        }
+    }
+    // 3. After a question settles, pay every bond and vote to its owner.
+    if m.status == status::SETTLED && matches!(m.rule, Rule::Question { .. }) {
+        let f = |d: &[u8]| vec![(0usize, d.to_vec()), (8usize, market_key.as_ref().to_vec())];
+        let bonds = rpc.program_accounts(&PROGRAM_ID, &f(predicant::state::Bond::DISCRIMINATOR)).await?;
+        for (_, a) in bonds {
+            if let Some(b) = crate::decode_bond(&a.data) {
+                if !b.claimed {
+                    out.push(KeeperAction {
+                        market: *market_key,
+                        what: format!("pay bond of round {}", b.round),
+                        ixs: vec![
+                            ix::create_ata_idempotent(keeper, &b.poster, &k.collateral_mint, &k.collateral_program),
+                            ix::claim_bond(&k, &b.poster, b.round),
+                        ],
+                    });
+                }
+            }
+        }
+        let votes = rpc.program_accounts(&PROGRAM_ID, &f(predicant::state::Vote::DISCRIMINATOR)).await?;
+        for (_, a) in votes {
+            if let Some(v) = crate::decode_vote(&a.data) {
+                if !v.claimed {
+                    out.push(KeeperAction {
+                        market: *market_key,
+                        what: "pay a vote".into(),
+                        ixs: vec![
+                            ix::create_ata_idempotent(keeper, &v.voter, &k.collateral_mint, &k.collateral_program),
+                            ix::claim_vote(&k, &v.voter),
                         ],
                     });
                 }

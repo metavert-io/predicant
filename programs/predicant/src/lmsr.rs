@@ -100,25 +100,116 @@ impl State {
     }
 }
 
-/// C(q) in collateral base units, as fixed point.
-pub fn cost(s: &State) -> Fx {
-    let b = Fx::from_num(s.b);
+// ---------------------------------------------------------------- fast Q64.64 core
+//
+// The hot path (every batch clears with several cost evaluations) runs in
+// plain unsigned 64.64 fixed point: series coefficients are precomputed, so
+// each evaluation needs only two 128-bit divisions. The `fixed` versions above
+// remain for one-off work (opening prices) and as a reference in tests.
+
+const ONE_Q64: u128 = 1u128 << 64;
+/// 2^64 / n!
+const INV_FACT: [u128; 19] = [18446744073709551616, 18446744073709551616, 9223372036854775808, 3074457345618258602, 768614336404564650, 153722867280912930, 25620477880152155, 3660068268593165, 457508533574145, 50834281508238, 5083428150823, 462129831893, 38510819324, 2962370717, 211597908, 14106527, 881657, 51862, 2881];
+/// 2^64 / (2k + 1)
+const INV_ODD: [u128; 22] = [18446744073709551616, 6148914691236517205, 3689348814741910323, 2635249153387078802, 2049638230412172401, 1676976733973595601, 1418980313362273201, 1229782938247303441, 1085102592571150095, 970881267037344821, 878416384462359600, 802032351030850070, 737869762948382064, 683212743470724133, 636094623231363848, 595056260442243600, 558992244657865200, 527049830677415760, 498560650640798692, 472993437787424400, 449920587163647600, 428994048225803525];
+/// ln 2 in Q64.64
+const LN2_Q64: u128 = 12786308645202655659;
+
+/// e^(-x) for x >= 0 in Q64.64 (result <= 1.0).
+fn exp_neg_q64(x: u128) -> u128 {
+    if x >= 44 * ONE_Q64 {
+        return 0;
+    }
+    // x = k·ln2 + r, r in [0, ln2)
+    let mut r = x;
+    let mut k = 0u32;
+    while r >= LN2_Q64 {
+        r -= LN2_Q64;
+        k += 1;
+    }
+    // e^(-r) = Σ (-r)^n / n!, r < 0.7: 18 terms is far below one unit in 2^-64.
+    let mut pos: u128 = ONE_Q64;
+    let mut neg: u128 = 0;
+    let mut power: u128 = ONE_Q64;
+    for (n, inv) in INV_FACT.iter().enumerate().skip(1) {
+        power = (power * r) >> 64;
+        if power == 0 {
+            break;
+        }
+        let term = (power * inv) >> 64;
+        if n % 2 == 1 {
+            neg += term;
+        } else {
+            pos += term;
+        }
+    }
+    (pos - neg) >> k
+}
+
+/// ln(1 + y) for y in [0, 1] in Q64.64, via 2·atanh(y / (2 + y)).
+fn ln1p_q64(y: u128) -> u128 {
+    if y == 0 {
+        return 0;
+    }
+    let z = (y << 63) / (ONE_Q64 + (y >> 1)); // y / (2 + y) <= 1/3
+    let z2 = (z * z) >> 64;
+    let mut power = z;
+    let mut sum: u128 = 0;
+    for inv in INV_ODD.iter() {
+        sum += (power * inv) >> 64;
+        power = (power * z2) >> 64;
+        if power == 0 {
+            break;
+        }
+    }
+    sum << 1
+}
+
+/// |d| / b in Q64.64 (saturating at 44, where e^-x is below resolution).
+fn ratio_q64(d: u128, b: u64) -> u128 {
+    if d >= 44 * b as u128 {
+        return 44 * ONE_Q64;
+    }
+    (d << 64) / b as u128
+}
+
+/// C(q) in base units, Q64.64, signed.
+pub fn cost_q64(s: &State) -> i128 {
     let hi = s.q_yes.max(s.q_no);
     let d = (s.q_yes - s.q_no).unsigned_abs();
-    let x = Fx::from_num(d) / b;
-    Fx::from_num(hi) + b * ln1p(exp_neg(x))
+    let tail = ln1p_q64(exp_neg_q64(ratio_q64(d, s.b)));
+    let b_part = (s.b as u128 * tail) as i128; // b · ln(1 + e^(-|d|/b)), Q64.64
+    (hi << 64) + b_part
+}
+
+/// Marginal YES price in Q64.64.
+pub fn price_yes_q64(s: &State) -> u128 {
+    let d = s.q_yes - s.q_no;
+    if d == 0 {
+        return ONE_Q64 / 2;
+    }
+    let e = exp_neg_q64(ratio_q64(d.unsigned_abs(), s.b));
+    // e / (1 + e), computed without overflow since e < 1 here
+    let small = (e << 63) / ((ONE_Q64 + e) >> 1);
+    if d > 0 {
+        ONE_Q64 - small
+    } else {
+        small
+    }
+}
+
+fn q64_to_fx(q: i128) -> Fx {
+    Fx::from_bits(q >> 16)
+}
+
+/// C(q) in collateral base units, as fixed point.
+pub fn cost(s: &State) -> Fx {
+    q64_to_fx(cost_q64(s))
 }
 
 /// Marginal price of YES at state `s`, in [0, 1].
 pub fn price_yes(s: &State) -> Fx {
-    let b = Fx::from_num(s.b);
-    let d = s.q_yes - s.q_no;
-    let e = exp_neg(Fx::from_num(d.unsigned_abs()) / b);
-    if d >= 0 {
-        Fx::ONE / (Fx::ONE + e)
-    } else {
-        e / (Fx::ONE + e)
-    }
+    q64_to_fx(price_yes_q64(s) as i128)
 }
 
 /// Virtual offsets that open the market at YES price `p_bps` (100..=9900), and
@@ -159,19 +250,24 @@ pub struct Split {
 
 /// Shapley split of a batch that moves YES by `d_yes` and NO by `d_no` shares.
 pub fn split(s: &State, d_yes: i128, d_no: i128) -> Split {
-    let c0 = cost(s);
-    let total = cost(&s.shifted(d_yes, d_no)) - c0;
-    let yes_first = cost(&s.shifted(d_yes, 0)) - c0;
-    let yes_second = cost(&s.shifted(d_yes, d_no)) - cost(&s.shifted(0, d_no));
-    let yes = (yes_first + yes_second) / Fx::from_num(2);
+    let c0 = cost_q64(s);
+    let c_both = cost_q64(&s.shifted(d_yes, d_no));
+    let c_yes_only = cost_q64(&s.shifted(d_yes, 0));
+    let c_no_only = cost_q64(&s.shifted(0, d_no));
+    let total = c_both - c0;
+    // YES group's Shapley value: average of moving first and moving second.
+    let yes = ((c_yes_only - c0) + (c_both - c_no_only)) / 2;
     let no = total - yes;
     Split {
-        yes,
-        no,
-        price_yes_after: price_yes(&s.shifted(d_yes, d_no)),
-        mid_price_yes: price_yes(&s.shifted(d_yes / 2, d_no / 2)),
+        yes: q64_to_fx(yes),
+        no: q64_to_fx(no),
+        price_yes_after: q64_to_fx(price_yes_q64(&s.shifted(d_yes, d_no)) as i128),
+        mid_price_yes: q64_to_fx(price_yes_q64(&s.shifted(d_yes / 2, d_no / 2)) as i128),
     }
 }
+
+/// Largest liquidity parameter accepted (keeps every 128-bit product in range).
+pub const MAX_B: u64 = 1_000_000_000_000_000;
 
 #[cfg(test)]
 mod tests {
@@ -201,6 +297,27 @@ mod tests {
         for x in [0.01f64, 0.5, 1.0, 1.5, 2.0, 7.3, 99.0, 12345.0] {
             let got = f(ln(Fx::from_num(x)));
             assert!((got - x.ln()).abs() < 1e-11, "ln({x}) = {got}");
+        }
+    }
+
+    #[test]
+    fn q64_core_matches_f64() {
+        let one = (1u128 << 64) as f64;
+        for i in 0..440 {
+            let x = i as f64 * 0.1;
+            let got = exp_neg_q64((x * one) as u128) as f64 / one;
+            assert!((got - (-x).exp()).abs() < 1e-15, "exp_neg_q64({x}) = {got}");
+        }
+        for i in 0..=100 {
+            let y = i as f64 / 100.0;
+            let got = ln1p_q64((y * one) as u128) as f64 / one;
+            assert!((got - (1.0 + y).ln()).abs() < 1e-15, "ln1p_q64({y}) = {got}");
+        }
+        for d in [-5_000_000_000i128, -1, 0, 1, 777_777, 90_000_000_000] {
+            let st = State { q_yes: d, q_no: 0, b: 1_000_000_000 };
+            let p = price_yes_q64(&st) as f64 / one;
+            let want = 1.0 / (1.0 + (-(d as f64) / 1e9).exp());
+            assert!((p - want).abs() < 1e-12, "price at d={d}: {p} vs {want}");
         }
     }
 
