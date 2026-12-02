@@ -50,6 +50,10 @@ export function PolicyPage() {
             market page shows its warnings before the order ticket matters.
           </p>
           <p>
+            On devnet this app lists every market. Its demo witnesses are all run by one operator, so every web market carries a serious warning, and hiding them would hide
+            the demo. The warnings still show on each card and market page.
+          </p>
+          <p>
             This limits what this app promotes. It can't stop anyone creating or trading a market through another app, the CLI or the program directly, and other apps may list
             anything.
           </p>

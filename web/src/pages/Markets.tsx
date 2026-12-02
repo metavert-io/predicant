@@ -1,3 +1,4 @@
+import { config } from "../lib/config";
 import { MagnifyingGlass, Plus } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -121,11 +122,15 @@ export function MarketsPage() {
       return w;
     };
   }, [witnesses, solPrice]);
-  const shown = (data?.markets ?? []).filter((m) => showAll || listedByDefault(warningsOf(m)));
+  // Devnet lists everything, warnings on the cards (Jon, 2026-12-02): its demo
+  // witnesses share one operator, so every web market would otherwise be hidden.
+  const listsAll = config.cluster !== "mainnet-beta";
+  const listed = (m: MarketView) => listsAll || listedByDefault(warningsOf(m));
+  const shown = (data?.markets ?? []).filter((m) => showAll || listed(m));
   const hidden = (data?.markets.length ?? 0) - shown.length;
 
   const featured = useMemo(() => {
-    const list = (all.data?.markets ?? []).filter((m) => listedByDefault(warningsOf(m)));
+    const list = (all.data?.markets ?? []).filter((m) => config.cluster !== "mainnet-beta" || listedByDefault(warningsOf(m)));
     return list.filter((m) => m.status === "trading" && m.close_ts > Date.now() / 1000).sort((a, b) => (b.open_batch ? 1 : 0) - (a.open_batch ? 1 : 0) || b.volume - a.volume)[0];
   }, [all.data, warningsOf]);
   const openCount = (all.data?.markets ?? []).filter((m) => m.status !== "settled").length;
@@ -235,24 +240,28 @@ export function MarketsPage() {
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            aria-pressed={showAll}
-            onClick={() => setShowAll(!showAll)}
-            className="h-10 rounded-md border px-3.5 text-[14px] font-medium transition-colors sm:ml-auto"
-            style={{
-              borderColor: showAll ? "var(--p-ink)" : "var(--line)",
-              color: showAll ? "var(--p-ink)" : "var(--soft)",
-              background: showAll ? "rgb(255 255 255 / .06)" : "transparent",
-            }}
-          >
-            {showAll ? "Showing all markets" : hidden > 0 ? `Show all (${hidden} more)` : "Show all"}
-          </button>
+          {!listsAll && (
+            <button
+              type="button"
+              aria-pressed={showAll}
+              onClick={() => setShowAll(!showAll)}
+              className="h-10 rounded-md border px-3.5 text-[14px] font-medium transition-colors sm:ml-auto"
+              style={{
+                borderColor: showAll ? "var(--p-ink)" : "var(--line)",
+                color: showAll ? "var(--p-ink)" : "var(--soft)",
+                background: showAll ? "rgb(255 255 255 / .06)" : "transparent",
+              }}
+            >
+              {showAll ? "Showing all markets" : hidden > 0 ? `Show all (${hidden} more)` : "Show all"}
+            </button>
+          )}
         </div>
         <p className="mt-3 max-w-[80ch] text-[14px] text-muted">
-          {showAll
-            ? "Including markets with a serious warning: someone could decide, void or stall their outcome. "
-            : "Markets with a serious warning are left out of this list. "}
+          {listsAll
+            ? "On devnet every market is listed; read the warnings on each card. On mainnet, markets with a serious warning would appear only under Show all. "
+            : showAll
+              ? "Including markets with a serious warning: someone could decide, void or stall their outcome. "
+              : "Markets with a serious warning are left out of this list. "}
           <Link className="link" to="/policy">
             How this app chooses markets
           </Link>

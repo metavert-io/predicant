@@ -64,6 +64,11 @@ Each warning has a stable code, a level and a sentence in plain words. The level
 - **Every market page** shows its warnings in a "Before you trade" panel next to "Who this market
   trusts", whatever list it came from. A link to a hidden market still works.
 
+**On devnet** the reference app lists every market, warnings shown on each card. The demo
+witnesses there are all run by one operator, so every web market carries the serious
+`one_controller_decides` warning; hiding them would hide the demo. The rule above applies on
+mainnet.
+
 ## What the app won't promote
 
 These kinds of market stay out of the default list, as far as the chain lets the app tell:
