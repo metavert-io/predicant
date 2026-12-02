@@ -7,6 +7,7 @@ import { config } from "../lib/config";
 import { useData } from "../lib/data";
 import { solAmount } from "../lib/format";
 import { useActor } from "../lib/wallet";
+import { WalletNetworkHint } from "./WalletNetworkHint";
 
 const SEEN_KEY = "predicant.seenWallets";
 
@@ -89,7 +90,11 @@ export function WelcomeModal() {
 
         <div className="mt-5 grid gap-3">
           <div className="rounded-md border border-line p-4">
-            <p className="font-medium">1. Get {CASH} to trade with</p>
+            <p className="font-medium">1. Put your wallet on devnet</p>
+            <WalletNetworkHint className="mt-1 !text-[14px]" />
+          </div>
+          <div className="rounded-md border border-line p-4">
+            <p className="font-medium">2. Get {CASH} to trade with</p>
             {claim.state === "done" ? (
               <p className="mt-2 flex items-center gap-2 text-[15px]" style={{ color: "var(--yes)" }}>
                 <CheckCircle size={18} weight="fill" aria-hidden /> 100 {CASH} is on its way to your wallet.
@@ -112,7 +117,7 @@ export function WelcomeModal() {
             )}
           </div>
           <div className="rounded-md border border-line p-4">
-            <p className="font-medium">2. Devnet SOL for network fees</p>
+            <p className="font-medium">3. Devnet SOL for network fees</p>
             <p className="mt-1 text-[14px] text-soft">
               {sol === null ? "Every order is a Solana transaction with a tiny fee." : sol === 0 ? "Your wallet has none yet, and every order needs a tiny fee in SOL." : `You have ${solAmount(sol)} devnet SOL, which is plenty to start.`}
             </p>

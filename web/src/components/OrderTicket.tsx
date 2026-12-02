@@ -6,6 +6,7 @@ import { useSlot } from "../lib/data";
 import { cents, duration, parseAmount, shares as fmtShares, shortAddr, slotsToSeconds, usd } from "../lib/format";
 import { lmsrState, pendingOrders } from "../lib/orderplan";
 import type { BatchView, MarketView } from "../lib/types";
+import { WalletNetworkHint } from "./WalletNetworkHint";
 import { Hint } from "./bits";
 import { Link } from "react-router";
 import { CASH, CASH_MINT, HAS_FAUCET } from "../lib/cash";
@@ -68,6 +69,18 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
     action === "sell"
       ? (amount !== null && Number(amount) > held) || (usdc !== null && Number(orderFee) > usdc)
       : atMost !== null && usdc !== null && Number(atMost) > usdc;
+  // Why the order can't be placed as entered (shown under the amount).
+  const blocker = tooBig
+    ? `At most ${maxWholeShares.toLocaleString()} shares per order.`
+    : tooSmall
+      ? "The smallest order is one share."
+      : overCap
+        ? "The price is too close to 1 for a buy."
+        : tooMuch
+          ? action === "sell" && amount !== null && Number(amount) > held
+            ? "That's more than you hold."
+            : `Not enough ${CASH}.`
+          : null;
   const closed = m.status !== "trading" || m.close_ts <= now;
   // Orders stop 15 seconds before close (the program refuses them).
   const halted = !closed && now >= m.close_ts - PRE_CLOSE_HALT_SECS;
@@ -165,7 +178,24 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
 
       <div className="field mt-4">
         <label htmlFor="amount">{effBy === "budget" ? `Spend at most (${CASH})` : `${action === "buy" ? "Buy" : "Sell"} this many ${side.toUpperCase()} shares`}</label>
-        <input id="amount" className="input input--num text-[20px]" inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} />
+        <div className="flex items-stretch gap-2">
+          <input id="amount" className="input input--num min-w-0 flex-1 text-[20px]" inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} />
+          <button
+            type="button"
+            className="btn btn--primary shrink-0 whitespace-nowrap px-5"
+            disabled={busy || (!!actor.address && (!q || !!blocker))}
+            aria-describedby={blocker ? "ticket-blocker" : undefined}
+            onClick={place}
+          >
+            {!actor.address ? "Connect wallet" : busy ? "Waiting…" : `${action === "buy" ? "Buy" : "Sell"} ${side.toUpperCase()}`}
+          </button>
+        </div>
+        <WalletNetworkHint />
+        {actor.address && blocker && (
+          <p id="ticket-blocker" className="text-[13px]" style={{ color: "var(--no)" }}>
+            {blocker}
+          </p>
+        )}
         <div className="flex justify-between text-[13px] text-muted">
           <span>
             {action === "sell" ? `You hold ${fmtShares(held)} ${side.toUpperCase()}` : usdc !== null ? `Wallet: ${usd(usdc)} ${CASH}` : actor.address ? "" : "Connect a wallet to trade"}
@@ -260,23 +290,6 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
         . Every YES order in the batch fills at one price and every NO order at one minus it; arriving first or last changes nothing.
       </p>
 
-      <button type="button" className="btn btn--primary btn--block mt-4" disabled={busy || (!!actor.address && (!q || tooMuch || tooSmall || tooBig || overCap))} onClick={place}>
-        {!actor.address
-          ? "Connect wallet to trade"
-          : busy
-            ? "Waiting…"
-            : tooBig
-              ? `At most ${maxWholeShares.toLocaleString()} shares per order`
-              : tooSmall
-              ? "The smallest order is one share"
-              : overCap
-                ? "Price too close to 1 for a buy"
-                : tooMuch
-                  ? action === "sell" && amount !== null && Number(amount) > held
-                    ? "More than you hold"
-                    : `Not enough ${CASH}`
-                  : `${action === "buy" ? "Buy" : "Sell"} ${side.toUpperCase()}`}
-      </button>
       {actor.address && tooMuch && !(action === "sell" && amount !== null && Number(amount) > held) && (
         <p className="mt-3 text-[14px] leading-relaxed text-soft">
           {m.collateral_mint === CASH_MINT ? (
