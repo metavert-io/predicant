@@ -5,6 +5,30 @@ use predicant::state::*;
 use serde_json::{json, Value};
 use std::str::FromStr;
 
+use k256::ecdsa::SigningKey;
+
+// Ethereum-style address of a k256 key, and an r ‖ s ‖ v signature with low s
+// (the same as predicant-sdk's witness module).
+fn address_of(key: &SigningKey) -> [u8; 20] {
+    let point = key.verifying_key().to_encoded_point(false);
+    let h = predicant::crypto::keccak(&[&point.as_bytes()[1..]]);
+    let mut a = [0u8; 20];
+    a.copy_from_slice(&h[12..]);
+    a
+}
+
+fn sign(key: &SigningKey, digest: &[u8; 32]) -> [u8; 65] {
+    let (sig, recid) = key.sign_prehash_recoverable(digest).expect("sign");
+    let (sig, recid) = match sig.normalize_s() {
+        Some(low) => (low, k256::ecdsa::RecoveryId::new(!recid.is_y_odd(), recid.is_x_reduced())),
+        None => (sig, recid),
+    };
+    let mut out = [0u8; 65];
+    out[..64].copy_from_slice(&sig.to_bytes());
+    out[64] = 27 + recid.to_byte();
+    out
+}
+
 fn f(x: Fx) -> f64 {
     x.to_num::<f64>()
 }
@@ -66,6 +90,9 @@ fn budget(state: &lmsr::State, pending: &[Order], fee_bps: u16, side: u8, budget
     json!({"budget": budget, "slippage_bps": slippage_bps, "side": side, "shares": best, "cost": cost(best)})
 }
 
+const FEE: u16 = 200;
+const CREATED_TS: i64 = 1_795_000_000;
+
 fn main() {
     let sol_feed = hex::decode("ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d").unwrap();
     let mut feed_id = [0u8; 32];
@@ -78,8 +105,33 @@ fn main() {
         ("pyth_lt", EventSpec { version: 1, rule: Rule::PythPrice { feed_id, cmp: Cmp::Lt, threshold: -123, expo: -2, max_conf_bps: 250, max_delay_secs: 3600 }, close_ts: 1_765_000_123 }),
         ("supply", EventSpec { version: 1, rule: Rule::TokenSupply { mint, cmp: Cmp::Gt, threshold: 1_000_000_000_000 }, close_ts: 1_800_000_000 }),
         ("balance", EventSpec { version: 1, rule: Rule::TokenBalance { account: acct, cmp: Cmp::Gte, threshold: 10_000_000_000 }, close_ts: 1_797_000_000 }),
-        ("question", EventSpec { version: 1, rule: Rule::Question { text: "Will the Solana Foundation announce the hackathon winners before 2027-01-15?".into(), source: "solana.org/news".into(), proposal_bond: 20_000_000 }, close_ts: 1_798_000_000 }),
-        ("question_utf8", EventSpec { version: 1, rule: Rule::Question { text: "Café ≥ 3 ☕?".into(), source: "".into(), proposal_bond: 1 }, close_ts: 1_798_000_001 }),
+        ("web_text", EventSpec { version: 1, rule: Rule::WebProof {
+            url: "https://example.org/news/launch".into(),
+            check: WebCheck::TextContains { text: "Launched ✓ Café".into(), marker: "Example News".into(), visible: true, case_insensitive: false },
+            witnesses: vec![[0x11; 20], [0x22; 20], [0x33; 20]],
+            threshold: 2, max_age_secs: 120, grace_secs: 3600, mode: WebMode::BeforeDeadline,
+        }, close_ts: 1_799_000_000 }),
+        ("web_espn", EventSpec { version: 1, rule: Rule::WebProof {
+            url: "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401704567".into(),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/header/competitions/0/status/type/completed".into() }, value: "true".into() }),
+                select: JsonSelect::Find { array: "/header/competitions/0/competitors".into(), key: "/team/abbreviation".into(), key_value: "\"BOS\"".into(), field: "/winner".into() },
+                test: JsonTest::Equals { value: "true".into() },
+            },
+            witnesses: vec![[0xaa; 20], [0xbb; 20], [0xcc; 20], [0xdd; 20]],
+            threshold: 3, max_age_secs: 300, grace_secs: 86_400, mode: WebMode::FinalResult,
+        }, close_ts: 1_799_100_000 }),
+        ("web_number", EventSpec { version: 1, rule: Rule::WebProof {
+            url: "https://api.weather.gov/stations/KNYC/observations/latest".into(),
+            check: WebCheck::Json {
+                guard: None,
+                select: JsonSelect::Pointer { pointer: "/properties/temperature/value".into() },
+                test: JsonTest::Number { cmp: Cmp::Gte, value: -125, decimals: 1, allow_string: true },
+            },
+            witnesses: vec![[0x01; 20]],
+            threshold: 1, max_age_secs: 600, grace_secs: 7200, mode: WebMode::BeforeDeadline,
+        }, close_ts: 1_799_200_000 }),
+        ("pyth_ne", EventSpec { version: 1, rule: Rule::PythPrice { feed_id, cmp: Cmp::Ne, threshold: 5, expo: 0, max_conf_bps: 1, max_delay_secs: 1 }, close_ts: 1_765_000_000 }),
     ];
     let mut ev = serde_json::Map::new();
     for (name, s) in &specs {
@@ -88,12 +140,22 @@ fn main() {
         let (market, _) = Pubkey::find_program_address(&[b"market", &id, creator.as_ref()], &predicant::ID);
         let (batch3, _) = Pubkey::find_program_address(&[b"batch", market.as_ref(), &3u64.to_le_bytes()], &predicant::ID);
         let (yes, _) = Pubkey::find_program_address(&[b"yes", market.as_ref()], &predicant::ID);
-        let (bond1, _) = Pubkey::find_program_address(&[b"bond", market.as_ref(), &[1u8]], &predicant::ID);
-        let (vote, _) = Pubkey::find_program_address(&[b"vote", market.as_ref(), creator.as_ref()], &predicant::ID);
+        let (web_record, _) = Pubkey::find_program_address(&[WebProofRecord::SEED, market.as_ref()], &predicant::ID);
         ev.insert(name.to_string(), json!({"borsh": hex::encode(&bytes), "event_id": hex::encode(id),
             "market": market.to_string(), "batch3": batch3.to_string(), "yes_mint": yes.to_string(),
-            "bond1": bond1.to_string(), "vote": vote.to_string()}));
+            "web_record": web_record.to_string(),
+            "title": predicant_sdk::render::title(&s.rule, s.close_ts, 6),
+            "rule_text": predicant_sdk::render::rule_text(&s.rule, s.close_ts),
+            "rule_symbolic": predicant_sdk::view::rule_symbolic(&s.rule, s.close_ts, CREATED_TS),
+            "rule_json": predicant_sdk::view::rule_json(&s.rule)}));
     }
+
+    // A retired question market: still shown, never created.
+    let question = Rule::Question { text: "Will \"it\" ship?".into(), source: "example.org".into(), proposal_bond: 5 };
+    let retired = json!({"close_ts": 1_798_000_000i64, "title": predicant_sdk::render::title(&question, 1_798_000_000, 6),
+        "rule_text": predicant_sdk::render::rule_text(&question, 1_798_000_000),
+        "rule_symbolic": predicant_sdk::view::rule_symbolic(&question, 1_798_000_000, CREATED_TS),
+        "rule_json": predicant_sdk::view::rule_json(&question)});
 
     // LMSR
     let mut costs = vec![];
@@ -120,7 +182,7 @@ fn main() {
     let pending = vec![order(side::YES, true, 10_000_000, 9_000_000), order(side::NO, true, 4_000_000, 2_000_000), order(side::YES, false, 2_000_000, 1_000_000)];
     let mut quotes = vec![];
     for (sd, buy, sh, slip) in [(side::YES, true, 25_000_000u64, 100u16), (side::NO, true, 25_000_000, 200), (side::YES, false, 3_000_000, 100), (side::NO, false, 1_000_000, 0)] {
-        quotes.push(json!({"side": sd, "is_buy": buy, "shares": sh, "slippage_bps": slip, "with_pending": quote(&st, &pending, 100, sd, buy, sh, slip), "alone": quote(&st, &[], 100, sd, buy, sh, slip)}));
+        quotes.push(json!({"side": sd, "is_buy": buy, "shares": sh, "slippage_bps": slip, "with_pending": quote(&st, &pending, FEE, sd, buy, sh, slip), "alone": quote(&st, &[], FEE, sd, buy, sh, slip)}));
     }
     let strict = vec![
         order(side::YES, true, 20_000_000, 20_000_000),
@@ -138,24 +200,89 @@ fn main() {
         order(side::NO, true, 12_000_000, 12_000_000),
         order(side::NO, false, 5_000_000, 0),
     ];
-    let (mmask, mc) = clearing::find_mask(&st, &mixed, 100);
+    let (mmask, mc) = clearing::find_mask(&st, &mixed, FEE);
     let mfills: Vec<Value> = mc.fills.iter().map(|x| json!({"state": x.state, "amount": x.amount, "fee": x.fee})).collect();
     let budgets = vec![
-        budget(&st, &[], 100, side::YES, 25_000_000, 100),
-        budget(&st, &pending, 100, side::NO, 10_000_000, 300),
-        budget(&st, &pending, 100, side::YES, 1_000_000_000, 50),
+        budget(&st, &[], FEE, side::YES, 25_000_000, 100),
+        budget(&st, &pending, FEE, side::NO, 10_000_000, 300),
+        budget(&st, &pending, FEE, side::YES, 1_000_000_000, 50),
     ];
     let full: Vec<Order> = (0..32).map(|_| order(side::YES, true, 1_000_000, 1_000_000)).collect();
-    let full_quote = quote(&st, &full[..31], 100, side::YES, true, 1_000_000, 0);
+    let full_quote = quote(&st, &full[..31], FEE, side::YES, true, 1_000_000, 0);
+
+    // The trading fee on one fill (clearing::fee), across prices, amounts and rates.
+    let mut fees = vec![];
+    for (amount, num, rate) in [
+        (500_000u128, 500_000_000_000u128, 200u16),
+        (1_000_000, 500_000_000_000, 200),
+        (950_000, 950_000_000_000, 200),
+        (50_000, 50_000_000_000, 200),
+        (123_456_789, 617_283_950_617, 700),
+        (1, 999_999_999_999, 700),
+        (7, 1, 1),
+        (10_000_000, 0, 200),
+        (10_000_000, 1_000_000_000_000, 200),
+        (0, 400_000_000_000, 200),
+        (999_999_999_999, 333_333_333_334, 0),
+        (18_446_744_073_709, 734_000_000_001, 450),
+    ] {
+        let p = clearing::GroupPrice { num, den: clearing::E12 };
+        fees.push(json!({"amount": amount.to_string(), "num": num.to_string(), "den": clearing::E12.to_string(), "rate_bps": rate,
+            "fee": clearing::fee(amount, p, rate).unwrap().to_string()}));
+    }
+
+    // A witness statement: its borsh bytes, digest and a signature that recovers to the witness.
+    let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
+    let address = address_of(&key);
+    let by = |name: &str| specs.iter().find(|(n, _)| *n == name).unwrap().1.rule.clone();
+    let espn = match &by("web_espn") { Rule::WebProof { url, check, .. } => (url.clone(), check.clone()), _ => unreachable!() };
+    let text = match &by("web_text") { Rule::WebProof { url, check, .. } => (url.clone(), check.clone()), _ => unreachable!() };
+    let mut witness_vectors = vec![];
+    for (i, (url, check, extracted, result)) in [
+        (espn.0.clone(), espn.1.clone(), "true".to_string(), web_result::HOLDS),
+        (text.0.clone(), text.1.clone(), "Launched ✓ Café".to_string(), web_result::HOLDS),
+        (espn.0.clone(), espn.1.clone(), "false".to_string(), web_result::DOES_NOT_HOLD),
+    ].into_iter().enumerate() {
+        let statement = WebStatement {
+            version: 2,
+            url,
+            check,
+            fetched_at: 1_799_000_100 + i as i64,
+            http_status: 200,
+            content_sha256: [0x5a + i as u8; 32],
+            extracted,
+            result,
+        };
+        let bytes = anchor_lang::prelude::borsh::to_vec(&statement).unwrap();
+        let digest = predicant::instructions::witness::statement_digest(&statement).unwrap();
+        let sig = sign(&key, &digest);
+        let recovered = predicant::crypto::recover_address(&digest, &sig).unwrap();
+        assert_eq!(recovered, address);
+        witness_vectors.push(json!({"fetched_at": statement.fetched_at, "http_status": statement.http_status,
+            "content_sha256": hex::encode(statement.content_sha256), "extracted": statement.extracted, "result": result,
+            "spec": if i == 1 { "web_text" } else { "web_espn" },
+            "borsh": hex::encode(&bytes), "digest": hex::encode(digest), "signature": hex::encode(sig), "address": hex::encode(address)}));
+    }
+    let host = "Site.API.ESPN.com";
+    let lower = host.to_ascii_lowercase();
+    let hh = host_hash(&lower);
+    let (source_pda, _) = Pubkey::find_program_address(&[WebSource::SEED, hh.as_ref()], &predicant::ID);
+    let (witness_pda, _) = Pubkey::find_program_address(&[Witness::SEED, address.as_ref()], &predicant::ID);
+    let pdas = json!({"host": host, "host_hash": hex::encode(hh), "source": source_pda.to_string(), "witness_address": hex::encode(address), "witness": witness_pda.to_string()});
 
     let out = json!({
-        "state_6200": {"q_yes": qy.to_string(), "q_no": qn.to_string(), "b": 100_000_000u64, "fee_bps": 100},
+        "pdas": pdas,
+        "created_ts": CREATED_TS,
+        "retired_question": retired,
+        "state_6200": {"q_yes": qy.to_string(), "q_no": qn.to_string(), "b": 100_000_000u64, "fee_bps": FEE},
         "events": ev, "costs": costs, "openings": openings, "splits": splits, "quotes": quotes,
         "strict": {"mask": mask, "fills": fills, "price_yes_e12": c.price_yes.e12()},
         "mixed": {"mask": mmask, "fills": mfills, "price_yes_e12": mc.price_yes.e12(), "price_no_e12": mc.price_no.e12()},
         "budgets": budgets,
         "quote_31_pending_ok": !full_quote.is_null(),
-        "commitment": hex::encode(predicant::instructions::question::vote_commitment(1, &[7u8; 32], &creator)),
+        "fees": fees,
+        "witness": witness_vectors,
+        "challenge_thresholds": (1..=5usize).flat_map(|n| (1..=n as u8).map(move |k| json!([n, k, predicant::instructions::web::challenge_threshold(n, k)]))).collect::<Vec<_>>(),
     });
     println!("{}", serde_json::to_string_pretty(&out).unwrap());
 }

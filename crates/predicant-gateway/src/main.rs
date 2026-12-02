@@ -200,6 +200,8 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/stream", get(stream))
                 .route("/mcp", post(mcp::handle))
                 .route("/openapi.json", get(openapi_doc))
+                .route("/witness/{index}/identity", get(witness_identity))
+                .route("/witness/{index}/attest", post(witness_attest))
                 .layer(CorsLayer::permissive().expose_headers([
                     axum::http::HeaderName::from_static("payment-required"),
                     axum::http::HeaderName::from_static("payment-response"),
@@ -216,4 +218,40 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Forward a witness request to the witness service running beside the
+/// gateway (devnet hosting: several witness keys in one process). Each
+/// witness's registered endpoint is https://<host>/witness/<N>.
+async fn witness_forward(index: u32, path: &str, body: Option<axum::body::Bytes>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let Ok(upstream) = std::env::var("PREDICANT_WITNESS_UPSTREAM") else {
+        return (axum::http::StatusCode::NOT_FOUND, "no witnesses here").into_response();
+    };
+    let url = format!("{}/w/{index}/{path}", upstream.trim_end_matches('/'));
+    let client = reqwest::Client::new();
+    let req = match body {
+        Some(b) => client.post(url).header("content-type", "application/json").body(b),
+        None => client.get(url),
+    };
+    match req.timeout(std::time::Duration::from_secs(60)).send().await {
+        Ok(r) => {
+            let status = axum::http::StatusCode::from_u16(r.status().as_u16()).unwrap_or(axum::http::StatusCode::BAD_GATEWAY);
+            let bytes = r.bytes().await.unwrap_or_default();
+            (status, [("content-type", "application/json")], bytes).into_response()
+        }
+        Err(_) => (axum::http::StatusCode::BAD_GATEWAY, "witness unavailable").into_response(),
+    }
+}
+
+async fn witness_identity(axum::extract::Path(index): axum::extract::Path<u32>) -> axum::response::Response {
+    witness_forward(index, "identity", None).await
+}
+
+async fn witness_attest(axum::extract::Path(index): axum::extract::Path<u32>, body: axum::body::Bytes) -> axum::response::Response {
+    if body.len() > 16 * 1024 {
+        use axum::response::IntoResponse;
+        return (axum::http::StatusCode::PAYLOAD_TOO_LARGE, "request too large").into_response();
+    }
+    witness_forward(index, "attest", Some(body)).await
 }

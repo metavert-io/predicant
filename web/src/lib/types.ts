@@ -4,10 +4,13 @@
  * so every page works the same whichever source is behind it.
  */
 
-export type RuleKind = "pyth_price" | "token_supply" | "token_balance" | "question";
+/** "question" markets are retired: none can be created and any that exist settle INVALID. */
+export type RuleKind = "pyth_price" | "token_supply" | "token_balance" | "web_proof" | "question";
+/** "proposed" and "voting" only ever appear on retired question markets. */
 export type MarketStatus = "trading" | "observed" | "proposed" | "voting" | "settled";
 export type Outcome = "none" | "yes" | "no" | "invalid";
-export type CmpName = "gte" | "gt" | "lte" | "lt";
+export type CmpName = "gte" | "gt" | "lte" | "lt" | "eq" | "ne";
+export type WebMode = "final_result" | "before_deadline";
 
 export interface PythRuleView {
   feed_id: string;
@@ -26,12 +29,40 @@ export interface TokenRuleView {
   cmp: CmpName;
   threshold: number;
 }
+/** Retired question markets keep their text for display only. */
 export interface QuestionRuleView {
   text: string;
   source: string;
   proposal_bond: number;
+  retired: boolean;
 }
-export type RuleView = Partial<PythRuleView & TokenRuleView & QuestionRuleView> & Record<string, unknown>;
+
+/** Where a JSON check looks (view::select_json). */
+export type SelectJson = { type: "pointer"; pointer: string } | { type: "find"; array: string; key: string; key_value: string; field: string };
+/** How a JSON check tests the value. Literals (`value`, `equals`, `key_value`) are JSON text: "true", "\"Final\"", "3". */
+export type TestJson =
+  | { type: "equals"; value: string }
+  | { type: "number"; cmp: CmpName; value: number | string; decimals: number; allow_string: boolean };
+/** A web check in the shape view::check_json produces (and /v1/tx/create-market accepts). */
+export type CheckJson =
+  | { type: "text_contains"; text: string; marker: string; visible: boolean; case_insensitive: boolean }
+  | { type: "json"; guard: { select: SelectJson; equals: string } | null; select: SelectJson; test: TestJson };
+
+export interface WebRuleView {
+  url: string;
+  host: string;
+  check: CheckJson;
+  check_text: string;
+  /** 0x-prefixed witness addresses. */
+  witnesses: string[];
+  threshold: number;
+  max_age_secs: number;
+  grace_secs: number;
+  mode: WebMode;
+  challenge_threshold: number;
+}
+
+export type RuleView = Partial<PythRuleView & TokenRuleView & QuestionRuleView & WebRuleView> & Record<string, unknown>;
 
 export interface OpenBatchView {
   id: number;
@@ -47,25 +78,77 @@ export interface ObservationView {
   challenge_end_slot: number;
 }
 
-export interface QuestionStateView {
-  proposed_outcome: Outcome;
-  current_bond: number;
-  dispute_round: number;
-  challenge_end_slot: number;
-  vote_commit_end_slot: number;
-  vote_reveal_end_slot: number;
-  votes: { yes: number; no: number; invalid: number };
-  total_stake: number;
-  /** Direct mode (not in the gateway view): the vote tied, so every stake and bond is returned. */
-  tied?: boolean;
-  /** Direct mode: bonds posted on each outcome, for exact payouts. */
-  bond_totals?: { yes: number; no: number; invalid: number };
+export type WebResultName = "holds" | "does_not_hold" | "malformed" | "fetch_failed" | "unknown";
+
+/** One witness's own fetch, as recorded with the evidence. */
+export interface SightingView {
+  witness: string;
+  fetched_at: number;
+  http_status: number;
+  content_sha256: string;
+  extracted: string;
+  /** r ‖ s ‖ v, hex. Not in the gateway's view; read from the record on chain (or the demo fixtures). */
+  signature?: string;
 }
 
-/** A wallet's bonds and vote on a question market. */
-export interface StakesView {
-  bonds: Array<{ round: number; outcome: Outcome; amount: number; claimed: boolean }>;
-  vote: { stake: number; revealed: boolean; choice: Outcome; claimed: boolean } | null;
+/** The evidence posted on a web-proof market (WebProofRecord), as GET /v1/markets/{a} shows it. */
+export interface EvidenceView {
+  claim: WebResultName;
+  claim_outcome: "yes" | "no";
+  claim_bond: number;
+  sightings: SightingView[];
+  posted_by: string;
+  posted_slot: number;
+  posted_ts: number;
+  challenged: boolean;
+  challenger: string | null;
+  challenge_bond: number;
+  challenged_ts: number;
+  challenge_sightings: SightingView[];
+  recheck_end_ts: number;
+  recheck_claim: boolean;
+  recheck_challenge: boolean;
+  owed_claimant: number;
+  owed_challenger: number;
+}
+
+/** A registered witness (GET /v1/witnesses). */
+export interface WitnessView {
+  address: string;
+  account: string;
+  operator: string;
+  name: string;
+  endpoint: string;
+  stake: number;
+  registered_slot: number;
+  unbond_at_slot: number;
+  slashed: boolean;
+  attestations: number;
+  last_attested_slot: number;
+  active: boolean;
+  /** Direct reads only: until when markets may still need this witness. */
+  obligations_until?: number;
+}
+
+/** A web source's public observation history (GET /v1/sources), one per host. */
+export interface WebSourceView {
+  host: string;
+  account: string;
+  proofs: number;
+  sightings: { holds: number; does_not_hold: number; malformed: number; fetch_failed: number };
+  disagreements: number;
+  retractions: number;
+  first_seen_slot: number;
+  last_seen_slot: number;
+}
+
+/** GET /v1/markets/{a}/explainer: a neutral AI-written description. It decides nothing. */
+export interface ExplainerView {
+  market: string;
+  note: { description: string; sources: Array<{ url: string; title?: string }>; model: string; created_ts: number } | null;
+  stale: boolean;
+  generating: boolean;
+  available: boolean;
 }
 
 export interface MarketView {
@@ -76,6 +159,8 @@ export interface MarketView {
   rule_kind: RuleKind;
   rule: RuleView;
   rule_text: string;
+  /** The rule as a deterministic listing of exactly what code checks (view::rule_symbolic). */
+  rule_symbolic?: string;
   close_ts: number;
   created_ts: number;
   status: MarketStatus;
@@ -99,7 +184,10 @@ export interface MarketView {
   next_batch_id: number;
   next_to_clear: number;
   observation: ObservationView | null;
-  question: QuestionStateView | null;
+  /** Web-proof markets, in a market detail: the posted evidence (null until someone posts it). */
+  evidence?: EvidenceView | null;
+  /** A retired question market (settles INVALID after close). */
+  retired?: boolean;
   slot: number;
   /**
    * Not in docs/API.md v1 (optional): the LMSR quantities as decimal strings.
@@ -108,7 +196,7 @@ export interface MarketView {
    */
   q_yes?: string;
   q_no?: string;
-  /** The vault cap for question markets (null when uncapped). */
+  /** The vault cap (null when uncapped). */
   max_vault?: number | null;
   /** The collateral's token program (classic SPL Token). */
   collateral_program?: string;
@@ -206,7 +294,7 @@ export interface PortfolioView {
 
 /** Messages on /v1/stream. */
 export interface StreamMessage {
-  type: "market" | "batch_cleared" | "order_placed" | "observed" | "settled";
+  type: "market" | "batch_cleared" | "order_placed" | "observed" | "web_proven" | "settled" | "explainer_ready";
   market: string;
   slot: number;
   [k: string]: unknown;

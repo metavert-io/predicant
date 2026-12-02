@@ -1,28 +1,52 @@
 /**
- * Borsh encoding of the program's EventSpec, and the event id
- * sha256(borsh(EventSpec)). Matches programs/predicant/src/state.rs:
+ * Borsh encoding of the program's EventSpec and WebStatement, the event id
+ * sha256(borsh(EventSpec)) and a witness statement's digest
+ * keccak256("predicant-witness-statement-v2" ‖ borsh(WebStatement)).
+ * Matches programs/predicant/src/state.rs:
  *
  *   EventSpec { version: u8, rule: Rule, close_ts: i64 }
  *   Rule (borsh enum: u8 variant index, then fields)
  *     0 PythPrice    { feed_id: [u8;32], cmp: Cmp, threshold: i64, expo: i32, max_conf_bps: u16, max_delay_secs: u32 }
  *     1 TokenSupply  { mint: Pubkey, cmp: Cmp, threshold: u64 }
  *     2 TokenBalance { account: Pubkey, cmp: Cmp, threshold: u64 }
- *     3 Question     { text: String, source: String, proposal_bond: u64 }
- *   Cmp: Gte = 0, Gt = 1, Lte = 2, Lt = 3
- *   String: u32 little-endian byte length, then UTF-8 bytes
+ *     3 Question     (retired: no new ones can be created)
+ *     4 WebProof     { url: String, check: WebCheck, witnesses: Vec<[u8;20]>, threshold: u8,
+ *                      max_age_secs: u32, grace_secs: u32, mode: WebMode }
+ *   WebCheck: 0 TextContains { text, marker: String, visible, case_insensitive: bool }
+ *             1 Json { guard: Option<JsonGuard { select, value: String }>, select: JsonSelect, test: JsonTest }
+ *   JsonSelect: 0 Pointer { pointer }  1 Find { array, key, key_value, field }
+ *   JsonTest:   0 Equals { value }     1 Number { cmp: Cmp, value: i64, decimals: u8, allow_string: bool }
+ *   WebMode: FinalResult = 0, BeforeDeadline = 1
+ *   Cmp: Gte = 0, Gt = 1, Lte = 2, Lt = 3, Eq = 4, Ne = 5
+ *   String: u32 little-endian byte length, then UTF-8 bytes; Vec: u32 length, then items
  */
 import { sha256 } from "@noble/hashes/sha2";
+import { keccak_256 } from "@noble/hashes/sha3";
 import { PublicKey } from "@solana/web3.js";
+import type { CheckJson, CmpName, SelectJson, TestJson, WebMode } from "./types";
 
-export type Cmp = "gte" | "gt" | "lte" | "lt";
-export const CMP_INDEX: Record<Cmp, number> = { gte: 0, gt: 1, lte: 2, lt: 3 };
-export const CMP_BY_INDEX: Cmp[] = ["gte", "gt", "lte", "lt"];
+export type Cmp = CmpName;
+export const CMP_INDEX: Record<Cmp, number> = { gte: 0, gt: 1, lte: 2, lt: 3, eq: 4, ne: 5 };
+export const CMP_BY_INDEX: Cmp[] = ["gte", "gt", "lte", "lt", "eq", "ne"];
+export const MODE_INDEX: Record<WebMode, number> = { final_result: 0, before_deadline: 1 };
+
+export interface WebRuleSpec {
+  kind: "web_proof";
+  url: string;
+  check: CheckJson;
+  /** 0x-prefixed 20-byte witness addresses. */
+  witnesses: string[];
+  threshold: number;
+  maxAgeSecs: number;
+  graceSecs: number;
+  mode: WebMode;
+}
 
 export type RuleSpec =
   | { kind: "pyth_price"; feedId: string; cmp: Cmp; threshold: bigint; expo: number; maxConfBps: number; maxDelaySecs: number }
   | { kind: "token_supply"; mint: string; cmp: Cmp; threshold: bigint }
   | { kind: "token_balance"; account: string; cmp: Cmp; threshold: bigint }
-  | { kind: "question"; text: string; source: string; proposalBond: bigint };
+  | WebRuleSpec;
 
 export interface EventSpec {
   version: 1;
@@ -30,10 +54,14 @@ export interface EventSpec {
   closeTs: number;
 }
 
-class Writer {
+export class Writer {
   private parts: number[] = [];
   u8(v: number) {
-    this.parts.push(v & 0xff);
+    if (!Number.isInteger(v) || v < 0 || v > 255) throw new RangeError(`value ${v} does not fit in u8`);
+    this.parts.push(v);
+  }
+  bool(v: boolean) {
+    this.parts.push(v ? 1 : 0);
   }
   bytes(b: Uint8Array) {
     for (const x of b) this.parts.push(x);
@@ -60,7 +88,7 @@ class Writer {
 }
 
 export function hexToBytes(hex: string): Uint8Array {
-  const h = hex.startsWith("0x") ? hex.slice(2) : hex;
+  const h = hex.startsWith("0x") || hex.startsWith("0X") ? hex.slice(2) : hex;
   if (h.length % 2 !== 0 || /[^0-9a-f]/i.test(h)) throw new Error("not hex");
   const out = new Uint8Array(h.length / 2);
   for (let i = 0; i < out.length; i++) out[i] = parseInt(h.slice(i * 2, i * 2 + 2), 16);
@@ -69,6 +97,58 @@ export function hexToBytes(hex: string): Uint8Array {
 
 export function bytesToHex(b: Uint8Array): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+/** A witness address ("0x" + 40 hex) as its 20 bytes. */
+export function addressBytes(a: string): Uint8Array {
+  const b = hexToBytes(a.trim());
+  if (b.length !== 20) throw new Error("a witness address is 20 bytes (40 hex characters)");
+  return b;
+}
+
+function encodeSelect(w: Writer, s: SelectJson): void {
+  if (s.type === "pointer") {
+    w.u8(0);
+    w.string(s.pointer);
+    return;
+  }
+  w.u8(1);
+  w.string(s.array);
+  w.string(s.key);
+  w.string(s.key_value);
+  w.string(s.field);
+}
+
+function encodeTest(w: Writer, t: TestJson): void {
+  if (t.type === "equals") {
+    w.u8(0);
+    w.string(t.value);
+    return;
+  }
+  w.u8(1);
+  w.u8(CMP_INDEX[t.cmp]);
+  w.int(BigInt(t.value), 8, true);
+  w.u8(t.decimals);
+  w.bool(t.allow_string);
+}
+
+export function encodeCheck(w: Writer, c: CheckJson): void {
+  if (c.type === "text_contains") {
+    w.u8(0);
+    w.string(c.text);
+    w.string(c.marker);
+    w.bool(c.visible);
+    w.bool(c.case_insensitive);
+    return;
+  }
+  w.u8(1);
+  if (c.guard) {
+    w.u8(1);
+    encodeSelect(w, c.guard.select);
+    w.string(c.guard.equals);
+  } else w.u8(0);
+  encodeSelect(w, c.select);
+  encodeTest(w, c.test);
 }
 
 export function encodeRule(w: Writer, r: RuleSpec): void {
@@ -97,11 +177,16 @@ export function encodeRule(w: Writer, r: RuleSpec): void {
       w.u8(CMP_INDEX[r.cmp]);
       w.int(r.threshold, 8, false);
       return;
-    case "question":
-      w.u8(3);
-      w.string(r.text);
-      w.string(r.source);
-      w.int(r.proposalBond, 8, false);
+    case "web_proof":
+      w.u8(4);
+      w.string(r.url);
+      encodeCheck(w, r.check);
+      w.int(BigInt(r.witnesses.length), 4, false);
+      for (const a of r.witnesses) w.bytes(addressBytes(a));
+      w.u8(r.threshold);
+      w.int(BigInt(r.maxAgeSecs), 4, false);
+      w.int(BigInt(r.graceSecs), 4, false);
+      w.u8(MODE_INDEX[r.mode]);
       return;
   }
 }
@@ -122,16 +207,48 @@ export function eventIdHex(spec: EventSpec): string {
   return bytesToHex(eventId(spec));
 }
 
-/** Byte length of a UTF-8 string (the program limits question text to 280 bytes, source to 96). */
+/** Byte length of a UTF-8 string (the program limits strings in bytes). */
 export function utf8Length(s: string): number {
   return new TextEncoder().encode(s).length;
 }
 
-/** Vote commitment for question markets: sha256(choice || salt || voter). */
-export function voteCommitment(choice: number, salt: Uint8Array, voter: PublicKey): Uint8Array {
-  const buf = new Uint8Array(65);
-  buf[0] = choice;
-  buf.set(salt, 1);
-  buf.set(voter.toBytes(), 33);
-  return sha256(buf);
+// ---------------------------------------------------------------- witness statements
+
+/** What a witness signs (state::WebStatement): the exact request, what it found and when. */
+export interface WebStatement {
+  url: string;
+  check: CheckJson;
+  fetchedAt: number;
+  httpStatus: number;
+  /** SHA-256 of the response body, hex. */
+  contentSha256: string;
+  extracted: string;
+  /** web_result: 1 holds, 2 does not hold, 3 malformed, 4 fetch failed. */
+  result: number;
+}
+
+export const STATEMENT_DOMAIN = new TextEncoder().encode("predicant-witness-statement-v2");
+
+export function encodeStatement(s: WebStatement): Uint8Array {
+  const w = new Writer();
+  w.u8(2);
+  w.string(s.url);
+  encodeCheck(w, s.check);
+  w.int(BigInt(s.fetchedAt), 8, true);
+  w.int(BigInt(s.httpStatus), 2, false);
+  const h = hexToBytes(s.contentSha256);
+  if (h.length !== 32) throw new Error("content_sha256 is 32 bytes");
+  w.bytes(h);
+  w.string(s.extracted);
+  w.u8(s.result);
+  return w.done();
+}
+
+/** keccak256(domain ‖ borsh(statement)): the 32 bytes a witness signs. */
+export function statementDigest(s: WebStatement): Uint8Array {
+  const body = encodeStatement(s);
+  const buf = new Uint8Array(STATEMENT_DOMAIN.length + body.length);
+  buf.set(STATEMENT_DOMAIN, 0);
+  buf.set(body, STATEMENT_DOMAIN.length);
+  return keccak_256(buf);
 }

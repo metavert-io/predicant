@@ -17,7 +17,7 @@ predicant = { path = "../../programs/predicant", features = ["no-entrypoint"] }
 anchor-lang = "1.2.2"
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "net", "sync"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "socks"] }
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

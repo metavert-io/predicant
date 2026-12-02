@@ -4,7 +4,7 @@
 FROM rust:1.99-bookworm AS rust
 WORKDIR /src
 COPY . .
-RUN cargo build --profile server -p predicant-gateway -p predicant-cli
+RUN cargo build --profile server -p predicant-gateway -p predicant-cli -p predicant-witness
 
 FROM node:22-bookworm-slim AS web
 WORKDIR /web
@@ -17,10 +17,23 @@ ARG VITE_CLUSTER="devnet"
 ARG VITE_COLLATERAL_MINT=""
 RUN npm run build
 
+# Optional WARP fallback route for witness fetches (used only when WARP_ENABLE=1):
+# wgcf registers a WARP device, wireproxy exposes it as a local SOCKS5 proxy.
+# Pinned releases, verified against their published SHA-256 checksums.
+FROM debian:bookworm-slim AS warp
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+WORKDIR /warp
+RUN curl -fsSLo wgcf https://github.com/ViRb3/wgcf/releases/download/v2.3.1/wgcf_2.3.1_linux_amd64 \
+ && echo "4fb7a136aa470ece11d17949c7db07b040ec9c604742dc8680bcf1889f85d0c8  wgcf" | sha256sum -c - \
+ && curl -fsSLo wireproxy.tgz https://github.com/pufferffish/wireproxy/releases/download/v1.1.3/wireproxy_linux_amd64.tar.gz \
+ && echo "e88c1d090740373fc606c1bafd81d9a5eadc642cce5667616e20e9d7a444f51c  wireproxy.tgz" | sha256sum -c - \
+ && tar -xzf wireproxy.tgz wireproxy && chmod +x wgcf wireproxy
+
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=warp /warp/wgcf /warp/wireproxy /usr/local/bin/
 WORKDIR /app
-COPY --from=rust /src/target/server/predicant-gateway /src/target/server/predicant /usr/local/bin/
+COPY --from=rust /src/target/server/predicant-gateway /src/target/server/predicant /src/target/server/predicant-witness /usr/local/bin/
 COPY --from=web /web/dist /app/web
 COPY scripts/container-start.sh /app/start.sh
 RUN chmod +x /app/start.sh && useradd -m predicant

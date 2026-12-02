@@ -2,27 +2,103 @@
   "budgets": [
     {
       "budget": 25000000,
-      "cost": 24752474,
-      "shares": 37013412,
+      "cost": 24752475,
+      "shares": 37125821,
       "side": 1,
       "slippage_bps": 100
     },
     {
       "budget": 10000000,
       "cost": 9708737,
-      "shares": 23806587,
+      "shares": 23764307,
       "side": 2,
       "slippage_bps": 300
     },
     {
       "budget": 1000000000,
       "cost": 995024875,
-      "shares": 1033838256,
+      "shares": 1042761489,
       "side": 1,
       "slippage_bps": 50
     }
   ],
-  "commitment": "de927ff04f2d08a6aecc79dddc7796754b4bb92bace7748330ab78baf368a98a",
+  "challenge_thresholds": [
+    [
+      1,
+      1,
+      1
+    ],
+    [
+      2,
+      1,
+      1
+    ],
+    [
+      2,
+      2,
+      1
+    ],
+    [
+      3,
+      1,
+      1
+    ],
+    [
+      3,
+      2,
+      2
+    ],
+    [
+      3,
+      3,
+      1
+    ],
+    [
+      4,
+      1,
+      1
+    ],
+    [
+      4,
+      2,
+      2
+    ],
+    [
+      4,
+      3,
+      2
+    ],
+    [
+      4,
+      4,
+      1
+    ],
+    [
+      5,
+      1,
+      1
+    ],
+    [
+      5,
+      2,
+      2
+    ],
+    [
+      5,
+      3,
+      3
+    ],
+    [
+      5,
+      4,
+      2
+    ],
+    [
+      5,
+      5,
+      1
+    ]
+  ],
   "costs": [
     {
       "b": 100000000,
@@ -67,67 +143,326 @@
       "q_yes": "123456789"
     }
   ],
+  "created_ts": 1795000000,
   "events": {
     "balance": {
       "batch3": "EmWfh9Uoy617TFSjtzxkmiETDYJngKvRLs5iEBKfgTXA",
-      "bond1": "9emsfzjRn1XdPrsaaRrNN7AHwVNAASnJCVYBinvZD8q7",
       "borsh": "010260314704340deddf371fd42472148f248e9d1a6d1a5eb2ac3acd8b7fd5d6b2430000e40b5402000000400b1c6b00000000",
       "event_id": "e8ae6c636801191e16f34bf460bf5ed89f333079180ab89104d5104ab3327ec7",
       "market": "9s6rUCfui6hZ4ebNZF5PNNUsXuepn1k4YmHtwB6mAF9A",
-      "vote": "Fuj9iFgbk5au2B9ip4DrXw4pCbVJoquPPMgH1uX3kikn",
+      "rule_json": {
+        "account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+        "cmp": "gte",
+        "kind": "token_balance",
+        "threshold": 10000000000
+      },
+      "rule_symbolic": "rule        token_balance\naccount     7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE\nreading     amount at the first observation at or after 2026-12-11 14:40:00 UTC\n            (observation must be alone in its transaction; closed account reads 0)\nYES  iff    amount ≥ 10000000000",
+      "rule_text": "YES if SPL token account 7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE holds at or above 10000000000 (base units) when it is first read on-chain at or after 2026-12-11 14:40:00 UTC. Anyone can post the reading; the first one is final.",
+      "title": "Balance of 7UVimffx… ≥ 10000000000 at 2026-12-11 14:40:00 UTC",
+      "web_record": "3eNYYzemSccFpH7XCtnj4nuzferUhVK1g7GdRAm9t3gk",
       "yes_mint": "GThAvqGW8HAi8DDAXFDhnQKf5KGSjqxnkM7Pqv7Qonk5"
     },
     "pyth": {
       "batch3": "Hef2FpGZSjsSoG1d1vS7RsmfJQmEw3umyBMtuTvy32PB",
-      "bond1": "f6nRaUn54j4wPPqxBiR19C7rT4basVr92SwMx5F6psP",
       "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d000050d6dc01000000f8ffffff64003c00000000c90c6b00000000",
       "event_id": "adf0369c13f28004d6895f733f01da1190062b9bdf7a6721897730e0b0d2a21c",
       "market": "D3j7GxKGGfzRPyVJUQFvUUXrqSzZ4hsHAXP6GLnmD2nt",
-      "vote": "BXYVMX3rwhs7aK9HaiUXJe1tJdhJfhxNpyMDCu499E86",
+      "rule_json": {
+        "cmp": "gte",
+        "expo": -8,
+        "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+        "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+        "feed_symbol": "SOL/USD",
+        "kind": "pyth_price",
+        "max_conf_bps": 100,
+        "max_delay_secs": 60,
+        "threshold": 8000000000,
+        "threshold_display": "80.00"
+      },
+      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nreading     first PriceUpdateV2 with publish_time >= 2026-11-30 00:53:20 UTC\n            and publish_time <= close + 60s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 80.00\nINVALID     if no valid reading is posted by close + 60s + 600s",
+      "rule_text": "YES if the SOL/USD price is at or above 80.00 in the first Pyth reading published at or after 2026-11-30 00:53:20 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 60 seconds after close, and have a confidence interval no wider than 1.00% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half.",
+      "title": "SOL/USD ≥ 80.00 at 2026-11-30 00:53:20 UTC",
+      "web_record": "6pstRU7LmzdCQ5SEHUynLQA4Kb8yVdUGQUJiWRd378Cu",
       "yes_mint": "HFZdj5agfLPgSdDfxLtL7X3KwThprmBtfecj5vN2Tafx"
     },
     "pyth_lt": {
       "batch3": "DU2GfTTHS92yAFembBzkidCT9jntZU27wUf4MZfqDNFL",
-      "bond1": "sw1hGdMGRsSh58eL3emLc5qK8FPRj9kL8YNNtGTo3fG",
       "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d0385fffffffffffffffefffffffa00100e0000bbc3336900000000",
       "event_id": "2e25a6722793adf23e219ebeb47cbd21d82395d62ad2342fccdaa10401b2a76d",
       "market": "549b8F1RnFfhKf95etx5WtqM4UFgK3vc8zYda5i6DS7s",
-      "vote": "AeWK3ttgHqbMKRRt4u4EcokN5uzDZ6vEWdx6tKeK1Wda",
+      "rule_json": {
+        "cmp": "lt",
+        "expo": -2,
+        "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+        "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+        "feed_symbol": "SOL/USD",
+        "kind": "pyth_price",
+        "max_conf_bps": 250,
+        "max_delay_secs": 3600,
+        "threshold": -123,
+        "threshold_display": "-1.23"
+      },
+      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nreading     first PriceUpdateV2 with publish_time >= 2025-12-06 05:48:43 UTC\n            and publish_time <= close + 3600s, verified by the Pyth receiver\n            conf <= 2.50% of price; earliest valid reading replaces later ones\nYES  iff    price < -1.23\nINVALID     if no valid reading is posted by close + 3600s + 600s",
+      "rule_text": "YES if the SOL/USD price is below -1.23 in the first Pyth reading published at or after 2025-12-06 05:48:43 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 3600 seconds after close, and have a confidence interval no wider than 2.50% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half.",
+      "title": "SOL/USD < -1.23 at 2025-12-06 05:48:43 UTC",
+      "web_record": "6k9AZy2eNLLqGbqGy799thAgpdYDymMvWRVPHjk6pHjh",
       "yes_mint": "9fD5uTmNd9pwTMWYTBj2yXWJGcPQZbERXLkiBqPWbz3y"
     },
-    "question": {
-      "batch3": "o13zytES8os6DmjkxDjJvwknAKDh4x7d43sdBUdWHk7",
-      "bond1": "FyVzz1AS3ysDgiSfvUtPvdQuUxA6GRrqx4uevnrW1rLH",
-      "borsh": "01034c00000057696c6c2074686520536f6c616e6120466f756e646174696f6e20616e6e6f756e636520746865206861636b6174686f6e2077696e6e657273206265666f726520323032372d30312d31353f0f000000736f6c616e612e6f72672f6e657773002d310100000000804d2b6b00000000",
-      "event_id": "3ae456dfff64eb1fad4085ad8245d4918153110b7be312a3ef7804787554e13f",
-      "market": "7N5Xkz66w6ou8md8XPsEWvKvWUxhM7CUipzmRkJoNfzd",
-      "vote": "922toaeQqdGEA8SHikm2MBnXyL6WiVuCZFFiFAxZwgAn",
-      "yes_mint": "3QZjc8A9Ztw852VJSb9L8x2XuNwia2MRpx85SvB5zZp9"
-    },
-    "question_utf8": {
-      "batch3": "9TQ8S4t2Ai9goWaGgzmsTSBfVDqPksJM1dFn3AHbQ6yp",
-      "bond1": "7EwM1kdpoFTTfMZu7qrDFGg4JHp3m6ANeW4gNTPniGPR",
-      "borsh": "010310000000436166c3a920e289a5203320e298953f000000000100000000000000814d2b6b00000000",
-      "event_id": "5d6ff851ec45a22ffe8b563391ca7b14b15b82d284e9c7b9c18dadd51c7db119",
-      "market": "4nm5JLQudCNJkp5JWrwmjvc1fSnBvhdUQ4Tf6KrdDPMP",
-      "vote": "BMQKCwVXVNCTpzD9BStBahhzGAiFu3A31CHa6QapCbyv",
-      "yes_mint": "261a44RQUMiXo25ZMtLFyvHcLhHRuXFL2BAdskVsim8u"
+    "pyth_ne": {
+      "batch3": "FvpHKGhmJ2dMXcPZGXDcWpP6w19oYrNsdjgmxXUgENfV",
+      "borsh": "0100ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d0505000000000000000000000001000100000040c3336900000000",
+      "event_id": "aaf0861919653d00c9c1a63d8ffca2dc9da23ed1ed88d368cb29233b93b57c74",
+      "market": "9DgiSzicREJr9YnvYzj25PRSQAxMaV5EztNN6MSuJcRX",
+      "rule_json": {
+        "cmp": "ne",
+        "expo": 0,
+        "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+        "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+        "feed_symbol": "SOL/USD",
+        "kind": "pyth_price",
+        "max_conf_bps": 1,
+        "max_delay_secs": 1,
+        "threshold": 5,
+        "threshold_display": "5"
+      },
+      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nreading     first PriceUpdateV2 with publish_time >= 2025-12-06 05:46:40 UTC\n            and publish_time <= close + 1s, verified by the Pyth receiver\n            conf <= 0.01% of price; earliest valid reading replaces later ones\nYES  iff    price ≠ 5\nINVALID     if no valid reading is posted by close + 1s + 600s",
+      "rule_text": "YES if the SOL/USD price is anything but 5 in the first Pyth reading published at or after 2025-12-06 05:46:40 UTC. The reading must be verified on-chain by the Pyth receiver program, published no later than 1 seconds after close, and have a confidence interval no wider than 0.01% of the price. If several readings are posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles INVALID and every YES and NO token redeems for half.",
+      "title": "SOL/USD ≠ 5 at 2025-12-06 05:46:40 UTC",
+      "web_record": "28jCQLyZE3TCB4SYZjPqm7ptKRFdXonNHppaskKB7dZF",
+      "yes_mint": "BFiv41TSU8ajw4ZjcA6UpZk1pmGfF9zm8SvP6yeWTgzG"
     },
     "supply": {
       "batch3": "4pbLDFqJnzVUg4pDZuumYH4pbj9YC9ei7Mp7RW71CHGL",
-      "bond1": "2bi1LbBSm93ZxWvBxdMK6F22mc5wZ6P9fsVKt17DFzNx",
       "borsh": "01013b442cb3912157f13a933d0134282d032b5ffecd01a2dbf1b7790608df002ea7010010a5d4e800000000d2496b00000000",
       "event_id": "71234db01ccef8063d3466834371cc67121b2a7ac230d78cc439187191fbe286",
       "market": "3jrDuCRMHyjw8uKiTmixn7AQiebfQmELFk4uRNUg7qC5",
-      "vote": "6aydvMRhz8zaNeqZyFtX1FXbLjiRkencasTTGaNENUtg",
+      "rule_json": {
+        "cmp": "gt",
+        "kind": "token_supply",
+        "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+        "threshold": 1000000000000
+      },
+      "rule_symbolic": "rule        token_supply\nmint        4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU\nreading     supply at the first observation at or after 2027-01-15 08:00:00 UTC\n            (observation must be alone in its transaction; closed mint reads 0)\nYES  iff    supply > 1000000000000",
+      "rule_text": "YES if the total supply of SPL mint 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU is above 1000000000000 (base units) when it is first read on-chain at or after 2027-01-15 08:00:00 UTC. Anyone can post the reading; the first one is final.",
+      "title": "Supply of 4zMMC9sr… > 1000000000000 at 2027-01-15 08:00:00 UTC",
+      "web_record": "61u2x6KmQCRhaBNMbDXZymtxx9nn5AoBHmnYdw8E3QPK",
       "yes_mint": "9erPuAmcXuP419nD51rqCDDJ6vxzKD5MDrt5eFFYL2w1"
+    },
+    "web_espn": {
+      "batch3": "457RdtC33V1QKenri4vB5AErA3eDMCztF1R6KrtEG5Mq",
+      "borsh": "01045400000068747470733a2f2f736974652e6170692e6573706e2e636f6d2f617069732f736974652f76322f73706f7274732f6261736b657462616c6c2f6e62612f73756d6d6172793f6576656e743d3430313730343536370101002c0000002f6865616465722f636f6d7065746974696f6e732f302f7374617475732f747970652f636f6d706c65746564040000007472756501220000002f6865616465722f636f6d7065746974696f6e732f302f636f6d70657469746f7273120000002f7465616d2f616262726576696174696f6e0500000022424f5322070000002f77696e6e657200040000007472756504000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbccccccccccccccccccccccccccccccccccccccccdddddddddddddddddddddddddddddddddddddddd032c010000805101000060163c6b00000000",
+      "event_id": "49584e016ae837a3f4f8b977f724d1524dcdd0fa12bae276248a15a35ae8bb88",
+      "market": "8gnumJWV3L26ofTbQZpAVap8kapGS3gTD5HqQGgeMbz2",
+      "rule_json": {
+        "challenge_threshold": 2,
+        "check": {
+          "guard": {
+            "equals": "true",
+            "select": {
+              "pointer": "/header/competitions/0/status/type/completed",
+              "type": "pointer"
+            }
+          },
+          "select": {
+            "array": "/header/competitions/0/competitors",
+            "field": "/winner",
+            "key": "/team/abbreviation",
+            "key_value": "\"BOS\"",
+            "type": "find"
+          },
+          "test": {
+            "type": "equals",
+            "value": "true"
+          },
+          "type": "json"
+        },
+        "check_text": "the response is strict JSON and in the list at /header/competitions/0/competitors, the one item whose /team/abbreviation is \"BOS\" (no match or several matches make the page unreadable), its value at /winner is exactly true (the page only counts once the value at /header/competitions/0/status/type/completed is true)",
+        "grace_secs": 86400,
+        "host": "site.api.espn.com",
+        "kind": "web_proof",
+        "max_age_secs": 300,
+        "mode": "final_result",
+        "threshold": 3,
+        "url": "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401704567",
+        "witnesses": [
+          "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "0xcccccccccccccccccccccccccccccccccccccccc",
+          "0xdddddddddddddddddddddddddddddddddddddddd"
+        ]
+      },
+      "rule_symbolic": "rule        web_proof\nrequest     GET https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401704567  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/header/competitions/0/status/type/completed\") == true\n            (unreadable or failed fetches are never evidence either way)\ncheck       json_pointer(only(item in json_pointer(\"/header/competitions/0/competitors\") where item/team/abbreviation == \"BOS\"), \"/winner\") == true\nwitnesses   3 of 4:\n              0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n              0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n              0xcccccccccccccccccccccccccccccccccccccccc\n              0xdddddddddddddddddddddddddddddddddddddddd\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2026-11-18 11:06:40 UTC, posted by close + 86400s; first evidence stops trading\nINVALID     no evidence by close + 86400s\nbond        evidence and challenge each lock max(10 tokens, 2% of vault)\nchallenge   >= 2 witnesses sign the opposite, fetched within 60s of the claim's readings\nre-check    30 min of fresh evidence: claim side only -> claim stands, challenger's bond to claimant;\n            otherwise -> INVALID, both bonds returned",
+      "rule_text": "This market reads a final record. YES if at least 3 of these 4 registered witnesses sign that fetching https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401704567 (plain GET, no login) returned a successful response where the response is strict JSON and in the list at /header/competitions/0/competitors, the one item whose /team/abbreviation is \"BOS\" (no match or several matches make the page unreadable), its value at /winner is exactly true (the page only counts once the value at /header/competitions/0/status/type/completed is true); NO if they sign that it did not. Either can be posted from now until 1 day after 2027-01-04 22:00:00 UTC; the first one stops trading. Readings must be posted within 300 seconds of being fetched. If no readable evidence arrives in time (for example the site was down), the market settles INVALID and every token redeems for half. Whoever posts evidence locks a bond. During the challenge window, 2 of the listed witnesses can contradict it with readings from the same minute (the challenger locks a matching bond); fresh readings over the next 30 minutes then decide: if the source returns to the claim, the claim stands and the challenger's bond goes to the claimant; otherwise the source contradicted itself and the market settles INVALID with both bonds returned. Nobody votes or judges. Witnesses: 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, 0xcccccccccccccccccccccccccccccccccccccccc, 0xdddddddddddddddddddddddddddddddddddddddd.",
+      "title": "site.api.espn.com — /header/competitions/0/competitors[/team/abbreviation=\"BOS\"]/winner = true by 2027-01-04 22:00:00 UTC",
+      "web_record": "Ae3gZN79fjrGXZx2gPxTWson3jM4yE4KLCQ6fcUG4xkM",
+      "yes_mint": "GMFbhAT4WA8oS7fZHPKtvz9WvqgdmjndpW7YZ8QaXK9V"
+    },
+    "web_number": {
+      "batch3": "5SNk9hvAYyhmfQZFAAjXYABphQScJC7kxNghCWpWAJxR",
+      "borsh": "01043900000068747470733a2f2f6170692e776561746865722e676f762f73746174696f6e732f4b4e59432f6f62736572766174696f6e732f6c61746573740100001d0000002f70726f706572746965732f74656d70657261747572652f76616c7565010083ffffffffffffff01010100000001010101010101010101010101010101010101010158020000201c000001009d3d6b00000000",
+      "event_id": "8d2fce9c42795d57bc5dabfa268ff94139a4e640419b41b7c597f0a68b3bf5c7",
+      "market": "9CVs3VDtCzZjSubWoFT8XiTw5UsqKmsLwiXLjXzPhXKK",
+      "rule_json": {
+        "challenge_threshold": 1,
+        "check": {
+          "guard": null,
+          "select": {
+            "pointer": "/properties/temperature/value",
+            "type": "pointer"
+          },
+          "test": {
+            "allow_string": true,
+            "cmp": "gte",
+            "decimals": 1,
+            "type": "number",
+            "value": -125
+          },
+          "type": "json"
+        },
+        "check_text": "the response is strict JSON and the value at /properties/temperature/value is a number (or a string holding a plain decimal) at or above -12.5",
+        "grace_secs": 7200,
+        "host": "api.weather.gov",
+        "kind": "web_proof",
+        "max_age_secs": 600,
+        "mode": "before_deadline",
+        "threshold": 1,
+        "url": "https://api.weather.gov/stations/KNYC/observations/latest",
+        "witnesses": [
+          "0x0101010101010101010101010101010101010101"
+        ]
+      },
+      "rule_symbolic": "rule        web_proof\nrequest     GET https://api.weather.gov/stations/KNYC/observations/latest  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body)\n            (unreadable or failed fetches are never evidence either way)\ncheck       fixed_point(number_or_numeric_string(json_pointer(\"/properties/temperature/value\")), 1) ≥ -125\nwitnesses   1 of 1:\n              0x0101010101010101010101010101010101010101\nfreshness   posted_at - fetched_at <= 600s\nmode        before_deadline\nYES  iff    >= 1 witnesses sign check == true, fetched in [2026-11-18 11:06:40 UTC, 2027-01-06 01:46:40 UTC)\nNO   iff    >= 1 witnesses sign check == false, fetched >= 2027-01-06 01:46:40 UTC,\n            posted in [close + 600s, close + 7200s]\nINVALID     no evidence by close + 7200s\nbond        evidence and challenge each lock max(10 tokens, 2% of vault)\nchallenge   >= 1 witnesses sign the opposite, fetched within 60s of the claim's readings\nre-check    30 min of fresh evidence: claim side only -> claim stands, challenger's bond to claimant;\n            otherwise -> INVALID, both bonds returned",
+      "rule_text": "YES if at least 1 of these 1 registered witnesses sign that, before 2027-01-06 01:46:40 UTC, fetching https://api.weather.gov/stations/KNYC/observations/latest (plain GET, no login) returned a successful response where the response is strict JSON and the value at /properties/temperature/value is a number (or a string holding a plain decimal) at or above -12.5. NO if they sign that it did not, fetched after 2027-01-06 01:46:40 UTC and posted within 2 hours of it. Readings must be posted within 600 seconds of being fetched. If no readable evidence arrives in time (for example the site was down), the market settles INVALID and every token redeems for half. Whoever posts evidence locks a bond. During the challenge window, 1 of the listed witnesses can contradict it with readings from the same minute (the challenger locks a matching bond); fresh readings over the next 30 minutes then decide: if the source returns to the claim, the claim stands and the challenger's bond goes to the claimant; otherwise the source contradicted itself and the market settles INVALID with both bonds returned. Nobody votes or judges. Witnesses: 0x0101010101010101010101010101010101010101.",
+      "title": "api.weather.gov — /properties/temperature/value ≥ -12.5 by 2027-01-06 01:46:40 UTC",
+      "web_record": "FGTJzvS2DCnBrmzjDibGat6m6VxweQjXMkuEWLnWdkjA",
+      "yes_mint": "4icpQWv5bkyGckmm3s46m4QVSCxLQT8VyDKnG4WV1MWN"
+    },
+    "web_text": {
+      "batch3": "DGaLBMJY9DaYN2kNKTA64rGkvwyMgKur6KcbGnhi5VgV",
+      "borsh": "01041f00000068747470733a2f2f6578616d706c652e6f72672f6e6577732f6c61756e636800120000004c61756e6368656420e29c9320436166c3a90c0000004578616d706c65204e6577730100030000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333330278000000100e000001c08f3a6b00000000",
+      "event_id": "362c6b02db8cb41f3744fc28f53f0d00f3535240d5a09b793437e6bfa744d336",
+      "market": "A6fvc9rXKjWiAHRiaPBMZgKE1xpSJ6LPopVJ6EFi13pE",
+      "rule_json": {
+        "challenge_threshold": 2,
+        "check": {
+          "case_insensitive": false,
+          "marker": "Example News",
+          "text": "Launched ✓ Café",
+          "type": "text_contains",
+          "visible": true
+        },
+        "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"Launched ✓ Café\" (case-sensitive); a page without \"Example News\" on it doesn't count",
+        "grace_secs": 3600,
+        "host": "example.org",
+        "kind": "web_proof",
+        "max_age_secs": 120,
+        "mode": "before_deadline",
+        "threshold": 2,
+        "url": "https://example.org/news/launch",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333"
+        ]
+      },
+      "rule_symbolic": "rule        web_proof\nrequest     GET https://example.org/news/launch  (no cookies, no redirects)\nreadable    http_status in 200..299 and nfc(visible_text(body)) contains \"Example News\"\n            (unreadable or failed fetches are never evidence either way)\ncheck       nfc(visible_text(body)) contains \"Launched ✓ Café\"\nwitnesses   2 of 3:\n              0x1111111111111111111111111111111111111111\n              0x2222222222222222222222222222222222222222\n              0x3333333333333333333333333333333333333333\nfreshness   posted_at - fetched_at <= 120s\nmode        before_deadline\nYES  iff    >= 2 witnesses sign check == true, fetched in [2026-11-18 11:06:40 UTC, 2027-01-03 18:13:20 UTC)\nNO   iff    >= 2 witnesses sign check == false, fetched >= 2027-01-03 18:13:20 UTC,\n            posted in [close + 120s, close + 3600s]\nINVALID     no evidence by close + 3600s\nbond        evidence and challenge each lock max(10 tokens, 2% of vault)\nchallenge   >= 2 witnesses sign the opposite, fetched within 60s of the claim's readings\nre-check    30 min of fresh evidence: claim side only -> claim stands, challenger's bond to claimant;\n            otherwise -> INVALID, both bonds returned",
+      "rule_text": "YES if at least 2 of these 3 registered witnesses sign that, before 2027-01-03 18:13:20 UTC, fetching https://example.org/news/launch (plain GET, no login) returned a successful response where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Launched ✓ Café\" (case-sensitive); a page without \"Example News\" on it doesn't count. NO if they sign that it did not, fetched after 2027-01-03 18:13:20 UTC and posted within 1 hour of it. Readings must be posted within 120 seconds of being fetched. If no readable evidence arrives in time (for example the site was down), the market settles INVALID and every token redeems for half. Whoever posts evidence locks a bond. During the challenge window, 2 of the listed witnesses can contradict it with readings from the same minute (the challenger locks a matching bond); fresh readings over the next 30 minutes then decide: if the source returns to the claim, the claim stands and the challenger's bond goes to the claimant; otherwise the source contradicted itself and the market settles INVALID with both bonds returned. Nobody votes or judges. Witnesses: 0x1111111111111111111111111111111111111111, 0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333.",
+      "title": "example.org — page shows \"Launched ✓ Café\" by 2027-01-03 18:13:20 UTC",
+      "web_record": "4ahANJ4DKb9wBrQVVtfPx2xmSzZHvC62Rvpmjw5xz1vH",
+      "yes_mint": "88DnoyGoB4bMjcdXcqkQwVqZg9HSGGvPxLyKvkz38vXh"
     }
   },
+  "fees": [
+    {
+      "amount": "500000",
+      "den": "1000000000000",
+      "fee": "5000",
+      "num": "500000000000",
+      "rate_bps": 200
+    },
+    {
+      "amount": "1000000",
+      "den": "1000000000000",
+      "fee": "10000",
+      "num": "500000000000",
+      "rate_bps": 200
+    },
+    {
+      "amount": "950000",
+      "den": "1000000000000",
+      "fee": "950",
+      "num": "950000000000",
+      "rate_bps": 200
+    },
+    {
+      "amount": "50000",
+      "den": "1000000000000",
+      "fee": "950",
+      "num": "50000000000",
+      "rate_bps": 200
+    },
+    {
+      "amount": "123456789",
+      "den": "1000000000000",
+      "fee": "3307423",
+      "num": "617283950617",
+      "rate_bps": 700
+    },
+    {
+      "amount": "1",
+      "den": "1000000000000",
+      "fee": "1",
+      "num": "999999999999",
+      "rate_bps": 700
+    },
+    {
+      "amount": "7",
+      "den": "1000000000000",
+      "fee": "1",
+      "num": "1",
+      "rate_bps": 1
+    },
+    {
+      "amount": "10000000",
+      "den": "1000000000000",
+      "fee": "200000",
+      "num": "0",
+      "rate_bps": 200
+    },
+    {
+      "amount": "10000000",
+      "den": "1000000000000",
+      "fee": "0",
+      "num": "1000000000000",
+      "rate_bps": 200
+    },
+    {
+      "amount": "0",
+      "den": "1000000000000",
+      "fee": "0",
+      "num": "400000000000",
+      "rate_bps": 200
+    },
+    {
+      "amount": "999999999999",
+      "den": "1000000000000",
+      "fee": "0",
+      "num": "333333333334",
+      "rate_bps": 0
+    },
+    {
+      "amount": "18446744073709",
+      "den": "1000000000000",
+      "fee": "220807526562",
+      "num": "734000000001",
+      "rate_bps": 450
+    }
+  ],
   "mixed": {
     "fills": [
       {
         "amount": 19392136,
-        "fee": 193922,
+        "fee": 137140,
         "state": 1
       },
       {
@@ -147,12 +482,12 @@
       },
       {
         "amount": 4248828,
-        "fee": 42489,
+        "fee": 54890,
         "state": 1
       },
       {
         "amount": 1770344,
-        "fee": 17704,
+        "fee": 22871,
         "state": 1
       }
     ],
@@ -204,13 +539,20 @@
       "subsidy": 241896009
     }
   ],
+  "pdas": {
+    "host": "Site.API.ESPN.com",
+    "host_hash": "4c8e2881f0d6f042131f7e5f021ca6602003dd432dbb30232b646807462a59e9",
+    "source": "JBds2DMCoKjQsL4qLPorv6zM6dP1AtymZT19G8pEkf3J",
+    "witness": "6N4btLwY2MwtJfzyZQCC7yqg8ZaVvFitsJLqDLKPjDDz",
+    "witness_address": "4a62316623ad457f02cdc5d997ded67a383ec569"
+  },
   "quote_31_pending_ok": true,
   "quotes": [
     {
       "alone": {
         "amount": 16220028,
         "avg_price": 0.64880112,
-        "fee": 162201,
+        "fee": 113930,
         "is_buy": true,
         "mask": 0,
         "price_no_e12": 351022386874,
@@ -218,7 +560,7 @@
         "price_yes_e12": 648801092097,
         "shares": 25000000,
         "side": 1,
-        "suggested_limit": 16546051
+        "suggested_limit": 16497297
       },
       "is_buy": true,
       "shares": 25000000,
@@ -227,7 +569,7 @@
       "with_pending": {
         "amount": 16329788,
         "avg_price": 0.65319152,
-        "fee": 163298,
+        "fee": 113267,
         "is_buy": true,
         "mask": 0,
         "price_no_e12": 347427200617,
@@ -235,14 +577,14 @@
         "price_yes_e12": 653191517178,
         "shares": 25000000,
         "side": 1,
-        "suggested_limit": 16658016
+        "suggested_limit": 16607485
       }
     },
     {
       "alone": {
         "amount": 10249311,
         "avg_price": 0.40997244,
-        "fee": 102494,
+        "fee": 120948,
         "is_buy": true,
         "mask": 0,
         "price_no_e12": 409972405519,
@@ -250,7 +592,7 @@
         "price_yes_e12": 590140982274,
         "shares": 25000000,
         "side": 2,
-        "suggested_limit": 10558841
+        "suggested_limit": 10577664
       },
       "is_buy": true,
       "shares": 25000000,
@@ -259,7 +601,7 @@
       "with_pending": {
         "amount": 10130671,
         "avg_price": 0.40522684,
-        "fee": 101307,
+        "fee": 120510,
         "is_buy": true,
         "mask": 0,
         "price_no_e12": 405226831585,
@@ -267,14 +609,14 @@
         "price_yes_e12": 594478060798,
         "shares": 25000000,
         "side": 2,
-        "suggested_limit": 10436617
+        "suggested_limit": 10456204
       }
     },
     {
       "alone": {
         "amount": 1849372,
         "avg_price": 0.6164573333333333,
-        "fee": 18494,
+        "fee": 14187,
         "is_buy": false,
         "mask": 0,
         "price_no_e12": 383540307429,
@@ -282,7 +624,7 @@
         "price_yes_e12": 616457627459,
         "shares": 3000000,
         "side": 1,
-        "suggested_limit": 1812570
+        "suggested_limit": 1816834
       },
       "is_buy": false,
       "shares": 3000000,
@@ -291,7 +633,7 @@
       "with_pending": {
         "amount": 1863479,
         "avg_price": 0.6211596666666667,
-        "fee": 18635,
+        "fee": 14120,
         "is_buy": false,
         "mask": 0,
         "price_no_e12": 378844329929,
@@ -299,14 +641,14 @@
         "price_yes_e12": 621159946517,
         "shares": 3000000,
         "side": 1,
-        "suggested_limit": 1826396
+        "suggested_limit": 1830866
       }
     },
     {
       "alone": {
         "amount": 378822,
         "avg_price": 0.378822,
-        "fee": 3789,
+        "fee": 4707,
         "is_buy": false,
         "mask": 0,
         "price_no_e12": 378822947703,
@@ -314,7 +656,7 @@
         "price_yes_e12": 621177289922,
         "shares": 1000000,
         "side": 2,
-        "suggested_limit": 375033
+        "suggested_limit": 374115
       },
       "is_buy": false,
       "shares": 1000000,
@@ -323,7 +665,7 @@
       "with_pending": {
         "amount": 374177,
         "avg_price": 0.374177,
-        "fee": 3742,
+        "fee": 4684,
         "is_buy": false,
         "mask": 0,
         "price_no_e12": 374177277190,
@@ -331,10 +673,23 @@
         "price_yes_e12": 625849731476,
         "shares": 1000000,
         "side": 2,
-        "suggested_limit": 370435
+        "suggested_limit": 369493
       }
     }
   ],
+  "retired_question": {
+    "close_ts": 1798000000,
+    "rule_json": {
+      "kind": "question",
+      "proposal_bond": 5,
+      "retired": true,
+      "source": "example.org",
+      "text": "Will \"it\" ship?"
+    },
+    "rule_symbolic": "rule        retired_question\nresult      INVALID after 2026-12-23 04:26:40 UTC (every token pays 0.5)",
+    "rule_text": "\"Will \"it\" ship?\" This kind of market (decided by votes) is retired. Nobody decides it: after 2026-12-23 04:26:40 UTC it settles INVALID and every YES and NO token redeems for half.",
+    "title": "Will \"it\" ship?"
+  },
   "splits": [
     {
       "b": 50000000,
@@ -383,7 +738,7 @@
   ],
   "state_6200": {
     "b": 100000000,
-    "fee_bps": 100,
+    "fee_bps": 200,
     "q_no": "0",
     "q_yes": "48954822"
   },
@@ -407,5 +762,43 @@
     ],
     "mask": 2,
     "price_yes_e12": 597441856735
-  }
+  },
+  "witness": [
+    {
+      "address": "4a62316623ad457f02cdc5d997ded67a383ec569",
+      "borsh": "025400000068747470733a2f2f736974652e6170692e6573706e2e636f6d2f617069732f736974652f76322f73706f7274732f6261736b657462616c6c2f6e62612f73756d6d6172793f6576656e743d3430313730343536370101002c0000002f6865616465722f636f6d7065746974696f6e732f302f7374617475732f747970652f636f6d706c65746564040000007472756501220000002f6865616465722f636f6d7065746974696f6e732f302f636f6d70657469746f7273120000002f7465616d2f616262726576696174696f6e0500000022424f5322070000002f77696e6e657200040000007472756524903a6b00000000c8005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a040000007472756501",
+      "content_sha256": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "digest": "4617ce4ead4b1f04bef52195037259655cc843d40f4026c21cb062758d85aa1e",
+      "extracted": "true",
+      "fetched_at": 1799000100,
+      "http_status": 200,
+      "result": 1,
+      "signature": "ebeea1b49b0774862a8e2bcf2ce58848d969b0311fe705d41eae208fcd6483961a6d649b2ce442d93fc1a174a9b9e2edb71f23d91c01b2fd2ec41a2ae30b3f5d1c",
+      "spec": "web_espn"
+    },
+    {
+      "address": "4a62316623ad457f02cdc5d997ded67a383ec569",
+      "borsh": "021f00000068747470733a2f2f6578616d706c652e6f72672f6e6577732f6c61756e636800120000004c61756e6368656420e29c9320436166c3a90c0000004578616d706c65204e657773010025903a6b00000000c8005b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b120000004c61756e6368656420e29c9320436166c3a901",
+      "content_sha256": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b",
+      "digest": "ffb9187f85479b2859c51b4eb6e26d36549b529cafd4b9233b022f9cfbc98f41",
+      "extracted": "Launched ✓ Café",
+      "fetched_at": 1799000101,
+      "http_status": 200,
+      "result": 1,
+      "signature": "bc4a0d205238c0ceb72f24bb3b217c514afe329307521345df8abb5391f1cea272d3203f92d14947e16e3f365daeb66ece8cdd1ca6a6ce814aae18f7f11d80131c",
+      "spec": "web_text"
+    },
+    {
+      "address": "4a62316623ad457f02cdc5d997ded67a383ec569",
+      "borsh": "025400000068747470733a2f2f736974652e6170692e6573706e2e636f6d2f617069732f736974652f76322f73706f7274732f6261736b657462616c6c2f6e62612f73756d6d6172793f6576656e743d3430313730343536370101002c0000002f6865616465722f636f6d7065746974696f6e732f302f7374617475732f747970652f636f6d706c65746564040000007472756501220000002f6865616465722f636f6d7065746974696f6e732f302f636f6d70657469746f7273120000002f7465616d2f616262726576696174696f6e0500000022424f5322070000002f77696e6e657200040000007472756526903a6b00000000c8005c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c0500000066616c736502",
+      "content_sha256": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "digest": "1cdfa8422ea90d61a3210b9c82965c841aeffa96d4f7bb51a0f3be962b5cdee1",
+      "extracted": "false",
+      "fetched_at": 1799000102,
+      "http_status": 200,
+      "result": 2,
+      "signature": "137d6f08252a683d4be052e8f3e6325a5af1abdb3e75325e1cd606c51eea4f0a52a26c84422464cfd65a51f9badc0e477e21def71b920fe9a4a46bcc8b6e06da1b",
+      "spec": "web_espn"
+    }
+  ]
 }

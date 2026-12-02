@@ -87,8 +87,15 @@ pub fn check_url(raw: &str) -> Result<(url::Url, String), FetchError> {
     Ok((u, host))
 }
 
-/// Fetch `raw` (at most `max_bytes`), or say why not.
-pub async fn fetch(raw: &str, max_bytes: usize, timeout: Duration) -> Result<Fetched, FetchError> {
+/// Statuses that mean "this network is blocked", worth retrying by another route.
+pub fn looks_blocked(status: u16) -> bool {
+    matches!(status, 401 | 403 | 429 | 451 | 503)
+}
+
+/// Fetch `raw` (at most `max_bytes`), or say why not. With `proxy` (a
+/// `socks5://` URL, e.g. a local WARP tunnel), the request leaves through it;
+/// the address is still resolved, checked and pinned here first.
+pub async fn fetch(raw: &str, max_bytes: usize, timeout: Duration, proxy: Option<&str>) -> Result<Fetched, FetchError> {
     let (u, host) = check_url(raw)?;
     let addrs: Vec<SocketAddr> = tokio::time::timeout(Duration::from_secs(5), tokio::net::lookup_host((host.as_str(), 443)))
         .await
@@ -102,7 +109,14 @@ pub async fn fetch(raw: &str, max_bytes: usize, timeout: Duration) -> Result<Fet
     if let Some(bad) = addrs.iter().find(|a| !is_public(a.ip())) {
         return Err(FetchError::Refused(format!("{host} resolves to a non-public address {}", bad.ip())));
     }
-    let client = reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder();
+    if let Some(p) = proxy {
+        // socks5:// (not socks5h://): the proxy gets the address we checked, not the name.
+        builder = builder.proxy(reqwest::Proxy::all(p).map_err(|e| FetchError::Failed(format!("proxy: {e}")))?);
+    } else {
+        builder = builder.no_proxy();
+    }
+    let client = builder
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .resolve(&host, addrs[0])
