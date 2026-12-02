@@ -1,36 +1,13 @@
-import { Check, Copy, Cube, Robot, Terminal, Plugs } from "@phosphor-icons/react";
-import { ReactNode, useState } from "react";
+import { Cube, HandCoins, Robot, Terminal, Plugs } from "@phosphor-icons/react";
+import { lazy, ReactNode, Suspense } from "react";
 import { ExplorerLink } from "../components/bits";
+import { CodeBlock } from "../components/CodeBlock";
 import { config } from "../lib/config";
 import { PROGRAM_ID } from "../lib/constants";
 import { useData } from "../lib/data";
 
-function CodeBlock({ code, label }: { code: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="relative min-w-0">
-      <pre className="code" aria-label={label}>
-        {code}
-      </pre>
-      <button
-        type="button"
-        aria-label={copied ? "Copied" : `Copy ${label}`}
-        className="absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-md text-muted transition-colors hover:bg-white/10 hover:text-ink"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(code);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1600);
-          } catch {
-            /* clipboard blocked */
-          }
-        }}
-      >
-        {copied ? <Check size={16} style={{ color: "var(--yes)" }} /> : <Copy size={16} />}
-      </button>
-    </div>
-  );
-}
+// The Swig SDK is only needed here, so it loads with this section.
+const AgentBudget = lazy(() => import("../components/AgentBudget").then((m) => ({ default: m.AgentBudget })));
 
 function Way({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
@@ -84,6 +61,12 @@ export function AgentsPage() {
       </header>
 
       <div className="mt-12">
+        <Way icon={<HandCoins size={26} aria-hidden />} title="Give an agent a budget">
+          <Suspense fallback={<div className="skel h-[180px]" />}>
+            <AgentBudget />
+          </Suspense>
+        </Way>
+
         <Way icon={<Plugs size={26} aria-hidden />} title="REST and live stream">
           <p className="text-soft">
             Reads include the slot they reflect and every on-chain address involved, so any answer can be checked against RPC. Amounts are integers in base units; prices are 0
@@ -124,6 +107,15 @@ curl -X POST ${base}/v1/tx/order \\
               </li>
             ))}
           </ul>
+          <p className="text-soft">
+            Trading for a person with a budget they gave it above: the agent asks <span className="num text-ink">build_order</span> for an order with the owner set to their
+            agent wallet&apos;s funds address, then hands the transaction to the agent tool, which wraps it so the wallet signs within the budget and the agent signs and pays the fee.
+          </p>
+          <CodeBlock
+            label="Send an MCP order under a budget"
+            code={`# tx = the "transaction" field from build_order (owner = the funds address)
+npx tsx tools/agent/cli.ts wrap --swig <agent wallet> --tx "$tx"`}
+          />
         </Way>
 
         <Way icon={<Terminal size={26} aria-hidden />} title="Command line">

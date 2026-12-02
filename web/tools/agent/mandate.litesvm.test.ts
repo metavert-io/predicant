@@ -18,7 +18,8 @@ import { getSigningFnForSecp256r1PrivateKey, Swig } from "@swig-wallet/classic";
 import { FailedTransactionMetadata, LiteSVM } from "litesvm";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { sha256 } from "@noble/hashes/sha2";
+import { describe, expect, it, vi } from "vitest";
 import { ChainSource } from "../../src/lib/chain";
 import { FEEDS, PROGRAM_ID, TOKEN_PROGRAM } from "../../src/lib/constants";
 import { eventId, type EventSpec } from "../../src/lib/eventspec";
@@ -43,6 +44,7 @@ import {
   withdrawIxs,
   wrapForAgent,
 } from "../../src/lib/mandate";
+import { passkeySigner } from "../../src/lib/passkey";
 import * as pda from "../../src/lib/pda";
 import type { MarketView } from "../../src/lib/types";
 import { agentTransaction, type Mandate } from "./lib";
@@ -269,5 +271,54 @@ describe.skipIf(!ready)("agent mandate in LiteSVM (Predicant + Swig programs)", 
     h.ok([ownerBudget(), ...(await revokeIxs(h.swig(config), roleId, owner()))], [h.payer]);
     expect(readMandates(h.swig(config), mint)).toHaveLength(0);
     await expect(wrapForAgent(h.swig(config), agent.publicKey, [])).rejects.toThrow(/no mandate/);
+  });
+
+  it("accepts the owner's approval in WebAuthn form, as the page's passkey signer sends it", async () => {
+    const h = new Harness();
+    const mint = Keypair.generate().publicKey;
+    h.put(mint, TOKEN_PROGRAM, mintData(h.payer.publicKey, 10_000n * USDC));
+    const secret = p256.utils.randomPrivateKey();
+    const ownerPublicKey = compressP256(p256.getPublicKey(secret, false));
+    const id = newSwigId();
+    const made = await createWalletIxs({ payer: h.payer.publicKey, id, ownerPublicKey, mint });
+    h.ok(made.ixs, [h.payer]);
+
+    // A software authenticator: what a browser returns from navigator.credentials.get
+    // (authenticator data, client data JSON with the challenge and origin, a DER signature).
+    const authenticator = (key: Uint8Array) => ({
+      get: async ({ publicKey }: { publicKey: { challenge: Uint8Array; rpId: string } }) => {
+        const clientData = new TextEncoder().encode(
+          JSON.stringify({ type: "webauthn.get", challenge: Buffer.from(publicKey.challenge).toString("base64url"), origin: "http://localhost:4880", crossOrigin: false }),
+        );
+        const authData = new Uint8Array([...sha256(new TextEncoder().encode(publicKey.rpId)), 0x05, 0, 0, 0, 1]);
+        const signed = sha256(new Uint8Array([...authData, ...sha256(clientData)]));
+        const der = p256.sign(signed, key, { lowS: true }).toDERRawBytes();
+        const buf = (b: Uint8Array) => b.slice().buffer;
+        return { rawId: new ArrayBuffer(16), response: { signature: buf(der), clientDataJSON: buf(clientData), authenticatorData: buf(authData), userHandle: buf(id) } };
+      },
+    });
+    vi.stubGlobal("location", { hostname: "localhost", port: "4880" });
+    const owner = { swigId: Buffer.from(id).toString("hex"), credentialId: "AAAAAAAAAAAAAAAAAAAAAA", publicKey: Buffer.from(ownerPublicKey).toString("hex") };
+    const addWith = async (key: Uint8Array) => {
+      vi.stubGlobal("navigator", { credentials: authenticator(key) });
+      const ixs = await addMandateIxs(h.swig(made.configAddress), {
+        payer: h.payer.publicKey,
+        signingFn: passkeySigner(owner),
+        currentSlot: h.slot(),
+        ownerPublicKey,
+        mint,
+        budget: 5n * USDC,
+        maxDurationSlots: 100_000n,
+      });
+      return h.send([ownerBudget(), ...ixs], [h.payer]);
+    };
+    try {
+      // Another passkey's signature is refused; the owner's goes through.
+      expect(await addWith(p256.utils.randomPrivateKey())).not.toBeNull();
+      expect(await addWith(secret)).toBeNull();
+      expect(readMandates(h.swig(made.configAddress), mint)).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
