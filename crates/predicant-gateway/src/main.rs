@@ -10,6 +10,7 @@ mod integrity;
 mod mcp;
 mod openapi;
 mod state;
+mod stats;
 mod x402;
 
 use std::collections::HashMap;
@@ -47,6 +48,13 @@ struct Cli {
     /// Collateral mint (devnet test USDC) used by the faucet, positions and x402.
     #[arg(long, env = "PREDICANT_COLLATERAL", global = true)]
     collateral: Option<String>,
+    /// Demo, bot and operator keys (Solana keys or 0x witness addresses, comma-separated)
+    /// whose activity /v1/stats reports as "ours" rather than organic.
+    #[arg(long, env = "PREDICANT_KNOWN_KEYS", global = true)]
+    known_keys: Option<String>,
+    /// A file of such keys: a JSON array (strings or {key, label}) or one key per line (# comments).
+    #[arg(long, env = "PREDICANT_KNOWN_KEYS_FILE", global = true)]
+    known_keys_file: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -121,11 +129,15 @@ async fn main() -> anyhow::Result<()> {
         None => None,
     };
     let collateral_mint = cli.collateral.as_deref().map(Pubkey::from_str).transpose()?;
+    let known = stats::KnownKeys::from_parts(cli.known_keys.as_deref(), cli.known_keys_file.as_deref())?;
+    if known.len() > 0 {
+        tracing::info!("{} known demo/bot/operator keys: /v1/stats reports their activity as \"ours\"", known.len());
+    }
 
     match cli.cmd {
         Cmd::Reindex => {
             let st = Arc::new(AppState {
-                cfg: Config { cluster: cli.cluster, collateral_mint, x402_pay_to: None, x402_price: 0 },
+                cfg: Config { cluster: cli.cluster, collateral_mint, x402_pay_to: None, x402_price: 0, known },
                 rpc: Rpc::new(&cli.rpc),
                 db: db.clone(),
                 cache: RwLock::new(Cache::default()),
@@ -150,7 +162,7 @@ async fn main() -> anyhow::Result<()> {
             let fee_payer = x402_fee_payer.map(|p| predicant_sdk::tx::load_keypair(&p)).transpose().map_err(|e| anyhow::anyhow!(e))?;
             let pay_to = x402_pay_to.as_deref().map(Pubkey::from_str).transpose()?;
             let st: Shared = Arc::new(AppState {
-                cfg: Config { cluster: cli.cluster, collateral_mint, x402_pay_to: pay_to, x402_price },
+                cfg: Config { cluster: cli.cluster, collateral_mint, x402_pay_to: pay_to, x402_price, known },
                 rpc: Rpc::new(&cli.rpc),
                 db,
                 cache: RwLock::new(Cache::default()),
@@ -162,6 +174,9 @@ async fn main() -> anyhow::Result<()> {
                 explainer: Default::default(),
             });
             let loaded = indexer::load_from_mongo(&st).await.unwrap_or(0);
+            if let Err(e) = indexer::refresh_registry(&st).await {
+                tracing::warn!("initial registry refresh failed: {e:#}");
+            }
             if let Err(e) = indexer::refresh_accounts(&st).await {
                 tracing::warn!("initial refresh failed: {e:#}");
             }
@@ -187,6 +202,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/witnesses/{address}", get(api::get_witness))
                 .route("/v1/sources", get(api::sources))
                 .route("/v1/sources/{host}", get(api::get_source))
+                .route("/v1/stats", get(stats::stats))
                 .route("/v1/tx/create-market", post(api::tx_create))
                 .route("/v1/tx/order", post(api::tx_order))
                 .route("/v1/tx/claim", post(api::tx_claim))

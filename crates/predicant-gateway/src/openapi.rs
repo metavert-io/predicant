@@ -51,6 +51,12 @@ pub fn document() -> Value {
             "/v1/witnesses/{address}": get("One witness by its 0x address", json!([path_param("address")])),
             "/v1/sources": get("Integrity records of web sources (one per host)", json!([])),
             "/v1/sources/{host}": get("One web source's integrity record", json!([path_param("host")])),
+            "/v1/stats": {"get": {
+                "summary": "Pilot metrics, split into the gateway's known demo/bot/operator keys (ours) and everyone else (others)",
+                "description": "Market lifecycles and INVALID rate, close-to-settlement and close-to-first-payout times, challenges and disputes, batch fills and refunds by reason, execution cost against the price before each batch, witness readings, FETCH_FAILED share and reading-to-post latency, and per-host source success rates. Computed from indexed program events and cached accounts. Known keys come from PREDICANT_KNOWN_KEYS / PREDICANT_KNOWN_KEYS_FILE (default none).",
+                "parameters": [],
+                "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stats"}}}}}
+            }},
             "/v1/tx/create-market": post("Create and fund a market", &["creator", "rule", "close_ts"], json!({"creator": s, "rule": {"type": "object", "description": "{kind: pyth_price | web_proof, ...} (token_balance and token_supply are retired); web_proof takes url, check (the shape rule.check has in a MarketView: text_contains needs marker; json needs guard when mode is final_result), witnesses (0x addresses), threshold, max_age_secs, grace_secs, mode (final_result | before_deadline), observe_after"}, "close_ts": i, "params": {"type": "object", "description": "b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee"}, "collateral_mint": s})),
             "/v1/tx/order": post("Place an order in the open batch", &["owner", "market", "side"], json!({"owner": s, "market": s, "side": {"enum": ["yes", "no"]}, "action": {"enum": ["buy", "sell"]}, "shares": i, "budget": {"type": "integer", "description": "Total to spend on a buy, the market's placement fee (order_fee) included"}, "limit": i, "slippage_bps": i})),
             "/v1/tx/claim": post("Deliver a cleared order", &["payer", "market", "batch_id", "index"], json!({"payer": s, "market": s, "batch_id": i, "index": i})),
@@ -63,7 +69,33 @@ pub fn document() -> Value {
             "/v1/stream": {"get": {"summary": "WebSocket stream of market changes and program events", "responses": {"101": {"description": "Switching protocols"}}}},
             "/mcp": {"post": {"summary": "Model Context Protocol endpoint for AI agents (JSON-RPC)", "responses": {"200": {"description": "JSON-RPC response"}}}}
         },
-        "components": {"schemas": {"Unsigned": {"type": "object", "properties": {
+        "components": {"schemas": {
+            "Warning": {"type": "object", "properties": {
+                "code": {"type": "string", "description": "Stable code, e.g. no_fault_tolerance (docs/MARKET-POLICY.md lists them)"},
+                "severity": {"enum": ["info", "caution", "serious"]},
+                "text": {"type": "string", "description": "Plain-language explanation"}
+            }},
+            "Dist": {"type": "object", "properties": {"n": i, "mean": {"type": ["number", "null"]}, "median": {"type": ["number", "null"]}, "p90": {"type": ["number", "null"]}, "max": {"type": ["number", "null"]}}},
+            "StatsSection": {"type": "object", "properties": {
+                "markets": {"type": "object", "description": "created, opened, trading, awaiting_result, settled, yes, no, invalid, invalid_rate"},
+                "settlement": {"type": "object", "description": "close_to_settle_secs, close_to_first_payout_secs, settle_to_first_payout_secs (Dist)"},
+                "disputes": {"type": "object", "description": "web_challenges, price_readings_replaced, retractions"},
+                "batches": {"type": "object", "description": "cleared, with_fills, orders_filled, orders_left_out, whole_batch_refunds {result, stale, limit}"},
+                "orders": {"type": "object", "description": "placed, delivered, filled, refunded, refunds_by_reason {limit, result, stale, cap: null}, fill_rate, unique_traders, volume"},
+                "execution": {"type": "object", "description": "fills_measured, cost_vs_pre_batch_price_bps, fee_bps, limit_headroom_bps (Dist)"},
+                "witnesses": {"type": "object", "description": "readings_paid, by_result, fetch_failed_share, claim_signatures, challenge_signatures, reading_to_post_secs (Dist), per_witness"},
+                "sources": {"type": "array", "items": {"type": "object", "description": "host, readings, readable, malformed, fetch_failed, success_rate"}}
+            }},
+            "Stats": {"type": "object", "properties": {
+                "slot": i, "generated_ts": i, "known_keys": i, "split": s,
+                "share_ours": {"type": "object", "description": "markets, orders, volume, witness_readings: ours as a share of all"},
+                "ours": {"$ref": "#/components/schemas/StatsSection"},
+                "others": {"$ref": "#/components/schemas/StatsSection"},
+                "all": {"$ref": "#/components/schemas/StatsSection"},
+                "network": {"type": "object", "description": "source_records (on-chain per-host counters), source_disagreements, witness_slashings, registered_witnesses"},
+                "notes": {"type": "array", "items": s}
+            }},
+            "Unsigned": {"type": "object", "properties": {
             "transactions": {"type": "array", "items": {"type": "string", "description": "base64 legacy transaction with empty signatures"}},
             "transaction": {"type": "string"},
             "message": {"type": "string", "description": "What the transaction does, in words"}

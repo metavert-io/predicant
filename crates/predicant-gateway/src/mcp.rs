@@ -21,7 +21,7 @@ fn tools() -> Value {
             "kind": {"type": "string", "enum": ["pyth_price", "token_balance", "token_supply", "web_proof"]},
             "query": {"type": "string", "description": "Words to find in the title"},
             "limit": {"type": "integer", "default": 20}}}},
-        {"name": "describe_market", "description": "Everything about one market: the rule in words and as code checks it (rule_symbolic), price, open batch, recent batches and observation. Web-proof markets also include the posted evidence: claim, witness sightings, bonds, any challenge and re-check.",
+        {"name": "describe_market", "description": "Everything about one market: the rule in words and as code checks it (rule_symbolic), plain-language warnings about its design (warnings: code, severity info|caution|serious, text), price, open batch, recent batches and observation. Web-proof markets also include the posted evidence: claim, witness sightings, bonds, any challenge and re-check.",
          "inputSchema": {"type": "object", "required": ["market"], "properties": {"market": {"type": "string", "description": "Market address"}}}},
         {"name": "quote", "description": "Price an order exactly as the program will clear it in the open batch (same code).",
          "inputSchema": {"type": "object", "required": ["market", "side"], "properties": {
@@ -47,6 +47,8 @@ fn tools() -> Value {
         {"name": "positions", "description": "An address's YES/NO holdings, unclaimed orders, redeemable winnings and USDC.",
          "inputSchema": {"type": "object", "required": ["owner"], "properties": {"owner": {"type": "string"}}}},
         {"name": "live_prices", "description": "Live Pyth prices for the feeds markets can settle on.",
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "pilot_stats", "description": "Pilot metrics from indexed chain activity: market lifecycles (created, settled YES/NO/INVALID, INVALID rate), time from close to settlement and to first payout, challenges and disputes, batch fills and refunds by reason, execution cost against the price before each batch, witness readings (FETCH_FAILED share, latency) and source success rates. Every figure is split into 'ours' (the gateway's known demo, bot and operator keys) and 'others', so test activity isn't reported as organic.",
          "inputSchema": {"type": "object", "properties": {}}}
     ])
 }
@@ -82,6 +84,7 @@ async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
         },
         "positions" => api::positions(State(st.clone()), axum::extract::Path(s(a, "owner").ok_or("owner is required")?)).await,
         "live_prices" => api::feeds_live(State(st.clone())).await,
+        "pilot_stats" => crate::stats::stats(State(st.clone())).await,
         other => return Err(format!("unknown tool {other}")),
     };
     match r {

@@ -233,6 +233,13 @@ export interface MarketView {
   order_fee?: number;
   /** Web markets: earliest fetch time among the evidence's readings; batches that took orders at or after it are refunded. */
   obs_first_fetched?: number;
+  /**
+   * Gateway only: plain-language warnings about the market's design (view::market_view).
+   * The app computes the same list itself (lib/warnings.ts) whatever the source.
+   */
+  warnings?: Array<{ code: string; severity: "info" | "caution" | "serious"; text: string }>;
+  /** Which optional inputs the gateway's warnings used. */
+  warnings_basis?: { witness_records: boolean; stake_value: boolean };
 }
 
 export type OrderStateName = "pending" | "filled" | "excluded" | "claimed";

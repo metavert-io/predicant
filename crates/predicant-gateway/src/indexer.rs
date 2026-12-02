@@ -10,7 +10,7 @@ use anchor_lang::prelude::Pubkey;
 use mongodb::bson::{doc, to_document};
 use predicant_sdk::events::{self, Event};
 use predicant_sdk::witness::address_hex;
-use predicant_sdk::{client, pda, view, PROGRAM_ID};
+use predicant_sdk::{client, pda, PROGRAM_ID};
 use serde_json::json;
 
 use crate::state::{Fill, Point, Shared};
@@ -68,8 +68,7 @@ pub async fn refresh_accounts(state: &Shared) -> anyhow::Result<()> {
         let keys: Vec<Pubkey> = c.markets.keys().copied().collect();
         for k in keys {
             let m = &c.markets[&k];
-            let open = c.batches.get(&k).and_then(|v| v.iter().find(|(_, b)| b.status == 0 && slot < b.close_slot).map(|(_, b)| b.clone()));
-            let mut v = view::market_view(&k, m, c.vaults.get(&pda::vault(&k)).copied(), open.as_ref(), 0);
+            let mut v = c.market_view(&k, m, 0);
             v["slot"] = json!(0);
             let fingerprint = v.to_string();
             if c.last_views.get(&k) != Some(&fingerprint) {
@@ -82,8 +81,7 @@ pub async fn refresh_accounts(state: &Shared) -> anyhow::Result<()> {
         let c = state.cache.read().await;
         for k in changed {
             if let Some(m) = c.markets.get(&k) {
-                let open = c.batches.get(&k).and_then(|v| v.iter().find(|(_, b)| b.status == 0 && slot < b.close_slot).map(|(_, b)| b.clone()));
-                let v = view::market_view(&k, m, c.vaults.get(&pda::vault(&k)).copied(), open.as_ref(), slot);
+                let v = c.market_view(&k, m, slot);
                 let _ = state.stream.send(json!({"type": "market", "market": k.to_string(), "slot": slot, "data": v}).to_string());
                 if let Some(db) = &state.db {
                     if let Ok(mut d) = to_document(&v) {
@@ -148,6 +146,13 @@ pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<u
 }
 
 async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Option<i64>, e: Event) {
+    {
+        // Keep every event in memory for /v1/stats (the chain replay at start rebuilds it).
+        let mut c = state.cache.write().await;
+        if c.event_keys.insert((sig.to_string(), index)) {
+            c.events.push(crate::state::Indexed { slot, ts, event: e.clone() });
+        }
+    }
     let (market, msg) = match &e {
         Event::BatchCleared(b) => {
             let p = Point {
@@ -222,12 +227,18 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
         Event::Redeemed(r) => (r.market, json!({"type": "redeemed", "owner": r.owner.to_string(), "paid": r.paid})),
         Event::SetsMinted(s) => (s.market, json!({"type": "sets", "owner": s.owner.to_string(), "amount": s.amount, "minted": s.minted})),
         Event::WebProven(w) => (w.market, json!({"type": "web_proven", "url": w.url, "fetched_at": w.fetched_at, "content_sha256": hex::encode(w.content_sha256), "extracted": w.extracted, "signers": addresses(&w.signers), "by": w.by.to_string()})),
+        Event::WebChallenged(w) => (w.market, json!({"type": "web_challenged", "challenger": w.challenger.to_string()})),
+        Event::WitnessPaid(w) => (w.market, json!({"type": "witness_paid", "address": address_hex(&w.address), "result": w.result, "amount": w.amount})),
+        Event::SourceRetraction(r) => (r.market, json!({"type": "source_retraction", "host": r.host, "witness": address_hex(&r.witness)})),
+        Event::SourceDisagreement(d) => {
+            return broadcast(state, sig, index, slot, ts, json!({"type": "source_disagreement", "host": d.host, "witness_a": address_hex(&d.witness_a), "witness_b": address_hex(&d.witness_b)})).await;
+        }
         // Registry events concern no market: broadcast them on their own.
         Event::WitnessRegistered(w) => {
-            return broadcast(state, sig, index, slot, json!({"type": "witness_registered", "witness": w.witness.to_string(), "address": address_hex(&w.address), "operator": w.operator.to_string(), "stake": w.stake})).await;
+            return broadcast(state, sig, index, slot, ts, json!({"type": "witness_registered", "witness": w.witness.to_string(), "address": address_hex(&w.address), "operator": w.operator.to_string(), "stake": w.stake})).await;
         }
         Event::WitnessSlashed(w) => {
-            return broadcast(state, sig, index, slot, json!({"type": "witness_slashed", "witness": w.witness.to_string(), "address": address_hex(&w.address), "reporter": w.reporter.to_string(), "reward": w.reward, "burned": w.burned})).await;
+            return broadcast(state, sig, index, slot, ts, json!({"type": "witness_slashed", "witness": w.witness.to_string(), "address": address_hex(&w.address), "reporter": w.reporter.to_string(), "reward": w.reward, "burned": w.burned})).await;
         }
         // Events this gateway doesn't map yet still count as ingested.
         #[allow(unreachable_patterns)]
@@ -235,7 +246,7 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
     };
     let mut msg = msg;
     msg["market"] = json!(market.to_string());
-    broadcast(state, sig, index, slot, msg).await;
+    broadcast(state, sig, index, slot, ts, msg).await;
 }
 
 fn addresses(v: &[[u8; 20]]) -> Vec<String> {
@@ -243,8 +254,9 @@ fn addresses(v: &[[u8; 20]]) -> Vec<String> {
 }
 
 /// Stamp an event message with where it came from, mirror it to MongoDB and stream it.
-async fn broadcast(state: &Shared, sig: &str, index: usize, slot: u64, mut msg: serde_json::Value) {
+async fn broadcast(state: &Shared, sig: &str, index: usize, slot: u64, ts: Option<i64>, mut msg: serde_json::Value) {
     msg["slot"] = json!(slot);
+    msg["ts"] = json!(ts);
     msg["signature"] = json!(sig);
     msg["log_index"] = json!(index);
     if let Some(db) = &state.db {
@@ -275,9 +287,52 @@ pub async fn load_from_mongo(state: &Shared) -> anyhow::Result<usize> {
     Ok(n)
 }
 
+/// Witness registry, evidence records, source records and the SOL price
+/// (for warnings and /v1/stats). Cheap enough to run every ~30 s.
+pub async fn refresh_registry(state: &Shared) -> anyhow::Result<()> {
+    use anchor_lang::{AccountDeserialize, Discriminator};
+    use predicant_sdk::{WebProofRecord, WebSource, Witness};
+    let witnesses: Vec<Witness> = state
+        .rpc
+        .program_accounts(&PROGRAM_ID, &[(0, Witness::DISCRIMINATOR.to_vec())])
+        .await?
+        .into_iter()
+        .filter_map(|(_, a)| predicant_sdk::decode_witness(&a.data))
+        .collect();
+    let web_records: Vec<(Pubkey, WebProofRecord)> = state
+        .rpc
+        .program_accounts(&PROGRAM_ID, &[(0, WebProofRecord::DISCRIMINATOR.to_vec())])
+        .await?
+        .into_iter()
+        .filter_map(|(_, a)| predicant_sdk::decode_web_proof(&a.data).map(|r| (r.market, r)))
+        .collect();
+    let sources: Vec<WebSource> = state
+        .rpc
+        .program_accounts(&PROGRAM_ID, &[(0, WebSource::DISCRIMINATOR.to_vec())])
+        .await?
+        .into_iter()
+        .filter_map(|(_, a)| WebSource::try_deserialize(&mut a.data.as_slice()).ok())
+        .collect();
+    let sol_price = client::sol_price(&state.rpc).await;
+    let mut c = state.cache.write().await;
+    c.witnesses = witnesses;
+    c.web_records = web_records;
+    c.sources = sources;
+    if sol_price.is_some() {
+        c.sol_price = sol_price;
+    }
+    c.registry_loaded = true;
+    Ok(())
+}
+
 pub async fn run(state: Shared) {
     let mut tick = 0u64;
     loop {
+        if tick % 25 == 0 {
+            if let Err(e) = refresh_registry(&state).await {
+                tracing::warn!("registry refresh failed: {e:#}");
+            }
+        }
         if let Err(e) = refresh_accounts(&state).await {
             tracing::warn!("account refresh failed: {e:#}");
         }

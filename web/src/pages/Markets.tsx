@@ -1,11 +1,13 @@
 import { MagnifyingGlass, Plus } from "@phosphor-icons/react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { closesLine, ErrorNote, PriceChart, Skeleton, StatusBadge, YesNoBar } from "../components/bits";
+import { SeriousBadge, useWarningInputs } from "../components/Warnings";
 import { useLoad } from "../lib/data";
 import { cents, usdCompact } from "../lib/format";
 import { headline, KIND_LABEL } from "../lib/render";
 import type { MarketFilter, MarketView, RuleKind } from "../lib/types";
+import { listedByDefault, marketWarnings, WarningView } from "../lib/warnings";
 
 const KINDS: Array<[RuleKind | "", string]> = [
   ["", "All kinds"],
@@ -30,7 +32,7 @@ function Seg<T extends string>({ value, options, onChange, label }: { value: T; 
 }
 export { Seg };
 
-function MarketCard({ m }: { m: MarketView }) {
+function MarketCard({ m, warnings }: { m: MarketView; warnings: WarningView[] }) {
   const settled = m.status === "settled";
   return (
     <Link to={`/m/${m.address}`} className="card flex h-full min-w-0 flex-col p-5">
@@ -38,6 +40,11 @@ function MarketCard({ m }: { m: MarketView }) {
         <span className="label">{KIND_LABEL[m.rule_kind]}</span>
         <StatusBadge m={m} />
       </div>
+      {warnings.some((w) => w.severity === "serious") && (
+        <div className="mt-3">
+          <SeriousBadge ws={warnings} />
+        </div>
+      )}
       <h3 className="mt-3 line-clamp-3 min-h-[3.9em] text-[20px] leading-[1.3]" style={{ letterSpacing: "-0.01em" }}>
         {headline(m)}
       </h3>
@@ -103,11 +110,26 @@ export function MarketsPage() {
   const filter: MarketFilter = { status, kind, q };
   const { data, error, loading, reload } = useLoad((s) => s.listMarkets(filter), [status, kind, q], { market: "*" });
   const all = useLoad((s) => s.listMarkets({}), [], { market: "*" });
+  const [showAll, setShowAll] = useShowAll();
+
+  // The listing policy (docs/MARKET-POLICY.md): markets with a serious warning appear only under "Show all".
+  const anyWeb = (all.data?.markets ?? []).some((m) => m.rule_kind === "web_proof") || (data?.markets ?? []).some((m) => m.rule_kind === "web_proof");
+  const { witnesses, solPrice } = useWarningInputs(anyWeb);
+  const warningsOf = useMemo(() => {
+    const cache = new Map<string, WarningView[]>();
+    return (m: MarketView) => {
+      let w = cache.get(m.address);
+      if (!w) cache.set(m.address, (w = marketWarnings(m, { witnesses, solPrice })));
+      return w;
+    };
+  }, [witnesses, solPrice]);
+  const shown = (data?.markets ?? []).filter((m) => showAll || listedByDefault(warningsOf(m)));
+  const hidden = (data?.markets.length ?? 0) - shown.length;
 
   const featured = useMemo(() => {
-    const list = all.data?.markets ?? [];
+    const list = (all.data?.markets ?? []).filter((m) => listedByDefault(warningsOf(m)));
     return list.filter((m) => m.status === "trading" && m.close_ts > Date.now() / 1000).sort((a, b) => (b.open_batch ? 1 : 0) - (a.open_batch ? 1 : 0) || b.volume - a.volume)[0];
-  }, [all.data]);
+  }, [all.data, warningsOf]);
   const openCount = (all.data?.markets ?? []).filter((m) => m.status !== "settled").length;
   const volume = (all.data?.markets ?? []).reduce((a, m) => a + m.volume, 0);
 
@@ -215,7 +237,28 @@ export function MarketsPage() {
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            aria-pressed={showAll}
+            onClick={() => setShowAll(!showAll)}
+            className="h-10 rounded-md border px-3.5 text-[14px] font-medium transition-colors sm:ml-auto"
+            style={{
+              borderColor: showAll ? "var(--p-ink)" : "var(--line)",
+              color: showAll ? "var(--p-ink)" : "var(--soft)",
+              background: showAll ? "rgb(255 255 255 / .06)" : "transparent",
+            }}
+          >
+            {showAll ? "Showing all markets" : hidden > 0 ? `Show all (${hidden} more)` : "Show all"}
+          </button>
         </div>
+        <p className="mt-3 max-w-[80ch] text-[14px] text-muted">
+          {showAll
+            ? "Including markets with a serious warning: someone could decide, void or stall their outcome. "
+            : "Markets with a serious warning are left out of this list. "}
+          <Link className="link" to="/policy">
+            How this app chooses markets
+          </Link>
+        </p>
 
         <div className="mt-6">
           {error && !data ? (
@@ -226,18 +269,20 @@ export function MarketsPage() {
                 <Skeleton key={i} className="h-[260px]" />
               ))}
             </div>
-          ) : data && data.markets.length === 0 ? (
+          ) : data && shown.length === 0 ? (
             <div className="card p-8">
-              <p className="text-[18px]">No markets match these filters.</p>
-              <p className="mt-2 text-soft">Try another kind, or create the first one: it takes two transactions and a few USDC of liquidity.</p>
+              <p className="text-[18px]">{hidden > 0 ? `${hidden} market${hidden === 1 ? "" : "s"} match, all with a serious warning.` : "No markets match these filters."}</p>
+              <p className="mt-2 text-soft">
+                {hidden > 0 ? "Choose Show all to see them with their warnings, or create a market with independent witnesses." : "Try another kind, or create the first one: it takes two transactions and a few USDC of liquidity."}
+              </p>
               <Link to="/create" className="btn btn--secondary mt-5">
                 Create a market
               </Link>
             </div>
           ) : (
             <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-              {data?.markets.map((m) => (
-                <MarketCard key={m.address} m={m} />
+              {shown.map((m) => (
+                <MarketCard key={m.address} m={m} warnings={warningsOf(m)} />
               ))}
             </div>
           )}
@@ -245,4 +290,25 @@ export function MarketsPage() {
       </section>
     </>
   );
+}
+
+const SHOW_ALL_KEY = "predicant.showAll";
+
+/** The "Show all" choice, remembered on this device. */
+function useShowAll(): [boolean, (v: boolean) => void] {
+  const [v, setV] = useState(() => {
+    try {
+      return localStorage.getItem(SHOW_ALL_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(SHOW_ALL_KEY, v ? "1" : "0");
+    } catch {
+      /* storage blocked */
+    }
+  }, [v]);
+  return [v, setV];
 }

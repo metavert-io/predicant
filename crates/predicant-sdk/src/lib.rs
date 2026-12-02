@@ -17,6 +17,7 @@ pub mod render;
 pub mod rpc;
 pub mod tx;
 pub mod view;
+pub mod warnings;
 pub mod witness;
 
 pub use predicant::clearing;

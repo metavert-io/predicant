@@ -7,6 +7,8 @@ import { AgentsPage } from "./pages/Agents";
 import { CreatePage } from "./pages/Create";
 import { MarketPage } from "./pages/Market";
 import { MarketsPage } from "./pages/Markets";
+import { PilotPage } from "./pages/Pilot";
+import { PolicyPage } from "./pages/Policy";
 import { PortfolioPage } from "./pages/Portfolio";
 import { SourcesPage, WitnessesPage } from "./pages/Witnesses";
 
@@ -34,6 +36,8 @@ const router = createHashRouter([
       { path: "/witnesses", element: <WitnessesPage /> },
       { path: "/sources", element: <SourcesPage /> },
       { path: "/agents", element: <AgentsPage /> },
+      { path: "/policy", element: <PolicyPage /> },
+      { path: "/pilot", element: <PilotPage /> },
       { path: "*", element: <NotFound /> },
     ],
   },

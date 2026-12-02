@@ -140,9 +140,10 @@ solana program dump -u devnet swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB web/to
 - `src/lib/mandate.ts` agent mandates on Swig: permissions, owner actions, reading budgets, wrapping orders
 - `src/lib/passkey.ts` WebAuthn passkeys as the owner (make, find, sign)
 - `src/lib/orderplan.ts` which batch a new order joins and what it clears against
+- `src/lib/warnings.ts` plain-language warnings about a market's design, and the listing policy (docs/MARKET-POLICY.md)
 - `tools/agent/` the agent's command-line tool and the mandate tests
 - `src/components/` layout, order ticket, finality timer, settlement, evidence and rules-as-code panels, `useDialog()`
-- `src/pages/` Markets, Market, Create, Witnesses and Sources, Portfolio, Agents and API
+- `src/pages/` Markets, Market, Create, Witnesses and Sources, Portfolio, Agents and API, Market policy, Pilot stats (needs a gateway)
 - `src/idl/` the program IDL and its TypeScript type (copied from `target/` after `anchor build`)
 
 ## Test vectors
@@ -155,6 +156,13 @@ that runs on-chain and the text the CLI prints:
 
 ```sh
 cd web/tools/rust-vectors && cargo run --release -q > ../../src/lib/rust-vectors.json
+```
+
+`src/lib/warning-vectors.json` is written by the SDK's warning tests and checked on both sides
+(the Rust test fails when the file is out of date; `warnings.test.ts` checks the port against it):
+
+```sh
+PREDICANT_WRITE_VECTORS=1 cargo test -p predicant-sdk --lib warnings
 ```
 
 After changing the program, run `anchor build` and copy `target/idl/predicant.json` and

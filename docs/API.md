@@ -48,6 +48,9 @@ Prices are floats in [0, 1].
     "posted_by": "base58", "posted_slot": 1, "posted_ts": 1796000010,
     "challenged": false, "challenger": null | "base58", "challenged_ts": 0, "challenge_sightings": [],
     "settles": "yes" | "no" | "invalid" },
+  // Plain-language warnings about the market's design, most serious first (docs/MARKET-POLICY.md lists every code)
+  "warnings": [{ "code": "no_fault_tolerance", "severity": "info" | "caution" | "serious", "text": "All 3 listed witnesses have to sign, ..." }],
+  "warnings_basis": { "witness_records": true, "stake_value": true },   // which optional inputs the warnings used
   "slot": 412345000
 }
 
@@ -90,8 +93,67 @@ Prices are floats in [0, 1].
 | GET | `/v1/witnesses/{address}` | `{ slot, witness: Witness }` by 0x address |
 | GET | `/v1/sources` | `{ slot, sources: [WebSource] }` most proofs first |
 | GET | `/v1/sources/{host}` | `{ slot, source: WebSource }` |
+| GET | `/v1/stats` | Pilot metrics (below), split into `ours` and `others` |
 | GET | `/v1/feeds` | `{ feeds: [{ symbol, feed_id, account, price, publish_time }] }` live Pyth readings |
 | GET | `/openapi.json` | OpenAPI 3.1 document |
+
+## Pilot metrics
+
+`GET /v1/stats` reports how markets actually go, computed from the indexed program events and
+cached accounts (so it can be rebuilt from chain like the rest of the cache). Every figure appears
+three times: `ours` (activity by keys the gateway operator lists as demo, bot or operator keys),
+`others` (everyone else) and `all`, so test traffic is never reported as organic use.
+
+Known keys come from `PREDICANT_KNOWN_KEYS` (comma-separated Solana keys or 0x witness addresses)
+and/or `PREDICANT_KNOWN_KEYS_FILE` (a JSON array of strings or `{ "key", "label" }` objects, or one key
+per line with `#` comments). By default the list is empty and everything counts as `others`.
+
+Markets, settlement, disputes, batches and sources are split by the market's creator; orders and
+execution by the trader; witnesses by the witness's operator (or its listed 0x address).
+
+```jsonc
+{
+  "slot": 412345000, "generated_ts": 1796000000, "known_keys": 4, "split": "…how the split works…",
+  "share_ours": { "markets": 0.8, "orders": 0.95, "volume": 0.97, "witness_readings": 1.0 },
+  "ours": Section, "others": Section, "all": Section,
+  "network": { "source_records": [{ "host", "proofs", "sightings", "readable", "success_rate", "disagreements", "retractions" }],
+               "source_disagreements": 0, "witness_slashings": 0, "registered_witnesses": 4 },
+  "notes": ["…"]
+}
+
+// Section
+{
+  "markets":    { "created", "opened", "trading", "awaiting_result", "settled", "yes", "no", "invalid", "invalid_rate" },
+  "settlement": { "close_to_settle_secs": Dist, "close_to_first_payout_secs": Dist, "settle_to_first_payout_secs": Dist },
+  "disputes":   { "web_challenges", "price_readings_replaced", "retractions" },
+  "batches":    { "cleared", "with_fills", "orders_filled", "orders_left_out", "whole_batch_refunds": { "result", "stale", "limit" } },
+  "orders":     { "placed", "delivered", "filled", "refunded",
+                  "refunds_by_reason": { "limit", "result", "stale", "cap": null }, "fill_rate", "unique_traders", "volume" },
+  "execution":  { "fills_measured", "cost_vs_pre_batch_price_bps": Dist, "fee_bps": Dist, "limit_headroom_bps": Dist },
+  "witnesses":  { "readings_paid", "by_result": { "holds", "does_not_hold", "malformed", "fetch_failed" }, "fetch_failed_share",
+                  "claim_signatures", "challenge_signatures", "reading_to_post_secs": Dist,
+                  "per_witness": [{ "address", "name", "readings_paid", "fetch_failed", "claim_signatures", "challenge_signatures", "reading_to_post_secs": Dist }] },
+  "sources":    [{ "host", "readings", "readable", "malformed", "fetch_failed", "success_rate" }]
+}
+
+// Dist (null figures when n = 0)
+{ "n": 12, "mean": 41.5, "median": 30, "p90": 95, "max": 120 }
+```
+
+What the figures mean, and what they can't show:
+
+- Times come from block times. A payout is the first redemption that paid anything.
+- Orders count when delivered (claimed). Refund reasons: `limit`, the batch price passed the order's
+  limit; `result`, the batch was still collecting when the deciding reading or evidence arrived;
+  `stale`, nobody cleared the batch in time. Orders over a vault cap fail when placed, so they never
+  become refunds: `cap` is always null.
+- `cost_vs_pre_batch_price_bps` compares each fill's price per share with the market price before
+  its batch (where a quote starts), fees excluded. Quotes are off-chain and not recorded, so this is
+  the closest on-chain measure of execution cost. `limit_headroom_bps` is how much of the order's
+  price protection went unused.
+- Witness readings are the ones paid with `pay_witness` (any result, failed fetches included).
+  `reading_to_post_secs` runs from a witness fetching the page to the evidence or challenge that
+  carries its reading being posted.
 
 ## Writes (unsigned transactions)
 
@@ -100,7 +162,7 @@ Sign and send `transactions` in order, waiting for each to confirm (create-marke
 
 | Path | Body | Extra |
 |---|---|---|
-| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee }, collateral_mint? }`. Kinds: `pyth_price` and `web_proof` (`token_balance` and `token_supply` are retired). `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs?, mode?: "final_result" \| "before_deadline", observe_after? }` with `check` in the shape `rule.check` has in a MarketView: `text_contains` needs a `marker` (text that must be on the page for a reading to count), and a `json` check needs a `guard` (the page saying the result is final) when `mode` is `final_result`; `challenge_slots` defaults to 300 for them | `market, event_id, title` |
+| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee }, collateral_mint? }`. Kinds: `pyth_price` and `web_proof` (`token_balance` and `token_supply` are retired). `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs?, mode?: "final_result" \| "before_deadline", observe_after? }` with `check` in the shape `rule.check` has in a MarketView: `text_contains` needs a `marker` (text that must be on the page for a reading to count), and a `json` check needs a `guard` (the page saying the result is final) when `mode` is `final_result`; `challenge_slots` defaults to 300 for them | `market, event_id, title, warnings` (what an interface would warn about this market) |
 | POST `/v1/tx/order` | `{ owner, market, side, action, shares? , budget?, limit?, slippage_bps? }`. Every order also pays the market's non-refundable `order_fee`; a `budget` includes it | `batch_id, quote, limit, order_fee, max_spend` |
 | POST `/v1/tx/claim` | `{ payer, market, batch_id, index }` | |
 | POST `/v1/tx/sets` | `{ owner, market, amount, mint: bool }` | |
@@ -111,13 +173,13 @@ Sign and send `transactions` in order, waiting for each to confirm (create-marke
 
 ## Streams
 
-`GET /v1/stream` (WebSocket). Messages: `{ "type": "market" | "batch_cleared" | "order_placed" | "order_claimed" | "observed" | "web_proven" | "settled" | "redeemed" | "sets" | "market_created" | "explainer_ready", "market": "base58", "slot": n, ...payload }`, plus `witness_registered` and `witness_slashed` (no `market`).
+`GET /v1/stream` (WebSocket). Messages: `{ "type": "market" | "batch_cleared" | "order_placed" | "order_claimed" | "observed" | "web_proven" | "settled" | "redeemed" | "sets" | "market_created" | "web_challenged" | "witness_paid" | "source_retraction" | "explainer_ready", "market": "base58", "slot": n, "ts": unix | null, ...payload }`, plus `witness_registered`, `witness_slashed` and `source_disagreement` (no `market`).
 
 ## Agents
 
 `POST /mcp` is a Model Context Protocol server (streamable HTTP, JSON responses). Tools:
 `find_markets`, `describe_market`, `quote`, `build_order`, `build_create_market`, `build_settle`,
-`witnesses`, `web_sources`, `positions`, `live_prices`. Build tools return unsigned transactions; agents sign with their own keys.
+`witnesses`, `web_sources`, `positions`, `live_prices`, `pilot_stats`. Build tools return unsigned transactions; agents sign with their own keys.
 
 ## Paid endpoints (x402)
 
