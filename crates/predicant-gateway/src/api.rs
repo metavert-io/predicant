@@ -12,10 +12,10 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use predicant_sdk::ix::{self, MarketKeys};
 use anchor_lang::{AccountDeserialize, Discriminator};
-use predicant::state::{web_result, JsonGuard, WebMode, WebSource};
+use predicant::state::{web_result, WebMode, WebSource};
 use predicant_sdk::{
-    client, feeds, outcome, pda, quote, render, side, status, status_name, tx, view, witness, Cmp, EventSpec, JsonSelect,
-    JsonTest, Market, MarketParams, Rule, WebCheck, WebProofRecord, Witness, WitnessSighting, TOKEN_PROGRAM,
+    client, feeds, outcome, pda, quote, render, side, status, status_name, tx, view, witness, Cmp, EventSpec,
+    Market, MarketParams, Rule, WebCheck, WebProofRecord, Witness, WitnessSighting, TOKEN_PROGRAM,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -527,97 +527,7 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
 
 /// A web check in the JSON shape `view::check_json` produces.
 pub fn check_from_json(c: &Value) -> Result<WebCheck, ApiError> {
-    let st = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
-    let req = |v: &Value, k: &str, what: &str| st(v, k).ok_or_else(|| bad(format!("check: {what}.{k} is required")));
-    let flag = |v: &Value, k: &str, d: bool| v.get(k).and_then(|x| x.as_bool()).unwrap_or(d);
-    // JSON literals may be given as JSON values ("Final", 3, true) or as their text.
-    let literal = |v: &Value, k: &str, what: &str| -> Result<String, ApiError> {
-        match v.get(k) {
-            Some(Value::String(s)) => Ok(s.clone()),
-            Some(Value::Null) | None => Err(bad(format!("check: {what}.{k} is required"))),
-            Some(other) => Ok(other.to_string()),
-        }
-    };
-    Ok(match st(c, "type").as_deref() {
-        Some("text_contains") => {
-            let text = req(c, "text", "check")?;
-            if text.trim().is_empty() || text.len() > 96 {
-                return Err(bad("check.text must be 1 to 96 bytes"));
-            }
-            let marker = req(c, "marker", "check")?;
-            if marker.trim().is_empty() || marker.len() > 64 {
-                return Err(bad("check.marker (text that must be on the page for it to count) must be 1 to 64 bytes"));
-            }
-            WebCheck::TextContains {
-                text,
-                marker,
-                visible: flag(c, "visible", true),
-                case_insensitive: flag(c, "case_insensitive", false),
-            }
-        }
-        Some("json") => {
-            let pointer_ok = |p: &str| p.is_empty() || p.starts_with('/');
-            let select_of = |sel: &Value| -> Result<JsonSelect, ApiError> { Ok(match st(sel, "type").as_deref() {
-                Some("pointer") => {
-                    let pointer = st(sel, "pointer").unwrap_or_default();
-                    if !pointer_ok(&pointer) || pointer.len() > 96 {
-                        return Err(bad("check.select.pointer must be empty or start with /"));
-                    }
-                    JsonSelect::Pointer { pointer }
-                }
-                Some("find") => {
-                    let array = st(sel, "array").unwrap_or_default();
-                    let key = req(sel, "key", "select")?;
-                    let key_value = literal(sel, "key_value", "select")?;
-                    let field = st(sel, "field").unwrap_or_default();
-                    if !pointer_ok(&array) || !pointer_ok(&field) || !key.starts_with('/') {
-                        return Err(bad("check.select: array and field are empty or start with /, key starts with /"));
-                    }
-                    if array.len() > 96 || field.len() > 96 || key.len() > 64 || key_value.is_empty() || key_value.len() > 64 {
-                        return Err(bad("check.select: a field is too long"));
-                    }
-                    JsonSelect::Find { array, key, key_value, field }
-                }
-                _ => return Err(bad("check.select.type must be pointer or find")),
-            }) };
-            let select = select_of(c.get("select").ok_or_else(|| bad("check.select is required"))?)?;
-            let guard = match c.get("guard") {
-                None | Some(Value::Null) => None,
-                Some(g) => {
-                    let value = literal(g, "equals", "guard")?;
-                    if value.is_empty() || value.len() > 64 {
-                        return Err(bad("check.guard.equals must be 1 to 64 bytes"));
-                    }
-                    Some(JsonGuard { select: select_of(g.get("select").ok_or_else(|| bad("check.guard.select is required"))?)?, value })
-                }
-            };
-            let t = c.get("test").ok_or_else(|| bad("check.test is required"))?;
-            let test = match st(t, "type").as_deref() {
-                Some("equals") => {
-                    let value = literal(t, "value", "test")?;
-                    if value.is_empty() || value.len() > 96 {
-                        return Err(bad("check.test.value must be 1 to 96 bytes"));
-                    }
-                    JsonTest::Equals { value }
-                }
-                Some("number") => {
-                    let decimals = t.get("decimals").and_then(|v| v.as_u64()).unwrap_or(0);
-                    if decimals > 18 {
-                        return Err(bad("check.test.decimals must be at most 18"));
-                    }
-                    JsonTest::Number {
-                        cmp: cmp_of(t.get("cmp").and_then(|v| v.as_str()))?,
-                        value: t.get("value").and_then(|v| v.as_i64()).ok_or_else(|| bad("check.test.value must be an integer (fixed point with decimals)"))?,
-                        decimals: decimals as u8,
-                        allow_string: flag(t, "allow_string", false),
-                    }
-                }
-                _ => return Err(bad("check.test.type must be equals or number")),
-            };
-            WebCheck::Json { guard, select, test }
-        }
-        _ => return Err(bad("check.type must be text_contains or json")),
-    })
+    predicant_sdk::view::check_from_json(c).map_err(bad)
 }
 
 pub async fn build_create(st: &Shared, b: CreateBody) -> R {
@@ -931,6 +841,8 @@ pub async fn tx_collect_bond(State(st): State<Shared>, Json(b): Json<CollectBond
 #[cfg(test)]
 mod tests {
     use super::*;
+    use predicant::state::JsonGuard;
+    use predicant_sdk::{JsonSelect, JsonTest};
 
     #[test]
     fn parses_web_checks_in_the_view_shape() {

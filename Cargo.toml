@@ -4,6 +4,7 @@ members = [
     "crates/predicant-sdk",
     "crates/predicant-cli",
     "crates/predicant-gateway",
+    "crates/predicant-witness",
 ]
 resolver = "2"
 exclude = ["web/tools/rust-vectors"]

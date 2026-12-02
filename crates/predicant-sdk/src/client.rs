@@ -244,3 +244,16 @@ pub async fn keeper_actions(
 pub fn parse_pubkey(s: &str) -> Result<Pubkey, String> {
     Pubkey::from_str(s).map_err(|e| format!("bad address {s}: {e}"))
 }
+
+/// Every registered witness.
+pub async fn witnesses(rpc: &Rpc) -> Result<Vec<crate::Witness>, RpcError> {
+    use anchor_lang::Discriminator;
+    let mut out: Vec<crate::Witness> = rpc
+        .program_accounts(&PROGRAM_ID, &[(0, crate::Witness::DISCRIMINATOR.to_vec())])
+        .await?
+        .into_iter()
+        .filter_map(|(_, a)| crate::decode_witness(&a.data))
+        .collect();
+    out.sort_by(|a, b| b.attestations.cmp(&a.attestations).then(b.stake.cmp(&a.stake)));
+    Ok(out)
+}

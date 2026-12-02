@@ -1,6 +1,7 @@
 //! `predicant`: every Predicant action from the command line, plus the keeper
 //! and market-maker bots. Every command takes `--json`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
@@ -9,11 +10,12 @@ use anchor_lang::prelude::Pubkey;
 use anchor_lang::solana_program::instruction::Instruction;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
+use predicant_sdk::attest;
 use predicant_sdk::client::{self, parse_pubkey};
 use predicant_sdk::ix::{self, MarketKeys};
 use predicant_sdk::rpc::Rpc;
 use predicant_sdk::{
-    feeds, order_state, outcome_name, pda, quote, render, side, status, status_name, tx, Cmp, EventSpec, Market,
+    feeds, order_state, outcome_name, web_result, pda, quote, render, side, status, status_name, tx, Cmp, EventSpec, Market,
     JsonGuard, JsonSelect, JsonTest, MarketParams, Rule, WebCheck, WebMode, TOKEN_PROGRAM,
 };
 use serde_json::{json, Value};
@@ -35,6 +37,9 @@ struct Cli {
     /// Print machine-readable JSON.
     #[arg(long, global = true)]
     json: bool,
+    /// Ask a witness at another URL than the one it registered, as 0xADDRESS=URL (repeatable).
+    #[arg(long = "witness-url", global = true)]
+    witness_urls: Vec<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -106,6 +111,22 @@ enum Cmd {
     Redeem { market: String },
     /// Market creator: withdraw fees and, after settlement, leftover collateral.
     Withdraw { market: String },
+    /// Witnesses: keys, registration and stake.
+    Witness {
+        #[command(subcommand)]
+        action: WitnessAction,
+    },
+    /// Web-proof markets: ask the market's witnesses and post their evidence (locks a bond).
+    Prove {
+        market: String,
+        /// Only show what the witnesses said; don't post.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Web-proof markets: contradict a posted claim with readings from the same minute (locks a bond).
+    Challenge { market: String },
+    /// Web-proof markets: during a re-check, post fresh readings for whichever side the witnesses now see.
+    Recheck { market: String },
     /// Web-proof markets: collect your claim or challenge bond after settlement.
     CollectBond { market: String },
     /// Your positions.
@@ -261,6 +282,31 @@ struct CreateParams {
     bounty: f64,
 }
 
+#[derive(Subcommand)]
+enum WitnessAction {
+    /// Make a new witness key, saved to a file only you can read. Prints its address.
+    Keygen { out: PathBuf },
+    /// Register a witness key (signs and pays with --keypair, which becomes its operator).
+    Register {
+        #[arg(long)]
+        key_file: PathBuf,
+        #[arg(long)]
+        name: String,
+        /// The witness service's public base URL (https).
+        #[arg(long)]
+        endpoint: String,
+        /// SOL to stake (at least 0.1).
+        #[arg(long, default_value_t = 0.5)]
+        stake: f64,
+    },
+    /// Show one witness, or every registered witness.
+    Show { address: Option<String> },
+    /// Stop being listed in new markets and start the 7-day unbonding clock.
+    Unbond { address: String },
+    /// Withdraw the stake once unbonded and every market it served is done.
+    Withdraw { address: String },
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum ModeArg {
     FinalResult,
@@ -333,6 +379,8 @@ struct Ctx {
     keypair: Option<PathBuf>,
     collateral: Option<String>,
     json: bool,
+    witness_urls: HashMap<String, String>,
+    http: reqwest::Client,
 }
 
 impl Ctx {
@@ -448,7 +496,20 @@ pub fn market_json(key: &Pubkey, m: &Market) -> Value {
 async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).init();
     let cli = Cli::parse();
-    let c = Ctx { rpc: Rpc::new(&cli.rpc), keypair: cli.keypair, collateral: cli.collateral, json: cli.json };
+    let mut witness_urls = HashMap::new();
+    for w in &cli.witness_urls {
+        let (addr, url) = w.split_once('=').ok_or_else(|| anyhow!("--witness-url looks like 0xADDRESS=URL"))?;
+        let addr = predicant_sdk::witness::parse_address(addr).map_err(|e| anyhow!(e))?;
+        witness_urls.insert(predicant_sdk::witness::address_hex(&addr), url.to_string());
+    }
+    let c = Ctx {
+        rpc: Rpc::new(&cli.rpc),
+        keypair: cli.keypair,
+        collateral: cli.collateral,
+        json: cli.json,
+        witness_urls,
+        http: reqwest::Client::builder().user_agent("predicant-cli").build()?,
+    };
     match cli.cmd {
         Cmd::Info => {
             let slot = c.rpc.slot("confirmed").await?;
@@ -743,6 +804,58 @@ async fn main() -> Result<()> {
             let s = c.send(vec![ix::creator_withdraw(&MarketKeys::from_market(key, &m))], &kp, &[]).await?;
             c.out(|| format!("Withdrawn.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
         }
+        Cmd::Witness { action } => witness_cmd(&c, action).await?,
+        Cmd::Prove { market, dry_run } => {
+            let (key, m) = c.load(&market).await?;
+            let g = attest::gather(&c.rpc, &c.http, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let (_, now) = c.clock().await?;
+            let claim = attest::claimable(&m, &g, now);
+            let summary = attest_summary(&g);
+            if dry_run || claim.is_none() {
+                c.out(
+                    || format!("{}\n{}", summary.0, match claim {
+                        Some(r) => format!("Enough witnesses agree: could post {} evidence.", if r == web_result::HOLDS { "YES" } else { "NO" }),
+                        None => "Not enough agreeing, readable evidence to post right now.".into(),
+                    }),
+                    json!({"witnesses": summary.1, "claimable": claim.map(|r| if r == web_result::HOLDS { "yes" } else { "no" })}),
+                );
+                if !dry_run && claim.is_none() {
+                    bail!("nothing to post");
+                }
+            } else if let Some(claim) = claim {
+                let kp = c.signer()?;
+                let k = MarketKeys::from_market(key, &m);
+                let Rule::WebProof { url, .. } = &m.rule else { unreachable!() };
+                let (sightings, signers) = g.saying(claim);
+                let s = c.send(vec![ix::observe_web(&k, url, &kp.pubkey(), claim, sightings, &signers)], &kp, &[]).await?;
+                c.out(
+                    || format!("{}\nPosted {} evidence (bond locked).\n{}", summary.0, if claim == web_result::HOLDS { "YES" } else { "NO" }, sent_line(&s)),
+                    json!({"witnesses": summary.1, "posted": if claim == web_result::HOLDS { "yes" } else { "no" }, "tx": sent_json(&s)}),
+                );
+            }
+        }
+        Cmd::Challenge { market } => {
+            let kp = c.signer()?;
+            let (key, m) = c.load(&market).await?;
+            let rec = c.rpc.account(&pda::web_proof(&key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data))
+                .ok_or_else(|| anyhow!("no evidence posted on this market"))?;
+            let g = attest::gather(&c.rpc, &c.http, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let opposite = if rec.claim == web_result::HOLDS { web_result::DOES_NOT_HOLD } else { web_result::HOLDS };
+            let (sightings, signers) = g.saying(opposite);
+            let Rule::WebProof { url, witnesses, threshold, .. } = &m.rule else { bail!("not a web-proof market") };
+            let need = predicant_sdk::challenge_threshold(witnesses.len(), *threshold);
+            if signers.len() < need {
+                bail!("{}\nonly {} of the {need} witnesses needed see the opposite now", attest_summary(&g).0, signers.len());
+            }
+            let s = c.send(vec![ix::contradict_web(&MarketKeys::from_market(key, &m), url, &kp.pubkey(), sightings, &signers)], &kp, &[]).await?;
+            c.out(|| format!("Challenge posted (bond locked); a 30-minute re-check starts.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
+        }
+        Cmd::Recheck { market } => {
+            let kp = c.signer()?;
+            let (key, m) = c.load(&market).await?;
+            let s = recheck(&c, &kp, &key, &m).await?;
+            c.out(|| format!("{}", s.as_deref().unwrap_or("Nothing to post: the witnesses don't agree enough yet.")), json!({"posted": s}));
+        }
         Cmd::CollectBond { market } => {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
@@ -783,8 +896,9 @@ async fn main() -> Result<()> {
         Cmd::Keeper { interval_ms, once } => {
             let kp = c.signer()?;
             eprintln!("keeper {} watching program {}", kp.pubkey(), predicant_sdk::PROGRAM_ID);
+            let mut asked = HashMap::new();
             loop {
-                if let Err(e) = keeper_pass(&c, &kp).await {
+                if let Err(e) = keeper_pass(&c, &kp, &mut asked).await {
                     eprintln!("keeper pass failed: {e:#}");
                 }
                 if once {
@@ -865,11 +979,162 @@ fn system_create_account(from: &Pubkey, to: &Pubkey, lamports: u64, space: u64, 
     }
 }
 
-async fn keeper_pass(c: &Ctx, kp: &Keypair) -> Result<()> {
+fn attest_summary(g: &attest::Gathered) -> (String, Value) {
+    let mut lines = Vec::new();
+    let mut js = Vec::new();
+    for a in &g.attestations {
+        let name = match a.result {
+            web_result::HOLDS => "holds",
+            web_result::DOES_NOT_HOLD => "does not hold",
+            web_result::MALFORMED => "unreadable",
+            _ => "fetch failed",
+        };
+        lines.push(format!("  {}  {name}  {}{}", predicant_sdk::witness::address_hex(&a.address), a.sighting.extracted,
+            if a.reason.is_empty() { String::new() } else { format!("  ({})", a.reason) }));
+        js.push(json!({"witness": predicant_sdk::witness::address_hex(&a.address), "result": name, "extracted": a.sighting.extracted, "reason": a.reason, "fetched_at": a.sighting.fetched_at}));
+    }
+    for (w, e) in &g.errors {
+        lines.push(format!("  {w}  no answer: {e}"));
+        js.push(json!({"witness": w, "error": e}));
+    }
+    (lines.join("\n"), json!(js))
+}
+
+/// During a re-check, post fresh readings for each side the witnesses now
+/// support that hasn't been shown yet. Returns what was posted.
+async fn recheck(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market) -> Result<Option<String>> {
+    let Some(rec) = c.rpc.account(&pda::web_proof(key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data)) else {
+        return Ok(None);
+    };
+    let (_, now) = c.clock().await?;
+    if !rec.challenged || now >= rec.recheck_end_ts {
+        return Ok(None);
+    }
+    let Rule::WebProof { url, witnesses, threshold, .. } = &m.rule else { return Ok(None) };
+    let g = attest::gather(&c.rpc, &c.http, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+    let opposite = if rec.claim == web_result::HOLDS { web_result::DOES_NOT_HOLD } else { web_result::HOLDS };
+    let mut posted = Vec::new();
+    for (side, shown, need) in [
+        (rec.claim, rec.recheck_claim, *threshold as usize),
+        (opposite, rec.recheck_challenge, predicant_sdk::challenge_threshold(witnesses.len(), *threshold)),
+    ] {
+        let (sightings, signers) = g.saying(side);
+        let fresh: Vec<usize> = (0..sightings.len()).filter(|&i| sightings[i].fetched_at > rec.challenged_ts).collect();
+        if shown || fresh.len() < need {
+            continue;
+        }
+        let (s, w): (Vec<_>, Vec<_>) = fresh.iter().map(|&i| (sightings[i].clone(), signers[i])).unzip();
+        c.send(vec![ix::recheck_web(key, url, &kp.pubkey(), side, s, &w)], kp, &[]).await?;
+        posted.push(if side == rec.claim { "re-check agrees with the claim" } else { "re-check agrees with the challenge" });
+    }
+    Ok((!posted.is_empty()).then(|| posted.join("; ")))
+}
+
+async fn witness_cmd(c: &Ctx, action: WitnessAction) -> Result<()> {
+    use predicant_sdk::witness::{address_hex, address_of, parse_address, registration_proof};
+    let read_key = |p: &PathBuf| -> Result<k256::ecdsa::SigningKey> {
+        let raw = std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?;
+        let bytes = hex::decode(raw.trim().trim_start_matches("0x")).context("key file must hold hex")?;
+        k256::ecdsa::SigningKey::from_slice(&bytes).context("not a secp256k1 key")
+    };
+    match action {
+        WitnessAction::Keygen { out } => {
+            if out.exists() {
+                bail!("{} already exists; not overwriting a key", out.display());
+            }
+            let key = k256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
+            {
+                use std::io::Write;
+                use std::os::unix::fs::OpenOptionsExt;
+                let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&out)?;
+                writeln!(f, "{}", hex::encode(key.to_bytes()))?;
+            }
+            let addr = address_hex(&address_of(key.verifying_key()));
+            c.out(|| format!("Witness key saved to {} (mode 600).\naddress {addr}", out.display()), json!({"address": addr, "file": out.display().to_string()}));
+        }
+        WitnessAction::Register { key_file, name, endpoint, stake } => {
+            let kp = c.signer()?;
+            let key = read_key(&key_file)?;
+            let addr = address_of(key.verifying_key());
+            let proof = registration_proof(&key, &kp.pubkey());
+            let lamports = (stake * 1e9).round() as u64;
+            let s = c.send(vec![ix::register_witness(&kp.pubkey(), addr, proof, &name, &endpoint, lamports)], &kp, &[]).await?;
+            c.out(|| format!("Registered witness {} with {stake} SOL.\n{}", address_hex(&addr), sent_line(&s)), json!({"address": address_hex(&addr), "tx": sent_json(&s)}));
+        }
+        WitnessAction::Show { address } => {
+            let list: Vec<([u8; 20], predicant_sdk::Witness)> = match address {
+                Some(a) => {
+                    let addr = parse_address(&a).map_err(|e| anyhow!(e))?;
+                    let acct = c.rpc.account(&pda::witness(&addr)).await?.ok_or_else(|| anyhow!("not registered"))?;
+                    vec![(addr, predicant_sdk::decode_witness(&acct.data).ok_or_else(|| anyhow!("not a witness account"))?)]
+                }
+                None => client::witnesses(&c.rpc).await?.into_iter().map(|w| (w.address, w)).collect(),
+            };
+            let js: Vec<Value> = list.iter().map(|(a, w)| json!({
+                "address": address_hex(a), "name": w.name, "endpoint": w.endpoint, "operator": w.operator.to_string(),
+                "stake_sol": w.stake as f64 / 1e9, "attestations": w.attestations, "slashed": w.slashed,
+                "unbonding": w.unbond_at_slot != 0, "obligations_until": w.obligations_until,
+            })).collect();
+            c.out(
+                || list.iter().map(|(a, w)| format!("{}  {}  {:.2} SOL  {} attestations{}{}  {}", address_hex(a), w.name, w.stake as f64 / 1e9,
+                    w.attestations, if w.slashed { "  SLASHED" } else { "" }, if w.unbond_at_slot != 0 { "  unbonding" } else { "" }, w.endpoint))
+                    .collect::<Vec<_>>().join("\n"),
+                json!(js),
+            );
+        }
+        WitnessAction::Unbond { address } => {
+            let kp = c.signer()?;
+            let addr = parse_address(&address).map_err(|e| anyhow!(e))?;
+            let s = c.send(vec![ix::request_unbond(&kp.pubkey(), &addr)], &kp, &[]).await?;
+            c.out(|| format!("Unbonding started.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
+        }
+        WitnessAction::Withdraw { address } => {
+            let kp = c.signer()?;
+            let addr = parse_address(&address).map_err(|e| anyhow!(e))?;
+            let s = c.send(vec![ix::withdraw_stake(&kp.pubkey(), &addr)], &kp, &[]).await?;
+            c.out(|| format!("Stake withdrawn.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
+        }
+    }
+    Ok(())
+}
+
+/// Web-proof markets the keeper looks after: post evidence once enough
+/// witnesses agree, and post re-check readings during a challenge.
+async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, asked: &mut HashMap<Pubkey, i64>) -> Result<()> {
+    if !matches!(m.rule, Rule::WebProof { .. }) || !m.opened || m.status == status::SETTLED {
+        return Ok(());
+    }
+    let every = if m.status == status::OBSERVED { 60 } else { 120 };
+    if asked.get(key).is_some_and(|t| now - t < every) {
+        return Ok(());
+    }
+    asked.insert(*key, now);
+    if m.status == status::TRADING && !m.has_observation {
+        let g = attest::gather(&c.rpc, &c.http, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+        if let Some(claim) = attest::claimable(m, &g, now) {
+            let Rule::WebProof { url, .. } = &m.rule else { return Ok(()) };
+            let (sightings, signers) = g.saying(claim);
+            let k = MarketKeys::from_market(*key, m);
+            let s = c.send(vec![ix::observe_web(&k, url, &kp.pubkey(), claim, sightings, &signers)], kp, &[]).await?;
+            println!("{}  posted {} evidence from {} witnesses ({} ms)", &key.to_string()[..8],
+                if claim == web_result::HOLDS { "YES" } else { "NO" }, signers.len(), s.confirmed_ms.unwrap_or(0));
+        }
+    } else if m.status == status::OBSERVED {
+        if let Some(what) = recheck(c, kp, key, m).await? {
+            println!("{}  {what}", &key.to_string()[..8]);
+        }
+    }
+    Ok(())
+}
+
+async fn keeper_pass(c: &Ctx, kp: &Keypair, asked: &mut HashMap<Pubkey, i64>) -> Result<()> {
     let (slot, now) = c.clock().await?;
     for (key, m) in client::markets(&c.rpc).await? {
         if m.status == status::SETTLED && m.next_to_clear == m.next_batch_id {
             // still deliver any unclaimed orders below
+        }
+        if let Err(e) = keeper_web(c, kp, &key, &m, now, asked).await {
+            eprintln!("{}  web evidence: {e:#}", &key.to_string()[..8]);
         }
         let actions = client::keeper_actions(&c.rpc, &kp.pubkey(), &key, &m, slot, now).await?;
         for a in actions {

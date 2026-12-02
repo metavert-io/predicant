@@ -75,3 +75,19 @@ mod tests {
         assert_eq!(address_of(&rec), addr);
     }
 }
+
+/// The address that signed `digest` (r ‖ s ‖ v, v ∈ {0, 1, 27, 28}), with the
+/// same rules as the program: low s only.
+pub fn recover(digest: &[u8; 32], sig: &[u8; 65]) -> Option<[u8; 20]> {
+    let signature = Signature::from_slice(&sig[..64]).ok()?;
+    if signature.normalize_s().is_some() {
+        return None; // high s
+    }
+    let v = match sig[64] {
+        0 | 27 => 0,
+        1 | 28 => 1,
+        _ => return None,
+    };
+    let key = VerifyingKey::recover_from_prehash(digest, &signature, RecoveryId::from_byte(v)?).ok()?;
+    Some(address_of(&key))
+}
