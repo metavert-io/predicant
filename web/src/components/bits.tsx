@@ -10,15 +10,13 @@ export function StatusBadge({ m }: { m: MarketView }) {
   const [text, color] =
     m.status === "settled"
       ? [m.outcome === "invalid" ? "Settled: invalid" : `Settled: ${m.outcome.toUpperCase()}`, m.outcome === "yes" ? "var(--yes)" : m.outcome === "no" ? "var(--no)" : "var(--p-accent)"]
-      : m.status === "voting"
-        ? ["In a vote", "var(--p-accent)"]
-        : m.status === "proposed"
-          ? ["Outcome proposed", "var(--p-accent)"]
-          : m.status === "observed"
-            ? ["Reading posted", "var(--p-accent)"]
-            : closed
-              ? ["Closed, awaiting result", "var(--p-accent)"]
-              : ["Trading", "var(--yes)"];
+      : m.rule_kind === "question"
+        ? [closed ? "Retired: settles INVALID" : "Retired question", "var(--p-accent)"]
+        : m.status === "observed"
+          ? [m.rule_kind === "web_proof" ? (m.evidence?.challenged ? "Evidence challenged" : "Evidence posted") : "Reading posted", "var(--p-accent)"]
+          : closed
+            ? ["Closed, awaiting result", "var(--p-accent)"]
+            : ["Trading", "var(--yes)"];
   return (
     <span className="inline-flex items-center gap-1.5 text-[13px] font-medium" style={{ color }}>
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} aria-hidden />

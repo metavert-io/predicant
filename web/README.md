@@ -60,9 +60,13 @@ to Solana at once and retries there, and the header says "Reading directly from 
 same happens for writes: if the gateway cannot build a transaction, the browser builds it. The
 source switch in the header also offers "Gateway only" and "Solana only".
 
-Sealed votes on question markets are always built in the browser (the gateway has no endpoint
-for them). The vote's random salt is kept in `localStorage` and downloaded as a file so it can
-be revealed from another device.
+Web-proof evidence signatures are always read from the evidence account on Solana (the
+gateway's view leaves them out), and "Verify signatures" on a market page recomputes each
+statement digest and recovers its secp256k1 signer in the browser. Posting evidence,
+challenges and re-checks need witness signatures, so keepers and the CLI do them
+(`predicant prove | challenge | recheck <market>`); the app shows where they stand and offers
+Settle and Collect bond. Question markets (decided by votes) are retired: they show as retired
+and settle INVALID.
 
 ## Agent budgets (mandates)
 
@@ -125,7 +129,9 @@ solana program dump -u devnet swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB web/to
 
 ## Code map
 
-- `src/lib/eventspec.ts` borsh encoding of `EventSpec` and the event id (sha256), vote commitments
+- `src/lib/eventspec.ts` borsh encoding of `EventSpec` and the event id (sha256), and of witness statements and their digest
+- `src/lib/webproof.ts` web-proof rules in words and as code (same text as the SDK's `render.rs` and `view.rs`),
+  signature recovery, the create page's templates (ESPN, MLB, NOAA, US Treasury) and rule validation
 - `src/lib/pda.ts` every address, same seeds as `crates/predicant-sdk/src/pda.rs`
 - `src/lib/lmsr.ts`, `src/lib/clearing.ts` LMSR, the Shapley batch split, clearing, quotes,
   shares for a budget (floats and BigInt; for display and limits, the program enforces the real numbers)
@@ -135,15 +141,17 @@ solana program dump -u devnet swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB web/to
 - `src/lib/passkey.ts` WebAuthn passkeys as the owner (make, find, sign)
 - `src/lib/orderplan.ts` which batch a new order joins and what it clears against
 - `tools/agent/` the agent's command-line tool and the mandate tests
-- `src/components/` layout, order ticket, finality timer, settlement and question flows, `useDialog()`
-- `src/pages/` Markets, Market, Create, Portfolio, Agents and API
+- `src/components/` layout, order ticket, finality timer, settlement, evidence and rules-as-code panels, `useDialog()`
+- `src/pages/` Markets, Market, Create, Witnesses and Sources, Portfolio, Agents and API
 - `src/idl/` the program IDL and its TypeScript type (copied from `target/` after `anchor build`)
 
 ## Test vectors
 
 `src/lib/rust-vectors.json` comes from `tools/rust-vectors`, a small Rust program that calls the
-program's own `EventSpec::event_id`, `lmsr` and `clearing`, so the TypeScript ports are checked
-against the code that runs on-chain:
+program's own `EventSpec::event_id`, `lmsr`, `clearing` (including `clearing::fee`), witness
+statement digests and signature recovery, and the SDK's `render::title`, `render::rule_text`,
+`view::rule_symbolic` and `view::rule_json`, so the TypeScript ports are checked against the code
+that runs on-chain and the text the CLI prints:
 
 ```sh
 cd web/tools/rust-vectors && cargo run --release -q > ../../src/lib/rust-vectors.json

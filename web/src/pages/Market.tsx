@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import { closesLine, ErrorNote, Hint, PriceChart, Skeleton, Stat, StatusBadge, YesNoBar } from "../components/bits";
 import { OrderTicket } from "../components/OrderTicket";
 import { ClaimList, CompleteSets, HowItSettles, SettlePanel } from "../components/Resolution";
+import { EvidencePanel, RulesAsCode } from "../components/WebProof";
 import { useLoad, useSlot } from "../lib/data";
 import { cents, duration, pct, slotsToSeconds, usd, usdCompact, utcDate } from "../lib/format";
 import { worstCaseLoss } from "../lib/lmsr";
@@ -107,6 +108,7 @@ function RecentBatches({ batches }: { batches: BatchView[] }) {
 
 export function MarketPage() {
   const { address = "" } = useParams();
+  const slot = useSlot(1000);
   const actor = useActor();
   const detail = useLoad((s) => s.getMarket(address), [address], { market: address });
   const history = useLoad((s) => s.history(address), [address], { market: address });
@@ -211,7 +213,9 @@ export function MarketPage() {
           </section>
           {!wide && trade}
           <OpenBatch m={m} batches={batches} />
+          {m.rule_kind === "web_proof" && <EvidencePanel m={m} slot={slot} />}
           <HowItSettles m={m} />
+          <RulesAsCode m={m} />
           <RecentBatches batches={batches} />
         </div>
         {wide && trade}

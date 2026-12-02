@@ -12,6 +12,8 @@ import { SourceSwitch } from "./SourceSwitch";
 const NAV = [
   ["/", "Markets"],
   ["/create", "Create"],
+  ["/witnesses", "Witnesses"],
+  ["/sources", "Sources"],
   ["/portfolio", "Portfolio"],
   ["/agents", "API"],
 ] as const;

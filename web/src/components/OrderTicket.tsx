@@ -1,6 +1,6 @@
 import { CheckCircle, Receipt } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
-import { quote, sharesForBudget } from "../lib/clearing";
+import { minShares, quote, sharesForBudget } from "../lib/clearing";
 import { useSlot } from "../lib/data";
 import { cents, duration, parseAmount, pct, shares as fmtShares, slotsToSeconds, usd } from "../lib/format";
 import { lmsrState, pendingOrders } from "../lib/orderplan";
@@ -46,6 +46,8 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
   }, [amount, effBy, side, action, slip, state, m.fee_bps, pend.batchId, pend.orders.length]);
 
   const held = holdings ? holdings[side] : 0;
+  // The program refuses orders smaller than one whole share.
+  const tooSmall = q !== null && q.shares < minShares(m.collateral_decimals);
   const tooMuch = action === "sell" ? amount !== null && Number(amount) > held : q !== null && usdc !== null && Number(q.suggestedLimit) > usdc;
   const closed = m.status !== "trading" || m.close_ts <= Date.now() / 1000;
   const batchLeft = pend.joining && m.open_batch ? m.open_batch.close_slot - slot : m.batch_slots;
@@ -151,7 +153,12 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
           <dd className="num m-0">{q ? cents(q.avgPrice) : "–"}</dd>
         </div>
         <div className="flex justify-between">
-          <dt className="text-soft">Fee ({(m.fee_bps / 100).toFixed(m.fee_bps % 100 ? 1 : 0)}%)</dt>
+          <dt className="flex items-center gap-1 text-soft">
+            Fee
+            <Hint>
+              Rate {(m.fee_bps / 10_000).toString()} × shares × p × (1 − p), paid to the market's liquidity provider: largest at 50/50, smaller as the price nears 0 or 1.
+            </Hint>
+          </dt>
           <dd className="num m-0">{q ? usd(q.fee) : "–"}</dd>
         </div>
         <div className="flex justify-between">
@@ -208,8 +215,8 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
         . It fills at the same price as everyone else on your side of the batch; arriving first or last changes nothing.
       </p>
 
-      <button type="button" className="btn btn--primary btn--block mt-4" disabled={busy || (!!actor.address && (!q || tooMuch))} onClick={place}>
-        {!actor.address ? "Connect wallet to trade" : busy ? "Waiting…" : tooMuch ? (action === "sell" ? "More than you hold" : "Not enough USDC") : `${action === "buy" ? "Buy" : "Sell"} ${side.toUpperCase()}`}
+      <button type="button" className="btn btn--primary btn--block mt-4" disabled={busy || (!!actor.address && (!q || tooMuch || tooSmall))} onClick={place}>
+        {!actor.address ? "Connect wallet to trade" : busy ? "Waiting…" : tooSmall ? "The smallest order is one share" : tooMuch ? (action === "sell" ? "More than you hold" : "Not enough USDC") : `${action === "buy" ? "Buy" : "Sell"} ${side.toUpperCase()}`}
       </button>
       {q && action === "buy" && (
         <p className="mt-2 text-center text-[13px] text-muted">Price after this batch: about {pct(q.priceYesAfter, 1)} YES</p>

@@ -12,7 +12,7 @@ const KINDS: Array<[RuleKind | "", string]> = [
   ["pyth_price", "Price"],
   ["token_balance", "Wallet balance"],
   ["token_supply", "Token supply"],
-  ["question", "Question"],
+  ["web_proof", "Web proof"],
 ];
 
 function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string }) {
@@ -41,6 +41,11 @@ function MarketCard({ m }: { m: MarketView }) {
       <h3 className="mt-3 line-clamp-3 min-h-[3.9em] text-[20px] leading-[1.3]" style={{ letterSpacing: "-0.01em" }}>
         {headline(m)}
       </h3>
+      {m.rule_kind === "web_proof" && (
+        <p className="num mt-2 truncate text-[13px] text-muted" title={String(m.rule.url)}>
+          {String(m.rule.host)} · {String(m.rule.threshold)} of {(m.rule.witnesses as string[]).length} witnesses
+        </p>
+      )}
       <div className="mt-auto pt-5">
         {settled ? (
           <p className="text-[15px] text-soft">
@@ -112,8 +117,8 @@ export function MarketsPage() {
         <div className="enter lg:col-span-6">
           <h1 className="text-[44px] leading-[1.05] sm:text-[60px]">Prediction markets on Solana, settled by code</h1>
           <p className="mt-6 max-w-[54ch] text-[18px] leading-relaxed text-soft">
-            Buy YES or NO on prices, wallet balances and plain questions. Orders clear in batches every few seconds, everyone on a side pays one price,
-            and no one holds a key that decides an outcome.
+            Buy YES or NO on prices, wallet balances and public web data like game results. Orders clear in batches every few seconds, everyone on a
+            side pays one price, and no one holds a key that decides an outcome.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <a href="#markets" className="btn btn--primary">
@@ -152,7 +157,7 @@ export function MarketsPage() {
                 {[
                   ["Your order joins a batch", "Orders collect for a few seconds, usually 10 slots, and nobody sees a better place in line."],
                   ["Everyone on a side pays one price", "When the batch closes, all YES orders fill at one price and all NO orders at another."],
-                  ["Code settles the market", "A Pyth price, a token balance or a bonded answer decides it. No admin key exists."],
+                  ["Code settles the market", "A Pyth price, a token balance or witness-signed web data decides it. No admin key exists."],
                 ].map(([t, d], i) => (
                   <li key={t} className="grid grid-cols-[32px_1fr] gap-3">
                     <span className="num grid h-8 w-8 place-items-center rounded-sm text-[14px]" style={{ background: "rgb(255 255 255 / .08)" }}>

@@ -1,16 +1,17 @@
 /**
  * Gateway data source (docs/API.md v1). Reads come from the gateway's cache;
  * writes come back as unsigned transactions that the wallet signs and the app
- * sends to Solana itself. Actions the gateway has no endpoint for (sealed
- * votes) are built client-side by the chain source.
+ * sends to Solana itself. Evidence signatures (which the gateway's view leaves
+ * out) are read straight from the chain, so anyone can re-check them.
  */
 import { Transaction } from "@solana/web3.js";
 import type { Action } from "./actions";
 import type { ChainSource } from "./chain";
-import { bytesToHex } from "./eventspec";
 import { fmtScaled } from "./format";
 import { BuiltTx, DataSource } from "./source";
 import type {
+  EvidenceView,
+  ExplainerView,
   FeedView,
   HealthView,
   HistoryPoint,
@@ -20,6 +21,8 @@ import type {
   PortfolioView,
   PositionView,
   StreamMessage,
+  WebSourceView,
+  WitnessView,
 } from "./types";
 
 export class GatewayError extends Error {
@@ -68,6 +71,16 @@ export async function gatewayHealth(base: string, timeoutMs = 2500): Promise<Hea
 }
 
 const str = (x: bigint | number) => Number(x);
+
+/**
+ * JSON with integers that may not fit a double (an i64 check value) written as
+ * exact JSON numbers: values wrapped by `exact()` are emitted without quotes.
+ */
+const EXACT = "\u0000exact:";
+const exact = (v: number | string | bigint) => `${EXACT}${BigInt(v)}`;
+function stringifyExact(body: unknown): string {
+  return JSON.stringify(body).replace(/"\\u0000exact:(-?\d+)"/g, "$1");
+}
 
 interface TxResponse {
   transactions?: string[];
@@ -180,7 +193,7 @@ export class GatewaySource implements DataSource {
   }
 
   private async tx(path: string, body: unknown): Promise<BuiltTx> {
-    const res = await request<TxResponse>(this.base, `/v1/tx/${path}`, { method: "POST", body: JSON.stringify(body) });
+    const res = await request<TxResponse>(this.base, `/v1/tx/${path}`, { method: "POST", body: stringifyExact(body) });
     const list = res.transactions?.length ? res.transactions : res.transaction ? [res.transaction] : [];
     if (!list.length) throw new GatewayError("The gateway returned no transaction.", 500);
     const { transactions: _t, transaction: _one, message, ...extra } = res;
@@ -214,8 +227,8 @@ export class GatewaySource implements DataSource {
         return this.tx("settle", { settler: a.settler, market: a.market.address });
       case "redeem":
         return this.tx("redeem", { owner: a.owner, market: a.market.address });
-      case "bond":
-        return this.tx("bond", { poster: a.poster, market: a.market.address, choice: a.choice });
+      case "collectBond":
+        return this.tx("collect-bond", { owner: a.owner, market: a.market.address });
       case "create": {
         const r = a.spec.rule;
         const rule =
@@ -225,7 +238,16 @@ export class GatewaySource implements DataSource {
               ? { kind: r.kind, mint: r.mint, cmp: r.cmp, threshold: str(r.threshold) }
               : r.kind === "token_balance"
                 ? { kind: r.kind, account: r.account, cmp: r.cmp, threshold: str(r.threshold) }
-                : { kind: r.kind, text: r.text, source: r.source, proposal_bond: str(r.proposalBond) };
+                : {
+                    kind: r.kind,
+                    url: r.url,
+                    check: r.check.type === "json" && r.check.test.type === "number" ? { ...r.check, test: { ...r.check.test, value: exact(r.check.test.value) } } : r.check,
+                    witnesses: r.witnesses,
+                    threshold: r.threshold,
+                    max_age_secs: r.maxAgeSecs,
+                    grace_secs: r.graceSecs,
+                    mode: r.mode,
+                  };
         const p = a.params;
         return this.tx("create-market", {
           creator: a.creator,
@@ -243,21 +265,34 @@ export class GatewaySource implements DataSource {
           collateral_mint: a.collateralMint,
         });
       }
-      case "commit":
-        // The commitment is computed here; the gateway never sees the choice or the salt.
-        return this.tx("vote-commit", { voter: a.voter, market: a.market.address, commitment: bytesToHex(a.commitment), stake: str(a.stake) });
-      case "reveal":
-        return this.tx("vote-reveal", { voter: a.voter, market: a.market.address, choice: a.choice, salt: bytesToHex(a.salt) });
-      case "claimBond":
-        return this.tx("claim-bond", { payer: a.payer, market: a.market.address, round: a.round, owner: a.owner });
-      case "claimVote":
-        return this.tx("claim-vote", { payer: a.payer, market: a.market.address, owner: a.owner });
     }
   }
 
-  /** Bonds and votes are read straight from their accounts (the gateway has no endpoint for them). */
-  stakes(m: MarketView, owner: string) {
-    return this.chain.stakes(m, owner);
+  /** The record on chain: the gateway's evidence view leaves out the signatures. */
+  evidence(m: MarketView): Promise<EvidenceView | null> {
+    return this.chain.evidence(m);
+  }
+
+  async witnesses(): Promise<WitnessView[]> {
+    return (await this.get<{ witnesses: WitnessView[] }>("/v1/witnesses")).witnesses;
+  }
+
+  async sources(): Promise<WebSourceView[]> {
+    return (await this.get<{ sources: WebSourceView[] }>("/v1/sources")).sources;
+  }
+
+  async explainer(address: string): Promise<ExplainerView | null> {
+    try {
+      return await this.get<ExplainerView>(`/v1/markets/${address}/explainer`);
+    } catch (e) {
+      if (e instanceof GatewayError && !e.unreachable && (e.status === 404 || e.status === 501)) return null;
+      throw e;
+    }
+  }
+
+  /** Ask the gateway to write a description (202 while it writes; 501 without an AI key). */
+  async requestExplainer(address: string): Promise<void> {
+    await request<unknown>(this.base, `/v1/markets/${address}/explainer`, { method: "POST", body: "{}" });
   }
 
   async faucet(owner: string): Promise<{ signature: string }> {

@@ -8,6 +8,7 @@ import { CreatePage } from "./pages/Create";
 import { MarketPage } from "./pages/Market";
 import { MarketsPage } from "./pages/Markets";
 import { PortfolioPage } from "./pages/Portfolio";
+import { SourcesPage, WitnessesPage } from "./pages/Witnesses";
 
 function NotFound() {
   return (
@@ -30,6 +31,8 @@ const router = createHashRouter([
       { path: "/m/:address", element: <MarketPage /> },
       { path: "/create", element: <CreatePage /> },
       { path: "/portfolio", element: <PortfolioPage /> },
+      { path: "/witnesses", element: <WitnessesPage /> },
+      { path: "/sources", element: <SourcesPage /> },
       { path: "/agents", element: <AgentsPage /> },
       { path: "*", element: <NotFound /> },
     ],

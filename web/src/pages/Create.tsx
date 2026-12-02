@@ -1,4 +1,4 @@
-import { ChartLineUp, ChatCircleText, Coins, Wallet } from "@phosphor-icons/react";
+import { ChartLineUp, Coins, Globe, Wallet } from "@phosphor-icons/react";
 import { PublicKey } from "@solana/web3.js";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -8,18 +8,23 @@ import type { CreateParams } from "../lib/actions";
 import { config } from "../lib/config";
 import { FEEDS } from "../lib/constants";
 import { useData, useLoad } from "../lib/data";
-import { Cmp, eventIdHex, EventSpec, hexToBytes, utf8Length } from "../lib/eventspec";
+import { WebRulePicker, WebPick } from "../components/WebRulePicker";
+import { feePerShare } from "../lib/clearing";
+import { Cmp, eventIdHex, EventSpec, hexToBytes } from "../lib/eventspec";
 import { duration, fmtScaled, parseAmount, pct, slotsToSeconds, usd } from "../lib/format";
 import { worstCaseLoss } from "../lib/lmsr";
 import { marketPda } from "../lib/pda";
-import { headline, ruleText } from "../lib/render";
+import { headline, ruleSymbolic, ruleText } from "../lib/render";
 import type { MarketView, RuleKind, RuleView } from "../lib/types";
+import { MAX_FEE_RATE_BPS, MIN_WEB_CHALLENGE_SLOTS, webRuleProblem, webRuleView } from "../lib/webproof";
 
-const KINDS: Array<[RuleKind, string, string, ReactNode]> = [
+type CreateKind = Exclude<RuleKind, "question">;
+
+const KINDS: Array<[CreateKind, string, string, ReactNode]> = [
   ["pyth_price", "Price", "SOL/USD above or below a price at a set time, from Pyth.", <ChartLineUp size={22} key="p" />],
+  ["web_proof", "Web proof", "A game result, a weather reading or a public figure, read from the web by registered witnesses.", <Globe size={22} key="g" />],
   ["token_balance", "Wallet balance", "Whether a token account holds an amount, like a fundraising goal.", <Wallet size={22} key="w" />],
   ["token_supply", "Token supply", "Whether a token's total supply reaches an amount.", <Coins size={22} key="c" />],
-  ["question", "Question", "Anything else, in words, settled by bonded answers and a vote.", <ChatCircleText size={22} key="q" />],
 ];
 
 const CMPS: Array<[Cmp, string]> = [
@@ -38,7 +43,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
         </span>
         {title}
       </h2>
-      <div className="mt-5 grid gap-5">{children}</div>
+      <div className="mt-5 grid grid-cols-1 gap-5">{children}</div>
     </section>
   );
 }
@@ -60,19 +65,17 @@ function isKey(s: string): boolean {
 export function CreatePage() {
   const { chain, kind: sourceKind } = useData();
   const { run, progress, busy, actor } = useTx();
-  const [kind, setKind] = useState<RuleKind>("pyth_price");
+  const [kind, setKind] = useState<CreateKind>("pyth_price");
   const [cmp, setCmp] = useState<Cmp>("gte");
   const [price, setPrice] = useState("150");
   const [target, setTarget] = useState("");
   const [amount, setAmount] = useState("10000");
   const [decimals, setDecimals] = useState<number | null>(6);
-  const [text, setText] = useState("");
-  const [source, setSource] = useState("");
-  const [bond, setBond] = useState("20");
+  const [web, setWeb] = useState<WebPick | null>(null);
   const [close, setClose] = useState(defaultClose);
   const [openBps, setOpenBps] = useState(5000);
   const [liquidity, setLiquidity] = useState("100");
-  const [feeBps, setFeeBps] = useState(100);
+  const [feeRate, setFeeRate] = useState("0.02");
   const [batchSlots, setBatchSlots] = useState(10);
   const [created, setCreated] = useState<string | null>(null);
 
@@ -108,10 +111,12 @@ export function CreatePage() {
   const closeTs = Math.floor(new Date(`${close}:00Z`).getTime() / 1000);
   const sol0 = FEEDS[0];
   const b = parseAmount(liquidity) ?? 0n;
-  const bondBase = parseAmount(bond) ?? 0n;
-  const isQ = kind === "question";
-  const challengeSlots = isQ ? 9000 : 150;
+  const isWeb = kind === "web_proof";
+  const challengeSlots = isWeb ? MIN_WEB_CHALLENGE_SLOTS : 150;
   const keeperBounty = 2_000_000n;
+  const rate = Number(feeRate);
+  const feeBps = Math.round(rate * 10_000);
+  const feeError = !/^\s*\d*\.?\d+\s*$/.test(feeRate) || !Number.isFinite(rate) || feeBps < 0 || feeBps > MAX_FEE_RATE_BPS ? "The fee rate is 0 to 0.07." : null;
 
   const built = useMemo((): { spec: EventSpec; rule: RuleView; error: string | null } | null => {
     let error: string | null = null;
@@ -135,21 +140,26 @@ export function CreatePage() {
         kind === "token_balance" ? { version: 1, closeTs, rule: { kind, account: addr, cmp, threshold: t } } : { version: 1, closeTs, rule: { kind, mint: addr, cmp, threshold: t } };
       return { spec, rule, error };
     }
-    const tl = utf8Length(text.trim());
-    if (!tl) error = "Write the question.";
-    else if (tl > 280) error = `The question is ${tl} bytes; the limit is 280.`;
-    else if (utf8Length(source) > 96) error = "Keep the source under 96 bytes.";
-    else if (bondBase <= 0n) error = "Set a proposal bond.";
-    const rule: RuleView = { text: text.trim(), source: source.trim(), proposal_bond: Number(bondBase) };
-    return { spec: { version: 1, closeTs, rule: { kind: "question", text: text.trim(), source: source.trim(), proposalBond: bondBase } }, rule, error };
-  }, [kind, price, cmp, target, amount, decimals, text, source, bondBase, closeTs, sol0]);
+    // Web proof: the template (or the advanced editor) plus the chosen witnesses.
+    if (!web) return null;
+    if (web.error) return { spec: null as never, rule: {}, error: web.error };
+    const d = web.draft;
+    const spec: EventSpec = {
+      version: 1,
+      closeTs,
+      rule: { kind: "web_proof", url: d.url, check: d.check, witnesses: web.witnesses, threshold: web.threshold, maxAgeSecs: d.maxAgeSecs, graceSecs: d.graceSecs, mode: d.mode },
+    };
+    const problem = spec.rule.kind === "web_proof" ? webRuleProblem(spec.rule) : null;
+    const rule = webRuleView({ url: d.url, check: d.check, witnesses: web.witnesses, threshold: web.threshold, max_age_secs: d.maxAgeSecs, grace_secs: d.graceSecs, mode: d.mode }) as unknown as RuleView;
+    return { spec, rule, error: problem ?? error };
+  }, [kind, price, cmp, target, amount, decimals, web, closeTs, sol0]);
 
   const p = openBps / 10_000;
   const worst = worstCaseLoss(Number(b), p);
   const subsidy = Math.ceil(worst) + 2;
-  const maxVault = isQ ? bondBase * 25n : 0n;
+  const maxVault = 0n;
   const liquidityError = b < 1_000n ? "Liquidity must be at least 0.001 USDC." : b > 1_000_000_000_000_000n ? "Liquidity can be at most 1,000,000,000 USDC." : null;
-  const error = built?.error ?? liquidityError;
+  const error = built?.error ?? liquidityError ?? feeError;
   const preview: Pick<MarketView, "rule_kind" | "rule" | "close_ts"> | null = built && !built.error ? { rule_kind: kind, rule: built.rule, close_ts: closeTs } : null;
   const eid = built && !built.error ? eventIdHex(built.spec) : null;
   const marketAddr = eid && actor.address ? marketPda(hexToBytes(eid), new PublicKey(actor.address)).toBase58() : null;
@@ -257,31 +267,17 @@ export function CreatePage() {
                 </div>
               </>
             )}
-            {isQ && (
-              <>
-                <div className="field">
-                  <label htmlFor="q">The question</label>
-                  <textarea id="q" className="input" maxLength={280} value={text} onChange={(e) => setText(e.target.value)} />
-                  <span className="field__hint">{utf8Length(text)} of 280 bytes. Ask something a stranger could check on the day.</span>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="field">
-                    <label htmlFor="src">Where to check the answer</label>
-                    <input id="src" className="input" maxLength={96} value={source} onChange={(e) => setSource(e.target.value)} />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="bond">Proposal bond (USDC)</label>
-                    <input id="bond" className="input input--num" inputMode="decimal" value={bond} onChange={(e) => setBond(e.target.value)} />
-                  </div>
-                </div>
-                <p className="text-[14px] text-muted">
-                  Disputes double the bond each time. To keep cheating unprofitable, the market can hold at most 25 times the bond: {usd(maxVault)} USDC.
-                </p>
-              </>
-            )}
+            {isWeb && <WebRulePicker onChange={setWeb} />}
             <div className="field">
               <label htmlFor="close">Close time (UTC)</label>
               <input id="close" type="datetime-local" className="input input--num" value={close} onChange={(e) => setClose(e.target.value)} />
+              {isWeb && web && (
+                <span className="field__hint">
+                  {web.draft.mode === "final_result"
+                    ? "The latest moment trading can run. Pick a time after the result is published: the first evidence stops trading early, and evidence can still arrive during the grace period after close."
+                    : "The deadline: YES needs a reading fetched before it."}
+                </span>
+              )}
             </div>
           </Step>
 
@@ -303,15 +299,14 @@ export function CreatePage() {
                 <input id="b" className="input input--num" inputMode="decimal" value={liquidity} onChange={(e) => setLiquidity(e.target.value)} />
               </div>
               <div className="field">
-                <label htmlFor="fee">Trading fee</label>
-                <select id="fee" className="input" value={feeBps} onChange={(e) => setFeeBps(Number(e.target.value))}>
-                  {[0, 50, 100, 150, 200].map((f) => (
-                    <option key={f} value={f}>
-                      {f / 100}% of each trade
-                    </option>
-                  ))}
-                </select>
-                <span className="field__hint">You keep 80%; the keeper that clears a batch gets 20%.</span>
+                <label htmlFor="fee" className="flex items-center gap-1">
+                  Fee rate
+                  <Hint>Each fill pays rate × shares × p × (1 − p): largest at 50/50 and shrinking toward certainty, the same for YES at p as for NO at 1 − p. At most 0.07.</Hint>
+                </label>
+                <input id="fee" className="input input--num" inputMode="decimal" value={feeRate} onChange={(e) => setFeeRate(e.target.value)} aria-invalid={!!feeError} />
+                <span className="field__hint">
+                  {feeError ?? `Fee at 50¢: ${(feePerShare(0.5, feeBps) * 100).toFixed(feeBps % 4 ? 3 : 2).replace(/0+$/, "").replace(/\.$/, "")}¢ per share. You keep 80%; the keeper that clears a batch gets 20%.`}
+                </span>
               </div>
             </div>
             <div className="field">
@@ -334,7 +329,13 @@ export function CreatePage() {
               Your market
             </h2>
             <p className="mt-4 text-[22px] leading-snug">{preview ? headline(preview) : <span className="text-muted">Fill in the rule to see it.</span>}</p>
-            {preview && <p className="mt-3 text-[14px] leading-relaxed text-soft">{ruleText(kind, preview.rule, closeTs)}</p>}
+            {preview && <p className="mt-3 text-[14px] leading-relaxed text-soft [overflow-wrap:anywhere]">{ruleText(kind, preview.rule, closeTs)}</p>}
+            {preview && (
+              <details className="mt-3">
+                <summary className="cursor-pointer text-[14px] text-muted">Rules as code</summary>
+                <pre className="code mt-2 text-[12px]">{ruleSymbolic(kind, preview.rule, closeTs, Math.floor(Date.now() / 1000))}</pre>
+              </details>
+            )}
 
             <dl className="mt-6 grid gap-2 border-t border-line pt-4 text-[15px]">
               <div className="flex justify-between">

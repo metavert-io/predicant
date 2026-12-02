@@ -19,11 +19,8 @@ export type Action =
   | { type: "observe"; observer: string; market: MarketView }
   | { type: "settle"; settler: string; market: MarketView }
   | { type: "redeem"; owner: string; market: MarketView; yes: bigint; no: bigint }
-  | { type: "bond"; poster: string; market: MarketView; round: number; choice: "yes" | "no" | "invalid"; amount: bigint }
-  | { type: "commit"; voter: string; market: MarketView; commitment: Uint8Array; stake: bigint; choice: "yes" | "no" | "invalid" }
-  | { type: "reveal"; voter: string; market: MarketView; choice: "yes" | "no" | "invalid"; salt: Uint8Array }
-  | { type: "claimBond"; payer: string; market: MarketView; round: number; owner: string }
-  | { type: "claimVote"; payer: string; market: MarketView; owner: string }
+  /** Web-proof markets, after settlement: the claim or challenge bond owed to `owner`. */
+  | { type: "collectBond"; owner: string; market: MarketView; amount: bigint }
   | { type: "create"; creator: string; spec: EventSpec; params: CreateParams; collateralMint: string };
 
 /** What the action does, in words, for the wallet step and the activity line. */
@@ -41,19 +38,10 @@ export function describe(a: Action): string {
       return "Settle the market";
     case "redeem":
       return "Redeem outcome tokens for USDC";
-    case "bond":
-      return a.round === 0 ? `Propose ${a.choice.toUpperCase()}` : `Dispute with ${a.choice.toUpperCase()}`;
-    case "commit":
-      return "Commit a sealed vote";
-    case "reveal":
-      return "Reveal your vote";
-    case "claimBond":
-      return "Collect a bond payout";
-    case "claimVote":
-      return "Collect a vote payout";
+    case "collectBond":
+      return `Collect ${Number(a.amount) / 1e6} USDC of evidence bond`;
     case "create":
       return "Create and fund the market";
   }
 }
 
-export const OUTCOME_NUM = { yes: 1, no: 2, invalid: 3 } as const;

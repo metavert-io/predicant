@@ -18,7 +18,7 @@ import {
 } from "@solana/web3.js";
 import idlJson from "../idl/predicant.json";
 import type { Predicant } from "../idl/predicant";
-import { Action, OUTCOME_NUM } from "./actions";
+import type { Action } from "./actions";
 import { config } from "./config";
 import {
   DISCRIMINATORS,
@@ -33,14 +33,18 @@ import {
   ATA_PROGRAM,
   TX_LIMIT,
 } from "./constants";
-import { bytesToHex, CMP_BY_INDEX, encodeEventSpec, eventId, hexToBytes } from "./eventspec";
+import { addressBytes, bytesToHex, CMP_BY_INDEX, encodeEventSpec, eventId, hexToBytes } from "./eventspec";
 import { fmtScaled } from "./format";
 import { priceYes } from "./lmsr";
 import * as pda from "./pda";
-import { ruleText, title } from "./render";
+import { ruleSymbolic, ruleText, title } from "./render";
 import { applyFilter, BuiltTx, DataSource } from "./source";
 import type {
   BatchView,
+  CheckJson,
+  CmpName,
+  EvidenceView,
+  ExplainerView,
   FeedView,
   HistoryPoint,
   MarketDetail,
@@ -52,9 +56,14 @@ import type {
   PositionView,
   RuleKind,
   RuleView,
-  StakesView,
+  SelectJson,
+  SightingView,
   StreamMessage,
+  WebResultName,
+  WebSourceView,
+  WitnessView,
 } from "./types";
+import { addressHex, WEB_RESULT_NAMES, webRuleView } from "./webproof";
 
 const STATUS_NAMES: MarketStatus[] = ["trading", "observed", "proposed", "voting", "settled"];
 const OUTCOME_NAMES: Outcome[] = ["none", "yes", "no", "invalid"];
@@ -67,9 +76,61 @@ const n = (x: BN | number | bigint | undefined | null): number => (x == null ? 0
 const s = (x: BN | bigint): string => x.toString();
 const b64 = (bytes: readonly number[]) => Buffer.from(bytes).toString("base64");
 
-function cmpName(c: Decoded): "gte" | "gt" | "lte" | "lt" {
+function cmpName(c: Decoded): CmpName {
   const k = Object.keys(c ?? {})[0];
-  return (["gte", "gt", "lte", "lt"].includes(k) ? k : "gte") as "gte";
+  return ((CMP_BY_INDEX as string[]).includes(k) ? k : "gte") as CmpName;
+}
+
+/** An i64 as a JSON number when it is exact in a double, otherwise as its decimal text. */
+const i64 = (x: BN): number | string => {
+  const t = x.toString();
+  return Number.isSafeInteger(Number(t)) ? Number(t) : t;
+};
+
+function selectFrom(sel: Decoded): SelectJson {
+  if (sel.pointer) return { type: "pointer", pointer: sel.pointer.pointer };
+  const f = sel.find;
+  return { type: "find", array: f.array, key: f.key, key_value: f.keyValue, field: f.field };
+}
+
+/** A decoded WebCheck in the shape view::check_json produces. */
+export function checkFrom(c: Decoded): CheckJson {
+  if (c.textContains) {
+    const t = c.textContains;
+    return { type: "text_contains", text: t.text, marker: t.marker, visible: !!t.visible, case_insensitive: !!t.caseInsensitive };
+  }
+  const j = c.json;
+  const test = j.test.equals
+    ? { type: "equals" as const, value: j.test.equals.value as string }
+    : { type: "number" as const, cmp: cmpName(j.test.number.cmp), value: i64(j.test.number.value), decimals: j.test.number.decimals, allow_string: !!j.test.number.allowString };
+  return { type: "json", guard: j.guard ? { select: selectFrom(j.guard.select), equals: j.guard.value } : null, select: selectFrom(j.select), test };
+}
+
+function selectTo(s: SelectJson): Decoded {
+  return s.type === "pointer" ? { pointer: { pointer: s.pointer } } : { find: { array: s.array, key: s.key, keyValue: s.key_value, field: s.field } };
+}
+
+/** A check as the Anchor client's argument for WebCheck. */
+export function checkTo(c: CheckJson): Decoded {
+  if (c.type === "text_contains") return { textContains: { text: c.text, marker: c.marker, visible: c.visible, caseInsensitive: c.case_insensitive } };
+  const test =
+    c.test.type === "equals"
+      ? { equals: { value: c.test.value } }
+      : { number: { cmp: { [c.test.cmp]: {} }, value: new BN(String(c.test.value)), decimals: c.test.decimals, allowString: c.test.allow_string } };
+  return { json: { guard: c.guard ? { select: selectTo(c.guard.select), value: c.guard.equals } : null, select: selectTo(c.select), test } };
+}
+
+const resultName = (r: number): WebResultName => (WEB_RESULT_NAMES[r] ?? "unknown") as WebResultName;
+
+function sightingsFrom(list: Decoded[]): SightingView[] {
+  return list.map((x) => ({
+    witness: addressHex(Uint8Array.from(x.address)),
+    fetched_at: n(x.sighting.fetchedAt),
+    http_status: x.sighting.httpStatus,
+    content_sha256: bytesToHex(Uint8Array.from(x.sighting.contentSha256)),
+    extracted: x.sighting.extracted,
+    signature: bytesToHex(Uint8Array.from(x.sighting.signature)),
+  }));
 }
 
 /** Read the `amount` (offset 64) of an SPL token account or `supply` (36) of a mint. */
@@ -153,16 +214,27 @@ export class ChainSource implements DataSource {
         rule.token_decimals = extra.meta.decimals;
         if (extra.meta.symbol) rule.token_symbol = extra.meta.symbol;
       }
+    } else if (key === "webProof") {
+      kind = "web_proof";
+      const mode = Object.keys(r.mode ?? {})[0] === "beforeDeadline" ? "before_deadline" : "final_result";
+      rule = webRuleView({
+        url: r.url,
+        check: checkFrom(r.check),
+        witnesses: (r.witnesses as number[][]).map((w) => addressHex(Uint8Array.from(w))),
+        threshold: r.threshold,
+        max_age_secs: r.maxAgeSecs,
+        grace_secs: r.graceSecs,
+        mode,
+      }) as unknown as RuleView;
     } else {
       kind = "question";
-      rule = { text: r.text, source: r.source, proposal_bond: n(r.proposalBond) };
+      rule = { text: r.text, source: r.source, proposal_bond: n(r.proposalBond), retired: true };
     }
     const closeTs = n(m.closeTs);
     const qYes = Number(s(m.qYes));
     const qNo = Number(s(m.qNo));
     const b = n(m.b);
     const status = STATUS_NAMES[m.status] ?? "trading";
-    const votes = (m.votes as BN[]).map(n);
     const isQuestion = kind === "question";
     return {
       address: address.toBase58(),
@@ -172,6 +244,7 @@ export class ChainSource implements DataSource {
       rule_kind: kind,
       rule,
       rule_text: ruleText(kind, rule, closeTs),
+      rule_symbolic: ruleSymbolic(kind, rule, closeTs, n(m.createdTs)),
       close_ts: closeTs,
       created_ts: n(m.createdTs),
       status,
@@ -186,7 +259,7 @@ export class ChainSource implements DataSource {
       batch_slots: m.batchSlots,
       challenge_slots: m.challengeSlots,
       keeper_bounty: n(m.keeperBounty),
-      max_vault: isQuestion ? n(m.maxVault) : undefined,
+      max_vault: s(m.maxVault) === "18446744073709551615" ? null : n(m.maxVault),
       volume: n(m.volume),
       trades: n(m.trades),
       collateral_mint: m.collateralMint.toBase58(),
@@ -209,20 +282,7 @@ export class ChainSource implements DataSource {
             challenge_end_slot: n(m.challengeEndSlot),
           }
         : null,
-      question: isQuestion
-        ? {
-            proposed_outcome: OUTCOME_NAMES[m.proposedOutcome] ?? "none",
-            current_bond: n(m.currentBond),
-            dispute_round: m.disputeRound,
-            challenge_end_slot: n(m.challengeEndSlot),
-            vote_commit_end_slot: n(m.voteCommitEndSlot),
-            vote_reveal_end_slot: n(m.voteRevealEndSlot),
-            votes: { yes: votes[1] ?? 0, no: votes[2] ?? 0, invalid: votes[3] ?? 0 },
-            total_stake: n(m.totalStake),
-            tied: !!m.tied,
-            bond_totals: { yes: n(m.bondTotals[1]), no: n(m.bondTotals[2]), invalid: n(m.bondTotals[3]) },
-          }
-        : null,
+      retired: isQuestion || undefined,
       opened: !!m.opened,
       slot,
     } as MarketView;
@@ -347,7 +407,8 @@ export class ChainSource implements DataSource {
     const res = await this.connection.getAccountInfoAndContext(key);
     if (!res.value) throw new Error("No market at this address on this cluster.");
     const [market] = await this.decodeMany([{ pubkey: key, account: res.value }], res.context.slot);
-    const batches = await this.batchesFor(key);
+    const [batches, evidence] = await Promise.all([this.batchesFor(key), market.rule_kind === "web_proof" ? this.evidence(market) : Promise.resolve(undefined)]);
+    if (evidence !== undefined) market.evidence = evidence;
     if (market.open_batch) {
       const open = batches.find((b) => b.id === market.open_batch!.id);
       if (open) market.open_batch.orders = open.orders.length;
@@ -460,26 +521,86 @@ export class ChainSource implements DataSource {
     return out;
   }
 
-  async stakes(m: MarketView, owner: string): Promise<StakesView> {
-    const market = new PublicKey(m.address);
-    const rounds = [0, 1, 2].filter((r) => r <= (m.question?.dispute_round ?? 0));
-    const keys = [...rounds.map((r) => pda.bondPda(market, r)), pda.votePda(market, new PublicKey(owner))];
-    const infos = await this.connection.getMultipleAccountsInfo(keys);
-    const bonds: StakesView["bonds"] = [];
-    rounds.forEach((round, i) => {
-      const info = infos[i];
-      if (!info) return;
-      const b: Decoded = this.program.coder.accounts.decode("bond", info.data);
-      if (b.poster.toBase58() !== owner) return;
-      bonds.push({ round, outcome: OUTCOME_NAMES[b.outcome] ?? "none", amount: n(b.amount), claimed: !!b.claimed });
+  decodeEvidence(data: Buffer): EvidenceView {
+    const r: Decoded = this.program.coder.accounts.decode("webProofRecord", data);
+    return {
+      claim: resultName(r.claim),
+      claim_outcome: r.claim === 1 ? "yes" : "no",
+      claim_bond: n(r.claimBond),
+      sightings: sightingsFrom(r.sightings),
+      posted_by: r.postedBy.toBase58(),
+      posted_slot: n(r.postedSlot),
+      posted_ts: n(r.postedTs),
+      challenged: !!r.challenged,
+      challenger: r.challenged ? r.challenger.toBase58() : null,
+      challenge_bond: n(r.challengeBond),
+      challenged_ts: n(r.challengedTs),
+      challenge_sightings: sightingsFrom(r.challengeSightings),
+      recheck_end_ts: n(r.recheckEndTs),
+      recheck_claim: !!r.recheckClaim,
+      recheck_challenge: !!r.recheckChallenge,
+      owed_claimant: n(r.owedClaimant),
+      owed_challenger: n(r.owedChallenger),
+    };
+  }
+
+  async evidence(m: MarketView): Promise<EvidenceView | null> {
+    const info = await this.connection.getAccountInfo(pda.webProofPda(new PublicKey(m.address)));
+    return info ? this.decodeEvidence(info.data) : null;
+  }
+
+  decodeWitness(account: PublicKey, data: Buffer): WitnessView {
+    const w: Decoded = this.program.coder.accounts.decode("witness", data);
+    const unbond = n(w.unbondAtSlot);
+    return {
+      address: addressHex(Uint8Array.from(w.address)),
+      account: account.toBase58(),
+      operator: w.operator.toBase58(),
+      name: w.name,
+      endpoint: w.endpoint,
+      stake: n(w.stake),
+      registered_slot: n(w.registeredSlot),
+      unbond_at_slot: unbond,
+      slashed: !!w.slashed,
+      attestations: n(w.attestations),
+      last_attested_slot: n(w.lastAttestedSlot),
+      active: !w.slashed && unbond === 0,
+      obligations_until: n(w.obligationsUntil),
+    };
+  }
+
+  async witnesses(): Promise<WitnessView[]> {
+    const accounts = await this.connection.getProgramAccounts(PROGRAM_ID, {
+      filters: [{ memcmp: { offset: 0, bytes: b64(DISCRIMINATORS.witness), encoding: "base64" } }],
     });
-    const vi = infos[infos.length - 1];
-    let vote: StakesView["vote"] = null;
-    if (vi) {
-      const v: Decoded = this.program.coder.accounts.decode("vote", vi.data);
-      vote = { stake: n(v.stake), revealed: !!v.revealed, choice: OUTCOME_NAMES[v.choice] ?? "none", claimed: !!v.claimed };
-    }
-    return { bonds, vote };
+    return accounts.map((a) => this.decodeWitness(a.pubkey, a.account.data)).sort((x, y) => x.registered_slot - y.registered_slot);
+  }
+
+  decodeSource(account: PublicKey, data: Buffer): WebSourceView {
+    const x: Decoded = this.program.coder.accounts.decode("webSource", data);
+    const c = (x.sightings as BN[]).map(n);
+    return {
+      host: x.host,
+      account: account.toBase58(),
+      proofs: n(x.proofs),
+      sightings: { holds: c[1] ?? 0, does_not_hold: c[2] ?? 0, malformed: c[3] ?? 0, fetch_failed: c[4] ?? 0 },
+      disagreements: n(x.disagreements),
+      retractions: n(x.retractions),
+      first_seen_slot: n(x.firstSeenSlot),
+      last_seen_slot: n(x.lastSeenSlot),
+    };
+  }
+
+  async sources(): Promise<WebSourceView[]> {
+    const accounts = await this.connection.getProgramAccounts(PROGRAM_ID, {
+      filters: [{ memcmp: { offset: 0, bytes: b64(DISCRIMINATORS.webSource), encoding: "base64" } }],
+    });
+    return accounts.map((a) => this.decodeSource(a.pubkey, a.account.data)).sort((a, b) => b.proofs - a.proofs || a.host.localeCompare(b.host));
+  }
+
+  /** Descriptions are written by a gateway; straight from Solana there is none. */
+  async explainer(): Promise<ExplainerView | null> {
+    return null;
   }
 
   subscribe(onMessage: (m: StreamMessage) => void): () => void {
@@ -491,7 +612,9 @@ export class ChainSource implements DataSource {
           const data = info.accountInfo.data;
           const isMarket = DISCRIMINATORS.market.every((x, i) => data[i] === x);
           const isBatch = DISCRIMINATORS.batch.every((x, i) => data[i] === x);
+          const isRecord = DISCRIMINATORS.webProofRecord.every((x, i) => data[i] === x);
           if (isMarket) onMessage({ type: "market", market: info.accountId.toBase58(), slot: ctx.slot });
+          else if (isRecord) onMessage({ type: "web_proven", market: new PublicKey(data.subarray(8, 40)).toBase58(), slot: ctx.slot });
           else if (isBatch) {
             const market = new PublicKey(data.subarray(8, 40)).toBase58();
             const cleared = data.length > 0 && (() => {
@@ -519,19 +642,15 @@ export class ChainSource implements DataSource {
   async build(action: Action): Promise<BuiltTx> {
     const groups = await this.instructions(action);
     const feePayer = new PublicKey(
-      action.type === "order" || action.type === "sets" || action.type === "redeem"
+      action.type === "order" || action.type === "sets" || action.type === "redeem" || action.type === "collectBond"
         ? action.owner
-        : action.type === "claim" || action.type === "claimBond" || action.type === "claimVote"
+        : action.type === "claim"
           ? action.payer
           : action.type === "observe"
             ? action.observer
             : action.type === "settle"
               ? action.settler
-              : action.type === "bond"
-                ? action.poster
-                : action.type === "commit" || action.type === "reveal"
-                  ? action.voter
-                  : action.creator,
+              : action.creator,
     );
     const { blockhash, lastValidBlockHeight } = await this.connection.getLatestBlockhash("confirmed");
     const transactions = groups.map((ixs) => {
@@ -653,6 +772,7 @@ export class ChainSource implements DataSource {
         return [[ix]];
       }
       case "observe": {
+        if (a.market.rule_kind === "web_proof") throw new Error("Web-proof evidence is posted with the CLI or a keeper: predicant prove <market>.");
         const market = new PublicKey(a.market.address);
         const observer = new PublicKey(a.observer);
         if (a.market.rule_kind === "pyth_price") {
@@ -669,21 +789,17 @@ export class ChainSource implements DataSource {
       case "settle": {
         const k = marketKeys(a.market);
         const settler = new PublicKey(a.settler);
-        if (a.market.rule_kind === "question") {
-          const ix = await methods
-            .settleQuestion()
-            .accountsStrict({
-              settler,
-              market: k.market,
-              collateralMint: k.collateralMint,
-              escrow: pda.escrowPda(k.market),
-              bountyTo: k.collateralAta(settler),
-              collateralProgram: k.collateralProgram,
-            })
-            .instruction();
-          return [[ensureAta(settler, settler, k.collateralMint, k.collateralProgram), ix]];
+        // Who earns the keeper bounty: whoever posted the deciding reading or
+        // evidence; the settler when the market settles INVALID for lack of one
+        // (or a web-proof challenge ends without the claim standing).
+        let bountyOwner = a.market.observation ? new PublicKey(a.market.observation.by) : settler;
+        let webRecord: PublicKey | null = null;
+        if (a.market.rule_kind === "web_proof" && a.market.observation) {
+          webRecord = pda.webProofPda(k.market);
+          const e = a.market.evidence ?? (await this.evidence(a.market));
+          if (!e) throw new Error("This market's evidence record is missing.");
+          bountyOwner = !e.challenged || (e.recheck_claim && !e.recheck_challenge) ? new PublicKey(e.posted_by) : settler;
         }
-        const bountyOwner = a.market.observation ? new PublicKey(a.market.observation.by) : settler;
         const ix = await methods
           .settle()
           .accountsStrict({
@@ -693,6 +809,7 @@ export class ChainSource implements DataSource {
             escrow: pda.escrowPda(k.market),
             bountyTo: k.collateralAta(bountyOwner),
             collateralProgram: k.collateralProgram,
+            webRecord,
           })
           .instruction();
         return [[ensureAta(settler, bountyOwner, k.collateralMint, k.collateralProgram), ix]];
@@ -718,69 +835,22 @@ export class ChainSource implements DataSource {
           .instruction();
         return [[ensureAta(owner, owner, k.collateralMint, k.collateralProgram), ix]];
       }
-      case "bond": {
-        const k = marketKeys(a.market);
-        const poster = new PublicKey(a.poster);
-        const ix = await methods
-          .postBond(a.round, OUTCOME_NUM[a.choice])
-          .accountsStrict({
-            poster,
-            market: k.market,
-            bond: pda.bondPda(k.market, a.round),
-            collateralMint: k.collateralMint,
-            posterCollateral: k.collateralAta(poster),
-            escrow: pda.escrowPda(k.market),
-            collateralProgram: k.collateralProgram,
-            systemProgram: SYSTEM_PROGRAM,
-          })
-          .instruction();
-        return [[ix]];
-      }
-      case "commit": {
-        const k = marketKeys(a.market);
-        const voter = new PublicKey(a.voter);
-        const ix = await methods
-          .commitVote(Array.from(a.commitment), new BN(a.stake.toString()))
-          .accountsStrict({
-            voter,
-            market: k.market,
-            vote: pda.votePda(k.market, voter),
-            collateralMint: k.collateralMint,
-            voterCollateral: k.collateralAta(voter),
-            escrow: pda.escrowPda(k.market),
-            collateralProgram: k.collateralProgram,
-            systemProgram: SYSTEM_PROGRAM,
-          })
-          .instruction();
-        return [[ix]];
-      }
-      case "reveal": {
-        const market = new PublicKey(a.market.address);
-        const voter = new PublicKey(a.voter);
-        const ix = await methods
-          .revealVote(OUTCOME_NUM[a.choice], Array.from(a.salt))
-          .accountsStrict({ voter, market, vote: pda.votePda(market, voter) })
-          .instruction();
-        return [[ix]];
-      }
-      case "claimBond":
-      case "claimVote": {
+      case "collectBond": {
         const k = marketKeys(a.market);
         const owner = new PublicKey(a.owner);
-        const stake = {
-          market: k.market,
-          collateralMint: k.collateralMint,
-          escrow: pda.escrowPda(k.market),
-          to: k.collateralAta(owner),
-          collateralProgram: k.collateralProgram,
-        };
-        const extraAccount = a.type === "claimBond" ? pda.bondPda(k.market, a.round) : pda.votePda(k.market, owner);
-        const builder = a.type === "claimBond" ? methods.claimBond(a.round) : methods.claimVote(owner);
-        const ix = await builder
-          .accountsStrict(stake)
-          .remainingAccounts([{ pubkey: extraAccount, isSigner: false, isWritable: true }])
+        const ix = await methods
+          .collectBond()
+          .accountsStrict({
+            owner,
+            market: k.market,
+            record: pda.webProofPda(k.market),
+            collateralMint: k.collateralMint,
+            escrow: pda.escrowPda(k.market),
+            ownerCollateral: k.collateralAta(owner),
+            collateralProgram: k.collateralProgram,
+          })
           .instruction();
-        return [[ensureAta(new PublicKey(a.payer), owner, k.collateralMint, k.collateralProgram), ix]];
+        return [[ensureAta(owner, owner, k.collateralMint, k.collateralProgram), ix]];
       }
       case "create": {
         const creator = new PublicKey(a.creator);
@@ -801,7 +871,19 @@ export class ChainSource implements DataSource {
               ? { tokenSupply: { mint: new PublicKey(r.mint), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()) } }
               : r.kind === "token_balance"
                 ? { tokenBalance: { account: new PublicKey(r.account), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()) } }
-                : { question: { text: r.text, source: r.source, proposalBond: new BN(r.proposalBond.toString()) } };
+                : {
+                    webProof: {
+                      url: r.url,
+                      check: checkTo(r.check),
+                      witnesses: r.witnesses.map((w) => Array.from(addressBytes(w))),
+                      threshold: r.threshold,
+                      maxAgeSecs: r.maxAgeSecs,
+                      graceSecs: r.graceSecs,
+                      mode: r.mode === "before_deadline" ? { beforeDeadline: {} } : { finalResult: {} },
+                    },
+                  };
+        // Web-proof markets list their witnesses' accounts (writable): each takes on the market's obligations.
+        const witnessAccounts = r.kind === "web_proof" ? r.witnesses.map((w) => ({ pubkey: pda.witnessPda(w), isSigner: false, isWritable: true })) : [];
         const spec = { version: 1, rule, closeTs: new BN(a.spec.closeTs) };
         const p = a.params;
         const params = {
@@ -825,6 +907,7 @@ export class ChainSource implements DataSource {
             outcomeProgram: TOKEN_2022_PROGRAM,
             systemProgram: SYSTEM_PROGRAM,
           })
+          .remainingAccounts(witnessAccounts)
           .instruction();
         const open = await methods
           .openMarket()

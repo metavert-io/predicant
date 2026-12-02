@@ -6,8 +6,9 @@ import { FEEDS, PRICE_UPDATE_V2_DISCRIMINATOR, PROGRAM_ID, TOKEN_2022_PROGRAM, T
 import { hexToBytes } from "./eventspec";
 import { opening, priceYes } from "./lmsr";
 import * as pda from "./pda";
-import { isTied, stakePayouts } from "./payouts";
-import type { MarketView } from "./types";
+import type { EvidenceView, MarketView } from "./types";
+import { espnTemplate, recoverAddress } from "./webproof";
+import { statementDigest } from "./eventspec";
 
 // No network: the instructions tested here need no RPC reads.
 const chain = new ChainSource(new Connection("http://127.0.0.1:9"));
@@ -159,17 +160,6 @@ describe("client-built transactions", () => {
     expect(ix.keys[11].pubkey.equals(TOKEN_2022_PROGRAM)).toBe(true);
   });
 
-  it("commit and reveal vote encode the commitment and salt", async () => {
-    const q = { ...view, rule_kind: "question" } as MarketView;
-    const [[commit]] = await chain.instructions({ type: "commit", voter: owner.toBase58(), market: q, commitment: new Uint8Array(32).fill(9), stake: 5_000_000n, choice: "yes" });
-    expect(commit.keys[2].pubkey.equals(pda.votePda(market, owner))).toBe(true);
-    const [[reveal]] = await chain.instructions({ type: "reveal", voter: owner.toBase58(), market: q, choice: "invalid", salt: new Uint8Array(32).fill(7) });
-    const d = (chain.program.coder.instruction as unknown as { decode(d: Buffer): unknown }).decode(reveal.data) as { name: string; data: { choice: number; salt: number[] } };
-    expect(d.name).toBe("revealVote");
-    expect(d.data.choice).toBe(3);
-    expect(d.data.salt[0]).toBe(7);
-  });
-
   it("a gateway-style base64 legacy transaction round-trips through Transaction.from", async () => {
     const [[ix]] = await chain.instructions({ type: "claim", payer: owner.toBase58(), market: view, batchId: 2, index: 0, owner: owner.toBase58(), side: "yes" });
     const tx = new Transaction({ feePayer: owner, blockhash: PublicKey.default.toBase58(), lastValidBlockHeight: 0 }).add(ix);
@@ -190,41 +180,162 @@ describe("client-built transactions", () => {
     expect(ix.keys[3].pubkey.toBase58()).toBe("Sysvar1nstructions1111111111111111111111111");
   });
 
-  it("claim_bond and claim_vote pass the bond or vote account as a remaining account", async () => {
-    const [[, bond]] = await chain.instructions({ type: "claimBond", payer: owner.toBase58(), market: view, round: 1, owner: owner.toBase58() });
-    expect(bond.keys[bond.keys.length - 1].pubkey.equals(pda.bondPda(market, 1))).toBe(true);
-    expect(bond.keys[3].pubkey.equals(pda.ata(owner, collateral, TOKEN_PROGRAM))).toBe(true);
-    const [[, vote]] = await chain.instructions({ type: "claimVote", payer: owner.toBase58(), market: view, owner: owner.toBase58() });
-    expect(vote.keys[vote.keys.length - 1].pubkey.equals(pda.votePda(market, owner))).toBe(true);
-    const d = (chain.program.coder.instruction as unknown as { decode(d: Buffer): unknown }).decode(vote.data) as { name: string; data: { voter: PublicKey } };
-    expect(d.name).toBe("claimVote");
-    expect(d.data.voter.equals(owner)).toBe(true);
+  it("collect_bond pays the owner's collateral account from the escrow, with the evidence record", async () => {
+    const [[ata, ix]] = await chain.instructions({ type: "collectBond", owner: owner.toBase58(), market: view, amount: 10_000_000n });
+    expect(ata.programId.toBase58()).toBe("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+    expect(ix.keys[0]).toMatchObject({ isSigner: true });
+    expect(ix.keys[2].pubkey.equals(pda.webProofPda(market))).toBe(true);
+    expect(ix.keys[4].pubkey.equals(pda.escrowPda(market))).toBe(true);
+    expect(ix.keys[5].pubkey.equals(pda.ata(owner, collateral, TOKEN_PROGRAM))).toBe(true);
+    const d = (chain.program.coder.instruction as unknown as { decode(d: Buffer): unknown }).decode(ix.data) as { name: string };
+    expect(d.name).toBe("collectBond");
+  });
+
+  const web = { ...view, rule_kind: "web_proof", rule: {}, observation: { value: 1, publish_time: 1, by: owner.toBase58(), challenge_end_slot: 9 } } as unknown as MarketView;
+  const evidence = (over: Partial<EvidenceView>) => ({ posted_by: claimant.toBase58(), challenged: false, recheck_claim: false, recheck_challenge: false, ...over }) as EvidenceView;
+  const claimant = Keypair.generate().publicKey;
+
+  it("settle on a web-proof market passes the evidence record and pays the bounty to the claimant", async () => {
+    const settler = Keypair.generate().publicKey;
+    const [[, ix]] = await chain.instructions({ type: "settle", settler: settler.toBase58(), market: { ...web, evidence: evidence({}) } });
+    expect(ix.keys).toHaveLength(7);
+    expect(ix.keys[4].pubkey.equals(pda.ata(claimant, collateral, TOKEN_PROGRAM))).toBe(true);
+    expect(ix.keys[6]).toMatchObject({ isWritable: true });
+    expect(ix.keys[6].pubkey.equals(pda.webProofPda(market))).toBe(true);
+  });
+
+  it("a challenge that the re-check didn't settle back pays the bounty to the settler (INVALID)", async () => {
+    const settler = Keypair.generate().publicKey;
+    const [[, ix]] = await chain.instructions({ type: "settle", settler: settler.toBase58(), market: { ...web, evidence: evidence({ challenged: true, recheck_claim: true, recheck_challenge: true }) } });
+    expect(ix.keys[4].pubkey.equals(pda.ata(settler, collateral, TOKEN_PROGRAM))).toBe(true);
+  });
+
+  it("settle with no evidence (or a retired question) leaves the optional record out", async () => {
+    const settler = Keypair.generate().publicKey;
+    const [[, ix]] = await chain.instructions({ type: "settle", settler: settler.toBase58(), market: { ...view, rule_kind: "question", observation: null } as MarketView });
+    expect(ix.keys[6].pubkey.equals(PROGRAM_ID)).toBe(true);
+    expect(ix.keys[4].pubkey.equals(pda.ata(settler, collateral, TOKEN_PROGRAM))).toBe(true);
+  });
+
+  it("create_market for a web-proof rule lists each witness's account, writable, after the named accounts", async () => {
+    const offline = new ChainSource({ getAccountInfo: async () => null } as unknown as Connection);
+    const witnesses = ["0x" + "aa".repeat(20), "0x" + "bb".repeat(20), "0x" + "cc".repeat(20)];
+    const d = espnTemplate({ sport: "basketball", league: "nba", event: "1", team: "BOS" });
+    const groups = await offline.instructions({
+      type: "create",
+      creator: owner.toBase58(),
+      collateralMint: collateral.toBase58(),
+      spec: { version: 1, closeTs: 1_900_000_000, rule: { kind: "web_proof", url: d.url, check: d.check, witnesses, threshold: 2, maxAgeSecs: 300, graceSecs: 86_400, mode: "final_result" } },
+      params: { b: 100_000_000n, initialPriceBps: 5000, feeBps: 200, batchSlots: 10, challengeSlots: 300, keeperBounty: 1_000_000n, maxVault: 0n },
+    });
+    const create = groups.flat().find((ix) => ix.keys.length === 8 + 3)!;
+    expect(create).toBeDefined();
+    witnesses.forEach((w, i) => {
+      expect(create.keys[8 + i].pubkey.equals(pda.witnessPda(w))).toBe(true);
+      expect(create.keys[8 + i].isWritable).toBe(true);
+    });
   });
 });
 
-describe("question payouts (claim_bond / claim_vote rules)", () => {
-  const base = { outcome: "yes", question: { dispute_round: 2, votes: { yes: 260, no: 90, invalid: 0 }, total_stake: 380, bond_totals: { yes: 100, no: 40, invalid: 0 } } } as unknown as MarketView;
-  const stakes = {
-    bonds: [
-      { round: 0, outcome: "yes" as const, amount: 20, claimed: false },
-      { round: 1, outcome: "no" as const, amount: 40, claimed: false },
-    ],
-    vote: { stake: 60, revealed: true, choice: "yes" as const, claimed: false },
-  };
-
-  it("winners share the losing side pro rata, losers get nothing", () => {
-    const p = stakePayouts(base, stakes);
-    expect(p.bonds.get(0)).toBe(20 + Math.floor((20 * 40) / 100));
-    expect(p.bonds.get(1)).toBe(0);
-    expect(p.vote).toBe(60 + Math.floor((60 * 120) / 260));
+describe("web-proof accounts", () => {
+  it("decodes a WebProof market's rule into the gateway's view, with the symbolic listing", async () => {
+    const d = espnTemplate({ sport: "basketball", league: "nba", event: "7", team: "BOS" });
+    const acct = marketAccount();
+    const check = d.check.type === "json" ? d.check : null;
+    acct.rule = {
+      webProof: {
+        url: d.url,
+        check: {
+          json: {
+            guard: { select: { pointer: { pointer: (check!.guard!.select as { pointer: string }).pointer } }, value: "true" },
+            select: { find: { array: "/header/competitions/0/competitors", key: "/team/abbreviation", keyValue: '"BOS"', field: "/winner" } },
+            test: { equals: { value: "true" } },
+          },
+        },
+        witnesses: [Array(20).fill(0xaa), Array(20).fill(0xbb), Array(20).fill(0xcc)],
+        threshold: 2,
+        maxAgeSecs: 300,
+        graceSecs: 172_800,
+        mode: { finalResult: {} },
+      },
+    } as never;
+    const data = await chain.program.coder.accounts.encode("market", acct);
+    const v = chain.decodeMarket(market, data, 1);
+    expect(v.rule_kind).toBe("web_proof");
+    expect(v.rule.check).toEqual(d.check);
+    expect(v.rule.witnesses).toEqual(["0x" + "aa".repeat(20), "0x" + "bb".repeat(20), "0x" + "cc".repeat(20)]);
+    expect(v.rule.challenge_threshold).toBe(2);
+    expect(v.title).toBe(`site.api.espn.com — /header/competitions/0/competitors[/team/abbreviation="BOS"]/winner = true by 2026-11-30 00:53:20 UTC`);
+    expect(v.rule_symbolic).toContain("witnesses   2 of 3:");
   });
 
-  it("a tied vote returns every bond and stake", () => {
-    const tied = { ...base, outcome: "invalid", question: { ...base.question!, votes: { yes: 100, no: 100, invalid: 0 } } } as MarketView;
-    expect(isTied(tied)).toBe(true);
-    const p = stakePayouts(tied, stakes);
-    expect(p.bonds.get(0)).toBe(20);
-    expect(p.bonds.get(1)).toBe(40);
-    expect(p.vote).toBe(60);
+  it("decodes an evidence record; its signatures verify in the browser", async () => {
+    const w = (await import("./rust-vectors.json")).default.witness[0];
+    const d = espnTemplate({ sport: "basketball", league: "nba", event: "401704567", team: "BOS" });
+    const data = await chain.program.coder.accounts.encode("webProofRecord", {
+      market,
+      bump: 255,
+      claim: 1,
+      claimBond: new BN(10_000_000),
+      challenged: false,
+      challenger: PublicKey.default,
+      challengeBond: new BN(0),
+      challengedTs: new BN(0),
+      recheckEndTs: new BN(0),
+      challengeSightings: [],
+      recheckClaim: false,
+      recheckChallenge: false,
+      owedClaimant: new BN(10_000_000),
+      owedChallenger: new BN(0),
+      sightings: [
+        {
+          address: Array.from(hexToBytes(w.address)),
+          sighting: { fetchedAt: new BN(w.fetched_at), httpStatus: w.http_status, contentSha256: Array.from(hexToBytes(w.content_sha256)), extracted: w.extracted, signature: Array.from(hexToBytes(w.signature)) },
+        },
+      ],
+      postedBy: creator,
+      postedSlot: new BN(5),
+      postedTs: new BN(1_799_000_200),
+    });
+    const e = chain.decodeEvidence(data);
+    expect(e.claim).toBe("holds");
+    expect(e.claim_outcome).toBe("yes");
+    expect(e.owed_claimant).toBe(10_000_000);
+    expect(e.sightings[0].witness).toBe("0x" + w.address);
+    const s = e.sightings[0];
+    const digest = statementDigest({ url: d.url, check: d.check, fetchedAt: s.fetched_at, httpStatus: s.http_status, contentSha256: s.content_sha256, extracted: s.extracted, result: 1 });
+    expect(recoverAddress(digest, hexToBytes(s.signature!))).toBe(s.witness);
+  });
+
+  it("decodes Witness and WebSource accounts", async () => {
+    const operator = Keypair.generate().publicKey;
+    const wd = await chain.program.coder.accounts.encode("witness", {
+      address: Array(20).fill(0x42),
+      operator,
+      bump: 250,
+      name: "Northwind",
+      endpoint: "https://w.example",
+      stake: new BN(500_000_000),
+      registeredSlot: new BN(10),
+      unbondAtSlot: new BN(0),
+      slashed: false,
+      attestations: new BN(7),
+      lastAttestedSlot: new BN(99),
+      obligationsUntil: new BN(1_900_000_000),
+    });
+    const w = chain.decodeWitness(pda.witnessPda("0x" + "42".repeat(20)), wd);
+    expect(w).toMatchObject({ address: "0x" + "42".repeat(20), name: "Northwind", stake: 500_000_000, attestations: 7, active: true, operator: operator.toBase58() });
+    const sd = await chain.program.coder.accounts.encode("webSource", {
+      host: "statsapi.mlb.com",
+      bump: 251,
+      proofs: new BN(4),
+      sightings: [0, 9, 2, 0, 1].map((x) => new BN(x)),
+      disagreements: new BN(1),
+      retractions: new BN(0),
+      firstSeenSlot: new BN(1),
+      lastSeenSlot: new BN(9),
+    });
+    const src = chain.decodeSource(pda.sourcePda("statsapi.mlb.com"), sd);
+    expect(src).toMatchObject({ host: "statsapi.mlb.com", proofs: 4, sightings: { holds: 9, does_not_hold: 2, malformed: 0, fetch_failed: 1 }, disagreements: 1 });
   });
 });

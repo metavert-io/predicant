@@ -9,13 +9,43 @@ import { PublicKey } from "@solana/web3.js";
 import type { Action } from "./actions";
 import { findMask, PendingOrder, toFloat } from "./clearing";
 import { FEEDS, SIDE } from "./constants";
-import { bytesToHex, eventIdHex, EventSpec } from "./eventspec";
+import { bytesToHex, eventIdHex, EventSpec, statementDigest, WebRuleSpec } from "./eventspec";
 import { fmtScaled } from "./format";
 import { LmsrState, opening, priceYes } from "./lmsr";
-import { ruleText, title } from "./render";
+import * as pda from "./pda";
+import { ruleSymbolic, ruleText, title } from "./render";
 import { applyFilter, BuiltTx, DataSource } from "./source";
-import type { BatchView, FeedView, HistoryPoint, MarketDetail, MarketFilter, MarketView, OrderView, PortfolioView, PositionView, StakesView, StreamMessage } from "./types";
-import { stakePayouts } from "./payouts";
+import type {
+  BatchView,
+  EvidenceView,
+  ExplainerView,
+  FeedView,
+  HistoryPoint,
+  MarketDetail,
+  MarketFilter,
+  MarketView,
+  OrderView,
+  PortfolioView,
+  PositionView,
+  SightingView,
+  StreamMessage,
+  WebSourceView,
+  WitnessView,
+} from "./types";
+import {
+  bondAmount,
+  espnTemplate,
+  mlbTemplate,
+  noaaTemplate,
+  RECHECK_SECS,
+  sightingStatement,
+  signDigest,
+  treasuryTemplate,
+  WEB_RESULT,
+  WebDraft,
+  webRuleView,
+  witnessAddressOf,
+} from "./webproof";
 
 const key = (seed: string) => new PublicKey(sha256(new TextEncoder().encode(seed))).toBase58();
 
@@ -37,8 +67,14 @@ function rng(seed: number) {
   };
 }
 
+/** Demo witness keys: derived from fixed seeds so the fixtures' signatures really verify. */
+const WITNESS_KEYS = [0, 1, 2, 3, 4].map((i) => sha256(new TextEncoder().encode(`predicant-demo-witness-${i}`)));
+const WITNESS_ADDRS = WITNESS_KEYS.map(witnessAddressOf);
+const SOL_LAMPORTS = 1_000_000_000;
+
 interface MockMarket {
   view: MarketView;
+  evidence?: EvidenceView | null;
   q: LmsrState;
   batches: BatchView[];
   history: HistoryPoint[];
@@ -99,7 +135,7 @@ export class MockSource implements DataSource {
       rule,
       rule_text: ruleText(kind, rule, spec.closeTs),
       close_ts: spec.closeTs,
-      created_ts: this.now() - opts.points * 360 - 600,
+      created_ts: opts.created_ts ?? this.now() - opts.points * 360 - 600,
       status: opts.status ?? "trading",
       outcome: opts.outcome ?? "none",
       price_yes: priceYes(q),
@@ -108,7 +144,7 @@ export class MockSource implements DataSource {
       b: opts.b,
       subsidy: o.subsidy,
       initial_price_bps: opts.bps,
-      fee_bps: opts.fee_bps ?? 100,
+      fee_bps: opts.fee_bps ?? 200,
       batch_slots: opts.batch_slots ?? 10,
       challenge_slots: opts.challenge_slots ?? 150,
       keeper_bounty: 2 * U,
@@ -123,10 +159,11 @@ export class MockSource implements DataSource {
       next_batch_id: opts.points + 1,
       next_to_clear: opts.points + 1,
       observation: opts.observation ?? null,
-      question: opts.question ?? null,
-      max_vault: opts.max_vault,
+      retired: opts.retired,
+      max_vault: opts.max_vault ?? null,
       slot,
     };
+    view.rule_symbolic = ruleSymbolic(kind, rule, spec.closeTs, view.created_ts);
     const batches: BatchView[] = [];
     return { view, q, batches, history };
   }
@@ -196,32 +233,6 @@ export class MockSource implements DataSource {
     m2.view.created_ts = now - 9 * 86_400;
     this.markets.set(m2.view.address, m2);
 
-    // 3. Question market in its staked vote.
-    const qText = "Will the Solana Foundation announce the Perps and Prediction Markets hackathon winners before 15 January 2027?";
-    const qSpec: EventSpec = { version: 1, closeTs: now - 6 * hour, rule: { kind: "question", text: qText, source: "solana.org/news", proposalBond: BigInt(20 * U) } };
-    const m3 = this.make("q-winners", qSpec, { text: qText, source: "solana.org/news", proposal_bond: 20 * U }, {
-      rule_kind: "question",
-      b: 200 * U,
-      bps: 5000,
-      walk: 0.05,
-      points: 36,
-      seed: 3,
-      status: "voting",
-      max_vault: 500 * U,
-      challenge_slots: 9000,
-      question: {
-        proposed_outcome: "yes",
-        current_bond: 80 * U,
-        dispute_round: 2,
-        challenge_end_slot: 0,
-        vote_commit_end_slot: this.currentSlot() + 5400,
-        vote_reveal_end_slot: this.currentSlot() + 14_400,
-        votes: { yes: 0, no: 0, invalid: 0 },
-        total_stake: 340 * U,
-      },
-    });
-    this.markets.set(m3.view.address, m3);
-
     // 4. Token-balance fundraising market.
     const fund = key("fundraising-usdc-account");
     const fSpec: EventSpec = { version: 1, closeTs: at21(26), rule: { kind: "token_balance", account: fund, cmp: "gte", threshold: BigInt(10_000 * U) } };
@@ -236,32 +247,6 @@ export class MockSource implements DataSource {
     });
     this.markets.set(m4.view.address, m4);
 
-    // 5. Question market with a proposal waiting out its challenge window.
-    const q2Text = "Will Solana mainnet produce blocks for all of 1 to 7 January 2027 without a cluster restart?";
-    const q2Spec: EventSpec = { version: 1, closeTs: now - 2 * hour, rule: { kind: "question", text: q2Text, source: "status.solana.com", proposalBond: BigInt(25 * U) } };
-    const m5 = this.make("q-uptime", q2Spec, { text: q2Text, source: "status.solana.com", proposal_bond: 25 * U }, {
-      rule_kind: "question",
-      b: 250 * U,
-      bps: 8000,
-      walk: 0.025,
-      points: 30,
-      seed: 9,
-      status: "proposed",
-      max_vault: 600 * U,
-      challenge_slots: 9000,
-      question: {
-        proposed_outcome: "yes",
-        current_bond: 25 * U,
-        dispute_round: 0,
-        challenge_end_slot: this.currentSlot() + 6100,
-        vote_commit_end_slot: 0,
-        vote_reveal_end_slot: 0,
-        votes: { yes: 0, no: 0, invalid: 0 },
-        total_stake: 0,
-      },
-    });
-    this.markets.set(m5.view.address, m5);
-
     // 6. Token supply market.
     const mint = key("community-token-mint");
     const tSpec: EventSpec = { version: 1, closeTs: at21(12), rule: { kind: "token_supply", mint, cmp: "gte", threshold: BigInt(1_000_000 * U) } };
@@ -275,57 +260,262 @@ export class MockSource implements DataSource {
     });
     this.markets.set(m6.view.address, m6);
 
-    // 7. A question settled by its vote, where the demo wallet proposed the winner and voted for it.
-    const q3Text = "Will the Firedancer validator client be running on more than 20% of mainnet stake on 1 December 2026?";
-    const q3Spec: EventSpec = { version: 1, closeTs: now - 3 * 86_400, rule: { kind: "question", text: q3Text, source: "validators.app", proposalBond: BigInt(20 * U) } };
-    const m7 = this.make("q-firedancer", q3Spec, { text: q3Text, source: "validators.app", proposal_bond: 20 * U }, {
-      rule_kind: "question",
-      b: 200 * U,
-      bps: 4000,
-      walk: 0.04,
-      drift: 0.006,
-      points: 40,
-      seed: 17,
-      status: "settled",
-      outcome: "yes",
-      max_vault: 500 * U,
-      challenge_slots: 9000,
-      question: {
-        proposed_outcome: "yes",
-        current_bond: 80 * U,
-        dispute_round: 2,
-        challenge_end_slot: 0,
-        vote_commit_end_slot: this.currentSlot() - 30_000,
-        vote_reveal_end_slot: this.currentSlot() - 20_000,
-        votes: { yes: 260 * U, no: 90 * U, invalid: 0 },
-        total_stake: 380 * U,
-        tied: false,
-        bond_totals: { yes: 100 * U, no: 40 * U, invalid: 0 },
-      },
-    });
-    m7.view.created_ts = now - 12 * 86_400;
-    this.markets.set(m7.view.address, m7);
-    this.stakeFixtures.set(m7.view.address, {
-      bonds: [
-        { round: 0, outcome: "yes", amount: 20 * U, claimed: false },
-        { round: 2, outcome: "yes", amount: 80 * U, claimed: false },
-      ],
-      vote: { stake: 60 * U, revealed: true, choice: "yes", claimed: false },
-    });
+    this.seedWeb(now);
 
     // The demo wallet's holdings.
     this.balances.set(m1.view.address, { yes: 180 * U, no: 0 });
     this.balances.set(m2.view.address, { yes: 0, no: 95 * U });
     this.balances.set(m4.view.address, { yes: 60 * U, no: 25 * U });
-    this.balances.set(m3.view.address, { yes: 40 * U, no: 0 });
-    this.balances.set(m7.view.address, { yes: 35 * U, no: 0 });
   }
 
-  private stakeFixtures = new Map<string, StakesView>();
+  // ------------------------------------------------------------------ web-proof fixtures
 
-  async stakes(m: MarketView, owner: string): Promise<StakesView> {
-    const s = owner === DEMO_WALLET ? this.stakeFixtures.get(m.address) : undefined;
-    return structuredClone(s ?? { bonds: [], vote: null });
+  private witnessList: WitnessView[] = [];
+  private sourceList: WebSourceView[] = [];
+  private notes = new Map<string, string>();
+
+  /** A witness's signed sighting of the market's URL, with a real signature from its demo key. */
+  private sighting(rule: WebRuleSpec, witness: number, fetchedAt: number, extracted: string, result: number): SightingView {
+    const s: SightingView = {
+      witness: WITNESS_ADDRS[witness],
+      fetched_at: fetchedAt,
+      http_status: 200,
+      content_sha256: bytesToHex(sha256(new TextEncoder().encode(`${rule.url}|${fetchedAt}|${extracted}|${witness}`))),
+      extracted,
+    };
+    const digest = statementDigest(sightingStatement({ url: rule.url, check: rule.check }, s, result));
+    s.signature = bytesToHex(signDigest(WITNESS_KEYS[witness], digest));
+    return s;
+  }
+
+  private webMarket(
+    name: string,
+    draft: WebDraft,
+    witnesses: number[],
+    closeTs: number,
+    opts: Partial<MarketView> & { b: number; bps: number; walk: number; points: number; seed: number; drift?: number },
+  ): { m: MockMarket; rule: WebRuleSpec } {
+    const threshold = Math.ceil((2 * witnesses.length) / 3);
+    const rule: WebRuleSpec = {
+      kind: "web_proof",
+      url: draft.url,
+      check: draft.check,
+      witnesses: witnesses.map((i) => WITNESS_ADDRS[i]),
+      threshold,
+      maxAgeSecs: draft.maxAgeSecs,
+      graceSecs: draft.graceSecs,
+      mode: draft.mode,
+    };
+    const view = webRuleView({ url: rule.url, check: rule.check, witnesses: rule.witnesses, threshold, max_age_secs: rule.maxAgeSecs, grace_secs: rule.graceSecs, mode: rule.mode });
+    const m = this.make(name, { version: 1, closeTs, rule }, view as unknown as MarketView["rule"], { rule_kind: "web_proof", challenge_slots: 1500, ...opts });
+    m.evidence = null;
+    this.markets.set(m.view.address, m);
+    return { m, rule };
+  }
+
+  private seedWeb(now: number) {
+    const slot = this.currentSlot();
+    const hour = 3600;
+
+    this.witnessList = [
+      ["Northwind Witness", 5.0, 41, 0, false],
+      ["Harbor Labs", 3.0, 28, 0, false],
+      ["Ostrava Node", 2.5, 17, 0, false],
+      ["Quillon", 1.0, 9, slot + 180_000, false],
+      ["Lantern", 0, 3, 0, true],
+    ].map(([name, sol, att, unbond, slashed], i) => ({
+      address: WITNESS_ADDRS[i],
+      account: pda.witnessPda(WITNESS_ADDRS[i]).toBase58(),
+      operator: key(`witness-operator-${i}`),
+      name: String(name),
+      endpoint: `https://witness-${i + 1}.predicant.example`,
+      stake: Math.round(Number(sol) * SOL_LAMPORTS),
+      registered_slot: SLOT0 - 2_000_000 + i * 90_000,
+      unbond_at_slot: Number(unbond),
+      slashed: Boolean(slashed),
+      attestations: Number(att),
+      last_attested_slot: slot - 4_000 * (i + 1),
+      active: !slashed && !unbond,
+    }));
+
+    // 1. An NBA game from ESPN's summary, still trading (FinalResult: the first evidence stops trading).
+    const w1 = this.webMarket("espn-bos", espnTemplate({ sport: "basketball", league: "nba", event: "401705123", team: "BOS" }), [0, 1, 2, 3], now + 2 * 86_400, {
+      b: 300 * U,
+      bps: 5500,
+      walk: 0.04,
+      points: 34,
+      seed: 41,
+    });
+    this.notes.set(
+      w1.m.view.address,
+      "This market asks whether the team with the abbreviation BOS is marked as the winner of ESPN game 401705123 in ESPN's public game summary. " +
+        "It settles YES when at least 3 of the 4 listed witnesses sign that the summary, fetched after the game is marked completed, shows BOS with winner set to true; " +
+        "NO when they sign that it shows false. While the game is not marked completed the page does not count either way. If no readable evidence is posted within " +
+        "2 days after close, for example because the page changed shape, the market settles INVALID and every token pays half.",
+    );
+
+    // 2. An MLB game: evidence posted three minutes ago, challenge window still open.
+    const w2 = this.webMarket("mlb-home", mlbTemplate({ gamePk: "778412", side: "home" }), [0, 1, 2], now + 86_400, { b: 250 * U, bps: 5000, walk: 0.05, points: 28, seed: 52 });
+    {
+      const posted = now - 180;
+      const ev: EvidenceView = {
+        claim: "holds",
+        claim_outcome: "yes",
+        claim_bond: bondAmount(6, w2.m.view.vault_balance),
+        sightings: [this.sighting(w2.rule, 0, posted - 40, "true", WEB_RESULT.holds), this.sighting(w2.rule, 2, posted - 25, "true", WEB_RESULT.holds)],
+        posted_by: KEEPER,
+        posted_slot: slot - 450,
+        posted_ts: posted,
+        challenged: false,
+        challenger: null,
+        challenge_bond: 0,
+        challenged_ts: 0,
+        challenge_sightings: [],
+        recheck_end_ts: 0,
+        recheck_claim: false,
+        recheck_challenge: false,
+        owed_claimant: 0,
+        owed_challenger: 0,
+      };
+      w2.m.evidence = ev;
+      w2.m.view.status = "observed";
+      w2.m.view.observation = { value: 1, publish_time: posted - 25, by: KEEPER, challenge_end_slot: slot - 450 + w2.m.view.challenge_slots };
+    }
+
+    // 3. A NOAA station reading before a deadline: claimed YES, challenged, re-check running.
+    const w3 = this.webMarket("noaa-knyc", noaaTemplate({ station: "KNYC", cmp: "gte", celsius: "30" }), [0, 1, 2], now - 2 * hour, {
+      b: 200 * U,
+      bps: 3500,
+      walk: 0.05,
+      drift: 0.004,
+      points: 30,
+      seed: 63,
+    });
+    {
+      const posted = now - 9 * 60;
+      const challenged = now - 6 * 60;
+      const bond = bondAmount(6, w3.m.view.vault_balance);
+      const ev: EvidenceView = {
+        claim: "holds",
+        claim_outcome: "yes",
+        claim_bond: bond,
+        sightings: [this.sighting(w3.rule, 0, posted - 3 * hour - 50, "30.6", WEB_RESULT.holds), this.sighting(w3.rule, 1, posted - 3 * hour - 30, "30.6", WEB_RESULT.holds)],
+        posted_by: KEEPER,
+        posted_slot: slot - 1350,
+        posted_ts: posted,
+        challenged: true,
+        challenger: key("challenger-1"),
+        challenge_bond: bond,
+        challenged_ts: challenged,
+        challenge_sightings: [this.sighting(w3.rule, 2, posted - 3 * hour - 20, "29.4", WEB_RESULT.does_not_hold)],
+        recheck_end_ts: challenged + RECHECK_SECS,
+        recheck_claim: true,
+        recheck_challenge: false,
+        owed_claimant: 0,
+        owed_challenger: 0,
+      };
+      w3.m.evidence = ev;
+      w3.m.view.status = "observed";
+      w3.m.view.observation = { value: 1, publish_time: posted - 3 * hour - 30, by: KEEPER, challenge_end_slot: slot - 1350 + w3.m.view.challenge_slots };
+    }
+
+    // 4. US debt to the penny on a date: settled YES; the demo wallet posted the evidence and is owed its bond.
+    const date = new Date((now - 4 * 86_400) * 1000).toISOString().slice(0, 10);
+    const w4 = this.webMarket("treasury", treasuryTemplate({ date, cmp: "gte", dollars: "38000000000000" }), [0, 1, 2], now - 3 * 86_400, {
+      b: 400 * U,
+      bps: 6000,
+      walk: 0.03,
+      drift: 0.003,
+      points: 40,
+      seed: 74,
+      status: "settled",
+      outcome: "yes",
+      created_ts: now - 20 * 86_400,
+    });
+    {
+      const posted = now - 3 * 86_400 + 2 * hour;
+      const bond = bondAmount(6, w4.m.view.vault_balance);
+      const value = '"38214377951234.56"';
+      w4.m.evidence = {
+        claim: "holds",
+        claim_outcome: "yes",
+        claim_bond: bond,
+        sightings: [0, 1, 2].map((i) => this.sighting(w4.rule, i, posted - 60 + i * 9, value, WEB_RESULT.holds)),
+        posted_by: DEMO_WALLET,
+        posted_slot: slot - 640_000,
+        posted_ts: posted,
+        challenged: false,
+        challenger: null,
+        challenge_bond: 0,
+        challenged_ts: 0,
+        challenge_sightings: [],
+        recheck_end_ts: 0,
+        recheck_claim: false,
+        recheck_challenge: false,
+        owed_claimant: bond,
+        owed_challenger: 0,
+      };
+      w4.m.view.observation = { value: 1, publish_time: posted - 42, by: DEMO_WALLET, challenge_end_slot: slot - 638_500 };
+    }
+
+    // 5. A retired question market: nobody decides it; after close it settles INVALID.
+    const qText = "Will the Solana Foundation announce the Perps and Prediction Markets hackathon winners before 15 January 2027?";
+    const qRule = { text: qText, source: "solana.org/news", proposal_bond: 20 * U, retired: true };
+    const q = this.make("q-winners", { version: 1, closeTs: now - 6 * hour, rule: { kind: "token_supply", mint: key("retired-question"), cmp: "gte", threshold: 0n } }, qRule, {
+      rule_kind: "question",
+      retired: true,
+      b: 200 * U,
+      bps: 5000,
+      walk: 0.05,
+      points: 36,
+      seed: 3,
+    });
+    // A retired market's event id comes from its question text (it can't be re-encoded: questions are no longer created).
+    q.view.event_id = bytesToHex(sha256(new TextEncoder().encode(qText)));
+    this.markets.set(q.view.address, q);
+
+    this.balances.set(w1.m.view.address, { yes: 40 * U, no: 0 });
+    this.balances.set(w4.m.view.address, { yes: 75 * U, no: 0 });
+    this.balances.set(q.view.address, { yes: 30 * U, no: 0 });
+
+    this.sourceList = [
+      ["api.fiscaldata.treasury.gov", 6, [18, 4, 0, 1], 0, 0],
+      ["statsapi.mlb.com", 4, [11, 3, 1, 0], 0, 0],
+      ["site.api.espn.com", 3, [9, 5, 0, 2], 0, 0],
+      ["api.weather.gov", 1, [6, 2, 2, 3], 1, 0],
+    ].map(([host, proofs, c, dis, ret], i) => ({
+      host: String(host),
+      account: pda.sourcePda(String(host)).toBase58(),
+      proofs: Number(proofs),
+      sightings: { holds: (c as number[])[0], does_not_hold: (c as number[])[1], malformed: (c as number[])[2], fetch_failed: (c as number[])[3] },
+      disagreements: Number(dis),
+      retractions: Number(ret),
+      first_seen_slot: SLOT0 - 1_800_000 + i * 120_000,
+      last_seen_slot: slot - 500 * (i + 1),
+    }));
+  }
+
+  async evidence(m: MarketView): Promise<EvidenceView | null> {
+    return structuredClone(this.markets.get(m.address)?.evidence ?? null);
+  }
+
+  async witnesses(): Promise<WitnessView[]> {
+    return structuredClone(this.witnessList);
+  }
+
+  async sources(): Promise<WebSourceView[]> {
+    return structuredClone(this.sourceList);
+  }
+
+  async explainer(address: string): Promise<ExplainerView | null> {
+    const text = this.notes.get(address);
+    return {
+      market: address,
+      note: text ? { description: text, sources: [], model: "demo fixture (no model was called)", created_ts: this.now() - 3600 } : null,
+      stale: false,
+      generating: false,
+      available: true,
+    };
   }
 
   private openBatch(m: MockMarket, orders: Array<Omit<OrderView, "index" | "state" | "amount" | "fee">>): BatchView {
@@ -372,7 +562,7 @@ export class MockSource implements DataSource {
         }
       }
       // Bots trade on the open SOL and fundraising markets now and then.
-      if (m.view.status === "trading" && !m.view.open_batch && this.rand() < 0.035 && m.view.rule_kind !== "token_supply") {
+      if (m.view.status === "trading" && m.view.close_ts > this.now() && !m.view.open_batch && this.rand() < 0.035 && m.view.rule_kind !== "token_supply") {
         const side = this.rand() < m.view.price_yes ? "yes" : "no";
         const shares = Math.round(10 + this.rand() * 80) * U;
         const p = side === "yes" ? m.view.price_yes : 1 - m.view.price_yes;
@@ -436,7 +626,15 @@ export class MockSource implements DataSource {
   async getMarket(address: string): Promise<MarketDetail> {
     const m = this.markets.get(address);
     if (!m) throw new Error("No market at this address in the demo data.");
-    return { slot: this.currentSlot(), market: structuredClone(m.view), batches: structuredClone(m.batches) };
+    const market = structuredClone(m.view);
+    if (market.rule_kind === "web_proof") {
+      // The gateway's evidence view has no signatures; the page reads them with evidence().
+      const e = structuredClone(m.evidence ?? null);
+      e?.sightings.forEach((x) => delete x.signature);
+      e?.challenge_sightings.forEach((x) => delete x.signature);
+      market.evidence = e;
+    }
+    return { slot: this.currentSlot(), market, batches: structuredClone(m.batches) };
   }
 
   async history(address: string): Promise<HistoryPoint[]> {
@@ -550,52 +748,35 @@ export class MockSource implements DataSource {
         this.balances.set(v.address, { yes: 0, no: 0 });
         return { extra: { paid } };
       }
-      case "bond": {
-        this.usdc -= Number(a.amount);
-        const q = v.question!;
-        q.dispute_round = a.round;
-        q.proposed_outcome = a.choice;
-        q.current_bond = Number(a.amount);
-        if (a.round >= 2) {
-          v.status = "voting";
-          q.vote_commit_end_slot = slot + v.challenge_slots;
-          q.vote_reveal_end_slot = q.vote_commit_end_slot + v.challenge_slots;
-        } else {
-          v.status = "proposed";
-          q.challenge_end_slot = slot + v.challenge_slots;
-        }
-        this.emit({ type: "market", market: v.address, slot });
-        return {};
-      }
-      case "commit": {
-        this.usdc -= Number(a.stake);
-        v.question!.total_stake += Number(a.stake);
-        this.emit({ type: "market", market: v.address, slot });
-        return {};
-      }
-      case "reveal": {
-        return {};
-      }
-      case "claimBond":
-      case "claimVote": {
-        const s = this.stakeFixtures.get(v.address);
-        const pay = s ? stakePayouts(v, s) : null;
-        if (s && pay) {
-          if (a.type === "claimBond") {
-            const b = s.bonds.find((x) => x.round === a.round);
-            if (b && !b.claimed) {
-              this.usdc += pay.bonds.get(b.round) ?? 0;
-              b.claimed = true;
-            }
-          } else if (s.vote && !s.vote.claimed) {
-            this.usdc += pay.vote;
-            s.vote.claimed = true;
+      case "collectBond": {
+        const e = m.evidence;
+        if (e) {
+          if (a.owner === e.posted_by) {
+            this.usdc += e.owed_claimant;
+            e.owed_claimant = 0;
+          }
+          if (e.challenged && a.owner === e.challenger) {
+            this.usdc += e.owed_challenger;
+            e.owed_challenger = 0;
           }
         }
+        this.emit({ type: "market", market: v.address, slot });
+        return {};
+      }
+      case "settle": {
+        const e = m.evidence;
+        if (v.rule_kind === "web_proof" && e) {
+          const stands = !e.challenged || (e.recheck_claim && !e.recheck_challenge);
+          v.outcome = stands ? e.claim_outcome : "invalid";
+          e.owed_claimant = stands ? e.claim_bond + (e.challenged ? e.challenge_bond : 0) : e.claim_bond;
+          e.owed_challenger = stands ? 0 : e.challenge_bond;
+        } else if (v.rule_kind === "web_proof" || v.rule_kind === "question") v.outcome = "invalid";
+        else if (!v.observation) v.outcome = "invalid";
+        v.status = "settled";
+        this.emit({ type: "settled", market: v.address, slot });
         return {};
       }
       case "observe":
-      case "settle":
         return {};
     }
   }

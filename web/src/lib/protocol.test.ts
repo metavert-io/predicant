@@ -9,12 +9,15 @@ import BN from "bn.js";
 import { PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import idl from "../idl/predicant.json";
-import { findMask, quote, sharesForBudget, PendingOrder } from "./clearing";
+import { E12, fee, findMask, quote, sharesForBudget, PendingOrder } from "./clearing";
 import { SIDE } from "./constants";
-import { bytesToHex, encodeEventSpec, eventIdHex, EventSpec, hexToBytes, voteCommitment } from "./eventspec";
+import { bytesToHex, encodeEventSpec, encodeStatement, eventIdHex, EventSpec, hexToBytes, statementDigest, WebRuleSpec } from "./eventspec";
 import { cost, opening, priceYes, split, stateFromPrice, worstCaseLoss } from "./lmsr";
-import { batchPda, bondPda, marketPda, votePda, yesMintPda } from "./pda";
+import { batchPda, hostHash, marketPda, sourcePda, webProofPda, witnessPda, yesMintPda } from "./pda";
+import { ruleSymbolic, ruleText, title } from "./render";
 import v from "./rust-vectors.json";
+import type { RuleKind, RuleView } from "./types";
+import { challengeThreshold, espnTemplate, recognize, recoverAddress, verifySightings, webRuleProblem, webRuleView } from "./webproof";
 
 const SOL_FEED = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
 const CREATOR = new PublicKey("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM");
@@ -24,12 +27,48 @@ const specs: Record<string, EventSpec> = {
   pyth_lt: { version: 1, closeTs: 1_765_000_123, rule: { kind: "pyth_price", feedId: SOL_FEED, cmp: "lt", threshold: -123n, expo: -2, maxConfBps: 250, maxDelaySecs: 3600 } },
   supply: { version: 1, closeTs: 1_800_000_000, rule: { kind: "token_supply", mint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", cmp: "gt", threshold: 1_000_000_000_000n } },
   balance: { version: 1, closeTs: 1_797_000_000, rule: { kind: "token_balance", account: "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE", cmp: "gte", threshold: 10_000_000_000n } },
-  question: {
+  web_text: {
     version: 1,
-    closeTs: 1_798_000_000,
-    rule: { kind: "question", text: "Will the Solana Foundation announce the hackathon winners before 2027-01-15?", source: "solana.org/news", proposalBond: 20_000_000n },
+    closeTs: 1_799_000_000,
+    rule: {
+      kind: "web_proof",
+      url: "https://example.org/news/launch",
+      check: { type: "text_contains", text: "Launched ✓ Café", marker: "Example News", visible: true, case_insensitive: false },
+      witnesses: ["0x" + "11".repeat(20), "0x" + "22".repeat(20), "0x" + "33".repeat(20)],
+      threshold: 2,
+      maxAgeSecs: 120,
+      graceSecs: 3600,
+      mode: "before_deadline",
+    },
   },
-  question_utf8: { version: 1, closeTs: 1_798_000_001, rule: { kind: "question", text: "Café ≥ 3 ☕?", source: "", proposalBond: 1n } },
+  web_espn: {
+    version: 1,
+    closeTs: 1_799_100_000,
+    rule: {
+      ...(espnTemplate({ sport: "basketball", league: "nba", event: "401704567", team: "bos" }) as unknown as WebRuleSpec),
+      kind: "web_proof",
+      witnesses: ["aa", "bb", "cc", "dd"].map((x) => "0x" + x.repeat(20)),
+      threshold: 3,
+      maxAgeSecs: 300,
+      graceSecs: 86_400,
+      mode: "final_result",
+    },
+  },
+  web_number: {
+    version: 1,
+    closeTs: 1_799_200_000,
+    rule: {
+      kind: "web_proof",
+      url: "https://api.weather.gov/stations/KNYC/observations/latest",
+      check: { type: "json", guard: null, select: { type: "pointer", pointer: "/properties/temperature/value" }, test: { type: "number", cmp: "gte", value: -125, decimals: 1, allow_string: true } },
+      witnesses: ["0x" + "01".repeat(20)],
+      threshold: 1,
+      maxAgeSecs: 600,
+      graceSecs: 7200,
+      mode: "before_deadline",
+    },
+  },
+  pyth_ne: { version: 1, closeTs: 1_765_000_000, rule: { kind: "pyth_price", feedId: SOL_FEED, cmp: "ne", threshold: 5n, expo: 0, maxConfBps: 1, maxDelaySecs: 1 } },
 };
 
 describe("EventSpec borsh and event id", () => {
@@ -60,18 +99,125 @@ describe("EventSpec borsh and event id", () => {
 describe("PDAs", () => {
   it("derive the same addresses as the Rust SDK", () => {
     for (const name of Object.keys(specs)) {
-      const want = (v.events as Record<string, { event_id: string; market: string; batch3: string; yes_mint: string; bond1: string; vote: string }>)[name];
+      const want = (v.events as Record<string, { event_id: string; market: string; batch3: string; yes_mint: string; web_record: string }>)[name];
       const market = marketPda(hexToBytes(want.event_id), CREATOR);
       expect(market.toBase58()).toBe(want.market);
       expect(batchPda(market, 3n).toBase58()).toBe(want.batch3);
       expect(yesMintPda(market).toBase58()).toBe(want.yes_mint);
-      expect(bondPda(market, 1).toBase58()).toBe(want.bond1);
-      expect(votePda(market, CREATOR).toBase58()).toBe(want.vote);
+      expect(webProofPda(market).toBase58()).toBe(want.web_record);
     }
   });
 
-  it("vote commitment matches sha256(choice || salt || voter)", () => {
-    expect(bytesToHex(voteCommitment(1, new Uint8Array(32).fill(7), CREATOR))).toBe(v.commitment);
+  it("witness and web source records: [\"witness\", address] and [\"source\", sha256(lowercase host)]", () => {
+    expect(bytesToHex(hostHash(v.pdas.host))).toBe(v.pdas.host_hash);
+    expect(sourcePda(v.pdas.host).toBase58()).toBe(v.pdas.source);
+    expect(witnessPda("0x" + v.pdas.witness_address).toBase58()).toBe(v.pdas.witness);
+  });
+});
+
+/** A rule spec as the view the gateway shows (rule_json), built by the TypeScript side. */
+function viewOf(spec: EventSpec): { kind: RuleKind; rule: RuleView } {
+  const r = spec.rule;
+  if (r.kind === "web_proof") {
+    return { kind: r.kind, rule: webRuleView({ url: r.url, check: r.check, witnesses: r.witnesses, threshold: r.threshold, max_age_secs: r.maxAgeSecs, grace_secs: r.graceSecs, mode: r.mode }) as unknown as RuleView };
+  }
+  if (r.kind === "pyth_price")
+    return { kind: r.kind, rule: { feed_id: r.feedId, feed_symbol: "SOL/USD", cmp: r.cmp, threshold: Number(r.threshold), expo: r.expo, max_conf_bps: r.maxConfBps, max_delay_secs: r.maxDelaySecs } };
+  if (r.kind === "token_supply") return { kind: r.kind, rule: { mint: r.mint, cmp: r.cmp, threshold: Number(r.threshold) } };
+  return { kind: r.kind, rule: { account: r.account, cmp: r.cmp, threshold: Number(r.threshold) } };
+}
+
+describe("rules in words and as code (render.rs, view.rs)", () => {
+  const ev = v.events as unknown as Record<string, { title: string; rule_text: string; rule_symbolic: string; rule_json: Record<string, unknown> }>;
+  for (const [name, spec] of Object.entries(specs)) {
+    it(`${name}: title, rule_text and rule_symbolic match the Rust SDK`, () => {
+      const { kind, rule } = viewOf(spec);
+      expect(title(kind, rule, spec.closeTs)).toBe(ev[name].title);
+      expect(ruleText(kind, rule, spec.closeTs)).toBe(ev[name].rule_text);
+      expect(ruleSymbolic(kind, rule, spec.closeTs, v.created_ts)).toBe(ev[name].rule_symbolic);
+    });
+  }
+
+  it("web rules: the view's fields (check JSON, check_text, challenge threshold) match rule_json", () => {
+    for (const name of ["web_text", "web_espn", "web_number"]) {
+      const { rule } = viewOf(specs[name]);
+      const want = ev[name].rule_json;
+      for (const k of ["url", "host", "check", "check_text", "witnesses", "threshold", "max_age_secs", "grace_secs", "mode", "challenge_threshold"]) {
+        expect(rule[k], `${name}.${k}`).toEqual(want[k]);
+      }
+    }
+  });
+
+  it("a retired question reads the same as the CLI says", () => {
+    const q = v.retired_question;
+    const rule = q.rule_json as unknown as RuleView;
+    expect(title("question", rule, q.close_ts)).toBe(q.title);
+    expect(ruleText("question", rule, q.close_ts)).toBe(q.rule_text);
+    expect(ruleSymbolic("question", rule, q.close_ts, v.created_ts)).toBe(q.rule_symbolic);
+  });
+
+  it("challenge thresholds match web::challenge_threshold", () => {
+    for (const [n, k, want] of v.challenge_thresholds) expect(challengeThreshold(n, k)).toBe(want);
+  });
+
+  it("templates are guarded, valid final-result rules, and only exact template rules get a friendly headline", () => {
+    const r = specs.web_espn.rule as WebRuleSpec;
+    expect(webRuleProblem(r)).toBeNull();
+    expect(recognize({ url: r.url, check: r.check, mode: r.mode })?.id).toBe("espn");
+    expect(recognize({ url: r.url, check: r.check, mode: "before_deadline" })).toBeNull();
+    const noGuard = { ...r, check: { ...r.check, guard: null } } as WebRuleSpec;
+    expect(webRuleProblem(noGuard)).toMatch(/guard/);
+    expect(webRuleProblem({ ...r, threshold: 2 })).toMatch(/3 to 4/);
+  });
+});
+
+describe("witness statements and signatures", () => {
+  for (const w of v.witness) {
+    it(`${w.spec} statement (${w.result === 1 ? "holds" : "does not hold"}): borsh, digest and the recovered signer match the program`, () => {
+      const r = specs[w.spec].rule as WebRuleSpec;
+      const statement = { url: r.url, check: r.check, fetchedAt: w.fetched_at, httpStatus: w.http_status, contentSha256: w.content_sha256, extracted: w.extracted, result: w.result };
+      expect(bytesToHex(encodeStatement(statement))).toBe(w.borsh);
+      expect(bytesToHex(statementDigest(statement))).toBe(w.digest);
+      expect(recoverAddress(statementDigest(statement), hexToBytes(w.signature))).toBe("0x" + w.address);
+    });
+  }
+
+  it("verifySightings marks a good signature, a wrong result and an unlisted signer", () => {
+    const w = v.witness[0];
+    const r = specs.web_espn.rule as WebRuleSpec;
+    const sighting = { witness: "0x" + w.address, fetched_at: w.fetched_at, http_status: w.http_status, content_sha256: w.content_sha256, extracted: w.extracted, signature: w.signature };
+    const listed = { url: r.url, check: r.check, witnesses: [...r.witnesses, "0x" + w.address] };
+    expect(verifySightings(listed, [sighting], 1)[0]).toMatchObject({ ok: true, listed: true });
+    expect(verifySightings(listed, [sighting], 2)[0].ok).toBe(false);
+    expect(verifySightings({ ...listed, witnesses: r.witnesses }, [sighting], 1)[0]).toMatchObject({ ok: true, listed: false });
+  });
+
+  it("refuses high-s (malleable) signatures, as the program does", () => {
+    const w = v.witness[0];
+    const sig = hexToBytes(w.signature);
+    const n = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+    const s = BigInt("0x" + bytesToHex(sig.subarray(32, 64)));
+    const high = hexToBytes((n - s).toString(16).padStart(64, "0"));
+    const flipped = new Uint8Array(sig);
+    flipped.set(high, 32);
+    flipped[64] = sig[64] === 27 ? 28 : 27;
+    expect(recoverAddress(hexToBytes(w.digest), flipped)).toBeNull();
+  });
+});
+
+describe("trading fee (clearing::fee)", () => {
+  it("matches the program on every vector, exactly", () => {
+    for (const f of v.fees) {
+      expect(fee(BigInt(f.amount), { num: BigInt(f.num), den: BigInt(f.den) }, f.rate_bps).toString(), `${f.amount} at ${f.num} rate ${f.rate_bps}`).toBe(f.fee);
+    }
+  });
+
+  it("is the same for YES at p and NO at 1 − p", () => {
+    const p = 700_000_000_000n;
+    const shares = 10_000_000n;
+    const yes = fee((shares * p) / E12, { num: p, den: E12 }, 200);
+    const no = fee((shares * (E12 - p)) / E12, { num: E12 - p, den: E12 }, 200);
+    expect(yes).toBe(no);
   });
 });
 
@@ -167,7 +313,7 @@ describe("batch quotes", () => {
       { side: SIDE.no, isBuy: true, shares: 12_000_000n, limit: 12_000_000n },
       { side: SIDE.no, isBuy: false, shares: 5_000_000n, limit: 0n },
     ];
-    const { mask, clearing } = findMask(state, mixed, 100);
+    const { mask, clearing } = findMask(state, mixed, v.state_6200.fee_bps);
     expect(mask).toBe(v.mixed.mask);
     clearing.fills.forEach((f, i) => {
       expect(f.state === "filled" ? 1 : 2).toBe(v.mixed.fills[i].state);
@@ -179,7 +325,7 @@ describe("batch quotes", () => {
   it("budget buys leave slippage headroom and use the whole budget as the limit", () => {
     const pendings = [[], pending, pending];
     v.budgets.forEach((b, i) => {
-      const q = sharesForBudget(state, pendings[i], 100, b.side === 1 ? "yes" : "no", BigInt(b.budget), b.slippage_bps)!;
+      const q = sharesForBudget(state, pendings[i], v.state_6200.fee_bps, b.side === 1 ? "yes" : "no", BigInt(b.budget), b.slippage_bps)!;
       expect(q.suggestedLimit).toBe(BigInt(b.budget));
       // Same size as the Rust bisection, to within a millionth.
       expect(Math.abs(Number(q.shares) - b.shares) / b.shares).toBeLessThan(1e-6);
@@ -189,7 +335,7 @@ describe("batch quotes", () => {
 
   it("returns no quote when the open batch already holds 32 orders", () => {
     const one: PendingOrder = { side: SIDE.yes, isBuy: true, shares: 1_000_000n, limit: 1_000_000n };
-    expect(quote(state, Array(31).fill(one), 100, "yes", "buy", 1_000_000n, 0) !== null).toBe(v.quote_31_pending_ok);
+    expect(quote(state, Array(31).fill(one), v.state_6200.fee_bps, "yes", "buy", 1_000_000n, 0) !== null).toBe(v.quote_31_pending_ok);
     expect(quote(state, Array(32).fill(one), 100, "yes", "buy", 1_000_000n, 0)).toBeNull();
   });
 });

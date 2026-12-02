@@ -6,16 +6,15 @@
 import { config } from "./config";
 import { feedById } from "./constants";
 import { fmtScaled, shortAddr } from "./format";
-import type { CmpName, MarketView, RuleKind, RuleView } from "./types";
+import type { CmpName, MarketView, RuleKind, RuleView, WebRuleView } from "./types";
+import { CMP_SYMBOL, CMP_WORDS, checkShort, fmtTimeUtc, hostOf, recognize, webRuleSymbolic, webRuleText, webTitle } from "./webproof";
 
-export const CMP_SYMBOL: Record<CmpName, string> = { gte: "≥", gt: ">", lte: "≤", lt: "<" };
-export const CMP_WORDS: Record<CmpName, string> = { gte: "at or above", gt: "above", lte: "at or below", lt: "below" };
-const CMP_HOLD: Record<CmpName, string> = { gte: "at least", gt: "more than", lte: "at most", lt: "less than" };
+export { CMP_SYMBOL, CMP_WORDS, fmtTimeUtc };
+const CMP_HOLD: Record<CmpName, string> = { gte: "at least", gt: "more than", lte: "at most", lt: "less than", eq: "exactly", ne: "anything but" };
 
-export function fmtTimeUtc(ts: number): string {
-  const d = new Date(ts * 1000);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} UTC`;
+/** The web-proof fields of a rule view (the caller has checked rule_kind). */
+export function webRule(rule: RuleView): WebRuleView {
+  return rule as unknown as WebRuleView;
 }
 
 function shortWhen(ts: number): string {
@@ -54,6 +53,8 @@ export function title(kind: RuleKind, rule: RuleView, closeTs: number): string {
       return `Supply of ${String(rule.mint).slice(0, 8)}… ${CMP_SYMBOL[cmp]} ${rule.threshold} at ${when}`;
     case "token_balance":
       return `Balance of ${String(rule.account).slice(0, 8)}… ${CMP_SYMBOL[cmp]} ${rule.threshold} at ${when}`;
+    case "web_proof":
+      return webTitle(webRule(rule), closeTs);
     case "question":
       return String(rule.text ?? "");
   }
@@ -76,8 +77,50 @@ export function ruleText(kind: RuleKind, rule: RuleView, closeTs: number): strin
       return `YES if the total supply of SPL mint ${rule.mint} is ${CMP_WORDS[cmp]} ${rule.threshold} (base units) when it is first read on-chain at or after ${when}. Anyone can post the reading; the first one is final.`;
     case "token_balance":
       return `YES if SPL token account ${rule.account} holds ${CMP_WORDS[cmp]} ${rule.threshold} (base units) when it is first read on-chain at or after ${when}. Anyone can post the reading; the first one is final.`;
+    case "web_proof":
+      return webRuleText(webRule(rule), closeTs);
     case "question":
-      return `"${rule.text}" Source named by the creator: ${rule.source}. After ${when}, anyone may propose an outcome with a bond of ${rule.proposal_bond} base units. Anyone may dispute by doubling the bond; after two disputes the outcome goes to a staked commit–reveal vote in which INVALID is also a choice.`;
+      return `"${rule.text}" This kind of market (decided by votes) is retired. Nobody decides it: after ${when} it settles INVALID and every YES and NO token redeems for half.`;
+  }
+}
+
+/** The rule as a deterministic listing of exactly what code checks (same text as view::rule_symbolic). */
+export function ruleSymbolic(kind: RuleKind, rule: RuleView, closeTs: number, createdTs: number): string {
+  const close = fmtTimeUtc(closeTs);
+  const cmp = (rule.cmp ?? "gte") as CmpName;
+  switch (kind) {
+    case "pyth_price": {
+      const feed = rule.feed_id ? feedById(String(rule.feed_id))?.symbol ?? String(rule.feed_id) : "";
+      return [
+        "rule        pyth_price",
+        `feed        ${feed}`,
+        `reading     first PriceUpdateV2 with publish_time >= ${close}`,
+        `            and publish_time <= close + ${rule.max_delay_secs}s, verified by the Pyth receiver`,
+        `            conf <= ${(Number(rule.max_conf_bps) / 100).toFixed(2)}% of price; earliest valid reading replaces later ones`,
+        `YES  iff    price ${CMP_SYMBOL[cmp]} ${priceDisplay(rule)}`,
+        `INVALID     if no valid reading is posted by close + ${rule.max_delay_secs}s + 600s`,
+      ].join("\n");
+    }
+    case "token_supply":
+      return [
+        "rule        token_supply",
+        `mint        ${rule.mint}`,
+        `reading     supply at the first observation at or after ${close}`,
+        "            (observation must be alone in its transaction; closed mint reads 0)",
+        `YES  iff    supply ${CMP_SYMBOL[cmp]} ${rule.threshold}`,
+      ].join("\n");
+    case "token_balance":
+      return [
+        "rule        token_balance",
+        `account     ${rule.account}`,
+        `reading     amount at the first observation at or after ${close}`,
+        "            (observation must be alone in its transaction; closed account reads 0)",
+        `YES  iff    amount ${CMP_SYMBOL[cmp]} ${rule.threshold}`,
+      ].join("\n");
+    case "web_proof":
+      return webRuleSymbolic(webRule(rule), closeTs, createdTs);
+    case "question":
+      return `rule        retired_question\nresult      INVALID after ${close} (every token pays 0.5)`;
   }
 }
 
@@ -100,6 +143,15 @@ export function headline(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts">)
       const who = `token ${shortAddr(String(r.mint))}`;
       return `Will the supply of ${who} be ${CMP_HOLD[cmp]} ${tokenAmount(r, Number(r.threshold))} on ${when}?`;
     }
+    case "web_proof": {
+      const w = webRule(r);
+      const known = recognize(w);
+      if (known) return known.headline(when);
+      if (w.check.type === "text_contains") {
+        return w.mode === "before_deadline" ? `Will ${hostOf(w.url)} show “${w.check.text}” before ${when}?` : `Does ${hostOf(w.url)} show “${w.check.text}” in its final record?`;
+      }
+      return `${hostOf(w.url)}: ${checkShort(w.check)}${w.mode === "before_deadline" ? ` before ${when}` : ""}?`;
+    }
     case "question": {
       const t = String(r.text ?? "").trim();
       return t;
@@ -111,7 +163,8 @@ export const KIND_LABEL: Record<RuleKind, string> = {
   pyth_price: "Price",
   token_balance: "Wallet balance",
   token_supply: "Token supply",
-  question: "Question",
+  web_proof: "Web proof",
+  question: "Retired question",
 };
 
 export function isCollateral(mint: string): boolean {
@@ -127,7 +180,9 @@ export function sourceLine(m: MarketView): string {
       return "The token account's balance, read straight from Solana at or after close.";
     case "token_supply":
       return "The token's total supply, read straight from Solana at or after close.";
+    case "web_proof":
+      return `What ${webRule(m.rule).threshold} of ${webRule(m.rule).witnesses.length} registered witnesses sign that they saw when fetching ${hostOf(String(m.rule.url))}. The program checks every signature.`;
     case "question":
-      return `People with money at stake. The creator named ${m.rule.source ? `“${m.rule.source}”` : "no source"} as the place to check.`;
+      return "Nobody: question markets decided by votes are retired. This one settles INVALID after close, and every token pays half.";
   }
 }

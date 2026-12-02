@@ -11,8 +11,9 @@ export const PYTH_RECEIVER = new PublicKey("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5p
 export const DISCRIMINATORS = {
   market: [219, 190, 213, 55, 0, 227, 198, 154],
   batch: [156, 194, 70, 44, 22, 88, 137, 44],
-  bond: [224, 128, 48, 251, 182, 246, 111, 196],
-  vote: [96, 91, 104, 57, 145, 35, 172, 155],
+  witness: [104, 26, 157, 218, 145, 21, 83, 28],
+  webSource: [219, 12, 190, 186, 92, 111, 46, 19],
+  webProofRecord: [191, 78, 134, 59, 157, 171, 103, 214],
 } as const;
 
 /** sha256("account:PriceUpdateV2")[..8] */

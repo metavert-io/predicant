@@ -11,6 +11,11 @@ export const E12 = 1_000_000_000_000n;
 /** A batch holds at most this many orders (state::MAX_ORDERS). */
 export const MAX_ORDERS = 32;
 
+/** The smallest order the program accepts: one whole share (10^decimals base units). */
+export function minShares(decimals: number): bigint {
+  return 10n ** BigInt(decimals);
+}
+
 export interface PendingOrder {
   side: number; // SIDE.yes | SIDE.no
   isBuy: boolean;
@@ -78,11 +83,28 @@ export function toFloat(p: GroupPrice): number {
   return p.den === 0n ? 0 : Number((p.num * 1_000_000_000_000n) / p.den) / 1e12;
 }
 
+/**
+ * The trading fee on one fill (clearing::fee): rate × shares × p × (1 − p),
+ * computed from the fill's cost `amount` (= shares × p) as
+ * ceil(amount × (den − num) × rate / (den × 10_000)). Largest at 50/50, and the
+ * same for YES at p as for NO at 1 − p.
+ */
+export function fee(amount: bigint, p: GroupPrice, rateBps: number): bigint {
+  if (rateBps === 0 || amount === 0n) return 0n;
+  const oneMinus = p.den - p.num;
+  if (oneMinus < 0n) throw new RangeError("price above 1");
+  return ceilDiv(amount * oneMinus * BigInt(rateBps), p.den * 10_000n);
+}
+
+/** Fee per whole share at price p for a rate, in collateral (for display): rate × p × (1 − p). */
+export function feePerShare(p: number, rateBps: number): number {
+  return (rateBps / 10_000) * p * (1 - p);
+}
+
 const leftOut = (mask: number, i: number) => i < 32 && (mask & (1 << i)) !== 0;
 
 /** Price every included order; returns the clearing and the bitmask of included orders whose limit is not met. */
 function evaluate(state: LmsrState, orders: PendingOrder[], mask: number, feeBps: number): { clearing: Clearing; violators: number } {
-  const fee = BigInt(feeBps);
   let dYes = 0;
   let dNo = 0;
   orders.forEach((o, i) => {
@@ -100,12 +122,12 @@ function evaluate(state: LmsrState, orders: PendingOrder[], mask: number, feeBps
     const p = o.side === SIDE.yes ? pYes : pNo;
     if (o.isBuy) {
       const amount = ceilDiv(o.shares * p.num, p.den);
-      const f = ceilDiv(amount * fee, 10_000n);
+      const f = fee(amount, p, feeBps);
       if (amount + f > o.limit) violators |= 1 << i;
       return { state: "filled", amount, fee: f };
     }
     const amount = (o.shares * p.num) / p.den;
-    const f = ceilDiv(amount * fee, 10_000n);
+    const f = fee(amount, p, feeBps);
     if (amount < f + o.limit) violators |= 1 << i;
     return { state: "filled", amount, fee: f };
   });

@@ -6,7 +6,19 @@
  */
 import type { Transaction } from "@solana/web3.js";
 import type { Action } from "./actions";
-import type { FeedView, HistoryPoint, MarketDetail, MarketFilter, MarketView, PortfolioView, StakesView, StreamMessage } from "./types";
+import type {
+  EvidenceView,
+  ExplainerView,
+  FeedView,
+  HistoryPoint,
+  MarketDetail,
+  MarketFilter,
+  MarketView,
+  PortfolioView,
+  StreamMessage,
+  WebSourceView,
+  WitnessView,
+} from "./types";
 
 export type SourceKind = "gateway" | "chain" | "mock";
 
@@ -25,8 +37,18 @@ export interface DataSource {
   history(address: string): Promise<HistoryPoint[]>;
   portfolio(owner: string): Promise<PortfolioView>;
   feeds(): Promise<FeedView[]>;
-  /** A wallet's bonds and vote on a question market. */
-  stakes(market: MarketView, owner: string): Promise<StakesView>;
+  /**
+   * A web-proof market's evidence record with every sighting's signature (null
+   * when nothing was posted). Read from chain whatever the source, so anyone
+   * can re-check the signatures themselves.
+   */
+  evidence(market: MarketView): Promise<EvidenceView | null>;
+  /** Every registered witness. */
+  witnesses(): Promise<WitnessView[]>;
+  /** Every web source seen in evidence, most proofs first. */
+  sources(): Promise<WebSourceView[]>;
+  /** The gateway's neutral AI description of a market (null where there is no gateway). */
+  explainer(address: string): Promise<ExplainerView | null>;
   slot(): Promise<number>;
   /** Live updates. Returns an unsubscribe function. */
   subscribe(onMessage: (m: StreamMessage) => void): () => void;
