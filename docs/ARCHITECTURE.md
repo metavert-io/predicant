@@ -47,7 +47,7 @@ the rule doesn't do.
 | Rule | Decided by |
 |---|---|
 | `PythPrice` | A token that trades on Solana (its mint), priced by a Pyth feed. Three questions about the price at close: above/below a level, a move of at least ±X% from the opening price, or within a range [low, high). Decided by the first Pyth reading published at or after close, verified on-chain by the Pyth receiver program. A reading whose previous update was before close is final at once; otherwise an earlier reading can replace a later one during a challenge window that never restarts. Readings with a wide confidence band are refused. Before opening, the market's witnesses must show the token trades at least $50M a day and that its price agrees with Pyth (see below). |
-| `WebProof` | Public web data (JSON or page text) read by the market's listed witnesses: n witnesses tolerating f faulty ones (n ≥ 3f + 1); a claim needs n − f signed readings; f + 1 same-minute opposite readings settle INVALID. |
+| `WebProof` | Public web data (JSON or page text) from 1–3 listed sources, each with its own check, read by the market's listed witnesses: n witnesses tolerating f faulty ones (n ≥ 3f + 1). A claim needs n − f signed readings on each of `sources_needed` sources (posted source by source; the challenge window starts once enough agree); f + 1 same-minute opposite readings on any listed source settle INVALID. The creator vouches for the sources' independence; the market shows every source, its check and its on-chain record. |
 | `TokenBalance`, `TokenSupply` | Retired for new markets: a balance or supply can be staged around the reading inside one bundle. |
 | `Question` | Retired: markets decided by votes. Existing ones settle INVALID. |
 

@@ -13,7 +13,7 @@ version: "Version 1.0, December 2026 (Solana devnet)"
 
 Every prediction market eventually has to answer one question: who decides what happened? In most markets today the answer is a person, a company, a committee or a token vote—and every one of those deciders can be pressured, captured or simply wrong.
 
-Predicant is an open prediction-market protocol on Solana built around a different answer, which I call **zero-trust settlement**: no participant is trusted because of the role it holds, every piece of evidence is verified on-chain, and whatever trust remains is stated in each market before anyone trades. Prices come from Hanson's logarithmic market scoring rule, cleared in frequent batches at a single price per batch, so arriving first buys you nothing. Outcomes come from two kinds of evidence. Price markets settle on verified Pyth readings for tokens that trade on Solana—whether a price ends above a level, inside a range, or a set percentage away from where it opened—and only tokens that trade at least $50 million a day qualify. Everything else settles on readings of public web data signed by a panel of n staked witnesses that tolerates f faulty members (n ≥ 3f + 1). Each market pays out in a token its creator chooses; the reference app uses USDC.
+Predicant is an open prediction-market protocol on Solana built around a different answer, which I call **zero-trust settlement**: no participant is trusted because of the role it holds, every piece of evidence is verified on-chain, and whatever trust remains is stated in each market before anyone trades. Prices come from Hanson's logarithmic market scoring rule, cleared in frequent batches at a single price per batch, so arriving first buys you nothing. Outcomes come from two kinds of evidence. Price markets settle on verified Pyth readings for tokens that trade on Solana—whether a price ends above a level, inside a range, or a set percentage away from where it opened—and only tokens that trade at least $50 million a day qualify. Everything else settles on an agreement of public sources the market lists—up to three, each with its own check—read and signed by a panel of n staked witnesses that tolerates f faulty members (n ≥ 3f + 1). People don't decide what happened; an agreement of verifiable online sources does. Each market pays out in a token its creator chooses; the reference app uses USDC.
 
 When the evidence is missing or in doubt, the market settles INVALID and every token redeems for half, rather than letting anyone pick an answer. There is no admin key, no protocol wallet, no fee switch and no pause. The program, SDK, CLI, gateway and web app are open source and running on Solana devnet.
 
@@ -41,9 +41,9 @@ That's the core idea of this paper. Instead of hiding trust inside a decider, Pr
 
 - No role is trusted. There is no resolver, no admin, no voter and no oracle committee; anyone can post evidence, and anyone can challenge it.
 - Every input is verified by the program. Pyth readings are checked on-chain against the receiver program's verification, and witness readings are checked signature by signature against the market's own list.
-- The trust that remains is declared. Each market states, before trading, which witnesses it relies on, how many of them may be faulty, and what happens if the evidence fails.
+- The trust that remains is declared. Each market states, before trading, which sources it reads and exactly what it checks there, how many of those sources must agree, which witnesses read them, how many of the witnesses may be faulty, and what happens if the evidence fails.
 
-To be precise about what zero-trust settlement is not: it is not "trustless." A web-proof market still trusts that its source publishes the truth and that no more than f of its witnesses are faulty. A price market still trusts Pyth's publishers. What changes is that those assumptions are written into the market, visible to you before you trade, and enforced by code rather than by somebody's judgment after the fact.
+To be precise about what zero-trust settlement is not: it is not "trustless." A web-proof market still trusts that its sources publish the truth (and that they really are independent of each other) and that no more than f of its witnesses are faulty. A price market still trusts Pyth's publishers. What changes is that those assumptions are written into the market, visible to you before you trade, and enforced by code rather than by somebody's judgment after the fact.
 
 In this paper, I will cover:
 
@@ -105,7 +105,7 @@ A market is made from an event (a rule plus a close time) and parameters chosen 
 
 The parameters are the liquidity b, the opening price, the trading-fee rate, the batch length (at least 5 slots), the challenge window, a keeper bounty, an optional vault cap, a placement fee per order with a clearing reward, and for web markets a fee per witness.
 
-There are two live rule types. A price rule names a token that trades on Solana (its mint), the Pyth feed that prices it, and one of three questions about the price at close: is it above (or below) a level; has it moved at least some percentage from the market's opening price, up or down; or does it fall inside a range. A web-proof rule names a public URL, a check to apply to it (a JSON pointer with a test, or text that must appear after a marker), a list of witnesses, a threshold and a mode:
+There are two live rule types. A price rule names a token that trades on Solana (its mint), the Pyth feed that prices it, and one of three questions about the price at close: is it above (or below) a level; has it moved at least some percentage from the market's opening price, up or down; or does it fall inside a range. A web-proof rule names one to three public sources, each a URL with its own check (a JSON pointer with a test, or text that must appear after a marker), how many of those sources must agree, a list of witnesses, a threshold and a mode:
 
 - In _final result_ mode, the outcome is whatever the source shows once it is final. The page must pass a guard (a game's status field reading "Final," for example) or contain a marker, and readings from before an `observe_after` time don't count.
 - In _before deadline_ mode, the answer is YES if the condition held at any moment before close, and NO only after close, once every YES reading has had time to be posted.
@@ -150,7 +150,7 @@ Anyone can post a Pyth `PriceUpdateV2` account to a price market. The program ch
 
 The first update the feed published after close settles the market at once—the program can tell, because each reading carries the time of the update before it. Any other reading opens a challenge window in which an earlier one can replace it. The window never restarts, so nobody can delay settlement by stepping back a second at a time. If no reading arrives, the market settles INVALID after a grace period.
 
-Before a price market can open, it has to show that its token is worth trading on. Thin assets are cheap to push around at the moment of settlement, so the program sets a minimum: the token must trade at least $50 million a day. A Solana program can't see trading volume, so this is the one place a price market borrows the witness machinery from section 4.6. The market lists its own panel of witnesses (n ≥ 3f + 1), and before opening, anyone posts n − f of their readings, fetched in the previous ten minutes, of the token's 24-hour volume from a public market-data source (CoinGecko's price endpoint for that Solana mint). The program writes the source address and the check itself, so a creator can't point it at a friendlier one, and the minimum is a constant in the program, so nobody can lower it for one market.
+Before a price market can open, it has to show that its token is worth trading on. Thin assets are cheap to push around at the moment of settlement, so the program sets a minimum: the token must trade at least $50 million a day. A Solana program can't see trading volume, so this is the one place a price market borrows the witness machinery from section 4.6. The market lists its own panel of witnesses (n ≥ 3f + 1), and before opening, anyone posts n − f of their readings, fetched in the previous ten minutes, of the token's 24-hour volume from one of two public market-data sources the program fixes (CoinGecko's price endpoint for that Solana mint, or GeckoTerminal's, which counts volume in Solana's on-chain pools). Either one is enough, so a source that is down or rate-limiting the witnesses doesn't stop a market from opening. The program writes the source address and the check itself, so a creator can't point it at a friendlier one, and the minimum is a constant in the program, so nobody can lower it for one market.
 
 The same witnesses then read the token's price from that source, and the program requires each reading to be within 2% of a verified Pyth price published in the last minute, which it records as the market's opening price. That ties the feed to the token: a liquid token can't stand in for a thin feed, because their prices wouldn't match. A move market ("SOL up 5% by Friday") is measured from that recorded price, so the starting point is on-chain evidence rather than anyone's screenshot.
 
@@ -176,7 +176,17 @@ A witness that signs two different statements about the same URL, check and seco
 
 Each source host also gets an on-chain record that counts its sightings, disagreements and retractions, moved only by market evidence. Over time that becomes a public track record of which sources hold still.
 
-### 4.7 What INVALID does to a price
+### 4.7 An agreement of sources
+
+Witnesses protect against dishonest readers. They don't protect against a source that is wrong: if a sports site posts the wrong final score, every honest witness will faithfully sign it. So a web market can list up to three sources, each with its own address and its own check, and say how many of them have to agree.
+
+When every source has to agree, a claim isn't complete until n − f witnesses have shown the same result on each of them. The readings are posted source by source, since one Solana transaction can't carry them all, and the challenge window starts only when the last one lands; if the deadline passes first, the market settles INVALID. When any one source is enough, a second source can stand in while the first is down or blocking the witnesses. Either way, f + 1 witnesses who saw the opposite on any listed source, within a minute of the claim's readings, void the market—a source that disagrees can't be outvoted, only shown.
+
+The protocol can't tell whether two sources are really independent. A sports site and a league's own feed might both resell the same supplier's data, and nothing on-chain can see that. So that judgment belongs to the market's creator, and the market's job is to make it visible: every source's address, exactly what is checked there, how many must agree, and each source's on-chain record of sightings, disagreements and retractions sit on the market page before you trade. Over time, that record becomes a source's reputation, built from evidence rather than from anyone's opinion of it.
+
+This is where zero-trust settlement ends up. People don't decide what happened. An agreement of verifiable online sources does, read by a panel of witnesses that tolerates some of its members lying, under rules anyone can read before the first trade.
+
+### 4.8 What INVALID does to a price
 
 INVALID pays 0.5 for every YES and every NO token. Augur did the same [10], and it preserves the value of a complete set. It also changes what a price means.
 
@@ -192,7 +202,7 @@ An attacker's reward isn't bounded by any one market's vault [10]. So the questi
 
 ### What the witness panel does and doesn't secure
 
-The panel guarantees one thing: if at most f witnesses are faulty and the source publishes the truth, a false claim can't stand, because the honest witnesses can always challenge it. Both of those conditions are assumptions, and the rest of this section is about what happens when they fail.
+The panel guarantees one thing: if at most f witnesses are faulty and the sources publish the truth, a false claim can't stand, because the honest witnesses can always challenge it. Both of those conditions are assumptions, and the rest of this section is about what happens when they fail. Listing several sources weakens the second one: when every source must agree, one wrong source can't settle a market by itself, and when any one is enough, one wrong source can still be contradicted by the others.
 
 More than f colluding witnesses can post a false claim or void a market. Because each false reading carries its own second, none of them signs two conflicting statements, so none of them can be slashed. The release-gate tests confirm the arithmetic for every configuration from 1-of-1 to 4-of-5: a false claim stands exactly when at least n − f witnesses sign it, and a false challenge voids a true claim exactly when f + 1 sign it.
 
@@ -256,7 +266,7 @@ The table compares settlement and privileges, the parts this paper is about. Eac
 
 | | Who decides the outcome | Privileged keys | When the evidence fails |
 |---|---|---|---|
-| **Predicant** | Code checks Pyth readings (for tokens trading at least $50M a day), or n − f signed witness readings; f + 1 opposite readings force INVALID | None (the devnet program keeps its upgrade key until review) | INVALID, 0.5 per token |
+| **Predicant** | Code checks Pyth readings (for tokens trading at least $50M a day), or an agreement of up to three listed sources, each read by n − f signed witnesses; f + 1 opposite readings on any source force INVALID | None (the devnet program keeps its upgrade key until review) | INVALID, 0.5 per token |
 | **Polymarket** | UMA's optimistic oracle; disputes go to a vote of UMA token holders | Operated by a company that also posts rule clarifications [3] | Whatever the vote decides [2] |
 | **Augur** | REP reporters, escalating dispute bonds and forking [10] | REP holders, collectively | Invalid pays equal value to every outcome |
 | **PREDICT pm-AMM** | The market's authority, after expiry [34] | A single-key upgrade authority, per its guide | Vault markets can be voided after a grace period |
@@ -264,11 +274,11 @@ The table compares settlement and privileges, the parts this paper is about. Eac
 
 ## 8. Limitations and what's next
 
-The biggest limitation is the one I've repeated throughout: the witness panel is only as independent as the people running it, and on devnet there's one operator. The most useful thing anyone could do for this project right now is run a witness of their own.
+The biggest limitation is the one I've repeated throughout: the witness panel is only as independent as the people running it, and on devnet there's one operator. The same goes for sources, whose independence is the creator's claim rather than something the protocol can check; showing every source and its record is the protocol's whole answer to that. The most useful thing anyone could do for this project right now is run a witness of their own.
 
 I'd also like to recruit people who aren't me to create and trade markets, and then publish the numbers from that pilot—including the ones that don't flatter the design, such as the INVALID rate, time to payout, witness uptime and failed fetches.
 
-The volume minimum depends on a third-party data source and on the witnesses who read it. If CoinGecko misreported a token's volume, or a market's panel colluded, a thin token could qualify; the price check against Pyth limits what that buys an attacker, since the feed still has to be the token's own price. Measuring volume on-chain, from the exchanges that trade on Solana itself, would remove that dependency, and it's something I'd like to build.
+The volume minimum depends on a third-party data source and on the witnesses who read it. If both sources misreported a token's volume, or a market's panel colluded, a thin token could qualify; the price check against Pyth limits what that buys an attacker, since the feed still has to be the token's own price. Measuring volume on-chain, from the exchanges that trade on Solana itself, would remove that dependency, and it's something I'd like to build.
 
 A witness's signed fetch time is its own assertion. TLS-provenance systems such as DECO can prove that bytes came from a particular server [9], which would be a stronger kind of evidence, though DECO assumes the server is honest and isn't an on-chain verifier today. That's the most promising direction I see for web evidence.
 
