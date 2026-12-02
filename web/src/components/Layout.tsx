@@ -197,6 +197,16 @@ export function Layout() {
                   Security policy
                 </a>
               </li>
+              <li>
+                <Link className="link" to="/policy">
+                  Which markets we list
+                </Link>
+              </li>
+              <li>
+                <Link className="link" to="/pilot">
+                  Pilot stats
+                </Link>
+              </li>
             </ul>
           </div>
         </div>

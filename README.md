@@ -44,7 +44,7 @@ Checked against public documentation and reporting as of December 2026.
 | [`crates/predicant-witness`](crates/predicant-witness) | A witness service: fetches a public URL (https, public addresses only), applies the market's check and signs what it saw. Anyone can run one. |
 | [`crates/predicant-gateway`](crates/predicant-gateway) | An optional gateway: indexer, REST, WebSocket, unsigned transactions, an MCP server for AI agents and x402 paid data. |
 | [`web`](web) | React app. It reads through a gateway when one is up and directly from Solana when not. |
-| [`docs`](docs) | [How it works](docs/ARCHITECTURE.md) · [Gateway API](docs/API.md) |
+| [`docs`](docs) | [How it works](docs/ARCHITECTURE.md) · [Gateway API](docs/API.md) · [Market policy](docs/MARKET-POLICY.md) |
 
 ## Try it
 
@@ -63,6 +63,7 @@ cargo build --release -p predicant-cli
 alias predicant=./target/release/predicant
 predicant feeds                                   # live Pyth prices
 predicant markets                                 # every market, read from chain
+predicant show <market>                           # rule in words, price, and warnings about its design
 predicant --keypair ~/my.json --collateral <test-usdc-mint> \
   create price --feed SOL/USD --above 80 --at +1h --liquidity 100
 predicant --keypair ~/my.json buy <market> yes --budget 10
@@ -74,7 +75,12 @@ Run a gateway (MongoDB is optional):
 ```sh
 cargo run --release -p predicant-gateway -- serve      # http://127.0.0.1:4881
 curl -s 127.0.0.1:4881/v1/markets | jq
+predicant stats                                         # pilot metrics from the gateway (GET /v1/stats)
 ```
+
+List your own demo, bot and operator keys in `PREDICANT_KNOWN_KEYS` (comma-separated) or
+`PREDICANT_KNOWN_KEYS_FILE` so `/v1/stats` reports their activity as "ours", apart from
+everyone else's.
 
 Connect an AI agent over MCP, using an MCP client config like this:
 
@@ -83,8 +89,8 @@ Connect an AI agent over MCP, using an MCP client config like this:
 ```
 
 The MCP tools include `find_markets`, `describe_market`, `quote`, `build_order`,
-`build_create_market`, `build_settle`, `witnesses`, `web_sources`, `positions`
-and `live_prices`. Build tools return unsigned transactions, which the agent
+`build_create_market`, `build_settle`, `witnesses`, `web_sources`, `positions`,
+`live_prices` and `pilot_stats`. Build tools return unsigned transactions, which the agent
 signs with its own key.
 
 To let an agent trade for you, give it a budget on the web app's Agents page: a Swig smart

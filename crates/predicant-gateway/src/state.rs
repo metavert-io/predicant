@@ -7,7 +7,8 @@ use std::time::Instant;
 
 use anchor_lang::prelude::Pubkey;
 use predicant_sdk::rpc::Rpc;
-use predicant_sdk::{Batch, Market};
+use predicant_sdk::events::Event;
+use predicant_sdk::{pda, view, warnings, Batch, Market, WebProofRecord, WebSource, Witness};
 use serde::{Deserialize, Serialize};
 use solana_keypair::Keypair;
 use tokio::sync::{broadcast, Mutex, RwLock};
@@ -18,6 +19,8 @@ pub struct Config {
     pub collateral_mint: Option<Pubkey>,
     pub x402_pay_to: Option<Pubkey>,
     pub x402_price: u64,
+    /// Keys whose activity /v1/stats reports as "ours" (demo, bot and operator keys).
+    pub known: crate::stats::KnownKeys,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -66,6 +69,42 @@ pub struct Cache {
     pub last_views: HashMap<Pubkey, String>,
     /// Newest program signature already ingested.
     pub last_signature: Option<String>,
+    /// Every program event ingested, in chain order (rebuilt from chain on start).
+    pub events: Vec<Indexed>,
+    pub event_keys: std::collections::HashSet<(String, usize)>,
+    /// Registry and evidence accounts, refreshed every ~30 s.
+    pub witnesses: Vec<Witness>,
+    pub web_records: Vec<(Pubkey, WebProofRecord)>,
+    pub sources: Vec<WebSource>,
+    /// SOL/USD from Pyth's sponsored account, for the witness-stake warning.
+    pub sol_price: Option<f64>,
+    pub registry_loaded: bool,
+}
+
+/// One program event as indexed: when it happened.
+#[derive(Clone, Debug)]
+pub struct Indexed {
+    pub slot: u64,
+    pub ts: Option<i64>,
+    pub event: Event,
+}
+
+impl Cache {
+    /// The batch of a market still collecting orders at `slot`.
+    pub fn open_batch(&self, k: &Pubkey) -> Option<&Batch> {
+        self.batches.get(k).and_then(|v| v.iter().find(|(_, b)| b.status == 0 && self.slot < b.close_slot).map(|(_, b)| b))
+    }
+
+    /// A market's public view, with warnings from the cached registry and SOL price.
+    pub fn market_view(&self, k: &Pubkey, m: &Market, slot: u64) -> serde_json::Value {
+        let vault = self.vaults.get(&pda::vault(k)).copied();
+        let ctx = warnings::Context {
+            witnesses: self.registry_loaded.then_some(self.witnesses.as_slice()),
+            vault_balance: vault,
+            sol_price: self.sol_price,
+        };
+        view::market_view_with(k, m, vault, self.open_batch(k), slot, &ctx)
+    }
 }
 
 pub struct AppState {

@@ -82,8 +82,7 @@ pub async fn health(State(st): State<Shared>) -> R {
 pub async fn market_view_of(st: &Shared, k: &Pubkey) -> Option<Value> {
     let c = st.cache.read().await;
     let m = c.markets.get(k)?;
-    let open = c.batches.get(k).and_then(|v| v.iter().find(|(_, b)| b.status == 0 && c.slot < b.close_slot).map(|(_, b)| b.clone()));
-    Some(view::market_view(k, m, c.vaults.get(&pda::vault(k)).copied(), open.as_ref(), c.slot))
+    Some(c.market_view(k, m, c.slot))
 }
 
 #[derive(Deserialize)]
@@ -107,10 +106,7 @@ pub async fn list_markets(State(st): State<Shared>, Query(q): Query<ListQ>) -> R
         .filter(|(_, m)| q.event_id.as_deref().map(|e| e == hex::encode(m.event_id)).unwrap_or(true))
         .filter(|(_, m)| needle.as_ref().map(|n| render::market_title(m).to_lowercase().contains(n)).unwrap_or(true))
         .take(q.limit.unwrap_or(100).min(500))
-        .map(|(k, m)| {
-            let open = c.batches.get(k).and_then(|v| v.iter().find(|(_, b)| b.status == 0 && c.slot < b.close_slot).map(|(_, b)| b.clone()));
-            view::market_view(k, m, c.vaults.get(&pda::vault(k)).copied(), open.as_ref(), c.slot)
-        })
+        .map(|(k, m)| c.market_view(k, m, c.slot))
         .collect();
     Ok(Json(json!({"slot": c.slot, "markets": out})))
 }
@@ -573,12 +569,24 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
     let (q_yes, q_no, subsidy) = predicant_sdk::lmsr::opening(params.b, params.initial_price_bps);
     let _ = (q_yes, q_no);
     let title = render::title(&spec.rule, spec.close_ts, cmint.data[44]);
+    // What an interface would warn about this market, before it exists.
+    let warnings = {
+        let c = st.cache.read().await;
+        let mut subject = predicant_sdk::warnings::Subject::of_new(creator, &spec.rule, &params, cmint.data[44]);
+        subject.subsidy = subsidy;
+        let ctx = predicant_sdk::warnings::Context {
+            witnesses: c.registry_loaded.then_some(c.witnesses.as_slice()),
+            vault_balance: None,
+            sol_price: c.sol_price,
+        };
+        predicant_sdk::warnings::warnings_json(&predicant_sdk::warnings::warnings(&subject, &ctx))
+    };
     unsigned(
         st,
         vec![vec![ixs[0].clone()], vec![ixs[1].clone()]],
         &creator,
         format!("Create the market \"{title}\" and fund its worst-case loss of {subsidy} base units plus a keeper bounty of {}.", params.keeper_bounty),
-        json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": title, "subsidy": subsidy, "rule_text": render::rule_text(&spec.rule, spec.close_ts)}),
+        json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": title, "subsidy": subsidy, "rule_text": render::rule_text(&spec.rule, spec.close_ts), "warnings": warnings}),
     )
     .await
 }

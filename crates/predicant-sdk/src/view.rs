@@ -197,7 +197,21 @@ pub fn observation_display(m: &Market) -> Option<String> {
 }
 
 pub fn market_view(key: &Pubkey, m: &Market, vault_balance: Option<u64>, open_batch: Option<&Batch>, slot: u64) -> Value {
+    let ctx = crate::warnings::Context { vault_balance, ..Default::default() };
+    market_view_with(key, m, vault_balance, open_batch, slot, &ctx)
+}
+
+/// `market_view` with warnings computed from outside facts (witness records, the SOL price).
+pub fn market_view_with(
+    key: &Pubkey,
+    m: &Market,
+    vault_balance: Option<u64>,
+    open_batch: Option<&Batch>,
+    slot: u64,
+    ctx: &crate::warnings::Context,
+) -> Value {
     let is_question = matches!(m.rule, Rule::Question { .. });
+    let warnings = crate::warnings::market_warnings(m, ctx);
     json!({
         "address": key.to_string(),
         "event_id": hex::encode(m.event_id),
@@ -248,6 +262,8 @@ pub fn market_view(key: &Pubkey, m: &Market, vault_balance: Option<u64>, open_ba
             "challenge_end_slot": m.challenge_end_slot,
         }) } else { Value::Null },
         "retired": is_question,
+        "warnings": crate::warnings::warnings_json(&warnings),
+        "warnings_basis": ctx.basis(),
         "slot": slot,
     })
 }

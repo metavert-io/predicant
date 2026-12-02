@@ -11,6 +11,7 @@ use anchor_lang::solana_program::instruction::Instruction;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use predicant_sdk::attest;
+use predicant_sdk::warnings;
 use predicant_sdk::client::{self, parse_pubkey};
 use predicant_sdk::ix::{self, MarketKeys};
 use predicant_sdk::rpc::Rpc;
@@ -40,6 +41,9 @@ struct Cli {
     /// Ask a witness at another URL than the one it registered, as 0xADDRESS=URL (repeatable).
     #[arg(long = "witness-url", global = true)]
     witness_urls: Vec<String>,
+    /// A Predicant gateway (only `stats` uses one; everything else reads the chain).
+    #[arg(long, env = "PREDICANT_GATEWAY", default_value = "http://127.0.0.1:4881", global = true)]
+    gateway: String,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -162,6 +166,10 @@ enum Cmd {
     },
     /// Program and network facts.
     Info,
+    /// Pilot metrics from a gateway (GET /v1/stats): lifecycles, settlement and payout
+    /// times, disputes, refunds, execution cost, witnesses and sources, split into
+    /// the gateway's known demo/bot/operator keys ("ours") and everyone else.
+    Stats,
 }
 
 #[derive(Subcommand)]
@@ -483,6 +491,64 @@ fn sent_line(s: &tx::Sent) -> String {
     )
 }
 
+/// Warnings as lines for people: "  [serious] text".
+fn warning_lines(ws: &[warnings::Warning]) -> String {
+    ws.iter().map(|w| format!("  [{}] {}", w.severity.name(), w.text)).collect::<Vec<_>>().join("\n")
+}
+
+/// "2 serious, 1 caution" (empty when there are none).
+fn warning_counts(ws: &[warnings::Warning]) -> String {
+    [warnings::Severity::Serious, warnings::Severity::Caution, warnings::Severity::Info]
+        .iter()
+        .filter_map(|sev| {
+            let n = ws.iter().filter(|w| w.severity == *sev).count();
+            (n > 0).then(|| format!("{n} {}", sev.name()))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn secs_text(v: &Value) -> String {
+    match v["median"].as_f64() {
+        None => "–".into(),
+        Some(x) => format!("median {} (n={})", render::fmt_duration(x.round() as i64), v["n"]),
+    }
+}
+
+fn stats_human(v: &Value) -> String {
+    let pct = |x: &Value| x.as_f64().map(|f| format!("{:.1}%", f * 100.0)).unwrap_or_else(|| "–".into());
+    let mut out = format!(
+        "Pilot stats at slot {} ({} known demo/bot/operator keys).\nOurs: {} of markets, {} of orders, {} of volume, {} of witness readings.\n",
+        v["slot"], v["known_keys"], pct(&v["share_ours"]["markets"]), pct(&v["share_ours"]["orders"]),
+        pct(&v["share_ours"]["volume"]), pct(&v["share_ours"]["witness_readings"])
+    );
+    for (name, label) in [("others", "Everyone else (organic)"), ("ours", "Ours (demo, bots, operators)")] {
+        let s = &v[name];
+        let m = &s["markets"];
+        let o = &s["orders"];
+        let w = &s["witnesses"];
+        let r = &o["refunds_by_reason"];
+        out += &format!(
+            "\n{label}\n  markets      {} created, {} trading, {} awaiting result, {} settled (YES {}, NO {}, INVALID {}; INVALID rate {})\n  \
+             settlement   close→settle {}; close→first payout {}\n  \
+             disputes     {} web challenges, {} price readings replaced, {} retractions\n  \
+             orders       {} placed, {} filled, {} refunded (limit {}, result {}, stale {}); {} traders\n  \
+             execution    cost vs price before batch: median {} bps; fee median {} bps\n  \
+             witnesses    {} readings paid, FETCH_FAILED {}, fetch→post {}\n",
+            m["created"], m["trading"], m["awaiting_result"], m["settled"], m["yes"], m["no"], m["invalid"], pct(&m["invalid_rate"]),
+            secs_text(&s["settlement"]["close_to_settle_secs"]), secs_text(&s["settlement"]["close_to_first_payout_secs"]),
+            s["disputes"]["web_challenges"], s["disputes"]["price_readings_replaced"], s["disputes"]["retractions"],
+            o["placed"], o["filled"], o["refunded"], r["limit"], r["result"], r["stale"], o["unique_traders"],
+            s["execution"]["cost_vs_pre_batch_price_bps"]["median"], s["execution"]["fee_bps"]["median"],
+            w["readings_paid"], pct(&w["fetch_failed_share"]), secs_text(&w["reading_to_post_secs"]),
+        );
+        for src in s["sources"].as_array().cloned().unwrap_or_default() {
+            out += &format!("  source       {}: {} readings, {} readable\n", src["host"].as_str().unwrap_or("?"), src["readings"], pct(&src["success_rate"]));
+        }
+    }
+    out
+}
+
 pub fn market_json(key: &Pubkey, m: &Market) -> Value {
     let d = m.collateral_decimals;
     json!({
@@ -530,6 +596,17 @@ async fn main() -> Result<()> {
         http: reqwest::Client::builder().user_agent("predicant-cli").build()?,
     };
     match cli.cmd {
+        Cmd::Stats => {
+            let url = format!("{}/v1/stats", cli.gateway.trim_end_matches('/'));
+            let resp = c.http.get(&url).timeout(Duration::from_secs(30)).send().await.with_context(|| format!("no gateway at {url} (set --gateway or PREDICANT_GATEWAY)"))?;
+            let status = resp.status();
+            let body = resp.text().await?;
+            let v: Value = serde_json::from_str(&body).with_context(|| format!("{url} answered {status} with something that isn't JSON"))?;
+            if !status.is_success() {
+                bail!("{url}: {}", v["error"].as_str().unwrap_or(status.as_str()));
+            }
+            c.out(|| stats_human(&v), v.clone());
+        }
         Cmd::Info => {
             let slot = c.rpc.slot("confirmed").await?;
             c.out(
@@ -544,32 +621,47 @@ async fn main() -> Result<()> {
                 .filter(|(_, m)| want.as_deref().map(|w| status_name(m.status) == w).unwrap_or(true))
                 .take(limit)
                 .collect();
+            // Warnings: the witness registry and SOL price once for the whole list (vault balances not read).
+            let any_web = rows.iter().any(|(_, m)| matches!(m.rule, Rule::WebProof { .. }));
+            let records = if any_web { Some(client::witnesses(&c.rpc).await?) } else { None };
+            let price = if any_web { client::sol_price(&c.rpc).await } else { None };
+            let ctx = warnings::Context { witnesses: records.as_deref(), vault_balance: None, sol_price: price };
+            let ws: Vec<Vec<warnings::Warning>> = rows.iter().map(|(_, m)| warnings::market_warnings(m, &ctx)).collect();
             c.out(
                 || {
                     if rows.is_empty() {
                         return "No markets yet.".into();
                     }
                     rows.iter()
-                        .map(|(k, m)| {
+                        .zip(&ws)
+                        .map(|((k, m), w)| {
+                            let counts = warning_counts(w);
                             format!(
-                                "{:>5.1}%  {:<9} {}\n        {}",
+                                "{:>5.1}%  {:<9} {}\n        {}{}",
                                 predicant_sdk::price_yes(m) * 100.0,
                                 if m.status == status::SETTLED { outcome_name(m.outcome) } else { status_name(m.status) },
                                 render::market_title(m),
-                                k
+                                k,
+                                if counts.is_empty() { String::new() } else { format!("\n        warnings: {counts}") }
                             )
                         })
                         .collect::<Vec<_>>()
                         .join("\n")
                 },
-                json!({"markets": rows.iter().map(|(k, m)| market_json(k, m)).collect::<Vec<_>>()}),
+                json!({"markets": rows.iter().zip(&ws).map(|((k, m), w)| {
+                    let mut v = market_json(k, m);
+                    v["warnings"] = warnings::warnings_json(w);
+                    v
+                }).collect::<Vec<_>>()}),
             );
         }
         Cmd::Show { market } => {
             let (key, m) = c.load(&market).await?;
             let (slot, now) = c.clock().await?;
             let open = client::open_batch(&c.rpc, &key, &m, slot).await?;
+            let ws = client::market_warnings(&c.rpc, &key, &m).await?;
             let mut v = market_json(&key, &m);
+            v["warnings"] = warnings::warnings_json(&ws);
             v["open_batch"] = open.as_ref().map(|b| json!({"id": b.id, "close_slot": b.close_slot, "orders": b.orders.len()})).unwrap_or(Value::Null);
             v["slot"] = json!(slot);
             c.out(
@@ -589,6 +681,9 @@ async fn main() -> Result<()> {
                     }
                     if m.has_observation {
                         s += &format!("\nObserved value {} published at {} by {}.", m.obs_value, render::fmt_time(m.obs_publish_time), m.obs_by);
+                    }
+                    if !ws.is_empty() {
+                        s += &format!("\n\nWarnings ({}):\n{}", warning_counts(&ws), warning_lines(&ws));
                     }
                     s
                 },
@@ -688,6 +783,17 @@ async fn main() -> Result<()> {
                 clear_reserve: units(p.clear_reserve, decimals),
                 order_fee: units(p.order_fee, decimals),
             };
+            // Warnings first: what an interface would tell people about this market. Nothing is asked.
+            let ws = {
+                let records = if web { Some(client::witnesses(&c.rpc).await?) } else { None };
+                let price = if web { client::sol_price(&c.rpc).await } else { None };
+                let mut subject = warnings::Subject::of_new(kp.pubkey(), &spec.rule, &params, decimals);
+                subject.subsidy = predicant_sdk::lmsr::opening(params.b, params.initial_price_bps).2;
+                warnings::warnings(&subject, &warnings::Context { witnesses: records.as_deref(), vault_balance: None, sol_price: price })
+            };
+            if !c.json && !ws.is_empty() {
+                eprintln!("Warnings for this market ({}):\n{}\nSee docs/MARKET-POLICY.md for what the reference app does with them.", warning_counts(&ws), warning_lines(&ws));
+            }
             let cprog = cmint_owner(&c.rpc, &collateral).await?;
             let (market, ixs) = ix::create_and_open(&kp.pubkey(), &spec, &params, &collateral, &cprog);
             // The two steps go in separate transactions when they don't fit in one.
@@ -697,7 +803,7 @@ async fn main() -> Result<()> {
             let m = client::market(&c.rpc, &market).await?.ok_or_else(|| anyhow!("market not found after create"))?;
             c.out(
                 || format!("Created {}\n  {}\n  worst-case loss {:.2}\n{}\n{}", render::market_title(&m), market, display(m.subsidy, decimals), sent_line(&s1), sent_line(&s2)),
-                json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": render::market_title(&m), "subsidy": display(m.subsidy, decimals), "tx": [sent_json(&s1), sent_json(&s2)]}),
+                json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": render::market_title(&m), "subsidy": display(m.subsidy, decimals), "warnings": warnings::warnings_json(&ws), "tx": [sent_json(&s1), sent_json(&s2)]}),
             );
         }
         Cmd::Quote { market, side: sd, sell, shares, budget } => {
