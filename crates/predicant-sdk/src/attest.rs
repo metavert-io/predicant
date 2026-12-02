@@ -69,16 +69,18 @@ pub async fn ask(
         .and_then(|x| hex::decode(x.trim_start_matches("0x")).ok())
         .and_then(|b| b.try_into().ok())
         .ok_or_else(|| AttestError::Bad(format!("{endpoint}: bad signature")))?;
+    let bad = |m: &str| AttestError::Bad(format!("{endpoint}: {m}"));
     let statement = WebStatement {
-        version: s["version"].as_u64().unwrap_or(0) as u8,
+        version: s["version"].as_u64().and_then(|v| u8::try_from(v).ok()).ok_or_else(|| bad("no statement version"))?,
         url: url.to_string(),
         check: check.clone(),
-        fetched_at: s["fetched_at"].as_i64().ok_or_else(|| AttestError::Bad(format!("{endpoint}: no fetched_at")))?,
-        http_status: s["http_status"].as_u64().unwrap_or(0) as u16,
-        content_sha256: hex32(&s["content_sha256"]).ok_or_else(|| AttestError::Bad(format!("{endpoint}: no content hash")))?,
-        extracted: s["extracted"].as_str().unwrap_or_default().to_string(),
-        result: s["result"].as_u64().unwrap_or(0) as u8,
+        fetched_at: s["fetched_at"].as_i64().ok_or_else(|| bad("no fetched_at"))?,
+        http_status: s["http_status"].as_u64().and_then(|v| u16::try_from(v).ok()).ok_or_else(|| bad("no http_status"))?,
+        content_sha256: hex32(&s["content_sha256"]).ok_or_else(|| bad("no content hash"))?,
+        extracted: s["extracted"].as_str().ok_or_else(|| bad("no extracted value"))?.to_string(),
+        result: s["result"].as_u64().and_then(|v| u8::try_from(v).ok()).ok_or_else(|| bad("no result"))?,
     };
+    sane(&statement).map_err(|m| bad(&m))?;
     // Trust nothing the witness says about itself: recover who signed it.
     let address = witness::recover(&witness::statement_digest(&statement), &sig)
         .ok_or_else(|| AttestError::Bad(format!("{endpoint}: signature doesn't verify")))?;
@@ -96,6 +98,28 @@ pub async fn ask(
     })
 }
 
+/// The statement version this client understands.
+pub const STATEMENT_VERSION: u8 = 2;
+
+/// Refuse a statement the program would reject anyway, before it is used:
+/// the wrong version, an extracted value over the on-chain limit, an unknown
+/// result, or a readable result (HOLDS / DOES_NOT_HOLD) without a 2xx status.
+pub fn sane(s: &WebStatement) -> Result<(), String> {
+    if s.version != STATEMENT_VERSION {
+        return Err(format!("statement version {} (expected {STATEMENT_VERSION})", s.version));
+    }
+    if s.extracted.len() > crate::check::MAX_EXTRACTED_BYTES {
+        return Err(format!("extracted value is {} bytes (at most {})", s.extracted.len(), crate::check::MAX_EXTRACTED_BYTES));
+    }
+    match s.result {
+        web_result::HOLDS | web_result::DOES_NOT_HOLD if !(200..300).contains(&s.http_status) => {
+            Err(format!("a readable result with HTTP status {}", s.http_status))
+        }
+        web_result::HOLDS | web_result::DOES_NOT_HOLD | web_result::MALFORMED | web_result::FETCH_FAILED => Ok(()),
+        r => Err(format!("unknown result {r}")),
+    }
+}
+
 /// Readings gathered from a market's witnesses.
 #[derive(Debug, Default)]
 pub struct Gathered {
@@ -105,11 +129,41 @@ pub struct Gathered {
 }
 
 impl Gathered {
-    /// Readings that say `result`, as (sightings, signers) in matching order.
+    /// Every reading that says `result`, as (sightings, signers) in matching
+    /// order. For a transaction use [`Gathered::saying_within`], which keeps
+    /// it under Solana's size limit.
     pub fn saying(&self, result: u8) -> (Vec<Sighting>, Vec<[u8; 20]>) {
-        let picked: Vec<&Attestation> = self.attestations.iter().filter(|a| a.result == result).collect();
-        (picked.iter().map(|a| a.sighting.clone()).collect(), picked.iter().map(|a| a.address).collect())
+        split(self.distinct().filter(|a| a.result == result))
     }
+
+    /// At most `max` readings that say `result` and were fetched within
+    /// `window` (inclusive unix seconds), one per witness, in the order they
+    /// were gathered, as (sightings, signers). Pass the quorum the market
+    /// needs as `max` so the transaction stays under 1,232 bytes.
+    pub fn saying_within(&self, result: u8, window: (i64, i64), max: usize) -> (Vec<Sighting>, Vec<[u8; 20]>) {
+        let (lo, hi) = window;
+        split(
+            self.distinct()
+                .filter(|a| a.result == result && (lo..=hi).contains(&a.sighting.fetched_at))
+                .take(max),
+        )
+    }
+
+    /// Every verified reading, whatever its result, one per witness (each was
+    /// checked to recover to the witness asked).
+    pub fn all_signed(&self) -> Vec<&Attestation> {
+        self.distinct().collect()
+    }
+
+    /// The attestations with each witness's first one only.
+    fn distinct(&self) -> impl Iterator<Item = &Attestation> {
+        let mut seen = std::collections::HashSet::new();
+        self.attestations.iter().filter(move |a| seen.insert(a.address))
+    }
+}
+
+fn split<'a>(picked: impl Iterator<Item = &'a Attestation>) -> (Vec<Sighting>, Vec<[u8; 20]>) {
+    picked.map(|a| (a.sighting.clone(), a.address)).unzip()
 }
 
 /// Ask every witness listed on `m` (at its registered endpoint, unless
@@ -157,23 +211,109 @@ pub async fn gather(
 
 /// Which claim `g` supports right now, if any: enough witnesses agree on a
 /// readable result, and the market's mode accepts that claim at `now`.
-pub fn claimable(m: &Market, g: &Gathered, now: i64) -> Option<u8> {
-    let Rule::WebProof { threshold, max_age_secs, grace_secs, mode, .. } = &m.rule else { return None };
-    let enough = |r: u8| g.attestations.iter().filter(|a| a.result == r).count() >= *threshold as usize;
-    let (yes, no) = (enough(web_result::HOLDS), enough(web_result::DOES_NOT_HOLD));
-    if yes == no {
-        return None; // nothing readable, or the witnesses disagree
-    }
-    let claim = if yes { web_result::HOLDS } else { web_result::DOES_NOT_HOLD };
-    let close = m.close_ts;
-    let ok = match (mode, claim) {
-        (WebMode::FinalResult, _) => now <= close + *grace_secs as i64,
-        (WebMode::BeforeDeadline, web_result::HOLDS) => {
-            g.attestations.iter().filter(|a| a.result == claim && a.sighting.fetched_at < close).count() >= *threshold as usize
-        }
-        (WebMode::BeforeDeadline, _) => {
-            now >= close + *max_age_secs as i64 && now <= close + *grace_secs as i64
-        }
+/// Evidence the program will accept right now: the claim (HOLDS for YES,
+/// DOES_NOT_HOLD for NO) and exactly the n − f readings to post (fetched in
+/// the window the program allows, one per witness). Fewer readings keep the
+/// transaction under Solana's size limit. None if neither side qualifies, or
+/// if both do (the witnesses disagree).
+pub fn evidence(m: &Market, g: &Gathered, now: i64) -> Option<(u8, Vec<Sighting>, Vec<[u8; 20]>)> {
+    let rule = predicant::instructions::web::web_rule(m).ok()?;
+    let k = rule.threshold as usize;
+    let pick = |claim: u8| {
+        let window = predicant::instructions::web::evidence_window(&rule, claim, m.created_ts, m.close_ts, now).ok()?;
+        let (s, w) = g.saying_within(claim, window, k);
+        (w.len() >= k).then_some((claim, s, w))
     };
-    ok.then_some(claim)
+    match (pick(web_result::HOLDS), pick(web_result::DOES_NOT_HOLD)) {
+        (Some(e), None) | (None, Some(e)) => Some(e),
+        _ => None,
+    }
+}
+
+/// Which claim the readings support right now, if any.
+pub fn claimable(m: &Market, g: &Gathered, now: i64) -> Option<u8> {
+    evidence(m, g, now).map(|(c, _, _)| c)
+}
+
+/// A challenge the program will accept against `rec`: f + 1 readings of the
+/// opposite result from the same minute as the claim's readings.
+pub fn challenge(m: &Market, rec: &crate::WebProofRecord, g: &Gathered) -> Option<(Vec<Sighting>, Vec<[u8; 20]>)> {
+    use predicant::instructions::web as w;
+    let rule = w::web_rule(m).ok()?;
+    let need = w::challenge_threshold(rule.witnesses.len(), rule.threshold);
+    let first = rec.sightings.iter().map(|s| s.sighting.fetched_at).min()?;
+    let last = rec.sightings.iter().map(|s| s.sighting.fetched_at).max()?;
+    let before = if rule.mode == WebMode::BeforeDeadline && rec.claim == web_result::HOLDS { 0 } else { w::CONTRADICTION_WINDOW_SECS };
+    let opposite = if rec.claim == web_result::HOLDS { web_result::DOES_NOT_HOLD } else { web_result::HOLDS };
+    let (s, a) = g.saying_within(opposite, (first - before, last + w::CONTRADICTION_WINDOW_SECS), need);
+    (a.len() >= need).then_some((s, a))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn att(addr: u8, result: u8, fetched_at: i64) -> Attestation {
+        Attestation {
+            address: [addr; 20],
+            result,
+            reason: String::new(),
+            sighting: Sighting { fetched_at, http_status: 200, content_sha256: [0; 32], extracted: String::new(), signature: [addr; 65] },
+        }
+    }
+
+    #[test]
+    fn saying_within_keeps_timely_readings_up_to_max() {
+        let g = Gathered {
+            attestations: vec![
+                att(1, web_result::HOLDS, 100),
+                att(2, web_result::HOLDS, 50), // too early
+                att(3, web_result::DOES_NOT_HOLD, 120),
+                att(4, web_result::HOLDS, 200),
+                att(1, web_result::HOLDS, 150), // same witness again
+                att(5, web_result::HOLDS, 201), // too late
+                att(6, web_result::HOLDS, 150),
+            ],
+            errors: vec![],
+        };
+        let (s, w) = g.saying_within(web_result::HOLDS, (100, 200), 10);
+        assert_eq!(w, vec![[1; 20], [4; 20], [6; 20]]);
+        assert_eq!(s.iter().map(|x| x.fetched_at).collect::<Vec<_>>(), vec![100, 200, 150]);
+        let (s, w) = g.saying_within(web_result::HOLDS, (100, 200), 2);
+        assert_eq!((s.len(), w), (2, vec![[1; 20], [4; 20]]));
+        assert_eq!(g.saying_within(web_result::DOES_NOT_HOLD, (0, 119), 5).1.len(), 0);
+        assert_eq!(g.saying(web_result::HOLDS).1.len(), 5, "one per witness");
+        let all = g.all_signed();
+        assert_eq!(all.len(), 6);
+        assert!(all.iter().any(|a| a.result == web_result::DOES_NOT_HOLD));
+    }
+
+    fn statement(version: u8, http_status: u16, extracted: &str, result: u8) -> WebStatement {
+        WebStatement {
+            version,
+            url: "https://example.org/x".into(),
+            check: crate::WebCheck::TextContains { text: "a".into(), marker: "a".into(), visible: false, case_insensitive: false },
+            fetched_at: 1,
+            http_status,
+            content_sha256: [0; 32],
+            extracted: extracted.into(),
+            result,
+        }
+    }
+
+    #[test]
+    fn sane_refuses_what_the_program_would() {
+        assert!(sane(&statement(2, 200, "a", web_result::HOLDS)).is_ok());
+        assert!(sane(&statement(2, 204, "", web_result::DOES_NOT_HOLD)).is_ok());
+        assert!(sane(&statement(2, 503, "", web_result::FETCH_FAILED)).is_ok());
+        assert!(sane(&statement(2, 0, "", web_result::FETCH_FAILED)).is_ok());
+        assert!(sane(&statement(2, 200, "", web_result::MALFORMED)).is_ok());
+        assert!(sane(&statement(1, 200, "a", web_result::HOLDS)).is_err(), "old version");
+        assert!(sane(&statement(3, 200, "a", web_result::HOLDS)).is_err(), "unknown version");
+        assert!(sane(&statement(2, 404, "a", web_result::HOLDS)).is_err(), "HOLDS needs 2xx");
+        assert!(sane(&statement(2, 301, "", web_result::DOES_NOT_HOLD)).is_err(), "DOES_NOT_HOLD needs 2xx");
+        assert!(sane(&statement(2, 200, &"x".repeat(64), web_result::HOLDS)).is_ok());
+        assert!(sane(&statement(2, 200, &"x".repeat(65), web_result::HOLDS)).is_err(), "over 64 bytes");
+        assert!(sane(&statement(2, 200, "", 9)).is_err(), "unknown result");
+    }
 }

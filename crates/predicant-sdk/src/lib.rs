@@ -26,7 +26,7 @@ pub use predicant::state::{
     web_result, JsonGuard, JsonSelect, JsonTest, Sighting, WebMode, WebSource, WitnessSighting, WebProofRecord, WebStatement, Witness,
 };
 pub use predicant::ID as PROGRAM_ID;
-pub use predicant::instructions::web::challenge_threshold;
+pub use predicant::instructions::web::{challenge_threshold, fault_tolerance};
 
 /// Web-proof types the check engine uses.
 pub mod state_web {

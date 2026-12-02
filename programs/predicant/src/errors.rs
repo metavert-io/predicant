@@ -116,4 +116,12 @@ pub enum PredicantError {
     StakeLocked,
     #[msg("Questions decided by votes are retired; use a web-proof market")]
     QuestionsRetired,
+    #[msg("a listed witness doesn't take obligations that far ahead")]
+    WitnessHorizon,
+    #[msg("order fee is below the minimum")]
+    OrderFeeTooLow,
+    #[msg("token supply and balance markets are retired: a bundle can stage the value around the reading")]
+    TokenStateRetired,
+    #[msg("a buy limit can't exceed what the shares could cost")]
+    BadLimit,
 }

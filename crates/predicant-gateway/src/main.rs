@@ -194,7 +194,6 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/tx/observe", post(api::tx_observe))
                 .route("/v1/tx/settle", post(api::tx_settle))
                 .route("/v1/tx/redeem", post(api::tx_redeem))
-                .route("/v1/tx/collect-bond", post(api::tx_collect_bond))
                 .route("/v1/faucet", post(api::faucet))
                 .route("/v1/premium/history/{address}", get(x402::premium_history))
                 .route("/v1/stream", get(stream))

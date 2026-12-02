@@ -56,15 +56,24 @@ pub fn observe_pyth(ctx: Context<ObservePyth>) -> Result<()> {
     );
     let replaced = m.has_observation;
     if m.has_observation {
+        // An earlier reading may replace a later one during the window, but
+        // the window itself never restarts (no endless delay by stepping back).
         require!(clock.slot < m.challenge_end_slot, PredicantError::AlreadySettled);
         require!(r.publish_time < m.obs_publish_time, PredicantError::NotEarlier);
     }
+    // The feed's first update at or after close can't be beaten by an earlier
+    // one: it settles the reading at once.
+    let canonical = r.prev_publish_time < m.close_ts;
     m.has_observation = true;
     m.obs_value = r.price as i128;
     m.obs_publish_time = r.publish_time;
     m.obs_slot = clock.slot;
     m.obs_by = ctx.accounts.observer.key();
-    m.challenge_end_slot = clock.slot + m.challenge_slots as u64;
+    if canonical {
+        m.challenge_end_slot = clock.slot;
+    } else if !replaced {
+        m.challenge_end_slot = clock.slot + m.challenge_slots as u64;
+    }
     m.status = status::OBSERVED;
     emit!(Observed {
         market: m.key(),
@@ -147,8 +156,8 @@ pub struct Settle<'info> {
     #[account(mut, token::mint = collateral_mint)]
     pub bounty_to: Box<InterfaceAccount<'info, TokenAccount>>,
     pub collateral_program: Interface<'info, TokenInterface>,
-    /// Web-proof markets with a posted claim: the claim's record (bonds are settled from it).
-    #[account(mut, seeds = [WebProofRecord::SEED, market.key().as_ref()], bump = web_record.bump)]
+    /// Web-proof markets with a posted claim: the claim's record.
+    #[account(seeds = [WebProofRecord::SEED, market.key().as_ref()], bump = web_record.bump)]
     pub web_record: Option<Box<Account<'info, WebProofRecord>>>,
 }
 
@@ -163,12 +172,9 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
         && matches!(m.rule, Rule::WebProof { .. })
     {
         require!(clock.slot >= m.challenge_end_slot, PredicantError::ChallengeWindowOpen);
-        let r = ctx.accounts.web_record.as_mut().ok_or(PredicantError::WrongPhase)?;
-        let w = crate::instructions::web::web_settlement(r, clock.unix_timestamp)?;
-        let (result, owner) = (w.outcome, w.bounty_owner);
-        r.owed_claimant = w.to_claimant;
-        r.owed_challenger = w.to_challenger;
-        (result, if owner == Pubkey::default() { settler } else { owner })
+        let r = ctx.accounts.web_record.as_ref().ok_or(PredicantError::WrongPhase)?;
+        let w = crate::instructions::web::web_settlement(r);
+        (w.outcome, w.bounty_owner)
     } else if m.has_observation && m.status == status::OBSERVED {
         require!(clock.slot >= m.challenge_end_slot, PredicantError::ChallengeWindowOpen);
         let result = match &m.rule {
@@ -319,14 +325,37 @@ pub struct CreatorWithdraw<'info> {
     pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, seeds = [b"fees", market.key().as_ref()], bump)]
     pub fee_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    /// Holds the unspent witness budget and clearing reserve.
+    #[account(mut, seeds = [b"escrow", market.key().as_ref()], bump)]
+    pub escrow: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, token::mint = collateral_mint)]
     pub creator_collateral: Box<InterfaceAccount<'info, TokenAccount>>,
     pub collateral_program: Interface<'info, TokenInterface>,
 }
 
 /// Fees can be withdrawn at any time. After settlement the creator also takes
-/// back whatever the vault holds beyond what winning tokens can still claim.
+/// back whatever the vault holds beyond what winning tokens can still claim,
+/// the unspent clearing reserve, and (once witnesses' pay window has passed)
+/// the unspent witness budget.
 pub fn creator_withdraw(ctx: Context<CreatorWithdraw>) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let mut leftovers = 0u64;
+    {
+        let m = &mut ctx.accounts.market;
+        if m.status == status::SETTLED && m.next_to_clear == m.next_batch_id {
+            leftovers += m.clear_budget;
+            m.clear_budget = 0;
+            let grace = match &m.rule {
+                Rule::WebProof { grace_secs, .. } => *grace_secs as i64,
+                _ => 0,
+            };
+            if now > m.close_ts + grace + crate::instructions::web::WITNESS_PAY_WINDOW_SECS {
+                leftovers += m.witness_budget;
+                m.witness_budget = 0;
+            }
+            m.escrow_reserved = m.escrow_reserved.checked_sub(leftovers).ok_or(PredicantError::Overflow)?;
+        }
+    }
     let m = &ctx.accounts.market;
     let fees = ctx.accounts.fee_vault.amount;
     let mut residual = 0u64;
@@ -340,7 +369,7 @@ pub fn creator_withdraw(ctx: Context<CreatorWithdraw>) -> Result<()> {
         };
         residual = (ctx.accounts.vault.amount as u128).saturating_sub(liability) as u64;
     }
-    require!(fees > 0 || residual > 0, PredicantError::NothingToClaim);
+    require!(fees > 0 || residual > 0 || leftovers > 0, PredicantError::NothingToClaim);
     let bump = [m.bump];
     let seeds = m.signer_seeds(&bump);
     let signer: &[&[&[u8]]] = &[&seeds];
@@ -351,5 +380,6 @@ pub fn creator_withdraw(ctx: Context<CreatorWithdraw>) -> Result<()> {
     let d = ctx.accounts.collateral_mint.decimals;
     util::transfer(&cp, &ctx.accounts.fee_vault.to_account_info(), &cmint, &to, &market_ai, fees, d, signer)?;
     util::transfer(&cp, &ctx.accounts.vault.to_account_info(), &cmint, &to, &market_ai, residual, d, signer)?;
+    util::transfer(&cp, &ctx.accounts.escrow.to_account_info(), &cmint, &to, &market_ai, leftovers, d, signer)?;
     Ok(())
 }

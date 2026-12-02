@@ -16,7 +16,10 @@ use crate::util;
 pub const MAX_FEE_RATE_BPS: u16 = 700;
 /// After close + grace, how long a market may still need its witnesses
 /// (a challenge window and a re-check).
-pub const OBLIGATION_MARGIN_SECS: i64 = 4 * 3_600;
+pub const OBLIGATION_MARGIN_SECS: i64 = 3_600;
+/// Batches collect for at least this many slots (~2 s), so one order can't
+/// race another into the same slot boundary.
+pub const MIN_BATCH_SLOTS: u16 = 5;
 pub const MIN_WEB_CHALLENGE_SLOTS: u32 = 300;
 pub const MAX_CHALLENGE_SLOTS: u32 = 864_000; // ~48 hours at 200 ms
 
@@ -86,10 +89,14 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
     );
     require!(params.fee_bps <= MAX_FEE_RATE_BPS, PredicantError::FeeTooHigh);
     require!(
-        (1..=150).contains(&params.batch_slots),
+        (MIN_BATCH_SLOTS..=150).contains(&params.batch_slots),
         PredicantError::BadBatchLength
     );
     require!(params.challenge_slots <= MAX_CHALLENGE_SLOTS, PredicantError::BadRule);
+    require!(params.clear_reward <= params.clear_reserve, PredicantError::BadRule);
+    if !matches!(spec.rule, Rule::WebProof { .. }) {
+        require!(params.witness_fee == 0, PredicantError::BadRule);
+    }
     match &spec.rule {
         Rule::PythPrice { max_conf_bps, max_delay_secs, expo, .. } => {
             require!(*max_conf_bps > 0 && *max_conf_bps <= 10_000, PredicantError::BadRule);
@@ -97,19 +104,22 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
             require!((-18..=18).contains(expo), PredicantError::BadRule);
             require!(params.challenge_slots >= MIN_PRICE_CHALLENGE_SLOTS, PredicantError::BadRule);
         }
-        Rule::TokenSupply { .. } | Rule::TokenBalance { .. } => {}
+        // A balance or supply can be staged around the observation inside one
+        // bundle (move in, observe, move out); retired until a manipulation-
+        // resistant reading (e.g. a checkpoint) exists.
+        Rule::TokenSupply { .. } | Rule::TokenBalance { .. } => return err!(PredicantError::TokenStateRetired),
         Rule::Question { .. } => return err!(PredicantError::QuestionsRetired),
-        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode } => {
+        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {
             require!(
                 url.len() <= 200 && !url.chars().any(|c| c.is_whitespace()) && url_host(url).is_some(),
                 PredicantError::BadRule
             );
             let pointer_ok = |p: &str| p.is_empty() || p.starts_with('/');
             let select_ok = |sel: &JsonSelect| match sel {
-                JsonSelect::Pointer { pointer } => pointer_ok(pointer),
+                JsonSelect::Pointer { pointer } => pointer_ok(pointer) && pointer.len() <= 96,
                 JsonSelect::Find { array, key, key_value, field } => {
-                    pointer_ok(array) && pointer_ok(field) && key.starts_with('/') && key.len() <= 64
-                        && !key_value.is_empty() && key_value.len() <= 64
+                    pointer_ok(array) && array.len() <= 96 && pointer_ok(field) && field.len() <= 96
+                        && key.starts_with('/') && key.len() <= 64 && !key_value.is_empty() && key_value.len() <= 64
                 }
             };
             match check {
@@ -135,17 +145,21 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
             // Evidence may arrive up to a week after close; after that, INVALID.
             require!((60..=604_800).contains(grace_secs), PredicantError::BadRule);
             require!(*grace_secs >= *max_age_secs, PredicantError::BadRule);
+            require!(*observe_after >= 0 && *observe_after <= spec.close_ts + *grace_secs as i64, PredicantError::BadRule);
             // Long enough for a contradiction to be posted (~2 minutes at 400 ms slots).
             require!(params.challenge_slots >= MIN_WEB_CHALLENGE_SLOTS, PredicantError::BadRule);
             require!(!witnesses.is_empty() && witnesses.len() <= 5, PredicantError::BadRule);
             for (i, w) in witnesses.iter().enumerate() {
                 require!(!witnesses[..i].contains(w), PredicantError::BadRule);
             }
-            // A supermajority (k ≥ ⌈2n/3⌉): the n − k + 1 witnesses needed to
-            // challenge are then never more than k.
+            // Fault tolerance f = n − k with n ≥ 3f + 1: a claim needs n − f
+            // signatures and a challenge f + 1. (1–3 witnesses: all must sign;
+            // 4 or 5: one may be faulty.) At most 4 sightings per claim, so the
+            // evidence fits in one transaction.
             let n = witnesses.len();
-            require!(*threshold >= 1 && (*threshold as usize) <= n, PredicantError::BadRule);
-            require!(3 * (*threshold as usize) >= 2 * n, PredicantError::BadRule);
+            require!(*threshold >= 1 && (*threshold as usize) <= n && *threshold <= 4, PredicantError::BadRule);
+            let f = n - *threshold as usize;
+            require!(n >= 3 * f + 1, PredicantError::BadRule);
             require!((30..=600).contains(max_age_secs), PredicantError::BadRule);
         }
     }
@@ -174,12 +188,17 @@ pub fn handler<'info>(
     // the market can no longer need its evidence.
     if let Rule::WebProof { witnesses, grace_secs, .. } = &spec.rule {
         require!(ctx.remaining_accounts.len() == witnesses.len(), PredicantError::WitnessInactive);
-        let until = spec.close_ts + *grace_secs as i64 + OBLIGATION_MARGIN_SECS;
+        // Through close, grace, the challenge window (at a conservative 1 s
+        // per slot) and a margin.
+        let until = spec.close_ts + *grace_secs as i64 + params.challenge_slots as i64 + OBLIGATION_MARGIN_SECS;
         for (address, info) in witnesses.iter().zip(ctx.remaining_accounts.iter()) {
             let (want, _) = Pubkey::find_program_address(&[Witness::SEED, address.as_ref()], ctx.program_id);
             require_keys_eq!(info.key(), want, PredicantError::WitnessInactive);
             let mut w: Account<Witness> = Account::try_from(info)?;
             require!(w.active(), PredicantError::WitnessInactive);
+            // Only as far ahead as the witness's operator agreed to.
+            let horizon = if w.max_obligation_secs == 0 { Witness::DEFAULT_MAX_OBLIGATION_SECS } else { w.max_obligation_secs };
+            require!(until - clock.unix_timestamp <= horizon as i64, PredicantError::WitnessHorizon);
             w.obligations_until = w.obligations_until.max(until);
             w.exit(ctx.program_id)?;
         }
@@ -208,6 +227,14 @@ pub fn handler<'info>(
     m.subsidy = subsidy;
     m.initial_price_bps = params.initial_price_bps;
     m.fee_bps = params.fee_bps;
+    m.witness_fee = params.witness_fee;
+    m.witness_budget = match &m.rule {
+        Rule::WebProof { witnesses, .. } => params.witness_fee.checked_mul(witnesses.len() as u64).ok_or(PredicantError::Overflow)?,
+        _ => 0,
+    };
+    m.clear_reward = params.clear_reward;
+    m.clear_budget = params.clear_reserve;
+    m.order_fee = params.order_fee;
     m.batch_slots = params.batch_slots;
     m.challenge_slots = params.challenge_slots;
     m.keeper_bounty = params.keeper_bounty;
@@ -337,7 +364,12 @@ pub fn open_handler(ctx: Context<OpenMarket>) -> Result<()> {
     require!(!ctx.accounts.market.opened, PredicantError::WrongPhase);
     let decimals = ctx.accounts.collateral_mint.decimals;
     let subsidy = ctx.accounts.market.subsidy;
-    let bounty = ctx.accounts.market.keeper_bounty;
+    let m0 = &ctx.accounts.market;
+    let bounty = m0
+        .keeper_bounty
+        .checked_add(m0.witness_budget)
+        .and_then(|x| x.checked_add(m0.clear_budget))
+        .ok_or(PredicantError::Overflow)?;
     util::transfer(
         &ctx.accounts.collateral_program.to_account_info(),
         &ctx.accounts.creator_collateral.to_account_info(),
@@ -358,6 +390,7 @@ pub fn open_handler(ctx: Context<OpenMarket>) -> Result<()> {
         decimals,
         &[],
     )?;
+    // Bounty, witness budget and clearing reserve wait in escrow.
     let m = &mut ctx.accounts.market;
     m.escrow_reserved = bounty;
     m.opened = true;

@@ -40,8 +40,6 @@ fn tools() -> Value {
             "params": {"type": "object", "description": "b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault"}}}},
         {"name": "build_settle", "description": "Unsigned transaction that settles a market whose deciding reading or evidence is final (after any challenge window and re-check).",
          "inputSchema": {"type": "object", "required": ["settler", "market"], "properties": {"settler": {"type": "string"}, "market": {"type": "string"}}}},
-        {"name": "build_collect_bond", "description": "Unsigned transaction that pays out a claim or challenge bond owed to an address after a web-proof market settled.",
-         "inputSchema": {"type": "object", "required": ["owner", "market"], "properties": {"owner": {"type": "string"}, "market": {"type": "string"}}}},
         {"name": "witnesses", "description": "Registered web witnesses (staked services that fetch public URLs and sign what they saw): address, operator, endpoint, stake, attestations, whether slashed or unbonding. Give address for one.",
          "inputSchema": {"type": "object", "properties": {"address": {"type": "string", "description": "0x witness address"}}}},
         {"name": "web_sources", "description": "Public integrity records of web sources used as evidence (one per host): proofs, sightings by result, disagreements between witnesses, retractions. Give host for one.",
@@ -74,7 +72,6 @@ async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
         "build_order" => api::build_order(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
         "build_create_market" => api::build_create(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
         "build_settle" => api::build_settle(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
-        "build_collect_bond" => api::build_collect_bond(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
         "witnesses" => match s(a, "address") {
             Some(addr) => api::get_witness(State(st.clone()), axum::extract::Path(addr)).await,
             None => api::witnesses(State(st.clone())).await,

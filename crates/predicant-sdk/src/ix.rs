@@ -307,6 +307,7 @@ pub fn creator_withdraw(k: &MarketKeys) -> Instruction {
             no_mint: k.no_mint,
             vault: pda::vault(&k.market),
             fee_vault: pda::fee_vault(&k.market),
+            escrow: pda::escrow(&k.market),
             creator_collateral: k.collateral_ata(&k.creator),
             collateral_program: k.collateral_program,
         }
@@ -344,11 +345,23 @@ pub fn compute_limit(units: u32) -> Instruction {
 
 // ---------------------------------------------------------------- witnesses and web proofs
 
-pub fn register_witness(operator: &Pubkey, address: [u8; 20], proof: [u8; 65], name: &str, endpoint: &str, stake: u64) -> Instruction {
+/// `max_obligation_secs`: the furthest ahead a new market may tie up this
+/// witness's stake (0 = the default, 60 days).
+#[allow(clippy::too_many_arguments)]
+pub fn register_witness(
+    operator: &Pubkey,
+    address: [u8; 20],
+    proof: [u8; 65],
+    name: &str,
+    endpoint: &str,
+    stake: u64,
+    max_obligation_secs: u32,
+) -> Instruction {
     ix(
         acc::RegisterWitness { operator: *operator, witness: pda::witness(&address), system_program: system_program::ID }
             .to_account_metas(None),
-        data::RegisterWitness { address, proof, name: name.into(), endpoint: endpoint.into(), stake }.data(),
+        data::RegisterWitness { address, proof, name: name.into(), endpoint: endpoint.into(), stake, max_obligation_secs }
+            .data(),
     )
 }
 
@@ -361,8 +374,11 @@ pub fn add_stake(operator: &Pubkey, address: &[u8; 20], amount: u64) -> Instruct
     ix(manage(operator, address), data::AddStake { amount }.data())
 }
 
-pub fn update_witness(operator: &Pubkey, address: &[u8; 20], name: &str, endpoint: &str) -> Instruction {
-    ix(manage(operator, address), data::UpdateWitness { name: name.into(), endpoint: endpoint.into() }.data())
+pub fn update_witness(operator: &Pubkey, address: &[u8; 20], name: &str, endpoint: &str, max_obligation_secs: u32) -> Instruction {
+    ix(
+        manage(operator, address),
+        data::UpdateWitness { name: name.into(), endpoint: endpoint.into(), max_obligation_secs }.data(),
+    )
 }
 
 pub fn request_unbond(operator: &Pubkey, address: &[u8; 20]) -> Instruction {
@@ -397,11 +413,9 @@ fn witness_metas(metas: &mut Vec<AccountMeta>, signers: &[[u8; 20]]) {
     }
 }
 
-/// Post witnesses' sightings as evidence for a web-proof market's outcome
-/// (`claim`: `web_result::HOLDS` for YES, `DOES_NOT_HOLD` for NO) and lock the
-/// claim bond from the observer's collateral account. `signers` are the
-/// witness addresses in the same order as `sightings`.
-#[allow(clippy::too_many_arguments)]
+/// Post n − f witnesses' sightings as evidence for a web-proof market's
+/// outcome (`claim`: `web_result::HOLDS` for YES, `DOES_NOT_HOLD` for NO).
+/// `signers` are the witness addresses in the same order as `sightings`.
 pub fn observe_web(
     k: &MarketKeys,
     url: &str,
@@ -416,11 +430,6 @@ pub fn observe_web(
         market: k.market,
         record: pda::web_proof(&k.market),
         source,
-        collateral_mint: k.collateral_mint,
-        vault: pda::vault(&k.market),
-        escrow: pda::escrow(&k.market),
-        observer_collateral: k.collateral_ata(observer),
-        collateral_program: k.collateral_program,
         system_program: system_program::ID,
     }
     .to_account_metas(None);
@@ -428,7 +437,8 @@ pub fn observe_web(
     ix(metas, data::ObserveWeb { host_hash, claim, sightings }.data())
 }
 
-/// Challenge a posted claim with opposite sightings from the same moment, locking a matching bond.
+/// Challenge a posted claim with f + 1 opposite sightings from the same minute:
+/// the market will settle INVALID.
 pub fn contradict_web(
     k: &MarketKeys,
     url: &str,
@@ -437,102 +447,43 @@ pub fn contradict_web(
     signers: &[[u8; 20]],
 ) -> Instruction {
     let (source, host_hash) = source_of(url);
-    let mut metas = acc::ContradictWeb {
-        challenger: *challenger,
-        market: k.market,
-        record: pda::web_proof(&k.market),
-        source,
-        collateral_mint: k.collateral_mint,
-        escrow: pda::escrow(&k.market),
-        challenger_collateral: k.collateral_ata(challenger),
-        collateral_program: k.collateral_program,
-    }
-    .to_account_metas(None);
+    let mut metas =
+        acc::ContradictWeb { challenger: *challenger, market: k.market, record: pda::web_proof(&k.market), source }
+            .to_account_metas(None);
     witness_metas(&mut metas, signers);
     ix(metas, data::ContradictWeb { host_hash, sightings }.data())
 }
 
-/// During a re-check, post fresh sightings (`result` HOLDS or DOES_NOT_HOLD).
-pub fn recheck_web(
-    market: &Pubkey,
-    url: &str,
-    poster: &Pubkey,
+/// Pay a listed witness its fee for one timely signed reading (any result),
+/// to its operator's collateral account. Anyone may submit it.
+pub fn pay_witness(
+    k: &MarketKeys,
+    submitter: &Pubkey,
+    address: [u8; 20],
+    operator: &Pubkey,
     result: u8,
-    sightings: Vec<predicant::state::Sighting>,
-    signers: &[[u8; 20]],
+    sighting: predicant::state::Sighting,
 ) -> Instruction {
-    let (source, host_hash) = source_of(url);
-    let mut metas = acc::RecheckWeb { poster: *poster, market: *market, record: pda::web_proof(market), source }
-        .to_account_metas(None);
-    witness_metas(&mut metas, signers);
-    ix(metas, data::RecheckWeb { host_hash, result, sightings }.data())
-}
-
-/// After settlement, collect a claim or challenge bond.
-pub fn collect_bond(k: &MarketKeys, owner: &Pubkey) -> Instruction {
     ix(
-        acc::CollectBond {
-            owner: *owner,
+        acc::PayWitness {
+            submitter: *submitter,
             market: k.market,
-            record: pda::web_proof(&k.market),
+            witness: pda::witness(&address),
+            receipt: pda::witness_pay_receipt(&k.market, &address),
             collateral_mint: k.collateral_mint,
             escrow: pda::escrow(&k.market),
-            owner_collateral: k.collateral_ata(owner),
+            operator_collateral: k.collateral_ata(operator),
             collateral_program: k.collateral_program,
+            system_program: system_program::ID,
         }
         .to_account_metas(None),
-        data::CollectBond {}.data(),
+        data::PayWitness { address, result, sighting }.data(),
     )
 }
 
 fn source_of(url: &str) -> (Pubkey, [u8; 32]) {
     let host = predicant::state::url_host(url).expect("https URL");
     (pda::web_source(&host), predicant::state::host_hash(&host))
-}
-
-/// Count one witness-signed sighting of a source.
-pub fn report_source(reporter: &Pubkey, statement: crate::WebStatement, sig: [u8; 65], witness: &[u8; 20]) -> Instruction {
-    let (source, host_hash) = source_of(&statement.url);
-    let digest = crate::witness::statement_digest(&statement);
-    ix(
-        acc::ReportSource {
-            reporter: *reporter,
-            witness: pda::witness(witness),
-            source,
-            receipt: pda::receipt(&digest),
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
-        data::ReportSource { host_hash, digest, statement, sig }.data(),
-    )
-}
-
-/// Two registered witnesses saw different things within a minute.
-pub fn report_disagreement(
-    reporter: &Pubkey,
-    a: crate::WebStatement,
-    sig_a: [u8; 65],
-    witness_a: &[u8; 20],
-    b: crate::WebStatement,
-    sig_b: [u8; 65],
-    witness_b: &[u8; 20],
-) -> Instruction {
-    let (source, host_hash) = source_of(&a.url);
-    let (da, db) = (crate::witness::statement_digest(&a), crate::witness::statement_digest(&b));
-    let (lo, hi) = if da <= db { (da, db) } else { (db, da) };
-    let pair = crate::witness::keccak(&[&lo, &hi]);
-    ix(
-        acc::ReportDisagreement {
-            reporter: *reporter,
-            witness_a: pda::witness(witness_a),
-            witness_b: pda::witness(witness_b),
-            source,
-            receipt: pda::receipt(&pair),
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
-        data::ReportDisagreement { host_hash, pair, a, sig_a, b, sig_b }.data(),
-    )
 }
 
 /// After a market settled YES, the value that settled it is gone or changed.

@@ -266,6 +266,20 @@ pub fn split(s: &State, d_yes: i128, d_no: i128) -> Split {
     }
 }
 
+/// The batch's single YES price: the average YES price along a move of
+/// `d_net` = d_yes − d_no shares of YES (the marginal price when the batch
+/// nets out). NO trades at 1 − p, so YES + NO prices always sum to 1 and
+/// complete sets can't be sold into a batch at a profit. The batch's total
+/// cost is still exactly C(q + d) − C(q): adding the same number of YES and NO
+/// shares to an LMSR costs exactly that number of collateral units.
+pub fn net_price_yes(s: &State, d_net: i128) -> Fx {
+    if d_net == 0 {
+        return q64_to_fx(price_yes_q64(s) as i128);
+    }
+    let c = cost_q64(&s.shifted(d_net, 0)) - cost_q64(s);
+    (q64_to_fx(c) / Fx::from_num(d_net)).max(Fx::ZERO).min(Fx::ONE)
+}
+
 /// Largest liquidity parameter accepted (keeps every 128-bit product in range).
 pub const MAX_B: u64 = 1_000_000_000_000_000;
 

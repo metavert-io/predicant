@@ -74,6 +74,10 @@ pub enum Rule {
         /// What the check describes: a final record, or something that must
         /// happen before close.
         mode: WebMode,
+        /// Readings fetched before this unix time never count (e.g. a game's
+        /// scheduled end): a guard can't pass before the event could be final.
+        /// 0 = from creation.
+        observe_after: i64,
     },
 }
 
@@ -195,7 +199,7 @@ pub struct WebStatement {
     /// SHA-256 of the response body.
     pub content_sha256: [u8; 32],
     /// The value found (JSON checks) or the matched text (text checks).
-    #[max_len(96)]
+    #[max_len(64)]
     pub extracted: String,
     /// One of `web_result::*`. Only HOLDS can settle a market YES.
     pub result: u8,
@@ -232,10 +236,16 @@ pub struct Witness {
     /// before then, and it keeps counting as a witness for those markets
     /// even while unbonding.
     pub obligations_until: i64,
+    /// The furthest ahead (seconds from now) this witness's operator lets a
+    /// new market tie up its stake. Markets that would need it longer can't
+    /// list it: nobody can lock a witness's stake without its consent.
+    pub max_obligation_secs: u32,
 }
 
 impl Witness {
     pub const SEED: &'static [u8] = b"witness";
+    /// Default horizon when an operator doesn't choose one: 60 days.
+    pub const DEFAULT_MAX_OBLIGATION_SECS: u32 = 60 * 86_400;
     pub const REGISTER_DOMAIN: &'static [u8] = b"predicant-witness-register-v1";
     /// Can be listed in a new market.
     pub fn active(&self) -> bool {
@@ -257,7 +267,7 @@ pub struct Sighting {
     pub fetched_at: i64,
     pub http_status: u16,
     pub content_sha256: [u8; 32],
-    #[max_len(96)]
+    #[max_len(64)]
     pub extracted: String,
     pub signature: [u8; 65],
 }
@@ -278,29 +288,19 @@ pub struct WebProofRecord {
     pub bump: u8,
     /// web_result::HOLDS (claims YES) or web_result::DOES_NOT_HOLD (claims NO).
     pub claim: u8,
-    /// Collateral the claimant locked with the claim.
-    pub claim_bond: u64,
-    /// A challenger posted opposite evidence from the same moment (signed by
-    /// enough listed witnesses to outvote a colluding quorum), with a matching
-    /// bond: a re-check period decides what happens to the bonds.
-    pub challenged: bool,
-    pub challenger: Pubkey,
-    pub challenge_bond: u64,
-    pub challenged_ts: i64,
-    pub recheck_end_ts: i64,
-    #[max_len(5)]
-    pub challenge_sightings: Vec<WitnessSighting>,
-    /// Fresh evidence (fetched after the challenge) agreeing with the claim / the challenge.
-    pub recheck_claim: bool,
-    pub recheck_challenge: bool,
-    /// Set at settlement; paid out by `collect_bond`.
-    pub owed_claimant: u64,
-    pub owed_challenger: u64,
     #[max_len(5)]
     pub sightings: Vec<WitnessSighting>,
     pub posted_by: Pubkey,
     pub posted_slot: u64,
     pub posted_ts: i64,
+    /// f + 1 listed witnesses saw the opposite within a minute of the claim's
+    /// readings: at least one honest witness disagrees, so the market settles
+    /// INVALID. Nothing is forfeited.
+    pub challenged: bool,
+    pub challenger: Pubkey,
+    pub challenged_ts: i64,
+    #[max_len(5)]
+    pub challenge_sightings: Vec<WitnessSighting>,
 }
 
 impl WebProofRecord {
@@ -343,14 +343,42 @@ impl Receipt {
 }
 
 /// Host of an https URL, lowercased: what a WebSource is keyed by.
+/// The host of an https URL, lowercased. Refuses anything a URL parser could
+/// read differently: credentials (`@`), backslashes, ports other than 443,
+/// characters outside a plain host name, IP literals in brackets.
 pub fn url_host(url: &str) -> Option<String> {
     let rest = url.strip_prefix("https://")?;
-    let host = rest.split(['/', '?', '#']).next()?;
-    let host = host.split(':').next()?;
-    if host.is_empty() || host.contains('@') || host.len() > 100 {
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.contains('@') || authority.contains('\\') || rest.contains('\\') {
+        return None;
+    }
+    let (host, port) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if port.is_some_and(|p| p != "443") {
+        return None;
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
+    if host.is_empty() || host.len() > 100 || !host.chars().all(plain) || !host.contains('.') {
         return None;
     }
     Some(host.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::url_host;
+
+    #[test]
+    fn hosts() {
+        assert_eq!(url_host("https://statsapi.mlb.com/api?x=1").as_deref(), Some("statsapi.mlb.com"));
+        assert_eq!(url_host("https://API.Weather.gov:443/x").as_deref(), Some("api.weather.gov"));
+        for bad in ["https://user:pw@evil.com/", "https://good.com:pw@evil.com/", "https://evil.com\\@good.com/",
+                    "https://good.com:8443/", "https://[::1]/", "https://localhost/", "http://good.com/", "https://g%6fod.com/"] {
+            assert_eq!(url_host(bad), None, "{bad}");
+        }
+    }
 }
 
 pub fn host_hash(host: &str) -> [u8; 32] {
@@ -391,8 +419,19 @@ pub struct MarketParams {
     pub challenge_slots: u32,
     /// Paid to whoever posts the deciding observation, at settlement.
     pub keeper_bounty: u64,
-    /// For Question markets: the most collateral the vault may hold (security budget).
+    /// The most collateral the vault may hold (a risk budget); 0 = no cap.
     pub max_vault: u64,
+    /// Web-proof markets: paid once to each listed witness for a timely
+    /// signed reading of any result (including failures), from a budget of
+    /// n × witness_fee the creator funds at opening.
+    pub witness_fee: u64,
+    /// Paid to whoever clears a batch with at least one fill, from a reserve
+    /// the creator funds at opening, until the reserve runs out.
+    pub clear_reward: u64,
+    pub clear_reserve: u64,
+    /// Non-refundable fee every order pays when placed (to the LP's fee
+    /// vault), so filling a batch with orders that can't fill isn't free.
+    pub order_fee: u64,
 }
 
 pub mod status {
@@ -485,6 +524,14 @@ pub struct Market {
     pub volume: u64,
     pub trades: u64,
 
+    // Appended (older accounts read these as zero)
+    pub witness_fee: u64,
+    /// Witness payments not yet made.
+    pub witness_budget: u64,
+    pub clear_reward: u64,
+    /// Clearing rewards not yet paid.
+    pub clear_budget: u64,
+    pub order_fee: u64,
 }
 
 impl Market {
@@ -557,6 +604,9 @@ pub struct Batch {
     pub claimed: u8,
     #[max_len(32)]
     pub orders: Vec<Order>,
+    /// Placement fees paid into escrow by this batch's orders; moved to the
+    /// LP's fee vault when the batch clears (filled or not).
+    pub order_fees: u64,
 }
 
 impl Batch {

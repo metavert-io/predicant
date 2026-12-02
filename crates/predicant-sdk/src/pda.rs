@@ -69,3 +69,8 @@ pub fn retraction_receipt(market: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[b"receipt", b"retraction", market.as_ref()], &PROGRAM_ID).0
 }
 
+
+/// Marks a witness as paid for a market.
+pub fn witness_pay_receipt(market: &Pubkey, address: &[u8; 20]) -> Pubkey {
+    Pubkey::find_program_address(&[b"receipt", b"witness-pay", market.as_ref(), address.as_ref()], &PROGRAM_ID).0
+}

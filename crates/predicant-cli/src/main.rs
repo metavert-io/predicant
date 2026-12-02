@@ -116,19 +116,17 @@ enum Cmd {
         #[command(subcommand)]
         action: WitnessAction,
     },
-    /// Web-proof markets: ask the market's witnesses and post their evidence (locks a bond).
+    /// Web-proof markets: ask the market's witnesses and post their evidence (n − f readings).
     Prove {
         market: String,
         /// Only show what the witnesses said; don't post.
         #[arg(long)]
         dry_run: bool,
     },
-    /// Web-proof markets: contradict a posted claim with readings from the same minute (locks a bond).
+    /// Web-proof markets: contradict a posted claim with f + 1 witnesses' readings from the same minute (settles INVALID).
     Challenge { market: String },
-    /// Web-proof markets: during a re-check, post fresh readings for whichever side the witnesses now see.
-    Recheck { market: String },
-    /// Web-proof markets: collect your claim or challenge bond after settlement.
-    CollectBond { market: String },
+    /// Web-proof markets: pay each listed witness its fee for a timely signed reading (any result).
+    PayWitnesses { market: String },
     /// Your positions.
     Positions { owner: Option<String> },
     /// Live Pyth prices of known feeds.
@@ -216,6 +214,9 @@ enum CreateKind {
         /// How long after close readable evidence may still be posted before INVALID.
         #[arg(long, default_value_t = 86_400)]
         grace_secs: u32,
+        /// Readings fetched before this time don't count (e.g. the game's scheduled end); same formats as --at.
+        #[arg(long)]
+        observe_after: Option<String>,
         /// final-result (a final record; needs --guard-* or --marker) or before-deadline.
         #[arg(long, value_enum, default_value = "final-result")]
         mode: ModeArg,
@@ -275,11 +276,23 @@ struct CreateParams {
     fee_bps: u16,
     #[arg(long, global = true, default_value_t = 10)]
     batch_slots: u16,
-    #[arg(long, global = true, default_value_t = 150)]
-    challenge_slots: u32,
+    /// Slots after evidence or a reading during which it can be challenged (web markets need ≥ 300).
+    #[arg(long, global = true)]
+    challenge_slots: Option<u32>,
     /// Paid to the keeper whose reading decides the market.
     #[arg(long, global = true, default_value_t = 1.0)]
     bounty: f64,
+    /// Web markets: paid once to each listed witness for a timely signed reading.
+    #[arg(long, global = true, default_value_t = 0.25)]
+    witness_fee: f64,
+    /// Paid to whoever clears a batch with a fill, from a reserve you fund.
+    #[arg(long, global = true, default_value_t = 0.02)]
+    clear_reward: f64,
+    #[arg(long, global = true, default_value_t = 2.0)]
+    clear_reserve: f64,
+    /// Non-refundable fee per order placed (to you, the LP): makes filling a batch with junk orders cost something.
+    #[arg(long, global = true, default_value_t = 0.01)]
+    order_fee: f64,
 }
 
 #[derive(Subcommand)]
@@ -298,6 +311,9 @@ enum WitnessAction {
         /// SOL to stake (at least 0.1).
         #[arg(long, default_value_t = 0.5)]
         stake: f64,
+        /// The furthest ahead (days) a new market may tie up this witness's stake.
+        #[arg(long, default_value_t = 60)]
+        max_obligation_days: u32,
     },
     /// Show one witness, or every registered witness.
     Show { address: Option<String> },
@@ -613,7 +629,7 @@ async fn main() -> Result<()> {
                     threshold: units(at_least, d),
                 },
                 CreateKind::Web {
-                    url, witnesses, threshold, max_age_secs, grace_secs, mode, text, marker, guard_pointer, guard_equals,
+                    url, witnesses, threshold, max_age_secs, grace_secs, observe_after, mode, text, marker, guard_pointer, guard_equals,
                     raw, ignore_case, pointer, find_array, find_key, find_value, field, equals, cmp, number, allow_string,
                 } => {
                     let witnesses = witnesses
@@ -644,23 +660,30 @@ async fn main() -> Result<()> {
                         };
                         WebCheck::Json { guard, select, test }
                     };
-                    let threshold = threshold.unwrap_or(((2 * witnesses.len()).div_ceil(3)) as u8);
+                    // Default: the largest f with n ≥ 3f + 1, claim with n − f.
+                    let threshold = threshold.unwrap_or((witnesses.len() - (witnesses.len().saturating_sub(1)) / 3) as u8);
+                    let observe_after = match observe_after { Some(t) => parse_time(&t, now)?, None => 0 };
                     let mode = match mode {
                         ModeArg::FinalResult => WebMode::FinalResult,
                         ModeArg::BeforeDeadline => WebMode::BeforeDeadline,
                     };
-                    Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode }
+                    Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after }
                 }
             };
+            let web = matches!(rule, Rule::WebProof { .. });
             let spec = EventSpec { version: 1, rule, close_ts };
             let params = MarketParams {
                 b: units(p.liquidity, decimals),
                 initial_price_bps: (p.open * 10_000.0).round() as u16,
                 fee_bps: p.fee_bps,
                 batch_slots: p.batch_slots,
-                challenge_slots: p.challenge_slots,
+                challenge_slots: p.challenge_slots.unwrap_or(if web { 300 } else { 150 }),
                 keeper_bounty: units(p.bounty, decimals),
                 max_vault,
+                witness_fee: if web { units(p.witness_fee, decimals) } else { 0 },
+                clear_reward: units(p.clear_reward, decimals),
+                clear_reserve: units(p.clear_reserve, decimals),
+                order_fee: units(p.order_fee, decimals),
             };
             let cprog = cmint_owner(&c.rpc, &collateral).await?;
             let (market, ixs) = ix::create_and_open(&kp.pubkey(), &spec, &params, &collateral, &cprog);
@@ -771,9 +794,7 @@ async fn main() -> Result<()> {
             let ixs = if matches!(m.rule, Rule::WebProof { .. }) && m.has_observation {
                 let rec = c.rpc.account(&pda::web_proof(&key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data));
                 let rec = rec.ok_or_else(|| anyhow!("web evidence record not found"))?;
-                let owner = predicant::instructions::web::web_settlement(&rec, c.clock().await?.1)
-                    .map_err(|_| anyhow!("the re-check period is still open"))?.bounty_owner;
-                let owner = if owner == Pubkey::default() { me } else { owner };
+                let owner = predicant::instructions::web::web_settlement(&rec).bounty_owner;
                 vec![ix::create_ata_idempotent(&me, &owner, &k.collateral_mint, &k.collateral_program), ix::settle_web(&k, &me, &owner)]
             } else {
                 let owner = if m.has_observation { m.obs_by } else { me };
@@ -809,7 +830,8 @@ async fn main() -> Result<()> {
             let (key, m) = c.load(&market).await?;
             let g = attest::gather(&c.rpc, &c.http, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
             let (_, now) = c.clock().await?;
-            let claim = attest::claimable(&m, &g, now);
+            let ev = attest::evidence(&m, &g, now);
+            let claim = ev.as_ref().map(|e| e.0);
             let summary = attest_summary(&g);
             if dry_run || claim.is_none() {
                 c.out(
@@ -822,14 +844,13 @@ async fn main() -> Result<()> {
                 if !dry_run && claim.is_none() {
                     bail!("nothing to post");
                 }
-            } else if let Some(claim) = claim {
+            } else if let Some((claim, sightings, signers)) = ev {
                 let kp = c.signer()?;
                 let k = MarketKeys::from_market(key, &m);
                 let Rule::WebProof { url, .. } = &m.rule else { unreachable!() };
-                let (sightings, signers) = g.saying(claim);
                 let s = c.send(vec![ix::observe_web(&k, url, &kp.pubkey(), claim, sightings, &signers)], &kp, &[]).await?;
                 c.out(
-                    || format!("{}\nPosted {} evidence (bond locked).\n{}", summary.0, if claim == web_result::HOLDS { "YES" } else { "NO" }, sent_line(&s)),
+                    || format!("{}\nPosted {} evidence.\n{}", summary.0, if claim == web_result::HOLDS { "YES" } else { "NO" }, sent_line(&s)),
                     json!({"witnesses": summary.1, "posted": if claim == web_result::HOLDS { "yes" } else { "no" }, "tx": sent_json(&s)}),
                 );
             }
@@ -840,29 +861,19 @@ async fn main() -> Result<()> {
             let rec = c.rpc.account(&pda::web_proof(&key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data))
                 .ok_or_else(|| anyhow!("no evidence posted on this market"))?;
             let g = attest::gather(&c.rpc, &c.http, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
-            let opposite = if rec.claim == web_result::HOLDS { web_result::DOES_NOT_HOLD } else { web_result::HOLDS };
-            let (sightings, signers) = g.saying(opposite);
-            let Rule::WebProof { url, witnesses, threshold, .. } = &m.rule else { bail!("not a web-proof market") };
-            let need = predicant_sdk::challenge_threshold(witnesses.len(), *threshold);
-            if signers.len() < need {
-                bail!("{}\nonly {} of the {need} witnesses needed see the opposite now", attest_summary(&g).0, signers.len());
-            }
+            let Rule::WebProof { url, .. } = &m.rule else { bail!("not a web-proof market") };
+            let Some((sightings, signers)) = attest::challenge(&m, &rec, &g) else {
+                bail!("{}\nnot enough witnesses saw the opposite within a minute of the claim's readings", attest_summary(&g).0);
+            };
             let s = c.send(vec![ix::contradict_web(&MarketKeys::from_market(key, &m), url, &kp.pubkey(), sightings, &signers)], &kp, &[]).await?;
-            c.out(|| format!("Challenge posted (bond locked); a 30-minute re-check starts.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
+            c.out(|| format!("Challenge posted: the market will settle INVALID.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
         }
-        Cmd::Recheck { market } => {
+        Cmd::PayWitnesses { market } => {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
-            let s = recheck(&c, &kp, &key, &m).await?;
-            c.out(|| format!("{}", s.as_deref().unwrap_or("Nothing to post: the witnesses don't agree enough yet.")), json!({"posted": s}));
-        }
-        Cmd::CollectBond { market } => {
-            let kp = c.signer()?;
-            let (key, m) = c.load(&market).await?;
-            let k = MarketKeys::from_market(key, &m);
-            let me = kp.pubkey();
-            let s = c.send(vec![ix::create_ata_idempotent(&me, &me, &k.collateral_mint, &k.collateral_program), ix::collect_bond(&k, &me)], &kp, &[]).await?;
-            c.out(|| format!("Bond collected.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
+            let g = attest::gather(&c.rpc, &c.http, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let paid = pay_witnesses(&c, &kp, &key, &m, &g).await?;
+            c.out(|| format!("Paid {paid} witness(es)."), json!({"paid": paid}));
         }
         Cmd::Positions { owner } => {
             let owner = match owner {
@@ -1000,34 +1011,29 @@ fn attest_summary(g: &attest::Gathered) -> (String, Value) {
     (lines.join("\n"), json!(js))
 }
 
-/// During a re-check, post fresh readings for each side the witnesses now
-/// support that hasn't been shown yet. Returns what was posted.
-async fn recheck(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market) -> Result<Option<String>> {
-    let Some(rec) = c.rpc.account(&pda::web_proof(key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data)) else {
-        return Ok(None);
-    };
-    let (_, now) = c.clock().await?;
-    if !rec.challenged || now >= rec.recheck_end_ts {
-        return Ok(None);
+/// Pay each listed witness that hasn't been paid for this market, using the
+/// readings just gathered (any result counts). Returns how many were paid.
+async fn pay_witnesses(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, g: &attest::Gathered) -> Result<usize> {
+    if m.witness_budget == 0 {
+        return Ok(0);
     }
-    let Rule::WebProof { url, witnesses, threshold, .. } = &m.rule else { return Ok(None) };
-    let g = attest::gather(&c.rpc, &c.http, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
-    let opposite = if rec.claim == web_result::HOLDS { web_result::DOES_NOT_HOLD } else { web_result::HOLDS };
-    let mut posted = Vec::new();
-    for (side, shown, need) in [
-        (rec.claim, rec.recheck_claim, *threshold as usize),
-        (opposite, rec.recheck_challenge, predicant_sdk::challenge_threshold(witnesses.len(), *threshold)),
-    ] {
-        let (sightings, signers) = g.saying(side);
-        let fresh: Vec<usize> = (0..sightings.len()).filter(|&i| sightings[i].fetched_at > rec.challenged_ts).collect();
-        if shown || fresh.len() < need {
+    let k = MarketKeys::from_market(*key, m);
+    let mut paid = 0;
+    for a in g.all_signed() {
+        if c.rpc.account(&pda::witness_pay_receipt(key, &a.address)).await?.is_some() {
             continue;
         }
-        let (s, w): (Vec<_>, Vec<_>) = fresh.iter().map(|&i| (sightings[i].clone(), signers[i])).unzip();
-        c.send(vec![ix::recheck_web(key, url, &kp.pubkey(), side, s, &w)], kp, &[]).await?;
-        posted.push(if side == rec.claim { "re-check agrees with the claim" } else { "re-check agrees with the challenge" });
+        let Some(w) = c.rpc.account(&pda::witness(&a.address)).await?.and_then(|x| predicant_sdk::decode_witness(&x.data)) else { continue };
+        let ixs = vec![
+            ix::create_ata_idempotent(&kp.pubkey(), &w.operator, &k.collateral_mint, &k.collateral_program),
+            ix::pay_witness(&k, &kp.pubkey(), a.address, &w.operator, a.result, a.sighting.clone()),
+        ];
+        match c.send(ixs, kp, &[]).await {
+            Ok(_) => paid += 1,
+            Err(e) => eprintln!("{}  paying {}: {e:#}", &key.to_string()[..8], predicant_sdk::witness::address_hex(&a.address)),
+        }
     }
-    Ok((!posted.is_empty()).then(|| posted.join("; ")))
+    Ok(paid)
 }
 
 async fn witness_cmd(c: &Ctx, action: WitnessAction) -> Result<()> {
@@ -1052,13 +1058,13 @@ async fn witness_cmd(c: &Ctx, action: WitnessAction) -> Result<()> {
             let addr = address_hex(&address_of(key.verifying_key()));
             c.out(|| format!("Witness key saved to {} (mode 600).\naddress {addr}", out.display()), json!({"address": addr, "file": out.display().to_string()}));
         }
-        WitnessAction::Register { key_file, name, endpoint, stake } => {
+        WitnessAction::Register { key_file, name, endpoint, stake, max_obligation_days } => {
             let kp = c.signer()?;
             let key = read_key(&key_file)?;
             let addr = address_of(key.verifying_key());
             let proof = registration_proof(&key, &kp.pubkey());
             let lamports = (stake * 1e9).round() as u64;
-            let s = c.send(vec![ix::register_witness(&kp.pubkey(), addr, proof, &name, &endpoint, lamports)], &kp, &[]).await?;
+            let s = c.send(vec![ix::register_witness(&kp.pubkey(), addr, proof, &name, &endpoint, lamports, max_obligation_days.saturating_mul(86_400))], &kp, &[]).await?;
             c.out(|| format!("Registered witness {} with {stake} SOL.\n{}", address_hex(&addr), sent_line(&s)), json!({"address": address_hex(&addr), "tx": sent_json(&s)}));
         }
         WitnessAction::Show { address } => {
@@ -1100,29 +1106,40 @@ async fn witness_cmd(c: &Ctx, action: WitnessAction) -> Result<()> {
 
 /// Web-proof markets the keeper looks after: post evidence once enough
 /// witnesses agree, and post re-check readings during a challenge.
+/// Web-proof markets the keeper looks after: post evidence once enough
+/// witnesses agree, challenge a claim when f + 1 witnesses saw the opposite
+/// at the same moment, and pay witnesses for their readings.
 async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, asked: &mut HashMap<Pubkey, i64>) -> Result<()> {
     if !matches!(m.rule, Rule::WebProof { .. }) || !m.opened || m.status == status::SETTLED {
         return Ok(());
     }
-    let every = if m.status == status::OBSERVED { 60 } else { 120 };
+    let every = if m.status == status::OBSERVED { 20 } else { 120 };
     if asked.get(key).is_some_and(|t| now - t < every) {
         return Ok(());
     }
     asked.insert(*key, now);
+    let Rule::WebProof { url, .. } = &m.rule else { return Ok(()) };
+    let g = attest::gather(&c.rpc, &c.http, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+    let k = MarketKeys::from_market(*key, m);
     if m.status == status::TRADING && !m.has_observation {
-        let g = attest::gather(&c.rpc, &c.http, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
-        if let Some(claim) = attest::claimable(m, &g, now) {
-            let Rule::WebProof { url, .. } = &m.rule else { return Ok(()) };
-            let (sightings, signers) = g.saying(claim);
-            let k = MarketKeys::from_market(*key, m);
+        if let Some((claim, sightings, signers)) = attest::evidence(m, &g, now) {
             let s = c.send(vec![ix::observe_web(&k, url, &kp.pubkey(), claim, sightings, &signers)], kp, &[]).await?;
             println!("{}  posted {} evidence from {} witnesses ({} ms)", &key.to_string()[..8],
                 if claim == web_result::HOLDS { "YES" } else { "NO" }, signers.len(), s.confirmed_ms.unwrap_or(0));
         }
     } else if m.status == status::OBSERVED {
-        if let Some(what) = recheck(c, kp, key, m).await? {
-            println!("{}  {what}", &key.to_string()[..8]);
+        if let Some(rec) = c.rpc.account(&pda::web_proof(key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data)) {
+            if !rec.challenged {
+                if let Some((sightings, signers)) = attest::challenge(m, &rec, &g) {
+                    c.send(vec![ix::contradict_web(&k, url, &kp.pubkey(), sightings, &signers)], kp, &[]).await?;
+                    println!("{}  challenged the claim: {} witnesses saw the opposite", &key.to_string()[..8], signers.len());
+                }
+            }
         }
+    }
+    let paid = pay_witnesses(c, kp, key, m, &g).await?;
+    if paid > 0 {
+        println!("{}  paid {paid} witness(es)", &key.to_string()[..8]);
     }
     Ok(())
 }

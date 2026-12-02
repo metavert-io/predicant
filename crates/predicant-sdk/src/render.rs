@@ -196,33 +196,37 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             "\"{text}\" This kind of market (decided by votes) is retired. Nobody decides it: after {when} it settles \
              INVALID and every YES and NO token redeems for half."
         ),
-        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode } => {
+        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {
             let n = witnesses.len();
+            let f = crate::fault_tolerance(n, *threshold);
             let challenge = crate::challenge_threshold(n, *threshold);
             let grace = fmt_duration(*grace_secs as i64);
             let check = check_text(check);
             let list = witnesses.iter().map(crate::witness::address_hex).collect::<Vec<_>>().join(", ");
+            let from = if *observe_after > 0 { format!(" Readings fetched before {} don't count.", fmt_time(*observe_after)) } else { String::new() };
             let when_evidence = match mode {
                 crate::WebMode::FinalResult => format!(
-                    "This market reads a final record. YES if at least {threshold} of these {n} registered witnesses sign \
-                     that fetching {url} (plain GET, no login) returned a successful response where {check}; NO if they \
-                     sign that it did not. Either can be posted from now until {grace} after {when}; the first one stops \
-                     trading."
+                    "This market reads a final record. YES if {threshold} of these {n} registered witnesses sign that \
+                     fetching {url} (plain GET, no login) returned a successful response where {check}; NO if {threshold} \
+                     sign that it did not. Either can be posted until {grace} after {when}; the first one stops trading.{from}"
                 ),
                 crate::WebMode::BeforeDeadline => format!(
-                    "YES if at least {threshold} of these {n} registered witnesses sign that, before {when}, fetching {url} \
-                     (plain GET, no login) returned a successful response where {check}. NO if they sign that it did not, \
-                     fetched after {when} and posted within {grace} of it."
+                    "YES if {threshold} of these {n} registered witnesses sign that, before {when}, fetching {url} \
+                     (plain GET, no login) returned a successful response where {check}. NO if {threshold} sign that it \
+                     did not, fetched after {when} and posted within {grace} of it.{from}"
                 ),
             };
+            let tolerance = if f == 0 {
+                format!("Every listed witness must sign, so the market trusts all {n} of them; any one dissenting reading voids it.")
+            } else {
+                format!("It stays correct if at most {f} of the {n} witnesses are faulty or dishonest.")
+            };
             format!(
-                "{when_evidence} Readings must be posted within {max_age_secs} seconds of being fetched. If no readable \
-                 evidence arrives in time (for example the site was down), the market settles INVALID and every token \
-                 redeems for half. Whoever posts evidence locks a bond. During the challenge window, {challenge} of the \
-                 listed witnesses can contradict it with readings from the same minute (the challenger locks a matching \
-                 bond); fresh readings over the next 30 minutes then decide: if the source returns to the claim, the claim \
-                 stands and the challenger's bond goes to the claimant; otherwise the source contradicted itself and the \
-                 market settles INVALID with both bonds returned. Nobody votes or judges. Witnesses: {list}."
+                "{when_evidence} Readings must be posted within {max_age_secs} seconds of being fetched. {tolerance} During \
+                 the challenge window, {challenge} listed witnesses who saw the opposite within the same minute settle the \
+                 market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was \
+                 down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome \
+                 follows from the listed witnesses' signatures. Witnesses: {list}."
             )
         }
     }

@@ -18,9 +18,7 @@ pub enum Event {
     WitnessSlashed(ev::WitnessSlashed),
     WebProven(ev::WebProven),
     WebChallenged(ev::WebChallenged),
-    WebRechecked(ev::WebRechecked),
-    BondCollected(ev::BondCollected),
-    SourceReported(ev::SourceReported),
+    WitnessPaid(ev::WitnessPaid),
     SourceDisagreement(ev::SourceDisagreement),
     SourceRetraction(ev::SourceRetraction),
 }
@@ -46,9 +44,7 @@ pub fn decode_event(data: &[u8]) -> Option<Event> {
         .or_else(|| decode::<ev::WitnessSlashed>(data).map(Event::WitnessSlashed))
         .or_else(|| decode::<ev::WebProven>(data).map(Event::WebProven))
         .or_else(|| decode::<ev::WebChallenged>(data).map(Event::WebChallenged))
-        .or_else(|| decode::<ev::WebRechecked>(data).map(Event::WebRechecked))
-        .or_else(|| decode::<ev::BondCollected>(data).map(Event::BondCollected))
-        .or_else(|| decode::<ev::SourceReported>(data).map(Event::SourceReported))
+        .or_else(|| decode::<ev::WitnessPaid>(data).map(Event::WitnessPaid))
         .or_else(|| decode::<ev::SourceDisagreement>(data).map(Event::SourceDisagreement))
         .or_else(|| decode::<ev::SourceRetraction>(data).map(Event::SourceRetraction))
 }

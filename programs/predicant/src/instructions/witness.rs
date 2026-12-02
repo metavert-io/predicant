@@ -39,6 +39,7 @@ pub fn register_witness(
     name: String,
     endpoint: String,
     stake: u64,
+    max_obligation_secs: u32,
 ) -> Result<()> {
     require!(!name.trim().is_empty() && name.len() <= 48, PredicantError::BadRule);
     require!(endpoint.starts_with("https://") && endpoint.len() <= 120, PredicantError::BadRule);
@@ -68,6 +69,7 @@ pub fn register_witness(
     w.registered_slot = clock.slot;
     w.unbond_at_slot = 0;
     w.slashed = false;
+    w.max_obligation_secs = if max_obligation_secs == 0 { Witness::DEFAULT_MAX_OBLIGATION_SECS } else { max_obligation_secs };
     emit!(WitnessRegistered { witness: w.key(), address, operator, stake });
     Ok(())
 }
@@ -98,12 +100,15 @@ pub fn add_stake(ctx: Context<ManageWitness>, amount: u64) -> Result<()> {
     Ok(())
 }
 
-pub fn update_witness(ctx: Context<ManageWitness>, name: String, endpoint: String) -> Result<()> {
+/// Change the name, endpoint or horizon. A shorter horizon applies to new
+/// markets only; obligations already taken on stay.
+pub fn update_witness(ctx: Context<ManageWitness>, name: String, endpoint: String, max_obligation_secs: u32) -> Result<()> {
     require!(!name.trim().is_empty() && name.len() <= 48, PredicantError::BadRule);
     require!(endpoint.starts_with("https://") && endpoint.len() <= 120, PredicantError::BadRule);
     let w = &mut ctx.accounts.witness;
     w.name = name;
     w.endpoint = endpoint;
+    w.max_obligation_secs = if max_obligation_secs == 0 { Witness::DEFAULT_MAX_OBLIGATION_SECS } else { max_obligation_secs };
     Ok(())
 }
 

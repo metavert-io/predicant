@@ -43,7 +43,7 @@ pub fn rule_json(rule: &Rule) -> Value {
         Rule::Question { text, source, proposal_bond } => {
             json!({"kind": "question", "text": text, "source": source, "proposal_bond": proposal_bond, "retired": true})
         }
-        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode } => json!({
+        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => json!({
             "kind": "web_proof",
             "url": url,
             "host": render::host_of(url),
@@ -54,6 +54,8 @@ pub fn rule_json(rule: &Rule) -> Value {
             "max_age_secs": max_age_secs,
             "grace_secs": grace_secs,
             "mode": mode_name(*mode),
+            "observe_after": observe_after,
+            "fault_tolerance": crate::fault_tolerance(witnesses.len(), *threshold),
             "challenge_threshold": crate::challenge_threshold(witnesses.len(), *threshold),
         }),
     }
@@ -71,12 +73,18 @@ pub fn check_json(c: &crate::WebCheck) -> Value {
             "test": match test {
                 crate::JsonTest::Equals { value } => json!({"type": "equals", "value": value}),
                 crate::JsonTest::Number { cmp, value, decimals, allow_string } => json!({
-                    "type": "number", "cmp": cmp_name(*cmp), "value": value, "decimals": decimals,
+                    "type": "number", "cmp": cmp_name(*cmp), "value": exact_i64(*value), "decimals": decimals,
                     "allow_string": allow_string,
                 }),
             },
         }),
     }
+}
+
+/// An i64 as JSON: a number when JavaScript can hold it exactly (|v| ≤ 2^53 − 1), else a string.
+pub fn exact_i64(v: i64) -> Value {
+    const SAFE: i64 = (1 << 53) - 1;
+    if (-SAFE..=SAFE).contains(&v) { json!(v) } else { json!(v.to_string()) }
 }
 
 pub fn select_json(sel: &crate::JsonSelect) -> Value {
@@ -115,7 +123,7 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
             render::cmp_symbol(*cmp)
         ),
         Rule::Question { .. } => format!("rule        retired_question\nresult      INVALID after {close} (every token pays 0.5)"),
-        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode } => {
+        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {
             let select_expr = |sel: &crate::JsonSelect| match sel {
                 crate::JsonSelect::Pointer { pointer } => format!("json_pointer({pointer:?})"),
                 crate::JsonSelect::Find { array, key, key_value, field } => format!(
@@ -146,7 +154,8 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
                 }
             };
             let n = witnesses.len();
-            let created = render::fmt_time(created_ts);
+            let f = crate::fault_tolerance(n, *threshold);
+            let created = render::fmt_time(created_ts.max(*observe_after));
             let windows = match mode {
                 crate::WebMode::FinalResult => format!(
                     "mode        final_result\n\
@@ -167,14 +176,12 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
                  readable    http_status in 200..299 and {pre}\n\
                  \x20           (unreadable or failed fetches are never evidence either way)\n\
                  check       {check_line}\n\
-                 witnesses   {threshold} of {n}:\n{}\n\
+                 witnesses   n = {n}, tolerates f = {f} faulty (n >= 3f + 1):\n{}\n\
                  freshness   posted_at - fetched_at <= {max_age_secs}s\n\
                  {windows}\n\
-                 INVALID     no evidence by close + {grace_secs}s\n\
-                 bond        evidence and challenge each lock max(10 tokens, 2% of vault)\n\
-                 challenge   >= {} witnesses sign the opposite, fetched within 60s of the claim's readings\n\
-                 re-check    30 min of fresh evidence: claim side only -> claim stands, challenger's bond to claimant;\n\
-                 \x20           otherwise -> INVALID, both bonds returned",
+                 challenge   >= {} (f + 1) witnesses sign check == opposite, fetched within 60s of the claim's\n\
+                 \x20           readings, during the challenge window -> INVALID (nothing forfeited)\n\
+                 INVALID     no evidence by close + {grace_secs}s",
                 witnesses.iter().map(|w| format!("              {}", crate::witness::address_hex(w))).collect::<Vec<_>>().join("\n"),
                 crate::challenge_threshold(n, *threshold),
             )
@@ -357,7 +364,7 @@ pub fn check_from_json(c: &Value) -> Result<crate::WebCheck, String> {
                     }
                     crate::JsonTest::Number {
                         cmp: cmp_from_name(t.get("cmp").and_then(|v| v.as_str()))?,
-                        value: t.get("value").and_then(|v| v.as_i64()).ok_or_else(|| bad("check.test.value must be an integer (fixed point with decimals)"))?,
+                        value: t.get("value").and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|x| x.parse().ok()))).ok_or_else(|| bad("check.test.value must be an integer (fixed point with decimals), as a number or a string"))?,
                         decimals: decimals as u8,
                         allow_string: flag(t, "allow_string", false),
                     }

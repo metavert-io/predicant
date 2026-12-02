@@ -194,7 +194,8 @@ pub async fn keeper_actions(
                 if all_cleared && m.has_observation && slot >= m.challenge_end_slot {
                     let rec = rpc.account(&crate::pda::web_proof(market_key)).await?;
                     if let Some(r) = rec.and_then(|a| crate::decode_web_proof(&a.data)) {
-                        if let Ok(w) = predicant::instructions::web::web_settlement(&r, now) {
+                        {
+                            let w = predicant::instructions::web::web_settlement(&r);
                             let (result, owner) = (w.outcome, w.bounty_owner);
                             let owner = if owner == Pubkey::default() { *keeper } else { owner };
                             let what = match result {

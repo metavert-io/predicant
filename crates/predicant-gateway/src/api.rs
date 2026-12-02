@@ -143,21 +143,19 @@ pub fn web_record_view(r: &WebProofRecord) -> Value {
     json!({
         "claim": result_name(r.claim),
         "claim_outcome": if r.claim == web_result::HOLDS { "yes" } else { "no" },
-        "claim_bond": r.claim_bond,
         "sightings": sightings_json(&r.sightings),
         "posted_by": r.posted_by.to_string(),
         "posted_slot": r.posted_slot,
         "posted_ts": r.posted_ts,
         "challenged": r.challenged,
         "challenger": if r.challenged { json!(r.challenger.to_string()) } else { Value::Null },
-        "challenge_bond": r.challenge_bond,
         "challenged_ts": r.challenged_ts,
         "challenge_sightings": sightings_json(&r.challenge_sightings),
-        "recheck_end_ts": r.recheck_end_ts,
-        "recheck_claim": r.recheck_claim,
-        "recheck_challenge": r.recheck_challenge,
-        "owed_claimant": r.owed_claimant,
-        "owed_challenger": r.owed_challenger,
+        "settles": match (r.challenged, r.claim == web_result::HOLDS) {
+            (true, _) => "invalid",
+            (false, true) => "yes",
+            (false, false) => "no",
+        },
     })
 }
 
@@ -501,10 +499,11 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
                 return Err(bad("a witness is listed twice"));
             }
             let n = witnesses.len();
-            let default_k = (2 * n).div_ceil(3) as u64;
+            let default_k = (n - (n.saturating_sub(1)) / 3) as u64;
             let threshold = u8::try_from(u("threshold").unwrap_or(default_k)).map_err(|_| bad("threshold is out of range"))?;
-            if threshold == 0 || (threshold as usize) > n || 3 * (threshold as usize) < 2 * n {
-                return Err(bad("threshold must be a two-thirds supermajority of the witnesses (at least ⌈2n/3⌉)"));
+            let f = n.saturating_sub(threshold as usize);
+            if threshold == 0 || (threshold as usize) > n || threshold > 4 || n < 3 * f + 1 {
+                return Err(bad("threshold k must leave f = n − k faulty witnesses with n ≥ 3f + 1, and k ≤ 4 (1–3 witnesses: all sign; 4: 3; 5: 4)"));
             }
             let mode = match r.get("mode").and_then(|v| v.as_str()).unwrap_or("final_result") {
                 "final_result" => WebMode::FinalResult,
@@ -519,6 +518,7 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
                 max_age_secs: u32_of("max_age_secs", 300)?,
                 grace_secs: u32_of("grace_secs", 86_400)?,
                 mode,
+                observe_after: r.get("observe_after").and_then(|v| v.as_i64()).unwrap_or(0),
             }
         }
         other => return Err(bad(format!("unknown rule kind {other}"))),
@@ -557,6 +557,10 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
         )?,
         keeper_bounty: pu("keeper_bounty", 1_000_000),
         max_vault: pu("max_vault", 0),
+        witness_fee: if matches!(rule, Rule::WebProof { .. }) { pu("witness_fee", 250_000) } else { 0 },
+        clear_reward: pu("clear_reward", 20_000),
+        clear_reserve: pu("clear_reserve", 2_000_000),
+        order_fee: pu("order_fee", 10_000),
     };
     if !(100..=9900).contains(&params.initial_price_bps) {
         return Err(bad("initial_price_bps must be between 100 and 9900"));
@@ -706,13 +710,9 @@ pub async fn build_settle(st: &Shared, b: SettleBody) -> R {
     let m = fresh_market(st, &mk).await?;
     let k = MarketKeys::from_market(mk, &m);
     let ixs = if matches!(m.rule, Rule::WebProof { .. }) && m.has_observation {
-        // Bonds and the bounty follow the evidence record (and any re-check).
+        // The bounty goes to the claimant, or to the challenger who showed the claim in doubt.
         let r = web_record(st, &mk).await?.ok_or_else(|| not_found("the market's evidence record is missing"))?;
-        let (_, now) = crate::indexer::chain_clock(st).await?;
-        let owner = predicant::instructions::web::web_settlement(&r, now)
-            .map_err(|_| bad(format!("the re-check runs until unix time {}; settle after it ends", r.recheck_end_ts)))?
-            .bounty_owner;
-        let owner = if owner == Pubkey::default() { s } else { owner };
+        let owner = predicant::instructions::web::web_settlement(&r).bounty_owner;
         vec![ix::create_ata_idempotent(&s, &owner, &k.collateral_mint, &k.collateral_program), ix::settle_web(&k, &s, &owner)]
     } else {
         let owner = if m.has_observation { m.obs_by } else { s };
@@ -799,44 +799,6 @@ pub async fn faucet(State(st): State<Shared>, Json(b): Json<FaucetBody>) -> Resu
     Ok(Json(json!({"signature": sent.signature, "amount": amount, "mint": mint.to_string()})))
 }
 
-#[derive(Deserialize)]
-pub struct CollectBondBody {
-    owner: String,
-    market: String,
-}
-
-pub async fn build_collect_bond(st: &Shared, b: CollectBondBody) -> R {
-    let owner = key(&b.owner)?;
-    let mk = key(&b.market)?;
-    let m = fresh_market(st, &mk).await?;
-    if m.status != status::SETTLED {
-        return Err(bad("the market is not settled yet"));
-    }
-    let r = web_record(st, &mk).await?.ok_or_else(|| not_found("this market has no evidence record"))?;
-    let mut amount = 0u64;
-    if owner == r.posted_by {
-        amount += r.owed_claimant;
-    }
-    if r.challenged && owner == r.challenger {
-        amount += r.owed_challenger;
-    }
-    if amount == 0 {
-        return Err(bad("nothing owed to this address"));
-    }
-    let k = MarketKeys::from_market(mk, &m);
-    unsigned(
-        st,
-        vec![vec![ix::create_ata_idempotent(&owner, &owner, &k.collateral_mint, &k.collateral_program), ix::collect_bond(&k, &owner)]],
-        &owner,
-        format!("Collect {amount} collateral units owed from this market's evidence bonds."),
-        json!({"amount": amount}),
-    )
-    .await
-}
-
-pub async fn tx_collect_bond(State(st): State<Shared>, Json(b): Json<CollectBondBody>) -> R {
-    build_collect_bond(&st, b).await
-}
 
 #[cfg(test)]
 mod tests {

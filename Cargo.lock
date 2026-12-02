@@ -3287,6 +3287,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "predicant-sim"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
+ "predicant",
+]
+
+[[package]]
 name = "predicant-witness"
 version = "0.1.0"
 dependencies = [

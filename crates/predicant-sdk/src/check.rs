@@ -18,6 +18,10 @@ use unicode_normalization::UnicodeNormalization;
 use crate::state_web::{web_result, Cmp, JsonSelect, JsonTest, WebCheck};
 
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// The most bytes of the found value a statement carries (the on-chain limit).
+pub const MAX_EXTRACTED_BYTES: usize = 64;
+/// Exponents beyond this make a number unreadable (MALFORMED), never equal.
+const MAX_EXPONENT: i64 = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
@@ -32,8 +36,8 @@ fn out(result: u8, extracted: impl Into<String>, reason: impl Into<String>) -> O
 }
 
 fn clip(s: &str) -> String {
-    // At most 96 bytes, on a character boundary.
-    let mut end = s.len().min(96);
+    // At most MAX_EXTRACTED_BYTES bytes, on a character boundary.
+    let mut end = s.len().min(MAX_EXTRACTED_BYTES);
     while !s.is_char_boundary(end) {
         end -= 1;
     }
@@ -84,6 +88,9 @@ pub fn evaluate(check: &WebCheck, status: u16, content_type: Option<&str>, body:
                 };
                 match select_value(&doc, &g.select) {
                     Ok(v) if v.same_as(&want) => {}
+                    Ok(v) if v.compare(&want).is_none() => {
+                        return out(web_result::MALFORMED, "", "guard: a number's exponent is out of range")
+                    }
                     Ok(v) => return out(web_result::MALFORMED, "", format!("not final yet: guard is {}", v.canonical())),
                     Err(e) => return out(web_result::MALFORMED, "", format!("guard: {e}")),
                 }
@@ -106,11 +113,19 @@ pub fn select_value<'a>(doc: &'a Json, select: &JsonSelect) -> Result<&'a Json, 
             let Some(Json::Array(items)) = doc.pointer(array) else {
                 return Err(format!("no array at {}", if array.is_empty() { "the top level" } else { array }));
             };
-            let mut hits = items.iter().filter(|it| it.pointer(key).is_some_and(|v| v.same_as(&want)));
-            let item = hits.next().ok_or_else(|| format!("no item in {array} with {key} = {key_value}"))?;
-            if hits.next().is_some() {
-                return Err(format!("more than one item in {array} with {key} = {key_value}"));
+            let mut hit = None;
+            for it in items {
+                let Some(v) = it.pointer(key) else { continue };
+                match v.compare(&want) {
+                    Some(true) if hit.is_some() => {
+                        return Err(format!("more than one item in {array} with {key} = {key_value}"))
+                    }
+                    Some(true) => hit = Some(it),
+                    Some(false) => {}
+                    None => return Err(format!("an item in {array} has an unreadable number at {key}")),
+                }
             }
+            let item = hit.ok_or_else(|| format!("no item in {array} with {key} = {key_value}"))?;
             item.pointer(field).ok_or_else(|| format!("the matching item has nothing at {field}"))
         }
     }
@@ -124,10 +139,10 @@ fn apply_test(found: &Json, test: &JsonTest) -> Outcome {
                 Err(e) => return out(web_result::MALFORMED, "", format!("rule value is not JSON: {e}")),
             };
             let shown = found.canonical();
-            if found.same_as(&want) {
-                out(web_result::HOLDS, shown, "")
-            } else {
-                out(web_result::DOES_NOT_HOLD, shown, "")
+            match found.compare(&want) {
+                Some(true) => out(web_result::HOLDS, shown, ""),
+                Some(false) => out(web_result::DOES_NOT_HOLD, shown, ""),
+                None => out(web_result::MALFORMED, shown, "a number's exponent is out of range"),
             }
         }
         JsonTest::Number { cmp, value, decimals, allow_string } => {
@@ -162,9 +177,15 @@ fn cmp_holds(c: Cmp, a: i128, b: i128) -> bool {
 }
 
 fn decode(content_type: Option<&str>, body: &[u8]) -> Result<String, String> {
+    // The parameter name is case-insensitive and may have spaces around '='.
     let charset = content_type
-        .and_then(|ct| ct.split(';').map(str::trim).find_map(|p| p.strip_prefix("charset=")))
-        .map(|c| c.trim_matches('"').to_ascii_lowercase());
+        .and_then(|ct| {
+            ct.split(';').find_map(|p| {
+                let (name, value) = p.split_once('=')?;
+                name.trim().eq_ignore_ascii_case("charset").then(|| value.trim())
+            })
+        })
+        .map(|c| c.trim_matches('"').trim().to_ascii_lowercase());
     let text = match charset.as_deref() {
         None | Some("utf-8") | Some("utf8") => {
             let b = body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(body);
@@ -258,7 +279,9 @@ fn decode_entities(s: &str) -> String {
     while let Some(p) = rest.find('&') {
         out.push_str(&rest[..p]);
         rest = &rest[p..];
-        let end = rest[..rest.len().min(12)].find(';');
+        // Search bytes, not a str slice: byte 12 may fall inside a multi-byte
+        // character. ';' is ASCII, so wherever it is found is a char boundary.
+        let end = rest.as_bytes()[..rest.len().min(12)].iter().position(|&b| b == b';');
         let decoded = end.and_then(|e| {
             let ent = &rest[1..e];
             let ch = match ent {
@@ -326,14 +349,42 @@ impl Json {
     }
 
     /// Value equality; numbers compare by exact decimal value (1.50 == 1.5).
+    /// A number that can't be read (exponent out of range) is never equal to
+    /// anything; use [`Json::compare`] to tell that apart from "different".
     pub fn same_as(&self, other: &Json) -> bool {
+        self.compare(other) == Some(true)
+    }
+
+    /// Value equality, or `None` when a number met on the way is unreadable
+    /// (its exponent is beyond ±1000), which a check reports as MALFORMED.
+    pub fn compare(&self, other: &Json) -> Option<bool> {
         match (self, other) {
-            (Json::Number(a), Json::Number(b)) => decimal_eq(a, b),
-            (Json::Array(a), Json::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_as(y)),
-            (Json::Object(a), Json::Object(b)) => {
-                a.len() == b.len() && a.iter().all(|(k, v)| b.iter().any(|(k2, v2)| k == k2 && v.same_as(v2)))
+            (Json::Number(a), Json::Number(b)) => Some(decimal_norm(a)? == decimal_norm(b)?),
+            (Json::Array(a), Json::Array(b)) => {
+                if a.len() != b.len() {
+                    return Some(false);
+                }
+                let mut eq = true;
+                for (x, y) in a.iter().zip(b) {
+                    eq &= x.compare(y)?;
+                }
+                Some(eq)
             }
-            _ => self == other,
+            (Json::Object(a), Json::Object(b)) => {
+                if a.len() != b.len() {
+                    return Some(false);
+                }
+                // Keys are unique (duplicates are refused when parsing).
+                let mut eq = true;
+                for (k, v) in a {
+                    match b.iter().find(|(k2, _)| k2 == k) {
+                        Some((_, v2)) => eq &= v.compare(v2)?,
+                        None => eq = false,
+                    }
+                }
+                Some(eq)
+            }
+            _ => Some(self == other),
         }
     }
 
@@ -356,22 +407,30 @@ impl Json {
     }
 }
 
-fn decimal_eq(a: &str, b: &str) -> bool {
-    fn norm(s: &str) -> (bool, String, String, i64) {
-        let (neg, s) = s.strip_prefix('-').map(|r| (true, r)).unwrap_or((false, s));
-        let (mant, exp) = match s.find(['e', 'E']) {
-            Some(i) => (&s[..i], s[i + 1..].parse::<i64>().unwrap_or(0)),
-            None => (s, 0),
-        };
-        let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
-        let digits = format!("{int}{frac}");
-        let point = int.len() as i64 + exp;
-        let lead = digits.len() - digits.trim_start_matches('0').len();
-        let d = digits.trim_start_matches('0').trim_end_matches('0').to_string();
-        let neg = neg && !d.is_empty();
-        (neg, d.clone(), String::new(), if d.is_empty() { 0 } else { point - lead as i64 })
+/// A JSON number as (negative, significant digits, decimal point position),
+/// or `None` if its exponent is unreadable or beyond ±MAX_EXPONENT.
+fn decimal_norm(s: &str) -> Option<(bool, String, i64)> {
+    let (neg, s) = s.strip_prefix('-').map(|r| (true, r)).unwrap_or((false, s));
+    let (mant, exp) = match s.find(['e', 'E']) {
+        Some(i) => (&s[..i], s[i + 1..].parse::<i64>().ok()?),
+        None => (s, 0),
+    };
+    if !(-MAX_EXPONENT..=MAX_EXPONENT).contains(&exp) {
+        return None;
     }
-    norm(a) == norm(b)
+    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    let digits = format!("{int}{frac}");
+    let point = i64::try_from(int.len()).ok()?.checked_add(exp)?;
+    let lead = i64::try_from(digits.len() - digits.trim_start_matches('0').len()).ok()?;
+    let d = digits.trim_start_matches('0').trim_end_matches('0').to_string();
+    let neg = neg && !d.is_empty();
+    let pos = if d.is_empty() { 0 } else { point.checked_sub(lead)? };
+    Some((neg, d, pos))
+}
+
+#[cfg(test)]
+fn decimal_eq(a: &str, b: &str) -> bool {
+    matches!((decimal_norm(a), decimal_norm(b)), (Some(x), Some(y)) if x == y)
 }
 
 pub fn parse_json(s: &str) -> Result<Json, String> {
@@ -544,6 +603,7 @@ impl Parser<'_> {
     fn object(&mut self) -> Result<Json, String> {
         self.i += 1;
         let mut fields: Vec<(String, Json)> = vec![];
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         self.ws();
         if self.peek() == Some(b'}') {
             self.i += 1;
@@ -555,7 +615,7 @@ impl Parser<'_> {
                 return Err(format!("expected a key at byte {}", self.i));
             }
             let k = self.string()?;
-            if fields.iter().any(|(e, _)| *e == k) {
+            if !seen.insert(k.clone()) {
                 return Err(format!("duplicate key {k:?}"));
             }
             self.ws();
@@ -692,6 +752,73 @@ mod tests {
         let block = "<html><body><h1>Checking your browser</h1></body></html>";
         assert_eq!(ev(&vis("Winners announced", false)), web_result::DOES_NOT_HOLD);
         assert_eq!(evaluate(&vis("Winners announced", false), 200, Some("text/html"), block.as_bytes()).result, web_result::MALFORMED);
+    }
+
+    #[test]
+    fn entities_next_to_multibyte_text_do_not_panic() {
+        // Byte 12 after '&' falls inside 'é' (2 bytes each): must not slice there.
+        assert_eq!(decode_entities("&amp;éééé"), "&éééé");
+        assert_eq!(decode_entities("&ééééééé;"), "&ééééééé;");
+        assert_eq!(decode_entities("a &😀😀😀 b"), "a &😀😀😀 b");
+        assert_eq!(decode_entities("x &#233; &#xE9; &lt;"), "x é é <");
+        let html = "<p>Caf&eacute;éééééé open &amp;éééé</p>";
+        let c = WebCheck::TextContains { text: "open".into(), marker: "open".into(), visible: true, case_insensitive: false };
+        assert_eq!(evaluate(&c, 200, Some("text/html"), html.as_bytes()).result, web_result::HOLDS);
+    }
+
+    #[test]
+    fn huge_exponents_are_unreadable_never_equal() {
+        assert!(decimal_eq("1e3", "1000"));
+        assert!(decimal_eq("1E+3", "1000.0"));
+        assert!(decimal_eq("-2.5e-1", "-0.25"));
+        assert!(decimal_eq("1e1000", "10e999"));
+        // Out of i64 range: used to parse as exponent 0 and equal 1.
+        assert!(!decimal_eq("1e9223372036854775808", "1"));
+        assert!(!decimal_eq("1e9223372036854775807", "1e9223372036854775807"), "overflow would panic; now unreadable");
+        assert!(!decimal_eq("1e-9223372036854775808", "1e-9223372036854775808"));
+        assert!(!decimal_eq("1e1001", "1e1001"));
+        let body = r#"{"n": 1e9223372036854775808, "ok": 1, "list": [{"id": 1e99999, "v": 1}, {"id": 2, "v": 2}]}"#;
+        assert_eq!(ev(&je("/n", "1"), body), web_result::MALFORMED);
+        assert_eq!(ev(&je("/n", "2"), body), web_result::MALFORMED);
+        assert_eq!(ev(&je("/ok", "1e9223372036854775808"), body), web_result::MALFORMED, "the rule's own value too");
+        assert_eq!(ev(&je("/ok", "1e0"), body), web_result::HOLDS);
+        assert_eq!(ev(&find("/list", "/id", "2", "/v", "2"), body), web_result::MALFORMED, "an unreadable key may hide a second match");
+        assert_eq!(ev(&jn("/n", Cmp::Gt, 0, 0, false), body), web_result::MALFORMED);
+    }
+
+    #[test]
+    fn many_keys_parse_and_duplicates_are_refused() {
+        let mut body = String::from("{");
+        for i in 0..50_000 {
+            body += &format!("\"k{i}\":{i},");
+        }
+        body += "\"last\":true}";
+        assert_eq!(ev(&je("/k49999", "49999"), &body), web_result::HOLDS);
+        let dup = body.replacen("\"last\"", "\"k7\"", 1);
+        assert_eq!(ev(&je("/k1", "1"), &dup), web_result::MALFORMED);
+    }
+
+    #[test]
+    fn charset_parameter_is_case_insensitive() {
+        let latin1 = b"caf\xe9 open";
+        let c = WebCheck::TextContains { text: "café".into(), marker: "open".into(), visible: false, case_insensitive: false };
+        for ct in ["text/plain; charset=iso-8859-1", "text/plain; Charset=ISO-8859-1", "text/plain;CHARSET = \"iso-8859-1\"", "text/plain ; charset= iso-8859-1 "] {
+            assert_eq!(evaluate(&c, 200, Some(ct), latin1).result, web_result::HOLDS, "{ct}");
+        }
+        // Without the charset it is (invalid) UTF-8.
+        assert_eq!(evaluate(&c, 200, Some("text/plain"), latin1).result, web_result::MALFORMED);
+        assert_eq!(decode(Some("text/plain; CharSet=UTF-8"), "é".as_bytes()).unwrap(), "é");
+    }
+
+    #[test]
+    fn extracted_is_clipped_to_64_bytes_on_a_char_boundary() {
+        assert_eq!(MAX_EXTRACTED_BYTES, 64);
+        assert_eq!(clip(&"a".repeat(100)).len(), 64);
+        let s = format!("{}é", "a".repeat(63)); // 'é' straddles byte 64
+        assert_eq!(clip(&s), "a".repeat(63));
+        let long = "x".repeat(90);
+        let c = WebCheck::TextContains { text: long.clone(), marker: "x".into(), visible: false, case_insensitive: false };
+        assert_eq!(evaluate(&c, 200, None, long.as_bytes()).extracted.len(), 64);
     }
 
     #[test]

@@ -108,7 +108,6 @@ pub mod predicant {
         resolve::redeem(ctx, yes, no)
     }
 
-    /// Question markets: propose an outcome (round 0) or dispute with twice the bond (later rounds).
     /// Register a witness key (with proof that the caller holds it) and its SOL stake.
     pub fn register_witness(
         ctx: Context<RegisterWitness>,
@@ -117,16 +116,17 @@ pub mod predicant {
         name: String,
         endpoint: String,
         stake: u64,
+        max_obligation_secs: u32,
     ) -> Result<()> {
-        witness::register_witness(ctx, address, proof, name, endpoint, stake)
+        witness::register_witness(ctx, address, proof, name, endpoint, stake, max_obligation_secs)
     }
 
     pub fn add_stake(ctx: Context<ManageWitness>, amount: u64) -> Result<()> {
         witness::add_stake(ctx, amount)
     }
 
-    pub fn update_witness(ctx: Context<ManageWitness>, name: String, endpoint: String) -> Result<()> {
-        witness::update_witness(ctx, name, endpoint)
+    pub fn update_witness(ctx: Context<ManageWitness>, name: String, endpoint: String, max_obligation_secs: u32) -> Result<()> {
+        witness::update_witness(ctx, name, endpoint, max_obligation_secs)
     }
 
     /// Stop attesting; the stake unlocks after the unbonding period.
@@ -162,8 +162,8 @@ pub mod predicant {
         web::observe_web(ctx, host_hash, claim, sightings)
     }
 
-    /// During the contradiction window, post opposite evidence from the same
-    /// moment with a matching bond. Opens a re-check period.
+    /// During the challenge window, post f + 1 listed witnesses' opposite
+    /// readings from the same minute: the market will settle INVALID.
     pub fn contradict_web<'info>(
         ctx: Context<'info, ContradictWeb<'info>>,
         host_hash: [u8; 32],
@@ -172,43 +172,9 @@ pub mod predicant {
         web::contradict_web(ctx, host_hash, sightings)
     }
 
-    /// During a re-check, post fresh evidence agreeing with the claim or the challenge.
-    pub fn recheck_web<'info>(
-        ctx: Context<'info, RecheckWeb<'info>>,
-        host_hash: [u8; 32],
-        result: u8,
-        sightings: Vec<state::Sighting>,
-    ) -> Result<()> {
-        web::recheck_web(ctx, host_hash, result, sightings)
-    }
-
-    /// After settlement, collect a claim or challenge bond (returned or won).
-    pub fn collect_bond(ctx: Context<CollectBond>) -> Result<()> {
-        web::collect_bond(ctx)
-    }
-
-    /// Count a witness-signed sighting of a web source (once per statement).
-    pub fn report_source<'info>(
-        ctx: Context<'info, ReportSource<'info>>,
-        host_hash: [u8; 32],
-        digest: [u8; 32],
-        statement: state::WebStatement,
-        sig: [u8; 65],
-    ) -> Result<()> {
-        source::report_source(ctx, host_hash, digest, statement, sig)
-    }
-
-    /// Two registered witnesses saw different things from the same source within a minute.
-    pub fn report_disagreement<'info>(
-        ctx: Context<'info, ReportDisagreement<'info>>,
-        host_hash: [u8; 32],
-        pair: [u8; 32],
-        a: state::WebStatement,
-        sig_a: [u8; 65],
-        b: state::WebStatement,
-        sig_b: [u8; 65],
-    ) -> Result<()> {
-        source::report_disagreement(ctx, host_hash, pair, a, sig_a, b, sig_b)
+    /// Pay a listed witness its fixed fee for one timely signed reading (any result).
+    pub fn pay_witness(ctx: Context<PayWitness>, address: [u8; 20], result: u8, sighting: state::Sighting) -> Result<()> {
+        web::pay_witness(ctx, address, result, sighting)
     }
 
     /// After a market settled YES, the source no longer shows what settled it.

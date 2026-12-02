@@ -44,6 +44,14 @@ pub fn group_price(net: i128, cost: Fx, mid_price: Fx) -> GroupPrice {
     GroupPrice { num: num.to_num::<u128>(), den: E12 }
 }
 
+/// A side's per-share price on the 1e-12 grid, rounded in the market's
+/// favour: up when the side buys on net, down when it sells on net.
+pub fn side_price(net: i128, p: Fx) -> GroupPrice {
+    let scaled = p.max(Fx::ZERO).min(Fx::ONE) * Fx::from_num(E12 as u64);
+    let num = if net < 0 { scaled.floor() } else { scaled.ceil() };
+    GroupPrice { num: num.to_num::<u128>(), den: E12 }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClearError {
     /// The order at this index does not meet its limit at the clearing price.
@@ -139,9 +147,11 @@ fn evaluate(state: &lmsr::State, orders: &[Order], mask: u32, fee_rate_bps: u16)
             d_no += s;
         }
     }
-    let split = lmsr::split(state, d_yes, d_no);
-    let price_yes = group_price(d_yes, split.yes, split.mid_price_yes);
-    let price_no = group_price(d_no, split.no, Fx::ONE - split.mid_price_yes);
+    // One price for the batch: YES at p, NO at 1 − p, each rounded against
+    // its group (up for net buyers, down for net sellers).
+    let p = lmsr::net_price_yes(state, d_yes - d_no);
+    let price_yes = side_price(d_yes, p);
+    let price_no = side_price(d_no, Fx::ONE - p);
     let mut c = Clearing {
         fills: vec![Fill::default(); n],
         d_yes,
@@ -252,12 +262,17 @@ pub fn find_mask(state: &lmsr::State, orders: &[Order], fee_rate_bps: u16) -> (u
             Ok((_, v)) => v,
             Err(_) => break,
         };
-        // The group of the first unmet order.
-        let g = orders[violators.trailing_zeros() as usize];
+        // The first group, in a fixed order (YES buys, YES sells, NO buys,
+        // NO sells), that has an unmet limit — never "whichever arrived first".
+        let groups = [(side::YES, true), (side::YES, false), (side::NO, true), (side::NO, false)];
+        let (g_side, g_buy) = *groups
+            .iter()
+            .find(|(sd, buy)| (0..orders.len()).any(|j| violators & (1u32 << j) != 0 && orders[j].side == *sd && orders[j].is_buy == *buy))
+            .expect("a violator belongs to some group");
         let mut members: Vec<usize> = (0..orders.len())
-            .filter(|&j| !left_out(mask, j) && orders[j].side == g.side && orders[j].is_buy == g.is_buy)
+            .filter(|&j| !left_out(mask, j) && orders[j].side == g_side && orders[j].is_buy == g_buy)
             .collect();
-        // Loosest first, strictest last (stable on ties).
+        // Loosest first, strictest last.
         members.sort_by(|&a, &b| {
             if stricter(&orders[a], &orders[b]) {
                 core::cmp::Ordering::Greater
@@ -267,6 +282,12 @@ pub fn find_mask(state: &lmsr::State, orders: &[Order], fee_rate_bps: u16) -> (u
                 core::cmp::Ordering::Equal
             }
         });
+        // Orders with the same per-share limit are kept or left out together,
+        // so arrival order never decides between them: a cut may only fall
+        // where the limit changes.
+        let cuts: Vec<usize> = (0..members.len())
+            .filter(|&i| i == 0 || stricter(&orders[members[i]], &orders[members[i - 1]]))
+            .collect();
         let drop_mask = |keep: usize| members[keep..].iter().fold(0u32, |m, &j| m | (1u32 << j));
         let group_ok = |keep: usize| -> bool {
             match evaluate(state, orders, mask | drop_mask(keep), fee_rate_bps) {
@@ -274,16 +295,17 @@ pub fn find_mask(state: &lmsr::State, orders: &[Order], fee_rate_bps: u16) -> (u
                 Err(_) => false,
             }
         };
-        // Largest `keep` in [0, len) whose loosest `keep` orders all fill.
-        let (mut lo, mut hi) = (0usize, members.len() - 1);
+        // The largest cut whose kept (loosest) orders all fill; cut 0 keeps none.
+        let (mut lo, mut hi) = (0usize, cuts.len() - 1);
         while lo < hi {
             let mid = (lo + hi + 1) / 2;
-            if group_ok(mid) {
+            if group_ok(cuts[mid]) {
                 lo = mid;
             } else {
                 hi = mid - 1;
             }
         }
+        let lo = cuts[lo];
         mask |= drop_mask(lo);
     }
     // Could not settle on a set: leave everything out (always clears).
@@ -298,6 +320,54 @@ mod tests {
 
     fn order(side: u8, is_buy: bool, shares: u64, limit: u64) -> Order {
         Order { owner: Pubkey::new_unique(), side, is_buy, shares, limit, state: order_state::PENDING, amount: 0, fee: 0 }
+    }
+
+    #[test]
+    fn complete_sets_cannot_be_sold_into_a_batch_for_profit() {
+        // A large pending YES buy; an attacker mints 1,000 complete sets (cost
+        // 1,000) and sells both sides into the same batch.
+        let s = lmsr::State { q_yes: 0, q_no: 0, b: 100_000_000 };
+        let orders = vec![
+            order(side::YES, true, 1_000_000_000, 2_000_000_000),
+            order(side::YES, false, 1_000_000_000, 0),
+            order(side::NO, false, 1_000_000_000, 0),
+        ];
+        let c = clear(&s, &orders, 0, 0).unwrap();
+        assert!(c.price_yes.num + c.price_no.num <= E12, "YES + NO price {} > 1", c.price_yes.num + c.price_no.num);
+        let proceeds = c.fills[1].amount as u128 + c.fills[2].amount as u128;
+        assert!(proceeds <= 1_000_000_000, "selling a complete set pays {proceeds} > 1,000,000,000");
+        // The victim pays what it would have paid alone.
+        let alone = clear(&s, &orders[..1], 0, 0).unwrap();
+        assert!(c.fills[0].amount.abs_diff(alone.fills[0].amount) <= 1);
+        // And the market still collects at least the LMSR cost of the batch.
+        let exact = lmsr::cost(&s.shifted(0, -1_000_000_000)) - lmsr::cost(&s);
+        let net_in = c.buys_total as i128 - c.sells_total as i128;
+        assert!(net_in as f64 >= exact.to_num::<f64>() - 1.0);
+    }
+
+    #[test]
+    fn exclusions_do_not_depend_on_arrival_order() {
+        // Two YES buys with the same per-share limit (0.60): 100 shares and 1 share.
+        let s = lmsr::State { q_yes: 0, q_no: 0, b: 100_000_000 };
+        let big = order(side::YES, true, 100_000_000, 60_000_000);
+        let small = order(side::YES, true, 1_000_000, 600_000);
+        let (m1, c1) = find_mask(&s, &[big, small], 0);
+        let (m2, c2) = find_mask(&s, &[small, big], 0);
+        assert_eq!(m1.count_ones(), m2.count_ones());
+        assert_eq!((c1.filled, c1.price_yes), (c2.filled, c2.price_yes));
+        // Mixed groups violating at once: shuffled batches clear the same way.
+        let a = vec![
+            order(side::YES, true, 30_000_000, 18_000_000),
+            order(side::NO, true, 30_000_000, 12_000_000),
+            order(side::YES, false, 10_000_000, 6_000_000),
+            order(side::NO, true, 5_000_000, 3_000_000),
+            order(side::YES, true, 5_000_000, 3_000_000),
+        ];
+        let mut b = a.clone();
+        b.reverse();
+        let (_, ca) = find_mask(&s, &a, 200);
+        let (_, cb) = find_mask(&s, &b, 200);
+        assert_eq!((ca.filled, ca.price_yes, ca.price_no, ca.fees_total), (cb.filled, cb.price_yes, cb.price_no, cb.fees_total));
     }
 
     #[test]

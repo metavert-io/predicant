@@ -8,11 +8,22 @@
 //! The signing key comes from `PREDICANT_WITNESS_KEY` (64 hex characters);
 //! pass it with `secret exec`, never on the command line. Listens on
 //! 127.0.0.1 unless told otherwise; publish it through a reverse proxy.
+//!
+//! **Never run the same key in two places at once.** The one-statement-per-
+//! second rule is kept by this process; two processes (or two machines) with
+//! one key can each sign a different statement about the same URL, check and
+//! second, and that is equivocation the key's stake is slashed for. On one
+//! machine the service takes an exclusive lock per key in
+//! `$PREDICANT_WITNESS_STATE_DIR` (default `~/.local/state/predicant-witness`,
+//! one `<address>.lock` file each) and refuses to start if another instance
+//! holds it; nothing can enforce this across machines, so don't copy a key.
 
 mod fetch;
 
 use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
 use std::net::SocketAddr;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -78,6 +89,93 @@ struct AttestReq {
 
 fn now_secs() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// How long to wait for the wall clock to pass a second already signed in
+/// before giving up (it only takes this long if the clock went backwards).
+const MAX_CLOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// Wait until the wall clock reads a second later than `after`, and return
+/// that second. Statements are never dated ahead of the real time, so the last
+/// second signed in never runs ahead of the clock either.
+async fn second_after(after: i64) -> Option<i64> {
+    let start = tokio::time::Instant::now();
+    loop {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let secs = now.as_secs() as i64;
+        if secs > after {
+            return Some(secs);
+        }
+        if start.elapsed() > MAX_CLOCK_WAIT {
+            return None;
+        }
+        // Sleep to just past the next second boundary.
+        let to_next = Duration::from_nanos(1_000_000_000 - u64::from(now.subsec_nanos())) + Duration::from_millis(5);
+        tokio::time::sleep(to_next).await;
+    }
+}
+
+/// Entries older than this are dropped from the per-host and per-(url, check)
+/// maps. Far longer than any wait or request, so a second that might still be
+/// signed in is never forgotten.
+const FORGET_AFTER_SECS: i64 = 600;
+
+/// Drop per-(url, check) seconds and per-host times nobody is using and that
+/// are older than FORGET_AFTER_SECS.
+async fn prune(app: &App) {
+    let cutoff = now_secs() - FORGET_AFTER_SECS;
+    for s in &app.signers {
+        // Holding the map lock, a count of 1 means no request holds the entry
+        // or can pick it up until we are done.
+        s.last_second.lock().await.retain(|_, v| {
+            Arc::strong_count(v) > 1 || v.try_lock().map(|last| *last >= cutoff).unwrap_or(true)
+        });
+    }
+    let old = Duration::from_secs(FORGET_AFTER_SECS as u64);
+    app.host_last.lock().await.retain(|_, v| {
+        Arc::strong_count(v) > 1 || v.try_lock().map(|last| last.elapsed() < old).unwrap_or(true)
+    });
+}
+
+/// Take an exclusive lock on `<dir>/<address>.lock` for each key, so a second
+/// instance with the same key on this machine refuses to start. The locks are
+/// held for as long as the returned files are open (the whole process).
+fn lock_keys(dir: &FsPath, addresses: &[String]) -> Result<Vec<File>> {
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let mut held = Vec::new();
+    for a in addresses {
+        let path = dir.join(format!("{a}.lock"));
+        let mut f = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        match f.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => bail!(
+                "witness {a} is already running here (lock {} is held): never run one key twice",
+                path.display()
+            ),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e).with_context(|| format!("locking {}", path.display())),
+        }
+        use std::io::Write;
+        f.set_len(0)?;
+        let _ = writeln!(f, "{}", std::process::id());
+        held.push(f);
+    }
+    Ok(held)
+}
+
+fn state_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("PREDICANT_WITNESS_STATE_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(d);
+    }
+    match std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        Some(h) => PathBuf::from(h).join(".local/state/predicant-witness"),
+        None => std::env::temp_dir().join("predicant-witness"),
+    }
 }
 
 fn err(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<Value>) {
@@ -156,11 +254,9 @@ async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode
     };
     let slot_lock = signer.last_second.lock().await.entry(digest).or_insert_with(|| Arc::new(Mutex::new(0))).clone();
     let mut last = slot_lock.lock().await;
-    let mut fetched_at = now_secs();
-    if fetched_at <= *last {
-        tokio::time::sleep(Duration::from_millis(1_050)).await;
-        fetched_at = now_secs().max(*last + 1);
-    }
+    let Some(mut fetched_at) = second_after(*last).await else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "the clock went backwards; try again shortly");
+    };
     *last = fetched_at;
 
     let attempt = |proxy: Option<String>| {
@@ -179,23 +275,37 @@ async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode
         Err(m) => return err(StatusCode::BAD_REQUEST, m),
     };
     // Blocked or unreachable from here: try once more by the fallback route.
-    // Only the attempt that is signed counts; its own second is the fetch time.
+    // Only the attempt that is signed counts, and the retry gets its own
+    // second: wait for the clock to reach it first, so the signed time is
+    // never ahead of when the page was actually fetched.
     if (failure.is_some() || fetch::looks_blocked(status)) && app.fallback_proxy.is_some() {
-        let t = now_secs().max(fetched_at + 1);
-        if let Ok(r) = attempt(app.fallback_proxy.clone()).await {
-            if r.3.is_none() {
-                (status, content_type, body, failure) = r;
-                fetched_at = t;
-                *last = fetched_at;
-                via = "fallback";
+        if let Some(t) = second_after(fetched_at).await {
+            if let Ok(r) = attempt(app.fallback_proxy.clone()).await {
+                if r.3.is_none() {
+                    (status, content_type, body, failure) = r;
+                    fetched_at = t;
+                    *last = fetched_at;
+                    via = "fallback";
+                }
             }
         }
     }
-    let outcome = match &failure {
-        Some(m) => predicant_sdk::check::Outcome { result: web_result::FETCH_FAILED, extracted: String::new(), reason: m.clone() },
-        None => evaluate(&check, status, content_type.as_deref(), &body),
+    // Checking a 2 MB page is CPU work: keep it off the async workers.
+    let eval_check = check.clone();
+    let evaluated = tokio::task::spawn_blocking(move || {
+        let outcome = match &failure {
+            Some(m) => predicant_sdk::check::Outcome { result: web_result::FETCH_FAILED, extracted: String::new(), reason: m.clone() },
+            None => evaluate(&eval_check, status, content_type.as_deref(), &body),
+        };
+        let content_sha256: [u8; 32] = Sha256::digest(&body).into();
+        (outcome, content_sha256)
+    })
+    .await;
+    let Ok((outcome, content_sha256)) = evaluated else {
+        drop(last);
+        tracing::error!(witness = index, host, "check engine failed");
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "the check could not be applied");
     };
-    let content_sha256: [u8; 32] = Sha256::digest(&body).into();
     let statement = WebStatement {
         version: 2,
         url: req.url.clone(),
@@ -269,9 +379,11 @@ async fn main() -> Result<()> {
     if !cli.bind.ip().is_loopback() && !cli.public {
         bail!("refusing to listen on {} without --public", cli.bind);
     }
+    let addresses: Vec<String> = signers.iter().map(|s| witness::address_hex(&s.address)).collect();
+    let dir = state_dir();
+    let _locks = lock_keys(&dir, &addresses)?;
     // Never sign within the second the previous process might have signed in.
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    let addresses: Vec<String> = signers.iter().map(|s| witness::address_hex(&s.address)).collect();
     let app = Arc::new(App {
         signers,
         name: cli.name,
@@ -279,6 +391,16 @@ async fn main() -> Result<()> {
         host_last: Mutex::new(HashMap::new()),
         global: Semaphore::new(16),
     });
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            loop {
+                tick.tick().await;
+                prune(&app).await;
+            }
+        });
+    }
     let router = Router::new()
         .route("/identity", get(identity_all))
         .route("/health", get(|| async { "ok" }))
@@ -287,7 +409,79 @@ async fn main() -> Result<()> {
         .route("/w/{index}/attest", post(attest))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(cli.bind).await?;
-    tracing::info!(witnesses = ?addresses, bind = %cli.bind, "witness listening");
+    tracing::info!(witnesses = ?addresses, bind = %cli.bind, locks = %dir.display(), "witness listening");
     axum::serve(listener, router).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app_with_one_signer() -> App {
+        let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
+        let address = witness::address_of(key.verifying_key());
+        App {
+            signers: vec![Signer { key, address, last_second: Mutex::new(HashMap::new()) }],
+            name: "t".into(),
+            fallback_proxy: None,
+            host_last: Mutex::new(HashMap::new()),
+            global: Semaphore::new(1),
+        }
+    }
+
+    #[tokio::test]
+    async fn second_after_never_runs_ahead_of_the_clock() {
+        let now = now_secs();
+        let t = second_after(now).await.unwrap();
+        assert!(t > now);
+        assert!(t <= now_secs(), "the chosen second has been reached by the wall clock");
+        let past = second_after(now - 10).await.unwrap();
+        assert!(past >= now && past <= now_secs(), "a second already passed returns at once");
+    }
+
+    #[tokio::test]
+    async fn prune_forgets_only_old_unused_entries() {
+        let app = app_with_one_signer();
+        let now = now_secs();
+        let held = Arc::new(Mutex::new(0i64));
+        {
+            let mut m = app.signers[0].last_second.lock().await;
+            m.insert([1; 32], Arc::new(Mutex::new(0))); // old: forgotten
+            m.insert([2; 32], Arc::new(Mutex::new(now - 30))); // recent: kept
+            m.insert([3; 32], held.clone()); // old but in use: kept
+            m.insert([4; 32], Arc::new(Mutex::new(now - FORGET_AFTER_SECS - 1))); // just past: forgotten
+        }
+        {
+            let mut h = app.host_last.lock().await;
+            h.insert("new.example".into(), Arc::new(Mutex::new(tokio::time::Instant::now())));
+            let old = tokio::time::Instant::now().checked_sub(Duration::from_secs(FORGET_AFTER_SECS as u64 + 5));
+            if let Some(old) = old {
+                h.insert("old.example".into(), Arc::new(Mutex::new(old)));
+            }
+        }
+        prune(&app).await;
+        let m = app.signers[0].last_second.lock().await;
+        let mut keys: Vec<u8> = m.keys().map(|k| k[0]).collect();
+        keys.sort();
+        assert_eq!(keys, vec![2, 3]);
+        let h = app.host_last.lock().await;
+        assert!(h.contains_key("new.example") && !h.contains_key("old.example"));
+        drop(held);
+    }
+
+    #[test]
+    fn one_key_cannot_be_locked_twice() {
+        let dir = std::env::temp_dir().join(format!("predicant-witness-lock-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let a = vec!["0xaa".to_string(), "0xbb".to_string()];
+        let held = lock_keys(&dir, &a).unwrap();
+        let e = lock_keys(&dir, &a[1..]).unwrap_err().to_string();
+        assert!(e.contains("already running"), "{e}");
+        assert!(lock_keys(&dir, &["0xcc".to_string()]).is_ok(), "other keys are free");
+        assert_eq!(std::fs::read_to_string(dir.join("0xaa.lock")).unwrap().trim(), std::process::id().to_string());
+        drop(held);
+        assert!(lock_keys(&dir, &a).is_ok(), "released when the holder exits");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

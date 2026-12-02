@@ -58,7 +58,6 @@ pub fn document() -> Value {
             "/v1/tx/observe": post("Post the deciding reading", &["observer", "market"], json!({"observer": s, "market": s, "price_update": s})),
             "/v1/tx/settle": post("Settle a market", &["settler", "market"], json!({"settler": s, "market": s})),
             "/v1/tx/redeem": post("Redeem all holdings in a settled market", &["owner", "market"], json!({"owner": s, "market": s})),
-            "/v1/tx/collect-bond": post("Collect a claim or challenge bond owed after a web-proof market settled", &["owner", "market"], json!({"owner": s, "market": s})),
             "/v1/faucet": {"post": {"summary": "Devnet only: receive 1,000 test USDC", "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"owner": s}}}}}, "responses": {"200": {"description": "Sent"}}}},
             "/v1/premium/history/{address}": {"get": {"summary": "Paid (x402 V2): full fill-by-fill history", "parameters": [path_param("address")], "responses": {"200": {"description": "History"}, "402": {"description": "Payment required; see the PAYMENT-REQUIRED header"}}}},
             "/v1/stream": {"get": {"summary": "WebSocket stream of market changes and program events", "responses": {"101": {"description": "Switching protocols"}}}},

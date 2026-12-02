@@ -17,8 +17,7 @@ const LOST: &str = "false";
 const CHALLENGE_SLOTS: u32 = 300;
 const GRACE: u32 = 3_600;
 const MAX_AGE: u32 = 300;
-/// The bond floor: 10 whole tokens (2% of these small vaults is less).
-const BOND: u64 = 10 * USDC;
+const WITNESS_FEE: u64 = USDC / 2;
 
 struct W {
     key: SigningKey,
@@ -26,13 +25,21 @@ struct W {
     operator: Keypair,
 }
 
-fn witness(h: &mut H, seed: u8) -> W {
+fn witness_with_horizon(h: &mut H, seed: u8, horizon: u32) -> W {
     let key = SigningKey::from_slice(&[seed; 32]).unwrap();
     let addr = address_of(key.verifying_key());
     let operator = h.user(0);
     let proof = registration_proof(&key, &operator.pubkey());
-    h.ok(&[ix::register_witness(&operator.pubkey(), addr, proof, &format!("Witness {seed}"), "https://w.example/attest", 500_000_000)], &operator, &[]);
+    h.ok(&[ix::register_witness(&operator.pubkey(), addr, proof, &format!("Witness {seed}"), "https://w.example/attest", 500_000_000, horizon)], &operator, &[]);
     W { key, addr, operator }
+}
+
+fn witness(h: &mut H, seed: u8) -> W {
+    witness_with_horizon(h, seed, 0)
+}
+
+fn witnesses(h: &mut H, n: u8) -> Vec<W> {
+    (1..=n).map(|i| witness(h, i)).collect()
 }
 
 /// "The home team won": only readable once the game is final.
@@ -47,7 +54,7 @@ fn check() -> WebCheck {
     }
 }
 
-fn spec(ws: &[&W], threshold: u8, close: i64, mode: WebMode) -> EventSpec {
+fn spec_with(ws: &[&W], threshold: u8, close: i64, mode: WebMode, observe_after: i64) -> EventSpec {
     EventSpec {
         version: 1,
         rule: Rule::WebProof {
@@ -58,20 +65,41 @@ fn spec(ws: &[&W], threshold: u8, close: i64, mode: WebMode) -> EventSpec {
             max_age_secs: MAX_AGE,
             grace_secs: GRACE,
             mode,
+            observe_after,
         },
         close_ts: close,
     }
 }
 
-fn params() -> MarketParams {
-    MarketParams { b: 50 * USDC, initial_price_bps: 5000, fee_bps: 0, batch_slots: 2, challenge_slots: CHALLENGE_SLOTS, keeper_bounty: USDC, max_vault: 0 }
+fn spec(ws: &[&W], threshold: u8, close: i64, mode: WebMode) -> EventSpec {
+    spec_with(ws, threshold, close, mode, 0)
 }
 
-fn market(h: &mut H, creator: &Keypair, ws: &[&W], threshold: u8, close: i64, mode: WebMode) -> MarketKeys {
+fn params() -> MarketParams {
+    MarketParams {
+        b: 50 * USDC,
+        initial_price_bps: 5000,
+        fee_bps: 0,
+        batch_slots: 5,
+        challenge_slots: CHALLENGE_SLOTS,
+        keeper_bounty: USDC,
+        max_vault: 0,
+        witness_fee: WITNESS_FEE,
+        clear_reward: 0,
+        clear_reserve: 0,
+        order_fee: 0,
+    }
+}
+
+fn create(h: &mut H, creator: &Keypair, s: EventSpec) -> MarketKeys {
     let usdc = h.usdc;
-    let (m, ixs) = ix::create_and_open(&creator.pubkey(), &spec(ws, threshold, close, mode), &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    let (m, ixs) = ix::create_and_open(&creator.pubkey(), &s, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
     h.ok(&ixs, creator, &[]);
     MarketKeys::from_market(m, &h.market(&m))
+}
+
+fn refs(ws: &[W]) -> Vec<&W> {
+    ws.iter().collect()
 }
 
 fn statement(fetched_at: i64, extracted: &str, result: u8, page: u8) -> WebStatement {
@@ -90,6 +118,18 @@ fn yes(w: &W, t: i64) -> Sighting {
 
 fn no(w: &W, t: i64) -> Sighting {
     sighting(w, t, LOST, web_result::DOES_NOT_HOLD)
+}
+
+fn claim(k: &MarketKeys, by: &Keypair, result: u8, readings: Vec<(&W, i64)>) -> anchor_lang::solana_program::instruction::Instruction {
+    let s = readings.iter().map(|(w, t)| if result == web_result::HOLDS { yes(w, *t) } else { no(w, *t) }).collect();
+    let who: Vec<[u8; 20]> = readings.iter().map(|(w, _)| w.addr).collect();
+    ix::observe_web(k, URL, &by.pubkey(), result, s, &who)
+}
+
+fn challenge(k: &MarketKeys, by: &Keypair, result: u8, readings: Vec<(&W, i64)>) -> anchor_lang::solana_program::instruction::Instruction {
+    let s = readings.iter().map(|(w, t)| if result == web_result::HOLDS { yes(w, *t) } else { no(w, *t) }).collect();
+    let who: Vec<[u8; 20]> = readings.iter().map(|(w, _)| w.addr).collect();
+    ix::contradict_web(k, URL, &by.pubkey(), s, &who)
 }
 
 fn settle_web(h: &mut H, k: &MarketKeys, by: &Keypair, bounty_owner: &anchor_lang::prelude::Pubkey) {
@@ -111,232 +151,239 @@ fn witness_state(h: &H, w: &W) -> predicant_sdk::Witness {
 }
 
 #[test]
-fn final_result_two_of_three_settles_yes_and_the_bond_comes_back() {
+fn three_of_four_settles_yes_and_tolerates_one_faulty_witness() {
     let mut h = H::new();
     let creator = h.user(1_000 * USDC);
-    let poster = h.user(20 * USDC);
-    let (w1, w2, w3) = (witness(&mut h, 1), witness(&mut h, 2), witness(&mut h, 3));
+    let poster = h.user(0);
+    let ws = witnesses(&mut h, 4);
     let close = NOW + 7_200;
-    let k = market(&mut h, &creator, &[&w1, &w2, &w3], 2, close, WebMode::FinalResult);
-    // The game ended early: final-result evidence counts before close.
+    let k = create(&mut h, &creator, spec(&refs(&ws), 3, close, WebMode::FinalResult));
     h.set_time(NOW + 100);
-    let obs = |s: Vec<Sighting>, who: &[[u8; 20]]| ix::observe_web(&k, URL, &poster.pubkey(), web_result::HOLDS, s, who);
-    // One witness is not enough; the same witness twice doesn't count twice.
-    h.fails_with(&[obs(vec![yes(&w1, NOW + 90)], &[w1.addr])], &poster, &[], "NotEnoughWitnesses");
-    assert!(h.send(&[obs(vec![yes(&w1, NOW + 90), yes(&w1, NOW + 91)], &[w1.addr, w1.addr])], &poster, &[]).is_err());
+    // One faulty witness can't claim on its own; two aren't enough either (n − f = 3).
+    h.fails_with(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 90)])], &poster, &[], "NotEnoughWitnesses");
+    h.fails_with(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 90), (&ws[1], NOW + 91)])], &poster, &[], "NotEnoughWitnesses");
     // A sighting signed as "did not hold" can't be passed off as "held".
-    let mut forged = no(&w1, NOW + 90);
+    let mut forged = no(&ws[0], NOW + 90);
     forged.extracted = WON.into();
-    h.fails_with(&[obs(vec![forged, yes(&w2, NOW + 92)], &[w1.addr, w2.addr])], &poster, &[], "NotEnoughWitnesses");
+    let who = [ws[0].addr, ws[1].addr, ws[2].addr];
+    h.fails_with(&[ix::observe_web(&k, URL, &poster.pubkey(), web_result::HOLDS, vec![forged, yes(&ws[1], NOW + 91), yes(&ws[2], NOW + 92)], &who)], &poster, &[], "NotEnoughWitnesses");
     // Fetched before the market existed.
-    h.fails_with(&[obs(vec![yes(&w1, NOW - 1), yes(&w2, NOW + 92)], &[w1.addr, w2.addr])], &poster, &[], "StatementTooOld");
-    // An outsider's signature doesn't count.
-    let outsider = W { key: SigningKey::from_slice(&[9u8; 32]).unwrap(), addr: [0u8; 20], operator: h.user(0) };
-    let alien = address_of(outsider.key.verifying_key());
-    h.fails_with(&[obs(vec![yes(&w1, NOW + 90), yes(&outsider, NOW + 91)], &[w1.addr, alien])], &poster, &[], "NotEnoughWitnesses");
-
-    // Two listed witnesses, each signing its own fetch (different times, different page hashes).
-    h.ok(&[obs(vec![yes(&w2, NOW + 88), yes(&w3, NOW + 95)], &[w2.addr, w3.addr])], &poster, &[]);
+    h.fails_with(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], NOW - 1), (&ws[1], NOW + 91), (&ws[2], NOW + 92)])], &poster, &[], "StatementTooOld");
+    // Three of four, each signing its own fetch: YES. The fourth witness can be offline.
+    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[1], NOW + 88), (&ws[2], NOW + 95), (&ws[3], NOW + 96)])], &poster, &[]);
     assert_eq!(h.market(&k.market).status, status::OBSERVED, "evidence stops trading");
-    assert_eq!(h.usdc_of(&poster.pubkey()), 20 * USDC - BOND, "the claim locks a bond");
+    // One faulty witness alone can't void it (a challenge needs f + 1 = 2).
+    h.set_time(NOW + 150);
+    h.fails_with(&[challenge(&k, &poster, web_result::DOES_NOT_HOLD, vec![(&ws[0], NOW + 100)])], &poster, &[], "NotEnoughWitnesses");
     h.fails_with(&[ix::settle_web(&k, &poster.pubkey(), &poster.pubkey())], &poster, &[], "ChallengeWindowOpen");
     h.warp(CHALLENGE_SLOTS as u64);
     settle_web(&mut h, &k, &poster, &poster.pubkey());
     assert_eq!(h.market(&k.market).outcome, outcome::YES);
-    h.ok(&[ix::collect_bond(&k, &poster.pubkey())], &poster, &[]);
-    assert_eq!(h.usdc_of(&poster.pubkey()), 21 * USDC, "bond back, plus the bounty");
-    h.fails_with(&[ix::collect_bond(&k, &poster.pubkey())], &poster, &[], "NothingToClaim");
-    let rec = record(&h, &k);
-    assert_eq!(rec.sightings.iter().map(|x| x.address).collect::<Vec<_>>(), vec![w2.addr, w3.addr]);
-    assert_eq!(witness_state(&h, &w2).attestations, 1);
+    assert_eq!(h.usdc_of(&poster.pubkey()), USDC, "the bounty goes to whoever posted the evidence");
+    assert_eq!(witness_state(&h, &ws[2]).attestations, 1);
     let s = source(&h);
-    assert_eq!((s.host.as_str(), s.sightings[web_result::HOLDS as usize]), ("statsapi.mlb.com", 2));
+    assert_eq!((s.host.as_str(), s.proofs, s.sightings[web_result::HOLDS as usize]), ("statsapi.mlb.com", 1, 3));
 }
 
 #[test]
-fn each_witness_reports_the_value_it_saw() {
-    // A live number can move between two witnesses' fetches; only the result must agree.
+fn a_same_minute_disagreement_settles_invalid_and_nothing_is_forfeited() {
+    // The page flickered: three witnesses saw "won", two saw "lost" within the minute.
     let mut h = H::new();
     let creator = h.user(1_000 * USDC);
-    let poster = h.user(20 * USDC);
-    let (w1, w2) = (witness(&mut h, 1), witness(&mut h, 2));
-    let k = market(&mut h, &creator, &[&w1, &w2], 2, NOW + 3_600, WebMode::BeforeDeadline);
+    let claimant = h.user(0);
+    let challenger = h.user(0);
+    let ws = witnesses(&mut h, 4);
+    let k = create(&mut h, &creator, spec(&refs(&ws), 3, NOW + 3_600, WebMode::FinalResult));
     h.set_time(NOW + 100);
-    let a = sighting(&w1, NOW + 90, "101", web_result::HOLDS);
-    let b = sighting(&w2, NOW + 92, "102", web_result::HOLDS);
-    h.ok(&[ix::observe_web(&k, URL, &poster.pubkey(), web_result::HOLDS, vec![a, b], &[w1.addr, w2.addr])], &poster, &[]);
-    let rec = record(&h, &k);
-    assert_eq!((rec.sightings[0].sighting.extracted.as_str(), rec.sightings[1].sighting.extracted.as_str()), ("101", "102"));
+    h.ok(&[claim(&k, &claimant, web_result::HOLDS, vec![(&ws[0], NOW + 95), (&ws[1], NOW + 96), (&ws[2], NOW + 97)])], &claimant, &[]);
+    h.set_time(NOW + 170);
+    // Readings from another minute don't count as the same moment.
+    h.fails_with(&[challenge(&k, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[3], NOW + 160), (&ws[0], NOW + 165)])], &challenger, &[], "StatementTooOld");
+    h.ok(&[challenge(&k, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[3], NOW + 120), (&ws[0], NOW + 121)])], &challenger, &[]);
+    h.fails_with(&[challenge(&k, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[1], NOW + 122), (&ws[3], NOW + 123)])], &challenger, &[], "AlreadySettled");
+    h.warp(CHALLENGE_SLOTS as u64);
+    settle_web(&mut h, &k, &challenger, &challenger.pubkey());
+    assert_eq!(h.market(&k.market).outcome, outcome::INVALID);
+    assert_eq!(h.usdc_of(&challenger.pubkey()), USDC, "the bounty goes to the challenger who showed the doubt");
+    assert_eq!(h.usdc_of(&claimant.pubkey()), 0, "the claimant loses nothing (it locked nothing)");
+    let s = source(&h);
+    assert_eq!((s.disagreements, s.proofs), (1, 0));
+}
+
+#[test]
+fn thresholds_must_tolerate_a_declared_number_of_faults() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let ws = witnesses(&mut h, 5);
+    let usdc = h.usdc;
+    let attempt = |h: &mut H, n: usize, k: u8| {
+        let s = spec(&ws.iter().take(n).collect::<Vec<_>>(), k, NOW + 600, WebMode::FinalResult);
+        let (_, ixs) = ix::create_and_open(&creator.pubkey(), &s, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+        h.send(&ixs, &creator, &[]).is_ok()
+    };
+    // 2 of 3 would claim to tolerate a fault that 3 witnesses can't (n ≥ 3f + 1 fails).
+    assert!(!attempt(&mut h, 3, 2));
+    assert!(!attempt(&mut h, 5, 3));
+    assert!(!attempt(&mut h, 5, 5), "at most four sightings per claim, so evidence fits one transaction");
+    assert!(attempt(&mut h, 1, 1));
+    assert!(attempt(&mut h, 3, 3));
+    assert!(attempt(&mut h, 4, 3));
+    assert!(attempt(&mut h, 5, 4));
+}
+
+#[test]
+fn four_sightings_with_long_values_fit_in_one_transaction() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let payer = h.user(0);
+    let ws = witnesses(&mut h, 5);
+    let k = create(&mut h, &creator, spec(&refs(&ws), 4, NOW + 3_600, WebMode::FinalResult));
+    let long = "x".repeat(64);
+    let s: Vec<Sighting> = ws.iter().take(4).map(|w| sighting(w, NOW + 50, &long, web_result::HOLDS)).collect();
+    let who: Vec<[u8; 20]> = ws.iter().take(4).map(|w| w.addr).collect();
+    let ixs = vec![ix::compute_limit(1_000_000), ix::observe_web(&k, URL, &payer.pubkey(), web_result::HOLDS, s, &who)];
+    let msg = predicant_sdk::tx::message(&ixs, &payer.pubkey(), Default::default());
+    let wire = predicant_sdk::tx::wire(&msg, &[[0u8; 64]]);
+    assert!(wire.len() <= 1_232, "evidence transaction is {} bytes", wire.len());
+}
+
+#[test]
+fn observe_after_keeps_early_readings_out() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let poster = h.user(0);
+    let ws = witnesses(&mut h, 1);
+    let game_end = NOW + 1_000;
+    let k = create(&mut h, &creator, spec_with(&refs(&ws), 1, NOW + 3_600, WebMode::FinalResult, game_end));
+    h.set_time(game_end + 100);
+    h.fails_with(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], game_end - 10)])], &poster, &[], "StatementTooOld");
+    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], game_end + 90)])], &poster, &[]);
+}
+
+#[test]
+fn witnesses_are_paid_once_for_any_timely_reading() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let relayer = h.user(0);
+    let ws = witnesses(&mut h, 4);
+    let close = NOW + 600;
+    let k = create(&mut h, &creator, spec(&refs(&ws), 3, close, WebMode::FinalResult));
+    let usdc = h.usdc;
+    let pay = |w: &W, result: u8, s: Sighting| ix::pay_witness(&k, &relayer.pubkey(), w.addr, &w.operator.pubkey(), result, s);
+    let ata = |w: &W| ix::create_ata_idempotent(&relayer.pubkey(), &w.operator.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.set_time(NOW + 100);
+    // A failed fetch is still paid service; anyone can submit it; it pays the operator.
+    let failed = { let st = WebStatement { http_status: 0, ..statement(NOW + 90, "", web_result::FETCH_FAILED, 0) };
+                   Sighting { fetched_at: NOW + 90, http_status: 0, content_sha256: st.content_sha256, extracted: String::new(), signature: sign_statement(&ws[0].key, &st) } };
+    h.ok(&[ata(&ws[0]), pay(&ws[0], web_result::FETCH_FAILED, failed.clone())], &relayer, &[]);
+    assert_eq!(h.usdc_of(&ws[0].operator.pubkey()), WITNESS_FEE);
+    // Once per witness per market.
+    assert!(h.send(&[pay(&ws[0], web_result::HOLDS, yes(&ws[0], NOW + 95))], &relayer, &[]).is_err());
+    // Someone else's signature, or a reading from before the market, doesn't pay.
+    let outsider = W { key: SigningKey::from_slice(&[9u8; 32]).unwrap(), addr: ws[1].addr, operator: h.user(0) };
+    h.fails_with(&[ata(&ws[1]), pay(&ws[1], web_result::HOLDS, yes(&outsider, NOW + 95))], &relayer, &[], "BadSignature");
+    h.fails_with(&[ata(&ws[1]), pay(&ws[1], web_result::HOLDS, yes(&ws[1], NOW - 5))], &relayer, &[], "StatementTooOld");
+    h.ok(&[ata(&ws[1]), pay(&ws[1], web_result::HOLDS, yes(&ws[1], NOW + 95))], &relayer, &[]);
+    assert_eq!(h.market(&k.market).witness_budget, 2 * WITNESS_FEE);
+    // Settle INVALID (no evidence); after the pay window the creator takes back what's left.
+    h.set_time(close + GRACE as i64 + 1);
+    h.ok(&[ix::create_ata_idempotent(&relayer.pubkey(), &relayer.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle(&k, &relayer.pubkey(), &relayer.pubkey())], &relayer, &[]);
+    let before = h.usdc_of(&creator.pubkey());
+    h.ok(&[ix::creator_withdraw(&k)], &creator, &[]);
+    let early = h.usdc_of(&creator.pubkey()) - before;
+    h.set_time(close + GRACE as i64 + 86_400 + 1);
+    let before = h.usdc_of(&creator.pubkey());
+    h.ok(&[ix::creator_withdraw(&k)], &creator, &[]);
+    assert_eq!(h.usdc_of(&creator.pubkey()) - before, 2 * WITNESS_FEE, "unspent witness budget comes back after the pay window");
+    assert!(early > 0);
+}
+
+#[test]
+fn nobody_can_tie_up_a_witness_beyond_its_horizon() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let w = witness_with_horizon(&mut h, 1, 7 * 86_400);
+    let usdc = h.usdc;
+    let far = spec(&[&w], 1, NOW + 30 * 86_400, WebMode::FinalResult);
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &far, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.fails_with(&ixs, &creator, &[], "WitnessHorizon");
+    let near = spec(&[&w], 1, NOW + 3 * 86_400, WebMode::FinalResult);
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &near, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.ok(&ixs, &creator, &[]);
+    // The obligation covers close, grace and the challenge window.
+    let until = witness_state(&h, &w).obligations_until;
+    assert_eq!(until, NOW + 3 * 86_400 + GRACE as i64 + CHALLENGE_SLOTS as i64 + 3_600);
 }
 
 #[test]
 fn before_deadline_no_waits_for_late_yes_and_silence_is_invalid() {
     let mut h = H::new();
     let creator = h.user(1_000 * USDC);
-    let keeper = h.user(20 * USDC);
-    let w1 = witness(&mut h, 1);
+    let keeper = h.user(0);
+    let ws = witnesses(&mut h, 1);
+    let w1 = &ws[0];
     let close = NOW + 600;
-    let a = market(&mut h, &creator, &[&w1], 1, close, WebMode::BeforeDeadline);
+    let a = create(&mut h, &creator, spec(&[w1], 1, close, WebMode::BeforeDeadline));
     h.fails_with(&[ix::settle(&a, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[], "NothingToSettle");
-    let claim_no = |k: &MarketKeys, t: i64| ix::observe_web(k, URL, &keeper.pubkey(), web_result::DOES_NOT_HOLD, vec![no(&w1, t)], &[w1.addr]);
-    // NO only once every YES reading fetched before close has had its chance (close + max_age).
     h.set_time(close + 60);
-    h.fails_with(&[claim_no(&a, close + 50)], &keeper, &[], "NotClosed");
-    // A YES reading fetched before close can still be posted then.
-    let late_yes = ix::observe_web(&a, URL, &keeper.pubkey(), web_result::HOLDS, vec![yes(&w1, close - 10)], &[w1.addr]);
-    let fetched_after = ix::observe_web(&a, URL, &keeper.pubkey(), web_result::HOLDS, vec![yes(&w1, close + 10)], &[w1.addr]);
-    h.fails_with(&[fetched_after], &keeper, &[], "StatementTooOld");
+    h.fails_with(&[claim(&a, &keeper, web_result::DOES_NOT_HOLD, vec![(w1, close + 50)])], &keeper, &[], "NotClosed");
+    h.fails_with(&[claim(&a, &keeper, web_result::HOLDS, vec![(w1, close + 10)])], &keeper, &[], "StatementTooOld");
     h.set_time(close + MAX_AGE as i64 + 10);
-    h.fails_with(&[late_yes], &keeper, &[], "StatementTooOld");
-    h.ok(&[claim_no(&a, close + MAX_AGE as i64)], &keeper, &[]);
+    h.fails_with(&[claim(&a, &keeper, web_result::HOLDS, vec![(w1, close - 10)])], &keeper, &[], "StatementTooOld");
+    h.ok(&[claim(&a, &keeper, web_result::DOES_NOT_HOLD, vec![(w1, close + MAX_AGE as i64)])], &keeper, &[]);
     h.warp(CHALLENGE_SLOTS as u64);
     settle_web(&mut h, &a, &keeper, &keeper.pubkey());
     assert_eq!(h.market(&a.market).outcome, outcome::NO);
 
-    // Market B: nobody posts readable evidence (say the site is down). After the grace period: INVALID.
     h.set_time(NOW);
-    let b = market(&mut h, &creator, &[&w1], 1, close + 10, WebMode::BeforeDeadline);
+    let b = create(&mut h, &creator, spec(&[w1], 1, close + 10, WebMode::BeforeDeadline));
     h.set_time(close + 10 + GRACE as i64);
     h.fails_with(&[ix::settle(&b, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[], "NothingToSettle");
     h.set_time(close + 11 + GRACE as i64);
-    h.fails_with(&[claim_no(&b, close + GRACE as i64)], &keeper, &[], "StatementTooOld");
+    h.fails_with(&[claim(&b, &keeper, web_result::DOES_NOT_HOLD, vec![(w1, close + GRACE as i64)])], &keeper, &[], "StatementTooOld");
     let usdc = h.usdc;
     h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle(&b, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
     assert_eq!(h.market(&b.market).outcome, outcome::INVALID);
-}
-
-/// 2-of-3 market. w1 and w2 claim YES at t; then w3 and w1 saw "lost" within
-/// a minute (n − k + 1 = 2 are needed to challenge).
-fn challenged(h: &mut H) -> (MarketKeys, Keypair, Keypair, [W; 3]) {
-    let creator = h.user(1_000 * USDC);
-    let claimant = h.user(20 * USDC);
-    let challenger = h.user(20 * USDC);
-    let ws = [witness(h, 1), witness(h, 2), witness(h, 3)];
-    let k = market(h, &creator, &[&ws[0], &ws[1], &ws[2]], 2, NOW + 3_600, WebMode::FinalResult);
-    h.set_time(NOW + 100);
-    h.ok(&[ix::observe_web(&k, URL, &claimant.pubkey(), web_result::HOLDS, vec![yes(&ws[0], NOW + 95), yes(&ws[1], NOW + 96)], &[ws[0].addr, ws[1].addr])], &claimant, &[]);
-    h.set_time(NOW + 170);
-    let challenge = |s: Vec<Sighting>, who: &[[u8; 20]]| ix::contradict_web(&k, URL, &challenger.pubkey(), s, who);
-    // One witness can't challenge a 2-of-3 claim; readings from another minute don't count.
-    h.fails_with(&[challenge(vec![no(&ws[2], NOW + 120)], &[ws[2].addr])], &challenger, &[], "NotEnoughWitnesses");
-    h.fails_with(&[challenge(vec![no(&ws[2], NOW + 160), no(&ws[0], NOW + 120)], &[ws[2].addr, ws[0].addr])], &challenger, &[], "StatementTooOld");
-    h.ok(&[challenge(vec![no(&ws[2], NOW + 120), no(&ws[0], NOW + 121)], &[ws[2].addr, ws[0].addr])], &challenger, &[]);
-    assert_eq!(h.usdc_of(&challenger.pubkey()), 20 * USDC - BOND, "the challenge locks a matching bond");
-    h.fails_with(&[challenge(vec![no(&ws[1], NOW + 122), no(&ws[2], NOW + 123)], &[ws[1].addr, ws[2].addr])], &challenger, &[], "AlreadySettled");
-    (k, claimant, challenger, ws)
-}
-
-#[test]
-fn a_fishing_challenge_loses_its_bond_to_the_claimant() {
-    let mut h = H::new();
-    let (k, claimant, challenger, ws) = challenged(&mut h);
-    let recheck = |result: u8, s: Vec<Sighting>, who: &[[u8; 20]]| ix::recheck_web(&k.market, URL, &claimant.pubkey(), result, s, who);
-    h.set_time(NOW + 400);
-    // Re-check evidence must be fetched after the challenge, by as many witnesses as the claim needed.
-    h.fails_with(&[recheck(web_result::HOLDS, vec![yes(&ws[1], NOW + 150), yes(&ws[2], NOW + 390)], &[ws[1].addr, ws[2].addr])], &claimant, &[], "StatementTooOld");
-    h.fails_with(&[recheck(web_result::HOLDS, vec![yes(&ws[2], NOW + 390)], &[ws[2].addr])], &claimant, &[], "NotEnoughWitnesses");
-    h.ok(&[recheck(web_result::HOLDS, vec![yes(&ws[2], NOW + 390), yes(&ws[1], NOW + 391)], &[ws[2].addr, ws[1].addr])], &claimant, &[]);
-    h.warp(CHALLENGE_SLOTS as u64);
-    h.fails_with(&[ix::settle_web(&k, &claimant.pubkey(), &claimant.pubkey())], &claimant, &[], "ChallengeWindowOpen");
-    h.set_time(NOW + 170 + 1_800);
-    settle_web(&mut h, &k, &claimant, &claimant.pubkey());
-    assert_eq!(h.market(&k.market).outcome, outcome::YES);
-    h.ok(&[ix::collect_bond(&k, &claimant.pubkey())], &claimant, &[]);
-    assert_eq!(h.usdc_of(&claimant.pubkey()), 20 * USDC + BOND + USDC, "claimant: own bond, the challenger's bond, bounty");
-    h.fails_with(&[ix::collect_bond(&k, &challenger.pubkey())], &challenger, &[], "NothingToClaim");
-    let s = source(&h);
-    assert_eq!((s.disagreements, s.retractions), (1, 0));
-}
-
-#[test]
-fn a_source_that_changes_its_answer_settles_invalid_and_refunds_both() {
-    let mut h = H::new();
-    let (k, claimant, challenger, ws) = challenged(&mut h);
-    h.set_time(NOW + 400);
-    let r = |s: Vec<Sighting>, who: &[[u8; 20]]| ix::recheck_web(&k.market, URL, &challenger.pubkey(), web_result::DOES_NOT_HOLD, s, who);
-    h.ok(&[r(vec![no(&ws[0], NOW + 395), no(&ws[2], NOW + 396)], &[ws[0].addr, ws[2].addr])], &challenger, &[]);
-    h.fails_with(&[r(vec![no(&ws[0], NOW + 397), no(&ws[1], NOW + 398)], &[ws[0].addr, ws[1].addr])], &challenger, &[], "AlreadySettled");
-    h.warp(CHALLENGE_SLOTS as u64);
-    h.set_time(NOW + 170 + 1_800);
-    let settler = h.user(0);
-    settle_web(&mut h, &k, &settler, &settler.pubkey());
-    assert_eq!(h.market(&k.market).outcome, outcome::INVALID, "a source that said both things decides neither");
-    h.ok(&[ix::collect_bond(&k, &challenger.pubkey())], &challenger, &[]);
-    h.ok(&[ix::collect_bond(&k, &claimant.pubkey())], &claimant, &[]);
-    assert_eq!(h.usdc_of(&challenger.pubkey()), 20 * USDC, "nobody was shown to have lied: bonds back");
-    assert_eq!(h.usdc_of(&claimant.pubkey()), 20 * USDC);
-    let s = source(&h);
-    assert_eq!((s.disagreements, s.retractions), (1, 1));
-}
-
-#[test]
-fn a_recheck_with_no_answer_or_both_answers_refunds_both_bonds() {
-    for both in [false, true] {
-        let mut h = H::new();
-        let (k, claimant, challenger, ws) = challenged(&mut h);
-        if both {
-            h.set_time(NOW + 400);
-            h.ok(&[ix::recheck_web(&k.market, URL, &claimant.pubkey(), web_result::HOLDS, vec![yes(&ws[1], NOW + 390), yes(&ws[2], NOW + 391)], &[ws[1].addr, ws[2].addr])], &claimant, &[]);
-            h.ok(&[ix::recheck_web(&k.market, URL, &challenger.pubkey(), web_result::DOES_NOT_HOLD, vec![no(&ws[0], NOW + 392), no(&ws[2], NOW + 393)], &[ws[0].addr, ws[2].addr])], &challenger, &[]);
-        }
-        h.warp(CHALLENGE_SLOTS as u64);
-        h.set_time(NOW + 170 + 1_800);
-        h.fails_with(&[ix::recheck_web(&k.market, URL, &claimant.pubkey(), web_result::HOLDS, vec![yes(&ws[0], NOW + 1_960), yes(&ws[1], NOW + 1_961)], &[ws[0].addr, ws[1].addr])], &claimant, &[], "WrongPhase");
-        let settler = h.user(0);
-        settle_web(&mut h, &k, &settler, &settler.pubkey());
-        assert_eq!(h.market(&k.market).outcome, outcome::INVALID);
-        assert_eq!(h.usdc_of(&settler.pubkey()), USDC, "nobody was shown right: the bounty goes to the settler");
-        h.ok(&[ix::collect_bond(&k, &claimant.pubkey())], &claimant, &[]);
-        h.ok(&[ix::collect_bond(&k, &challenger.pubkey())], &challenger, &[]);
-        assert_eq!(h.usdc_of(&claimant.pubkey()), 20 * USDC);
-        assert_eq!(h.usdc_of(&challenger.pubkey()), 20 * USDC);
-    }
 }
 
 #[test]
 fn an_unbonding_witness_still_serves_the_markets_it_joined() {
     let mut h = H::new();
     let creator = h.user(1_000 * USDC);
-    let poster = h.user(20 * USDC);
-    let (w1, w2) = (witness(&mut h, 1), witness(&mut h, 2));
+    let poster = h.user(0);
+    let ws = witnesses(&mut h, 3);
     let close = NOW + 3_600;
-    let k = market(&mut h, &creator, &[&w1, &w2], 2, close, WebMode::FinalResult);
-    assert_eq!(witness_state(&h, &w1).obligations_until, close + GRACE as i64 + 4 * 3_600);
-    // w1 starts unbonding (say it holds the losing side and wants the market to go INVALID).
-    let op = w1.operator.insecure_clone();
-    h.ok(&[ix::request_unbond(&op.pubkey(), &w1.addr)], &op, &[]);
-    // It can't be listed in new markets…
+    let k = create(&mut h, &creator, spec(&refs(&ws), 3, close, WebMode::FinalResult));
+    let op = ws[0].operator.insecure_clone();
+    h.ok(&[ix::request_unbond(&op.pubkey(), &ws[0].addr)], &op, &[]);
     let usdc = h.usdc;
-    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec(&[&w1, &w2], 2, close + 1, WebMode::FinalResult), &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec(&refs(&ws), 3, close + 1, WebMode::FinalResult), &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
     h.fails_with(&ixs, &creator, &[], "WitnessInactive");
-    // …but its signatures still count for this one, and its stake stays locked past the unbonding period.
     h.set_time(NOW + 100);
-    h.ok(&[ix::observe_web(&k, URL, &poster.pubkey(), web_result::HOLDS, vec![yes(&w1, NOW + 90), yes(&w2, NOW + 91)], &[w1.addr, w2.addr])], &poster, &[]);
+    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 90), (&ws[1], NOW + 91), (&ws[2], NOW + 92)])], &poster, &[]);
     h.warp(3_024_000);
-    h.fails_with(&[ix::withdraw_stake(&op.pubkey(), &w1.addr)], &op, &[], "StakeLocked");
-    h.set_time(close + GRACE as i64 + 4 * 3_600 + 1);
-    h.ok(&[ix::withdraw_stake(&op.pubkey(), &w1.addr)], &op, &[]);
+    h.fails_with(&[ix::withdraw_stake(&op.pubkey(), &ws[0].addr)], &op, &[], "StakeLocked");
+    h.set_time(witness_state(&h, &ws[0]).obligations_until + 1);
+    h.ok(&[ix::withdraw_stake(&op.pubkey(), &ws[0].addr)], &op, &[]);
 }
 
 #[test]
 fn retractions_need_a_yes_settled_market_and_one_of_its_witnesses() {
     let mut h = H::new();
     let creator = h.user(1_000 * USDC);
-    let poster = h.user(20 * USDC);
+    let poster = h.user(0);
     let reporter = h.user(0);
-    let (w1, w2) = (witness(&mut h, 1), witness(&mut h, 2));
-    let k = market(&mut h, &creator, &[&w1], 1, NOW + 3_600, WebMode::FinalResult);
+    let ws = witnesses(&mut h, 2);
+    let k = create(&mut h, &creator, spec(&[&ws[0]], 1, NOW + 3_600, WebMode::FinalResult));
     h.set_time(NOW + 100);
-    h.ok(&[ix::observe_web(&k, URL, &poster.pubkey(), web_result::HOLDS, vec![yes(&w1, NOW + 90)], &[w1.addr])], &poster, &[]);
+    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 90)])], &poster, &[]);
     let later = statement(NOW + 500, LOST, web_result::DOES_NOT_HOLD, 7);
     h.set_time(NOW + 600);
-    // Not settled yet.
-    h.fails_with(&[ix::report_retraction(&reporter.pubkey(), &k.market, later.clone(), sign_statement(&w1.key, &later), &w1.addr)], &reporter, &[], "NotSettled");
+    h.fails_with(&[ix::report_retraction(&reporter.pubkey(), &k.market, later.clone(), sign_statement(&ws[0].key, &later), &ws[0].addr)], &reporter, &[], "NotSettled");
     h.warp(CHALLENGE_SLOTS as u64);
     settle_web(&mut h, &k, &poster, &poster.pubkey());
-    // A registered witness that isn't one of the market's doesn't count.
-    h.fails_with(&[ix::report_retraction(&reporter.pubkey(), &k.market, later.clone(), sign_statement(&w2.key, &later), &w2.addr)], &reporter, &[], "NotEnoughWitnesses");
-    h.ok(&[ix::report_retraction(&reporter.pubkey(), &k.market, later.clone(), sign_statement(&w1.key, &later), &w1.addr)], &reporter, &[]);
+    h.fails_with(&[ix::report_retraction(&reporter.pubkey(), &k.market, later.clone(), sign_statement(&ws[1].key, &later), &ws[1].addr)], &reporter, &[], "NotEnoughWitnesses");
+    h.ok(&[ix::report_retraction(&reporter.pubkey(), &k.market, later.clone(), sign_statement(&ws[0].key, &later), &ws[0].addr)], &reporter, &[]);
     assert_eq!(source(&h).retractions, 1);
 }
 
@@ -345,19 +392,17 @@ fn contradictory_signatures_cost_the_witness_its_stake() {
     let mut h = H::new();
     let creator = h.user(1_000 * USDC);
     let reporter = h.user(0);
-    let (w1, w2) = (witness(&mut h, 1), witness(&mut h, 2));
+    let ws = witnesses(&mut h, 2);
     let a = statement(NOW, WON, web_result::HOLDS, 5);
     let b = statement(NOW, LOST, web_result::DOES_NOT_HOLD, 5);
-    h.fails_with(&[ix::slash_witness(&reporter.pubkey(), &w1.addr, a.clone(), sign_statement(&w1.key, &a), a.clone(), sign_statement(&w1.key, &a))], &reporter, &[], "NoEquivocation");
-    h.fails_with(&[ix::slash_witness(&reporter.pubkey(), &w1.addr, a.clone(), sign_statement(&w1.key, &a), b.clone(), sign_statement(&w2.key, &b))], &reporter, &[], "BadSignature");
+    h.fails_with(&[ix::slash_witness(&reporter.pubkey(), &ws[0].addr, a.clone(), sign_statement(&ws[0].key, &a), a.clone(), sign_statement(&ws[0].key, &a))], &reporter, &[], "NoEquivocation");
+    h.fails_with(&[ix::slash_witness(&reporter.pubkey(), &ws[0].addr, a.clone(), sign_statement(&ws[0].key, &a), b.clone(), sign_statement(&ws[1].key, &b))], &reporter, &[], "BadSignature");
     let before = h.svm.get_balance(&reporter.pubkey()).unwrap();
-    h.ok(&[ix::slash_witness(&reporter.pubkey(), &w1.addr, a.clone(), sign_statement(&w1.key, &a), b.clone(), sign_statement(&w1.key, &b))], &reporter, &[]);
-    let after = h.svm.get_balance(&reporter.pubkey()).unwrap();
-    assert!(after > before + 240_000_000, "reporter gets half of the 0.5 SOL stake; the rest is burned");
-    let w = witness_state(&h, &w1);
-    assert!(w.slashed && w.stake == 0);
+    h.ok(&[ix::slash_witness(&reporter.pubkey(), &ws[0].addr, a.clone(), sign_statement(&ws[0].key, &a), b.clone(), sign_statement(&ws[0].key, &b))], &reporter, &[]);
+    assert!(h.svm.get_balance(&reporter.pubkey()).unwrap() > before + 240_000_000, "reporter gets half; the rest is burned");
+    assert!(witness_state(&h, &ws[0]).slashed);
     let usdc = h.usdc;
-    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec(&[&w1], 1, NOW + 600, WebMode::FinalResult), &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec(&[&ws[0]], 1, NOW + 600, WebMode::FinalResult), &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
     h.fails_with(&ixs, &creator, &[], "WitnessInactive");
 }
 
@@ -365,38 +410,34 @@ fn contradictory_signatures_cost_the_witness_its_stake() {
 fn market_rules_are_validated() {
     let mut h = H::new();
     let creator = h.user(1_000 * USDC);
-    let ws = [witness(&mut h, 1), witness(&mut h, 2), witness(&mut h, 3)];
-    let all = [&ws[0], &ws[1], &ws[2]];
+    let ws = witnesses(&mut h, 4);
+    let all = refs(&ws);
     let usdc = h.usdc;
     let try_spec = |h: &mut H, s: EventSpec, p: MarketParams| {
         let (_, ixs) = ix::create_and_open(&creator.pubkey(), &s, &p, &usdc, &predicant_sdk::TOKEN_PROGRAM);
         h.fails_with(&ixs, &creator, &[], "BadRule");
     };
     let edit = |f: &dyn Fn(&mut Rule)| {
-        let mut s = spec(&all, 2, NOW + 600, WebMode::FinalResult);
+        let mut s = spec(&all, 3, NOW + 600, WebMode::FinalResult);
         f(&mut s.rule);
         s
     };
-    // A simple majority isn't enough: 1 of 3 could settle alone and 2 honest witnesses couldn't answer it.
-    try_spec(&mut h, spec(&all, 1, NOW + 600, WebMode::FinalResult), params());
-    // Too short a challenge window for web evidence.
-    try_spec(&mut h, spec(&all, 2, NOW + 600, WebMode::FinalResult), MarketParams { challenge_slots: 10, ..params() });
-    // Grace period too short.
+    try_spec(&mut h, spec(&all, 3, NOW + 600, WebMode::FinalResult), MarketParams { challenge_slots: 10, ..params() });
     try_spec(&mut h, edit(&|r| if let Rule::WebProof { grace_secs, .. } = r { *grace_secs = 10 }), params());
-    // A final-result market needs a guard saying when the page is final.
     try_spec(&mut h, edit(&|r| if let Rule::WebProof { check: WebCheck::Json { guard, .. }, .. } = r { *guard = None }), params());
-    // A text check needs a page marker.
     try_spec(&mut h, edit(&|r| if let Rule::WebProof { check, .. } = r {
         *check = WebCheck::TextContains { text: "Nationals win".into(), marker: " ".into(), visible: true, case_insensitive: false };
     }), params());
-    // A Find selector needs a pointer key.
     try_spec(&mut h, edit(&|r| if let Rule::WebProof { check: WebCheck::Json { select, .. }, .. } = r {
         *select = JsonSelect::Find { array: "/dates/0/games".into(), key: "gamePk".into(), key_value: "776496".into(), field: "/status".into() };
     }), params());
-    // Not https.
-    try_spec(&mut h, edit(&|r| if let Rule::WebProof { url, .. } = r { *url = "http://statsapi.mlb.com/api/v1/schedule".into() }), params());
-    // The fee rate is capped at 0.07.
-    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec(&all, 2, NOW + 600, WebMode::FinalResult), &MarketParams { fee_bps: 701, ..params() }, &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    try_spec(&mut h, edit(&|r| if let Rule::WebProof { check: WebCheck::Json { select, .. }, .. } = r {
+        *select = JsonSelect::Pointer { pointer: format!("/{}", "a".repeat(100)) };
+    }), params());
+    try_spec(&mut h, edit(&|r| if let Rule::WebProof { url, .. } = r { *url = "https://user@statsapi.mlb.com/api".into() }), params());
+    try_spec(&mut h, edit(&|r| if let Rule::WebProof { observe_after, .. } = r { *observe_after = NOW + 100 * 86_400 }), params());
+    try_spec(&mut h, spec(&all, 3, NOW + 600, WebMode::FinalResult), MarketParams { clear_reward: 2, clear_reserve: 1, ..params() });
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec(&all, 3, NOW + 600, WebMode::FinalResult), &MarketParams { fee_bps: 701, ..params() }, &usdc, &predicant_sdk::TOKEN_PROGRAM);
     h.fails_with(&ixs, &creator, &[], "FeeTooHigh");
 }
 
@@ -408,8 +449,8 @@ fn registration_needs_the_key_and_stake_unbonds_slowly() {
     let addr = address_of(key.verifying_key());
     let owner = h.user(0);
     let proof = registration_proof(&key, &owner.pubkey());
-    h.fails_with(&[ix::register_witness(&thief.pubkey(), addr, proof, "Stolen", "https://x.example", 500_000_000)], &thief, &[], "BadSignature");
-    h.ok(&[ix::register_witness(&owner.pubkey(), addr, proof, "Mine", "https://x.example", 500_000_000)], &owner, &[]);
+    h.fails_with(&[ix::register_witness(&thief.pubkey(), addr, proof, "Stolen", "https://x.example", 500_000_000, 0)], &thief, &[], "BadSignature");
+    h.ok(&[ix::register_witness(&owner.pubkey(), addr, proof, "Mine", "https://x.example", 500_000_000, 0)], &owner, &[]);
     h.ok(&[ix::request_unbond(&owner.pubkey(), &addr)], &owner, &[]);
     h.fails_with(&[ix::withdraw_stake(&owner.pubkey(), &addr)], &owner, &[], "StakeLocked");
     h.warp(3_024_000);
@@ -427,8 +468,28 @@ fn questions_decided_by_votes_are_retired() {
         rule: Rule::Question { text: "Will it happen?".into(), source: "x".into(), proposal_bond: 10 * USDC },
         close_ts: NOW + 600,
     };
-    let p = MarketParams { max_vault: 250 * USDC, ..params() };
+    let p = MarketParams { max_vault: 250 * USDC, witness_fee: 0, ..params() };
     let usdc = h.usdc;
     let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec, &p, &usdc, &predicant_sdk::TOKEN_PROGRAM);
     h.fails_with(&ixs, &creator, &[], "QuestionsRetired");
+}
+
+#[test]
+fn an_order_in_the_same_transaction_as_the_evidence_is_refunded() {
+    // The snipe: see the final result, then in one transaction buy the winner
+    // and post the evidence that stops everyone else trading.
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let sniper = h.user(100 * USDC);
+    let keeper = h.user(0);
+    let ws = witnesses(&mut h, 1);
+    let k = create(&mut h, &creator, spec(&[&ws[0]], 1, NOW + 3_600, WebMode::FinalResult));
+    h.set_time(NOW + 100);
+    let buy = ix::place_order(&k, &sniper.pubkey(), 0, predicant_sdk::side::YES, true, 50 * USDC, 50 * USDC);
+    h.ok(&[buy, claim(&k, &sniper, web_result::HOLDS, vec![(&ws[0], NOW + 95)])], &sniper, &[]);
+    h.warp(6);
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::clear_batch(&k, &keeper.pubkey(), 0)], &keeper, &[]);
+    let b = h.batch(&k.market, 0);
+    assert_eq!(b.orders[0].state, predicant_sdk::order_state::EXCLUDED, "the batch was still open when the result arrived");
 }

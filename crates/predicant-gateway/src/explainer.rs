@@ -6,7 +6,7 @@
 //! web-proof market's source is.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anchor_lang::prelude::Pubkey;
 use axum::extract::{Path, State};
@@ -25,6 +25,10 @@ const MIN_INTERVAL: Duration = Duration::from_secs(600);
 const MAX_CONTINUATIONS: usize = 5;
 /// Bump when the prompt changes so stored descriptions are rewritten.
 const PROMPT_VERSION: u32 = 1;
+/// Paid generations allowed per UTC day unless PREDICANT_EXPLAINER_DAILY_LIMIT says otherwise.
+const DEFAULT_DAILY_LIMIT: u32 = 50;
+/// Generations allowed at once.
+const MAX_CONCURRENT: u32 = 1;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Note {
@@ -43,6 +47,66 @@ pub struct Note {
 pub struct Explainer {
     pub notes: Mutex<HashMap<String, Note>>,
     pub running: Mutex<HashMap<String, Instant>>,
+    /// Anyone may ask for a description and each one is a paid API call, so
+    /// all requests share one budget: a daily cap and one at a time.
+    budget: std::sync::Mutex<Budget>,
+}
+
+#[derive(Default, Debug)]
+struct Budget {
+    /// UTC day number the count is for.
+    day: i64,
+    used: u32,
+    active: u32,
+}
+
+impl Budget {
+    /// Reserve one generation, or say why not.
+    fn take(&mut self, today: i64, limit: u32) -> Result<(), &'static str> {
+        if self.day != today {
+            self.day = today;
+            self.used = 0;
+        }
+        if self.active >= MAX_CONCURRENT {
+            return Err("another description is being written; try again in a minute");
+        }
+        if self.used >= limit {
+            return Err("this gateway's daily allowance of AI descriptions is used up; try again tomorrow (UTC)");
+        }
+        self.used += 1;
+        self.active += 1;
+        Ok(())
+    }
+}
+
+/// Holds one reserved generation slot; frees it when dropped (also on panic).
+struct Slot<'a>(&'a std::sync::Mutex<Budget>);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        let mut b = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        b.active = b.active.saturating_sub(1);
+    }
+}
+
+fn utc_day() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0).div_euclid(86_400)
+}
+
+fn daily_limit() -> u32 {
+    std::env::var("PREDICANT_EXPLAINER_DAILY_LIMIT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(DEFAULT_DAILY_LIMIT)
+}
+
+/// The stored description of `addr`: from memory, else from MongoDB (then kept in memory).
+async fn load_note(st: &Shared, addr: &str) -> Option<Note> {
+    if let Some(n) = st.explainer.notes.lock().await.get(addr).cloned() {
+        return Some(n);
+    }
+    let db = st.db.as_ref()?;
+    // Notes stored in an older shape fail to decode and are simply rewritten.
+    let d = db.collection::<Note>("explainers").find_one(mongodb::bson::doc! {"_id": addr}).await.ok()??;
+    st.explainer.notes.lock().await.insert(addr.to_string(), d.clone());
+    Some(d)
 }
 
 /// A market's rule never changes (it is part of the event id), so the event id
@@ -181,6 +245,7 @@ fn parse(resp: &Value) -> (String, Vec<Value>) {
 }
 
 async fn generate(st: Shared, market: Pubkey, mv: Value, api_key: String) {
+    let _slot = Slot(&st.explainer.budget);
     let addr = market.to_string();
     let today = chrono_like_today(st.cache.read().await.chain_ts);
     let result = call_claude(&api_key, SYSTEM, &user_prompt(&mv, &today)).await;
@@ -204,18 +269,25 @@ async fn generate(st: Shared, market: Pubkey, mv: Value, api_key: String) {
         input_tokens: resp["usage"]["input_tokens"].as_u64().unwrap_or(0),
         output_tokens: resp["usage"]["output_tokens"].as_u64().unwrap_or(0),
     };
+    // Store first, then announce: a client that reacts to the event must find it.
     if let Some(db) = &st.db {
-        if let Ok(mut d) = mongodb::bson::to_document(&note) {
-            d.insert("_id", addr.clone());
-            let _ = db
-                .collection::<mongodb::bson::Document>("explainers")
-                .replace_one(mongodb::bson::doc! {"_id": addr.clone()}, d)
-                .upsert(true)
-                .await;
+        match mongodb::bson::to_document(&note) {
+            Ok(mut d) => {
+                d.insert("_id", addr.clone());
+                if let Err(e) = db
+                    .collection::<mongodb::bson::Document>("explainers")
+                    .replace_one(mongodb::bson::doc! {"_id": addr.clone()}, d)
+                    .upsert(true)
+                    .await
+                {
+                    tracing::warn!("storing the explainer for {addr} failed: {e}");
+                }
+            }
+            Err(e) => tracing::warn!("encoding the explainer for {addr} failed: {e}"),
         }
     }
+    st.explainer.notes.lock().await.insert(addr.clone(), note);
     let _ = st.stream.send(json!({"type": "explainer_ready", "market": addr}).to_string());
-    st.explainer.notes.lock().await.insert(addr, note);
 }
 
 fn chrono_like_today(ts: i64) -> String {
@@ -237,16 +309,7 @@ fn chrono_like_today(ts: i64) -> String {
 pub async fn get_note(State(st): State<Shared>, Path(addr): Path<String>) -> Result<Json<Value>, ApiError> {
     let k = key(&addr)?;
     let mv = crate::api::market_view_of(&st, &k).await.ok_or_else(|| crate::api::not_found_pub("no such market"))?;
-    let mut note = st.explainer.notes.lock().await.get(&addr).cloned();
-    if note.is_none() {
-        if let Some(db) = &st.db {
-            // Notes stored in an older shape fail to decode and are simply rewritten.
-            if let Ok(Some(d)) = db.collection::<Note>("explainers").find_one(mongodb::bson::doc! {"_id": addr.clone()}).await {
-                st.explainer.notes.lock().await.insert(addr.clone(), d.clone());
-                note = Some(d);
-            }
-        }
-    }
+    let note = load_note(&st, &addr).await;
     let current = rule_key(&mv);
     let stale = note.as_ref().map(|n| n.rule_key != current).unwrap_or(false);
     let running = st.explainer.running.lock().await.get(&addr).map(|t| t.elapsed() < MIN_INTERVAL).unwrap_or(false);
@@ -269,10 +332,9 @@ pub async fn request_note(State(st): State<Shared>, Path(addr): Path<String>) ->
     }
     let mv = crate::api::market_view_of(&st, &k).await.ok_or_else(|| crate::api::not_found_pub("no such market"))?;
     let current = rule_key(&mv);
-    if let Some(n) = st.explainer.notes.lock().await.get(&addr) {
-        if n.rule_key == current {
-            return Ok((StatusCode::OK, Json(json!({"status": "up_to_date"}))));
-        }
+    // Saved descriptions (in memory or MongoDB) are never paid for twice.
+    if load_note(&st, &addr).await.is_some_and(|n| n.rule_key == current) {
+        return Ok((StatusCode::OK, Json(json!({"status": "up_to_date"}))));
     }
     {
         let mut running = st.explainer.running.lock().await;
@@ -281,8 +343,13 @@ pub async fn request_note(State(st): State<Shared>, Path(addr): Path<String>) ->
                 return Ok((StatusCode::ACCEPTED, Json(json!({"status": "generating"}))));
             }
         }
+        let taken = st.explainer.budget.lock().unwrap_or_else(|e| e.into_inner()).take(utc_day(), daily_limit());
+        if let Err(why) = taken {
+            return Ok((StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": why}))));
+        }
         running.insert(addr.clone(), Instant::now());
     }
+    // The slot reserved above is freed when `generate` finishes (its `Slot`).
     tokio::spawn(generate(st.clone(), k, mv, api_key));
     Ok((StatusCode::ACCEPTED, Json(json!({"status": "generating"}))))
 }
@@ -321,5 +388,22 @@ mod tests {
         assert_eq!(rule_key(&mv), format!("v{PROMPT_VERSION}:ab"));
         assert!(!user_prompt(&json!({"rule_kind": "pyth_price", "rule": {}}), "x").contains("Source URL"));
         assert!(SYSTEM.contains("never predict") && !SYSTEM.contains("LEANING"));
+    }
+
+    #[test]
+    fn budget_caps_the_day_and_runs_one_at_a_time() {
+        let m = std::sync::Mutex::new(Budget::default());
+        let take = |day| m.lock().unwrap().take(day, 2);
+        assert!(take(10).is_ok());
+        assert!(take(10).is_err(), "one at a time");
+        drop(Slot(&m));
+        assert!(take(10).is_ok());
+        drop(Slot(&m));
+        assert!(take(10).unwrap_err().contains("daily"), "two a day");
+        assert!(take(11).is_ok(), "a new UTC day resets the count");
+        drop(Slot(&m));
+        drop(Slot(&m));
+        assert_eq!(m.lock().unwrap().active, 0, "never below zero");
+        assert!(m.lock().unwrap().take(12, 0).is_err(), "a limit of 0 turns it off");
     }
 }
