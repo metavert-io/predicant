@@ -10,6 +10,18 @@ export interface CreateParams {
   challengeSlots: number;
   keeperBounty: bigint;
   maxVault: bigint;
+  /** Web-proof markets: paid once to each listed witness (n × witness_fee funded at opening); 0 otherwise. */
+  witnessFee: bigint;
+  /** Paid to whoever clears a batch with a fill, from `clearReserve` (clearReward ≤ clearReserve). */
+  clearReward: bigint;
+  clearReserve: bigint;
+  /** Non-refundable fee every order pays when placed; burned when its batch clears. */
+  orderFee: bigint;
+}
+
+/** What the creator deposits at opening: subsidy + keeper bounty + witness budget + clearing reserve. */
+export function upfrontCost(subsidy: bigint, p: Pick<CreateParams, "keeperBounty" | "witnessFee" | "clearReserve">, witnesses: number): bigint {
+  return subsidy + p.keeperBounty + p.witnessFee * BigInt(witnesses) + p.clearReserve;
 }
 
 export type Action =
@@ -19,8 +31,6 @@ export type Action =
   | { type: "observe"; observer: string; market: MarketView }
   | { type: "settle"; settler: string; market: MarketView }
   | { type: "redeem"; owner: string; market: MarketView; yes: bigint; no: bigint }
-  /** Web-proof markets, after settlement: the claim or challenge bond owed to `owner`. */
-  | { type: "collectBond"; owner: string; market: MarketView; amount: bigint }
   | { type: "create"; creator: string; spec: EventSpec; params: CreateParams; collateralMint: string };
 
 /** What the action does, in words, for the wallet step and the activity line. */
@@ -38,8 +48,6 @@ export function describe(a: Action): string {
       return "Settle the market";
     case "redeem":
       return "Redeem outcome tokens for USDC";
-    case "collectBond":
-      return `Collect ${Number(a.amount) / 1e6} USDC of evidence bond`;
     case "create":
       return "Create and fund the market";
   }

@@ -61,7 +61,10 @@ pub fn quote(m: &Market, open_batch: Option<&Batch>, side: u8, is_buy: bool, sha
         let d = (x as u128 * slippage_bps as u128 / 10_000) as u64;
         if up { x.saturating_add(d) } else { x.saturating_sub(d) }
     };
-    let suggested_limit = if is_buy { slip(f.amount + f.fee, true) } else { slip(f.amount.saturating_sub(f.fee), false) };
+    // A buy's limit can't exceed what the shares could ever cost (the program refuses more).
+    let cap = shares.saturating_add(shares / 50).saturating_add(1);
+    let suggested_limit =
+        if is_buy { slip(f.amount + f.fee, true).min(cap) } else { slip(f.amount.saturating_sub(f.fee), false) };
     Some(Quote {
         side: if side == crate::side::YES { "yes" } else { "no" },
         action: if is_buy { "buy" } else { "sell" },

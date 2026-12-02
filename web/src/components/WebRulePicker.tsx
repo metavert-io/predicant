@@ -9,12 +9,16 @@ import {
   draftToJson,
   espnTemplate,
   fixedPoint,
+  defaultThreshold,
+  DEFAULT_MAX_OBLIGATION_SECS,
+  faultTolerance,
   MAX_WITNESSES,
-  minThreshold,
   mlbTemplate,
+  OBLIGATION_MARGIN_SECS,
   noaaTemplate,
   TemplateId,
   treasuryTemplate,
+  validThresholds,
   WebDraft,
 } from "../lib/webproof";
 import { sol } from "./WebProof";
@@ -25,6 +29,21 @@ export interface WebPick {
   witnesses: string[];
   threshold: number;
   error: string | null;
+  /** The close the template sets (an event's scheduled start); null: the create page's own close field. */
+  closeTs: number | null;
+}
+
+/** Typical length of a game, for the default "earliest final" time (start + this). */
+const GAME_SECS: Record<string, number> = { basketball: 9_000, football: 12_600, hockey: 9_000, baseball: 10_800, soccer: 7_200 };
+
+/** datetime-local value (UTC) ↔ unix seconds. */
+const toInput = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 16);
+const fromInput = (v: string) => Math.floor(new Date(`${v}:00Z`).getTime() / 1000);
+
+function nextStart(): string {
+  const d = new Date(Date.now() + 2 * 86_400_000);
+  d.setUTCHours(0, 30, 0, 0);
+  return d.toISOString().slice(0, 16);
 }
 
 const TEMPLATES: Array<[TemplateId, string, string, ReactNode]> = [
@@ -69,7 +88,7 @@ function CmpSelect({ id, value, onChange }: { id: string; value: CmpName; onChan
   );
 }
 
-export function WebRulePicker({ onChange }: { onChange: (p: WebPick | null) => void }) {
+export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange: (p: WebPick | null) => void; closeTs: number; challengeSlots: number }) {
   const [tpl, setTpl] = useState<TemplateId>("espn");
   const [sport, setSport] = useState("basketball");
   const [league, setLeague] = useState("nba");
@@ -84,15 +103,30 @@ export function WebRulePicker({ onChange }: { onChange: (p: WebPick | null) => v
   const [debtCmp, setDebtCmp] = useState<CmpName>("gte");
   const [dollars, setDollars] = useState("38000000000000");
   const [raw, setRaw] = useState<string | null>(null);
+  const [start, setStart] = useState(nextStart);
+  // The earliest time a final result can exist; null follows the start (start + a typical game).
+  const [finalAt, setFinalAt] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[] | null>(null);
   const [threshold, setThreshold] = useState<number | null>(null);
 
   const registry = useLoad((s) => s.witnesses(), [], { refreshMs: 60_000 });
   const active = useMemo(() => (registry.data ?? []).filter((w) => w.active), [registry.data]);
-  // Default: the first three active witnesses (by registration).
-  const chosen = picked ?? active.slice(0, 3).map((w) => w.address);
+  // Default: the first four active witnesses (by registration), which tolerates one faulty.
+  const chosen = picked ?? active.slice(0, 4).map((w) => w.address);
   const n = chosen.length;
-  const k = threshold !== null && threshold >= minThreshold(n) && threshold <= n ? threshold : minThreshold(n);
+  const valid = validThresholds(n);
+  // Default: the largest fault tolerance n allows.
+  const k = threshold !== null && valid.includes(threshold) ? threshold : (defaultThreshold(n) ?? n);
+  const f = faultTolerance(n, k);
+
+  // Event templates: trading closes at the scheduled start, and readings count from the earliest final time.
+  const isGame = raw === null && (tpl === "espn" || tpl === "mlb");
+  const startTs = fromInput(start);
+  const gameSecs = tpl === "mlb" ? GAME_SECS.baseball : (GAME_SECS[sport] ?? 10_800);
+  const recordDay = Math.floor(Date.parse(`${date}T00:00:00Z`) / 1000);
+  const templateClose = raw !== null ? null : isGame ? startTs : tpl === "treasury" ? recordDay + 20 * 3600 : null;
+  const defaultFinal = isGame ? startTs + gameSecs : tpl === "treasury" ? recordDay + 86_400 : 0;
+  const finalTs = raw !== null || tpl === "noaa" ? null : finalAt !== null ? fromInput(finalAt) : defaultFinal;
 
   const template = useMemo((): { draft: WebDraft; error: string | null } => {
     switch (tpl) {
@@ -125,14 +159,32 @@ export function WebRulePicker({ onChange }: { onChange: (p: WebPick | null) => v
     }
   }, [raw]);
 
-  const draft = advanced.draft ?? template.draft;
-  const error = raw !== null ? advanced.error : template.error;
+  const draft: WebDraft = advanced.draft ?? { ...template.draft, observeAfter: finalTs ?? 0 };
+  const timeError =
+    raw === null && isGame && !Number.isFinite(startTs)
+      ? "Pick the game's scheduled start."
+      : finalTs !== null && !Number.isFinite(finalTs)
+        ? "Pick the earliest time the result can be final."
+        : finalTs !== null && templateClose !== null && finalTs < templateClose
+          ? "The earliest final result can't come before trading closes."
+          : null;
+  const error = raw !== null ? advanced.error : (template.error ?? timeError);
   const noWitness = registry.data && !active.length ? "No active witness is registered on this cluster yet." : null;
 
+  // Nobody can tie up a witness's stake past the horizon its operator set.
+  const effectiveClose = templateClose ?? closeTs;
+  const until = effectiveClose + draft.graceSecs + challengeSlots + OBLIGATION_MARGIN_SECS;
+  const tooFar = (registry.data ?? []).filter((w) => chosen.includes(w.address) && until - Date.now() / 1000 > (w.max_obligation_secs || DEFAULT_MAX_OBLIGATION_SECS));
+  const horizonError = tooFar.length
+    ? `${tooFar.map((w) => w.name || w.address.slice(0, 10)).join(", ")} only take${tooFar.length === 1 ? "s" : ""} markets that end within ${Math.round(
+        (tooFar[0].max_obligation_secs || DEFAULT_MAX_OBLIGATION_SECS) / 86_400,
+      )} days; pick an earlier close or other witnesses.`
+    : null;
+
   useEffect(() => {
-    onChange({ draft, witnesses: chosen, threshold: k, error: error ?? noWitness ?? (n === 0 ? "Pick at least one witness." : null) });
+    onChange({ draft, witnesses: chosen, threshold: k, closeTs: templateClose, error: error ?? noWitness ?? (n === 0 ? "Pick at least one witness." : null) ?? horizonError });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft, chosen.join(","), k, error, noWitness]);
+  }, [JSON.stringify(draft), chosen.join(","), k, error, noWitness, horizonError, templateClose]);
 
   const toggle = (w: WitnessView) => {
     const has = chosen.includes(w.address);
@@ -170,7 +222,7 @@ export function WebRulePicker({ onChange }: { onChange: (p: WebPick | null) => v
           ))}
         </div>
         <p className="mt-2 text-[13px] text-muted">
-          Each template is a final, guarded rule: a page that isn't final yet (a game still in progress, a date not yet published) is never evidence either way.
+          The game and debt templates read a final record behind a guard: a page that isn't final yet (a game in progress, a date not yet published) is never evidence either way. The temperature template counts a reading taken before its deadline.
         </p>
       </div>
 
@@ -248,6 +300,32 @@ export function WebRulePicker({ onChange }: { onChange: (p: WebPick | null) => v
             </Field>
           </div>
         )}
+        {(isGame || tpl === "treasury") && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            {isGame ? (
+              <Field id="start" label="Scheduled start (UTC)" hint="Trading closes here, before anyone can know the result.">
+                <input id="start" type="datetime-local" className="input input--num" value={start} onChange={(e) => setStart(e.target.value)} />
+              </Field>
+            ) : (
+              <Field id="tclose" label="Trading closes (UTC)" hint="The end of the record date, before the figure is published.">
+                <input id="tclose" className="input input--num" value={templateClose ? toInput(templateClose).replace("T", " ") : ""} readOnly />
+              </Field>
+            )}
+            <Field
+              id="final"
+              label="Earliest final result (UTC)"
+              hint={isGame ? "Start plus a typical game. Readings fetched before this never count, so a page can't settle early." : "Readings fetched before this never count."}
+            >
+              <input
+                id="final"
+                type="datetime-local"
+                className="input input--num"
+                value={finalAt ?? (Number.isFinite(defaultFinal) ? toInput(defaultFinal) : "")}
+                onChange={(e) => setFinalAt(e.target.value || null)}
+              />
+            </Field>
+          </div>
+        )}
         <p className="num break-all text-[13px] text-muted">GET {template.draft.url}</p>
       </fieldset>
 
@@ -285,7 +363,9 @@ export function WebRulePicker({ onChange }: { onChange: (p: WebPick | null) => v
             The registry
           </Link>
         </div>
-        <p className="mt-1 text-[13px] text-muted">Pick up to {MAX_WITNESSES}. They must be registered and active now; their stake stays locked until this market is done.</p>
+        <p className="mt-1 text-[13px] text-muted">
+          Pick up to {MAX_WITNESSES}. They must be registered and active now, and willing to take a market that ends this far ahead; their stake stays locked until it is done.
+        </p>
         {registry.error && !registry.data ? (
           <p className="mt-3 text-[14px]" style={{ color: "var(--no)" }}>
             {registry.error}
@@ -321,6 +401,7 @@ export function WebRulePicker({ onChange }: { onChange: (p: WebPick | null) => v
                     <span className="num shrink-0 text-right text-[13px] text-soft">
                       {sol(w.stake)} SOL
                       <span className="block text-muted">{w.attestations} proofs</span>
+                      {w.max_obligation_secs ? <span className="block text-muted">up to {Math.round(w.max_obligation_secs / 86_400)} days</span> : null}
                     </span>
                   </button>
                 </li>
@@ -332,13 +413,18 @@ export function WebRulePicker({ onChange }: { onChange: (p: WebPick | null) => v
           <div className="field mt-4 max-w-[320px]">
             <label htmlFor="threshold">Signatures needed</label>
             <select id="threshold" className="input" value={k} onChange={(e) => setThreshold(Number(e.target.value))}>
-              {Array.from({ length: n - minThreshold(n) + 1 }, (_, i) => minThreshold(n) + i).map((t) => (
+              {valid.map((t) => (
                 <option key={t} value={t}>
-                  {t} of {n}
+                  {t} of {n}, tolerates {faultTolerance(n, t)} faulty
                 </option>
               ))}
             </select>
-            <span className="field__hint">At least two thirds, ⌈2n/3⌉: then the witnesses needed to challenge a claim are never more than those needed to make one.</span>
+            <span className="field__hint">
+              {f === 0
+                ? `Every witness must sign: the market trusts all ${n}, and any one dissenting reading makes it INVALID.`
+                : `A claim needs n − f = ${k}; ${f + 1} witnesses who saw the opposite in the same minute make it INVALID.`}{" "}
+              n ≥ 3f + 1, at most 4 signatures per claim. Four witnesses tolerate one faulty.
+            </span>
           </div>
         )}
       </div>

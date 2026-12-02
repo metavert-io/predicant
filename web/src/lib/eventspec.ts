@@ -1,7 +1,8 @@
 /**
  * Borsh encoding of the program's EventSpec and WebStatement, the event id
  * sha256(borsh(EventSpec)) and a witness statement's digest
- * keccak256("predicant-witness-statement-v2" ‖ borsh(WebStatement)).
+ * keccak256("predicant-witness-statement-v2" ‖ borsh(WebStatement)), with
+ * statement version 2 and `extracted` at most 64 bytes.
  * Matches programs/predicant/src/state.rs:
  *
  *   EventSpec { version: u8, rule: Rule, close_ts: i64 }
@@ -11,7 +12,7 @@
  *     2 TokenBalance { account: Pubkey, cmp: Cmp, threshold: u64 }
  *     3 Question     (retired: no new ones can be created)
  *     4 WebProof     { url: String, check: WebCheck, witnesses: Vec<[u8;20]>, threshold: u8,
- *                      max_age_secs: u32, grace_secs: u32, mode: WebMode }
+ *                      max_age_secs: u32, grace_secs: u32, mode: WebMode, observe_after: i64 }
  *   WebCheck: 0 TextContains { text, marker: String, visible, case_insensitive: bool }
  *             1 Json { guard: Option<JsonGuard { select, value: String }>, select: JsonSelect, test: JsonTest }
  *   JsonSelect: 0 Pointer { pointer }  1 Find { array, key, key_value, field }
@@ -40,6 +41,8 @@ export interface WebRuleSpec {
   maxAgeSecs: number;
   graceSecs: number;
   mode: WebMode;
+  /** Unix seconds: readings fetched before this never count (0 = from creation). */
+  observeAfter: number;
 }
 
 export type RuleSpec =
@@ -187,6 +190,7 @@ export function encodeRule(w: Writer, r: RuleSpec): void {
       w.int(BigInt(r.maxAgeSecs), 4, false);
       w.int(BigInt(r.graceSecs), 4, false);
       w.u8(MODE_INDEX[r.mode]);
+      w.int(BigInt(r.observeAfter), 8, true);
       return;
   }
 }
@@ -228,10 +232,14 @@ export interface WebStatement {
 }
 
 export const STATEMENT_DOMAIN = new TextEncoder().encode("predicant-witness-statement-v2");
+/** The statement version the program rebuilds and checks. */
+export const STATEMENT_VERSION = 2;
+/** state::Sighting.extracted / WebStatement.extracted: at most 64 bytes. */
+export const MAX_EXTRACTED_BYTES = 64;
 
 export function encodeStatement(s: WebStatement): Uint8Array {
   const w = new Writer();
-  w.u8(2);
+  w.u8(STATEMENT_VERSION);
   w.string(s.url);
   encodeCheck(w, s.check);
   w.int(BigInt(s.fetchedAt), 8, true);

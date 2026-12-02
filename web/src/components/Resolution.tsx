@@ -1,10 +1,10 @@
-import { HandCoins, ShieldCheck } from "@phosphor-icons/react";
+import { ShieldCheck } from "@phosphor-icons/react";
 import { ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { useLoad, useSlot } from "../lib/data";
 import { cents, duration, fmtScaled, parseAmount, relative, shares as fmtShares, slotsToSeconds, usd, utcDate } from "../lib/format";
 import { CMP_WORDS, feedName, sourceLine, tokenAmount, webRule } from "../lib/render";
-import type { EvidenceView, MarketView, PortfolioView } from "../lib/types";
+import type { MarketView, PortfolioView } from "../lib/types";
 import { fmtDuration } from "../lib/webproof";
 import { ExplorerLink, Hint, SlotCountdown } from "./bits";
 import { FinalityTimer, useTx } from "./tx";
@@ -33,14 +33,14 @@ function WebRows({ m }: { m: MarketView }) {
         </a>{" "}
         where {r.check_text}.{" "}
         {r.mode === "final_result"
-          ? `This is a final record: evidence either way counts from creation until ${fmtDuration(r.grace_secs)} after close, and the first evidence posted stops trading.`
-          : `YES needs a reading fetched before close; NO needs readings fetched after close, posted between ${r.max_age_secs} seconds and ${fmtDuration(r.grace_secs)} after it.`}{" "}
+          ? `This is a final record: evidence either way counts from ${r.observe_after > 0 ? utcDate(r.observe_after) : "creation"} until ${fmtDuration(r.grace_secs)} after close, and the first evidence posted stops trading.`
+          : `YES needs a reading fetched before close${r.observe_after > 0 ? ` (and after ${utcDate(r.observe_after)})` : ""}; NO needs readings fetched after close, posted between ${r.max_age_secs} seconds and ${fmtDuration(r.grace_secs)} after it.`}{" "}
         Each reading must be posted within {r.max_age_secs} seconds of its fetch.
       </Row>
       <Row k="Witnesses">
         <span className="block">
-          {r.threshold} of these {r.witnesses.length} registered witnesses must sign the same result. Each stakes SOL that anyone can have slashed by showing two contradictory
-          statements it signed about one fetch.
+          {r.threshold} of these {r.witnesses.length} registered witnesses must sign the same result (n − f, tolerating f = {r.fault_tolerance ?? r.witnesses.length - r.threshold}{" "}
+          faulty). Each stakes SOL that anyone can have slashed by showing two contradictory statements it signed about one fetch.
         </span>
         <span className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
           {r.witnesses.map((w) => (
@@ -49,9 +49,9 @@ function WebRows({ m }: { m: MarketView }) {
         </span>
       </Row>
       <Row k="If it's challenged">
-        Whoever posts evidence locks a bond (the larger of 10 USDC and 2% of the vault). During the challenge window, {r.challenge_threshold} listed witnesses can contradict it with
-        readings from the same minute and a matching bond. Fresh readings over the next 30 minutes decide: if only the claim is seen again it stands and takes the challenger's bond;
-        otherwise the market settles INVALID and both bonds go back.
+        During the challenge window ({duration(slotsToSeconds(m.challenge_slots))}), f + 1 = {r.challenge_threshold} listed witness{r.challenge_threshold === 1 ? "" : "es"} who signed the
+        opposite reading within the same minute as the claim make the market settle INVALID: at least one honest witness disagrees, so the source or the claim is in doubt.
+        Nothing is forfeited.
       </Row>
     </>
   );
@@ -70,7 +70,7 @@ export function HowItSettles({ m }: { m: MarketView }) {
         </h2>
       </div>
       <dl className="mt-4">
-        <Row k="Decided by">{sourceLine(m)}</Row>
+        <Row k="Follows from">{sourceLine(m)}</Row>
         {m.rule_kind === "pyth_price" && (
           <Row k="The reading that counts">
             The first {feedName(m.rule)} reading published at or after {utcDate(m.close_ts)}. A reading posted later can be replaced by an earlier one for{" "}
@@ -95,10 +95,10 @@ export function HowItSettles({ m }: { m: MarketView }) {
           {m.rule_kind === "question"
             ? "There is no reading to post."
             : m.rule_kind === "web_proof"
-              ? `Whoever posts evidence that stands earns the creator's ${usd(m.keeper_bounty)} USDC bounty.`
+              ? `The creator's ${usd(m.keeper_bounty)} USDC bounty goes to whoever posted the claim, or to the challenger if a challenge made it INVALID.`
               : `The person who posts the deciding reading earns a ${usd(m.keeper_bounty)} USDC bounty from the creator.`}
         </Row>
-        <Row k="If it can't be decided">
+        <Row k="If there's no valid result">
           {m.rule_kind === "pyth_price"
             ? `If no acceptable reading is posted within ${m.rule.max_delay_secs} seconds of close (plus a 10-minute grace period to post one), the market settles INVALID.`
             : m.rule_kind === "web_proof"
@@ -109,8 +109,8 @@ export function HowItSettles({ m }: { m: MarketView }) {
           INVALID pays every YES and NO token half a USDC.
         </Row>
         <Row k="Keys">
-          No one holds a key that decides or changes the outcome. The rule was fixed when the market was created and is hashed into its event id; the program has no admin, pause
-          or upgrade switch for markets.
+          No one holds a key that changes the outcome or overrides the rule. The rule was fixed when the market was created and is hashed into its event id; the program has no
+          admin, pause or upgrade switch for markets.
         </Row>
         <Row k="Check it yourself">
           <span className="flex flex-wrap gap-x-5 gap-y-1">
@@ -132,46 +132,6 @@ export function HowItSettles({ m }: { m: MarketView }) {
         </Row>
       </dl>
     </section>
-  );
-}
-
-/** The claim or challenge bond this wallet can collect from a settled web-proof market. */
-function BondCollect({ m, e, onDone }: { m: MarketView; e: EvidenceView; onDone: () => void }) {
-  const { run, busy, actor, progress } = useTx();
-  if (!actor.address) return null;
-  const owed = (actor.address === e.posted_by ? e.owed_claimant : 0) + (e.challenged && actor.address === e.challenger ? e.owed_challenger : 0);
-  const mine = actor.address === e.posted_by || (e.challenged && actor.address === e.challenger);
-  if (!mine) return null;
-  return (
-    <div className="mt-5 border-t border-line pt-4">
-      <p className="flex items-center gap-2 text-[16px]">
-        <HandCoins size={18} aria-hidden /> Your evidence bond
-      </p>
-      {owed > 0 ? (
-        <>
-          <p className="mt-1 text-[14px] text-soft">
-            {actor.address === e.posted_by ? "You posted the evidence" : "You challenged the evidence"}. <span className="num text-ink">{usd(owed)} USDC</span> is owed to you.
-          </p>
-          <button
-            type="button"
-            className="btn btn--secondary btn--block mt-3"
-            disabled={busy}
-            onClick={async () => {
-              if (await run({ type: "collectBond", owner: actor.address!, market: m, amount: BigInt(owed) }, { success: `Collected ${usd(owed)} USDC` })) onDone();
-            }}
-          >
-            Collect bond: {usd(owed)} USDC
-          </button>
-        </>
-      ) : (
-        <p className="mt-1 text-[14px] text-soft">Nothing more is owed to you from this market's bonds.</p>
-      )}
-      {progress && (
-        <div className="mt-3">
-          <FinalityTimer progress={progress} />
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -222,34 +182,34 @@ function WebSettle({ m, onDone }: { m: MarketView; onDone: () => void }) {
     );
   }
   const windowOpen = !!m.observation && slot > 0 && slot < m.observation.challenge_end_slot;
-  const recheck = e.challenged && now < e.recheck_end_ts;
-  const ready = !windowOpen && !recheck;
+  const settles = e.challenged ? "invalid" : e.claim_outcome;
+  const color = settles === "yes" ? "var(--yes)" : settles === "no" ? "var(--no)" : "var(--p-accent)";
   return (
     <div className="card p-5">
       <p className="label">Evidence posted</p>
-      <p className="mt-1 text-[20px]" style={{ color: e.claim_outcome === "yes" ? "var(--yes)" : "var(--no)" }}>
-        {e.claim_outcome.toUpperCase()} claimed
+      <p className="mt-1 text-[20px]" style={{ color }}>
+        {e.challenged ? "Challenged: settles INVALID" : `${e.claim_outcome.toUpperCase()} claimed`}
       </p>
       <p className="mt-2 text-soft">
-        {recheck ? (
-          <>
-            A challenge is being re-checked for <TsCountdown until={e.recheck_end_ts} />.
-          </>
-        ) : windowOpen ? (
-          <>
-            It can be challenged for <SlotCountdown until={m.observation!.challenge_end_slot} />. Trading has stopped.
-          </>
-        ) : e.challenged ? (
-          e.recheck_claim && !e.recheck_challenge ? (
-            `The re-check backed the claim: ${e.claim_outcome.toUpperCase()} stands. Anyone can settle now.`
+        {windowOpen ? (
+          e.challenged ? (
+            <>
+              {e.challenge_sightings.length} listed witnesses saw the opposite within the same minute. Anyone can settle once the window ends in{" "}
+              <SlotCountdown until={m.observation!.challenge_end_slot} />.
+            </>
           ) : (
-            "The re-check did not back the claim alone, so the market settles INVALID with both bonds returned. Anyone can settle now."
+            <>
+              Trading has stopped. f + 1 = {r.challenge_threshold} listed witnesses who saw the opposite can still challenge it for{" "}
+              <SlotCountdown until={m.observation!.challenge_end_slot} />; a challenge makes it INVALID.
+            </>
           )
+        ) : e.challenged ? (
+          "The challenge stands: anyone can settle now, and every token pays 0.50."
         ) : (
-          "Nobody challenged it. Anyone can settle now."
+          `No challenge arrived. Anyone can settle now: ${e.claim_outcome.toUpperCase()}.`
         )}
       </p>
-      <div className="mt-4 grid gap-2">{ready ? <SettleButton m={m} onDone={onDone} /> : <CliCommand cmd={`predicant ${recheck ? "recheck" : "challenge"} ${m.address}`} />}</div>
+      <div className="mt-4 grid gap-2">{!windowOpen ? <SettleButton m={m} onDone={onDone} /> : !e.challenged ? <CliCommand cmd={`predicant challenge ${m.address}`} /> : null}</div>
     </div>
   );
 }
@@ -272,10 +232,14 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
           </p>
           <p className="mt-3 text-soft">
             {m.outcome === "invalid"
-              ? "The market could not be decided by its rule. Every YES and every NO token redeems for 0.50 USDC."
+              ? "The rule's conditions for a YES or NO result weren't met. Every YES and every NO token redeems for 0.50 USDC."
               : `Each ${m.outcome.toUpperCase()} token redeems for 1 USDC. ${m.outcome === "yes" ? "NO" : "YES"} tokens are worth nothing.`}
             {m.observation && m.rule_kind === "pyth_price" && ` Deciding reading: ${m.observation.value_display ?? m.observation.value}, published ${utcDate(m.observation.publish_time)}.`}
-            {m.rule_kind === "web_proof" && m.evidence && ` Decided by ${m.evidence.sightings.length} signed witness readings posted ${relative(m.evidence.posted_ts)}.`}
+            {m.rule_kind === "web_proof" &&
+              m.evidence &&
+              (m.evidence.challenged
+                ? ` A claim of ${m.evidence.claim_outcome.toUpperCase()} was challenged by ${m.evidence.challenge_sightings.length} listed witnesses who saw the opposite in the same minute.`
+                : ` Settled on ${m.evidence.sightings.length} signed witness readings posted ${relative(m.evidence.posted_ts)}.`)}
           </p>
         </div>
         <div className="p-5">
@@ -305,7 +269,6 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
               <FinalityTimer progress={progress} />
             </div>
           )}
-          {m.rule_kind === "web_proof" && m.evidence && <BondCollect m={m} e={m.evidence} onDone={onDone} />}
         </div>
       </div>
     );
@@ -316,7 +279,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
       <div className="card p-5">
         <p className="label">Retired question market</p>
         <p className="mt-1 text-[20px]">Settles INVALID</p>
-        <p className="mt-2 text-soft">Nobody decides this market any more. Anyone can settle it now; every YES and NO token then redeems for 0.50 USDC.</p>
+        <p className="mt-2 text-soft">Votes no longer settle this market, so its rule is INVALID after close. Anyone can settle it now; every YES and NO token then redeems for 0.50 USDC.</p>
         <div className="mt-4 grid gap-2">
           <SettleButton m={m} onDone={onDone} label="Settle as INVALID" />
         </div>

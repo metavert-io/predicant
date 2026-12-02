@@ -127,7 +127,8 @@ pub fn place_order(
         (Some(k.collateral_ata(owner)), None, None, None)
     } else {
         let mint = k.outcome_mint(side);
-        (None, Some(mint), Some(pda::outcome_ata(owner, &mint)), Some(k.escrow_outcome(side)))
+        // Sells pass the collateral account too: the placement fee is paid from it.
+        (Some(k.collateral_ata(owner)), Some(mint), Some(pda::outcome_ata(owner, &mint)), Some(k.escrow_outcome(side)))
     };
     ix(
         acc::PlaceOrder {

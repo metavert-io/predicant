@@ -166,7 +166,8 @@ describe.skipIf(!ready)("agent mandate in LiteSVM (Predicant + Swig programs)", 
       type: "create",
       creator: h.payer.publicKey.toBase58(),
       spec,
-      params: { b: 100n * USDC, initialPriceBps: 5000, feeBps: 100, batchSlots: 10, challengeSlots: 20, keeperBounty: 2n * USDC, maxVault: 0n },
+      // No placement fee or clearing reward here, so the mandate arithmetic below is just the order.
+      params: { b: 100n * USDC, initialPriceBps: 5000, feeBps: 100, batchSlots: 10, challengeSlots: 20, keeperBounty: 2n * USDC, maxVault: 0n, witnessFee: 0n, clearReward: 0n, clearReserve: 0n, orderFee: 0n },
       collateralMint: mint.toBase58(),
     });
     for (const group of create) h.ok(group, [h.payer]);

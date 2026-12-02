@@ -8,7 +8,7 @@ import { sha256 } from "@noble/hashes/sha2";
 import { PublicKey } from "@solana/web3.js";
 import type { Action } from "./actions";
 import { findMask, PendingOrder, toFloat } from "./clearing";
-import { FEEDS, SIDE } from "./constants";
+import { FEEDS, PRE_CLOSE_HALT_SECS, SIDE } from "./constants";
 import { bytesToHex, eventIdHex, EventSpec, statementDigest, WebRuleSpec } from "./eventspec";
 import { fmtScaled } from "./format";
 import { LmsrState, opening, priceYes } from "./lmsr";
@@ -30,14 +30,15 @@ import type {
   SightingView,
   StreamMessage,
   WebSourceView,
+  WitnessPaymentView,
   WitnessView,
 } from "./types";
 import {
-  bondAmount,
+  defaultThreshold,
+  DEFAULT_MAX_OBLIGATION_SECS,
   espnTemplate,
   mlbTemplate,
   noaaTemplate,
-  RECHECK_SECS,
   sightingStatement,
   signDigest,
   treasuryTemplate,
@@ -148,6 +149,10 @@ export class MockSource implements DataSource {
       batch_slots: opts.batch_slots ?? 10,
       challenge_slots: opts.challenge_slots ?? 150,
       keeper_bounty: 2 * U,
+      // Placement fee (burned at clearing), clearing reward and reserve as the create page's defaults.
+      order_fee: U / 100,
+      clear_reward: U / 100,
+      clear_budget: U - Math.min(opts.points, 40) * (U / 100),
       volume: history.reduce((a, h) => a + h.volume, 0),
       trades: opts.points * 3,
       collateral_mint: MOCK_USDC,
@@ -295,7 +300,7 @@ export class MockSource implements DataSource {
     closeTs: number,
     opts: Partial<MarketView> & { b: number; bps: number; walk: number; points: number; seed: number; drift?: number },
   ): { m: MockMarket; rule: WebRuleSpec } {
-    const threshold = Math.ceil((2 * witnesses.length) / 3);
+    const threshold = defaultThreshold(witnesses.length)!;
     const rule: WebRuleSpec = {
       kind: "web_proof",
       url: draft.url,
@@ -305,28 +310,52 @@ export class MockSource implements DataSource {
       maxAgeSecs: draft.maxAgeSecs,
       graceSecs: draft.graceSecs,
       mode: draft.mode,
+      observeAfter: draft.observeAfter,
     };
-    const view = webRuleView({ url: rule.url, check: rule.check, witnesses: rule.witnesses, threshold, max_age_secs: rule.maxAgeSecs, grace_secs: rule.graceSecs, mode: rule.mode });
+    const view = webRuleView({
+      url: rule.url,
+      check: rule.check,
+      witnesses: rule.witnesses,
+      threshold,
+      max_age_secs: rule.maxAgeSecs,
+      grace_secs: rule.graceSecs,
+      mode: rule.mode,
+      observe_after: rule.observeAfter,
+    });
     const m = this.make(name, { version: 1, closeTs, rule }, view as unknown as MarketView["rule"], { rule_kind: "web_proof", challenge_slots: 1500, ...opts });
     m.evidence = null;
+    // n × 0.25 USDC funded at opening; what's left after the payments made so far.
+    m.view.witness_fee = U / 4;
+    m.view.witness_budget = (witnesses.length * U) / 4;
     this.markets.set(m.view.address, m);
     return { m, rule };
+  }
+
+  /** Mark listed witnesses of a market as paid (their witness-pay receipts exist). */
+  private pay(m: MockMarket, indices: number[]) {
+    const list = (m.view.rule.witnesses as string[]) ?? [];
+    const paid = this.paid.get(m.view.address) ?? new Set<string>();
+    for (const i of indices) if (list[i]) paid.add(list[i]);
+    this.paid.set(m.view.address, paid);
+    m.view.witness_budget = Math.max(0, (list.length - paid.size) * (m.view.witness_fee ?? 0));
   }
 
   private seedWeb(now: number) {
     const slot = this.currentSlot();
     const hour = 3600;
+    // As on devnet today: the first four witnesses are run by one operator on one server.
+    const sharedOperator = key("witness-operator-devnet");
 
     this.witnessList = [
       ["Northwind Witness", 5.0, 41, 0, false],
       ["Harbor Labs", 3.0, 28, 0, false],
       ["Ostrava Node", 2.5, 17, 0, false],
-      ["Quillon", 1.0, 9, slot + 180_000, false],
-      ["Lantern", 0, 3, 0, true],
+      ["Quillon", 1.0, 9, 0, false],
+      ["Lantern", 0, 3, slot + 180_000, true],
     ].map(([name, sol, att, unbond, slashed], i) => ({
       address: WITNESS_ADDRS[i],
       account: pda.witnessPda(WITNESS_ADDRS[i]).toBase58(),
-      operator: key(`witness-operator-${i}`),
+      operator: i < 4 ? sharedOperator : key(`witness-operator-${i}`),
       name: String(name),
       endpoint: `https://witness-${i + 1}.predicant.example`,
       stake: Math.round(Number(sol) * SOL_LAMPORTS),
@@ -336,54 +365,59 @@ export class MockSource implements DataSource {
       attestations: Number(att),
       last_attested_slot: slot - 4_000 * (i + 1),
       active: !slashed && !unbond,
+      obligations_until: now + 9 * 86_400,
+      max_obligation_secs: i === 3 ? 14 * 86_400 : DEFAULT_MAX_OBLIGATION_SECS,
     }));
 
-    // 1. An NBA game from ESPN's summary, still trading (FinalResult: the first evidence stops trading).
-    const w1 = this.webMarket("espn-bos", espnTemplate({ sport: "basketball", league: "nba", event: "401705123", team: "BOS" }), [0, 1, 2, 3], now + 2 * 86_400, {
-      b: 300 * U,
-      bps: 5500,
-      walk: 0.04,
-      points: 34,
-      seed: 41,
-    });
+    // 1. An NBA game from ESPN's summary, still trading: 3 of 4 witnesses (tolerates 1 faulty).
+    // Trading closes at the scheduled tip-off; readings count from 2.5 hours after it.
+    const tipoff = Math.floor((now + 2 * 86_400) / 1800) * 1800;
+    const w1 = this.webMarket(
+      "espn-bos",
+      { ...espnTemplate({ sport: "basketball", league: "nba", event: "401705123", team: "BOS" }), observeAfter: tipoff + 9_000 },
+      [0, 1, 2, 3],
+      tipoff,
+      { b: 300 * U, bps: 5500, walk: 0.04, points: 34, seed: 41 },
+    );
     this.notes.set(
       w1.m.view.address,
       "This market asks whether the team with the abbreviation BOS is marked as the winner of ESPN game 401705123 in ESPN's public game summary. " +
-        "It settles YES when at least 3 of the 4 listed witnesses sign that the summary, fetched after the game is marked completed, shows BOS with winner set to true; " +
-        "NO when they sign that it shows false. While the game is not marked completed the page does not count either way. If no readable evidence is posted within " +
+        "Trading stops at the scheduled tip-off. It settles YES when 3 of the 4 listed witnesses sign that the summary, fetched after the game is marked completed, shows BOS with winner set to true; " +
+        "NO when 3 sign that it shows false. While the game is not marked completed the page does not count either way. If no readable evidence is posted within " +
         "2 days after close, for example because the page changed shape, the market settles INVALID and every token pays half.",
     );
 
-    // 2. An MLB game: evidence posted three minutes ago, challenge window still open.
-    const w2 = this.webMarket("mlb-home", mlbTemplate({ gamePk: "778412", side: "home" }), [0, 1, 2], now + 86_400, { b: 250 * U, bps: 5000, walk: 0.05, points: 28, seed: 52 });
+    // 2. An MLB game, 3 of 3 (every witness must sign): evidence posted three minutes ago, challenge window still open.
+    const w2 = this.webMarket("mlb-home", { ...mlbTemplate({ gamePk: "778412", side: "home" }), observeAfter: now - 3 * hour }, [0, 1, 2], now - 4 * hour, {
+      b: 250 * U,
+      bps: 5000,
+      walk: 0.05,
+      points: 28,
+      seed: 52,
+    });
     {
       const posted = now - 180;
-      const ev: EvidenceView = {
+      w2.m.evidence = {
         claim: "holds",
         claim_outcome: "yes",
-        claim_bond: bondAmount(6, w2.m.view.vault_balance),
-        sightings: [this.sighting(w2.rule, 0, posted - 40, "true", WEB_RESULT.holds), this.sighting(w2.rule, 2, posted - 25, "true", WEB_RESULT.holds)],
+        sightings: [0, 1, 2].map((i) => this.sighting(w2.rule, i, posted - 40 + i * 6, "true", WEB_RESULT.holds)),
         posted_by: KEEPER,
         posted_slot: slot - 450,
         posted_ts: posted,
         challenged: false,
         challenger: null,
-        challenge_bond: 0,
         challenged_ts: 0,
         challenge_sightings: [],
-        recheck_end_ts: 0,
-        recheck_claim: false,
-        recheck_challenge: false,
-        owed_claimant: 0,
-        owed_challenger: 0,
+        settles: "yes",
       };
-      w2.m.evidence = ev;
       w2.m.view.status = "observed";
-      w2.m.view.observation = { value: 1, publish_time: posted - 25, by: KEEPER, challenge_end_slot: slot - 450 + w2.m.view.challenge_slots };
+      w2.m.view.observation = { value: 1, publish_time: posted - 28, by: KEEPER, challenge_end_slot: slot - 450 + w2.m.view.challenge_slots };
+      this.pay(w2.m, [0, 1]);
     }
 
-    // 3. A NOAA station reading before a deadline: claimed YES, challenged, re-check running.
-    const w3 = this.webMarket("noaa-knyc", noaaTemplate({ station: "KNYC", cmp: "gte", celsius: "30" }), [0, 1, 2], now - 2 * hour, {
+    // 3. A NOAA station reading before a deadline, 3 of 4: claimed YES, then 2 (f + 1) witnesses
+    // saw the opposite within the same minute, so it settles INVALID.
+    const w3 = this.webMarket("noaa-knyc", noaaTemplate({ station: "KNYC", cmp: "gte", celsius: "30" }), [0, 1, 2, 3], now - 2 * hour, {
       b: 200 * U,
       bps: 3500,
       walk: 0.05,
@@ -392,70 +426,55 @@ export class MockSource implements DataSource {
       seed: 63,
     });
     {
-      const posted = now - 9 * 60;
-      const challenged = now - 6 * 60;
-      const bond = bondAmount(6, w3.m.view.vault_balance);
+      const posted = now - 40 * 60;
+      const fetched = posted - 3 * hour;
       const ev: EvidenceView = {
         claim: "holds",
         claim_outcome: "yes",
-        claim_bond: bond,
-        sightings: [this.sighting(w3.rule, 0, posted - 3 * hour - 50, "30.6", WEB_RESULT.holds), this.sighting(w3.rule, 1, posted - 3 * hour - 30, "30.6", WEB_RESULT.holds)],
+        sightings: [0, 1, 3].map((i, j) => this.sighting(w3.rule, i, fetched - 50 + j * 10, "30.6", WEB_RESULT.holds)),
         posted_by: KEEPER,
-        posted_slot: slot - 1350,
+        posted_slot: slot - 6000,
         posted_ts: posted,
         challenged: true,
         challenger: key("challenger-1"),
-        challenge_bond: bond,
-        challenged_ts: challenged,
-        challenge_sightings: [this.sighting(w3.rule, 2, posted - 3 * hour - 20, "29.4", WEB_RESULT.does_not_hold)],
-        recheck_end_ts: challenged + RECHECK_SECS,
-        recheck_claim: true,
-        recheck_challenge: false,
-        owed_claimant: 0,
-        owed_challenger: 0,
+        challenged_ts: now - 34 * 60,
+        challenge_sightings: [2, 1].map((i, j) => this.sighting(w3.rule, i, fetched - 20 + j * 30, "29.4", WEB_RESULT.does_not_hold)),
+        settles: "invalid",
       };
       w3.m.evidence = ev;
       w3.m.view.status = "observed";
-      w3.m.view.observation = { value: 1, publish_time: posted - 3 * hour - 30, by: KEEPER, challenge_end_slot: slot - 1350 + w3.m.view.challenge_slots };
+      w3.m.view.observation = { value: 3, publish_time: fetched - 30, by: KEEPER, challenge_end_slot: slot - 6000 + w3.m.view.challenge_slots };
+      this.pay(w3.m, [0, 1, 2, 3]);
     }
 
-    // 4. US debt to the penny on a date: settled YES; the demo wallet posted the evidence and is owed its bond.
+    // 4. US debt to the penny on a date: settled YES, every witness paid. The demo wallet posted the evidence.
     const date = new Date((now - 4 * 86_400) * 1000).toISOString().slice(0, 10);
-    const w4 = this.webMarket("treasury", treasuryTemplate({ date, cmp: "gte", dollars: "38000000000000" }), [0, 1, 2], now - 3 * 86_400, {
-      b: 400 * U,
-      bps: 6000,
-      walk: 0.03,
-      drift: 0.003,
-      points: 40,
-      seed: 74,
-      status: "settled",
-      outcome: "yes",
-      created_ts: now - 20 * 86_400,
-    });
+    const recordDay = Math.floor(Date.parse(`${date}T00:00:00Z`) / 1000);
+    const w4 = this.webMarket(
+      "treasury",
+      { ...treasuryTemplate({ date, cmp: "gte", dollars: "38000000000000" }), observeAfter: recordDay + 86_400 },
+      [0, 1, 2],
+      recordDay + 20 * hour,
+      { b: 400 * U, bps: 6000, walk: 0.03, drift: 0.003, points: 40, seed: 74, status: "settled", outcome: "yes", created_ts: now - 20 * 86_400 },
+    );
     {
-      const posted = now - 3 * 86_400 + 2 * hour;
-      const bond = bondAmount(6, w4.m.view.vault_balance);
+      const posted = recordDay + 86_400 + 15 * hour;
       const value = '"38214377951234.56"';
       w4.m.evidence = {
         claim: "holds",
         claim_outcome: "yes",
-        claim_bond: bond,
         sightings: [0, 1, 2].map((i) => this.sighting(w4.rule, i, posted - 60 + i * 9, value, WEB_RESULT.holds)),
         posted_by: DEMO_WALLET,
         posted_slot: slot - 640_000,
         posted_ts: posted,
         challenged: false,
         challenger: null,
-        challenge_bond: 0,
         challenged_ts: 0,
         challenge_sightings: [],
-        recheck_end_ts: 0,
-        recheck_claim: false,
-        recheck_challenge: false,
-        owed_claimant: bond,
-        owed_challenger: 0,
+        settles: "yes",
       };
       w4.m.view.observation = { value: 1, publish_time: posted - 42, by: DEMO_WALLET, challenge_end_slot: slot - 638_500 };
+      this.pay(w4.m, [0, 1, 2]);
     }
 
     // 5. A retired question market: nobody decides it; after close it settles INVALID.
@@ -493,6 +512,14 @@ export class MockSource implements DataSource {
       first_seen_slot: SLOT0 - 1_800_000 + i * 120_000,
       last_seen_slot: slot - 500 * (i + 1),
     }));
+  }
+
+  private paid = new Map<string, Set<string>>();
+
+  async witnessPayments(m: MarketView): Promise<WitnessPaymentView[]> {
+    const paid = this.paid.get(m.address) ?? new Set<string>();
+    const market = new PublicKey(m.address);
+    return ((m.rule.witnesses as string[]) ?? []).map((w) => ({ address: w, receipt: pda.witnessPayReceiptPda(market, w).toBase58(), paid: paid.has(w) }));
   }
 
   async evidence(m: MarketView): Promise<EvidenceView | null> {
@@ -597,16 +624,17 @@ export class MockSource implements DataSource {
       o.fee = Number(f.fee);
       volume += o.amount;
     });
-    m.q = { ...m.q, qYes: m.q.qYes + clearing.dYes, qNo: m.q.qNo + clearing.dNo };
+    m.q = { ...m.q, qYes: m.q.qYes + Number(clearing.dYes), qNo: m.q.qNo + Number(clearing.dNo) };
     b.status = "cleared";
     b.cleared_slot = slot;
-    b.price_yes = clearing.dYes !== 0 || b.orders.some((o) => o.side === "yes") ? toFloat(clearing.priceYes) : null;
+    b.price_yes = clearing.dYes !== 0n || b.orders.some((o) => o.side === "yes") ? toFloat(clearing.priceYes) : null;
     b.price_no = b.orders.some((o) => o.side === "no") ? toFloat(clearing.priceNo) : null;
     const v = m.view;
     v.price_yes = priceYes(m.q);
     v.q_yes = String(Math.round(m.q.qYes));
     v.q_no = String(Math.round(m.q.qNo));
     v.volume += volume;
+    if (clearing.fills.some((f) => f.state === "filled") && (v.clear_budget ?? 0) > 0) v.clear_budget = Math.max(0, (v.clear_budget ?? 0) - (v.clear_reward ?? 0));
     v.trades += clearing.fills.filter((f) => f.state === "filled").length;
     v.next_to_clear = b.id + 1;
     v.open_batch = null;
@@ -707,6 +735,8 @@ export class MockSource implements DataSource {
     const v = m.view;
     switch (a.type) {
       case "order": {
+        if (this.now() >= v.close_ts - PRE_CLOSE_HALT_SECS) throw new Error(`Orders stop ${PRE_CLOSE_HALT_SECS} seconds before close.`);
+        this.usdc -= v.order_fee ?? 0;
         let open = m.batches.find((b) => b.status === "open" && slot < b.close_slot);
         if (!open) open = this.openBatch(m, []);
         if (a.action === "buy") this.usdc -= Number(a.limit);
@@ -748,28 +778,10 @@ export class MockSource implements DataSource {
         this.balances.set(v.address, { yes: 0, no: 0 });
         return { extra: { paid } };
       }
-      case "collectBond": {
-        const e = m.evidence;
-        if (e) {
-          if (a.owner === e.posted_by) {
-            this.usdc += e.owed_claimant;
-            e.owed_claimant = 0;
-          }
-          if (e.challenged && a.owner === e.challenger) {
-            this.usdc += e.owed_challenger;
-            e.owed_challenger = 0;
-          }
-        }
-        this.emit({ type: "market", market: v.address, slot });
-        return {};
-      }
       case "settle": {
         const e = m.evidence;
         if (v.rule_kind === "web_proof" && e) {
-          const stands = !e.challenged || (e.recheck_claim && !e.recheck_challenge);
-          v.outcome = stands ? e.claim_outcome : "invalid";
-          e.owed_claimant = stands ? e.claim_bond + (e.challenged ? e.challenge_bond : 0) : e.claim_bond;
-          e.owed_challenger = stands ? 0 : e.challenge_bond;
+          v.outcome = e.challenged ? "invalid" : e.claim_outcome;
         } else if (v.rule_kind === "web_proof" || v.rule_kind === "question") v.outcome = "invalid";
         else if (!v.observation) v.outcome = "invalid";
         v.status = "settled";

@@ -61,9 +61,10 @@ import type {
   StreamMessage,
   WebResultName,
   WebSourceView,
+  WitnessPaymentView,
   WitnessView,
 } from "./types";
-import { addressHex, WEB_RESULT_NAMES, webRuleView } from "./webproof";
+import { addressHex, DEFAULT_MAX_OBLIGATION_SECS, WEB_RESULT_NAMES, webRuleView } from "./webproof";
 
 const STATUS_NAMES: MarketStatus[] = ["trading", "observed", "proposed", "voting", "settled"];
 const OUTCOME_NAMES: Outcome[] = ["none", "yes", "no", "invalid"];
@@ -225,6 +226,7 @@ export class ChainSource implements DataSource {
         max_age_secs: r.maxAgeSecs,
         grace_secs: r.graceSecs,
         mode,
+        observe_after: n(r.observeAfter),
       }) as unknown as RuleView;
     } else {
       kind = "question";
@@ -284,6 +286,12 @@ export class ChainSource implements DataSource {
         : null,
       retired: isQuestion || undefined,
       opened: !!m.opened,
+      witness_fee: n(m.witnessFee),
+      witness_budget: n(m.witnessBudget),
+      clear_reward: n(m.clearReward),
+      clear_budget: n(m.clearBudget),
+      order_fee: n(m.orderFee),
+      obs_first_fetched: n(m.obsFirstFetched),
       slot,
     } as MarketView;
   }
@@ -523,25 +531,45 @@ export class ChainSource implements DataSource {
 
   decodeEvidence(data: Buffer): EvidenceView {
     const r: Decoded = this.program.coder.accounts.decode("webProofRecord", data);
+    const outcome = r.claim === 1 ? "yes" : "no";
     return {
       claim: resultName(r.claim),
-      claim_outcome: r.claim === 1 ? "yes" : "no",
-      claim_bond: n(r.claimBond),
+      claim_outcome: outcome,
       sightings: sightingsFrom(r.sightings),
       posted_by: r.postedBy.toBase58(),
       posted_slot: n(r.postedSlot),
       posted_ts: n(r.postedTs),
       challenged: !!r.challenged,
       challenger: r.challenged ? r.challenger.toBase58() : null,
-      challenge_bond: n(r.challengeBond),
       challenged_ts: n(r.challengedTs),
       challenge_sightings: sightingsFrom(r.challengeSightings),
-      recheck_end_ts: n(r.recheckEndTs),
-      recheck_claim: !!r.recheckClaim,
-      recheck_challenge: !!r.recheckChallenge,
-      owed_claimant: n(r.owedClaimant),
-      owed_challenger: n(r.owedChallenger),
+      settles: r.challenged ? "invalid" : outcome,
     };
+  }
+
+  /** The appended Market fields (witness pay, clearing reward, placement fee), read from chain. */
+  async marketExtras(address: string): Promise<Pick<MarketView, "witness_fee" | "witness_budget" | "clear_reward" | "clear_budget" | "order_fee" | "obs_first_fetched"> | null> {
+    const info = await this.connection.getAccountInfo(new PublicKey(address));
+    if (!info) return null;
+    const m: Decoded = this.program.coder.accounts.decode("market", info.data);
+    return {
+      witness_fee: n(m.witnessFee),
+      witness_budget: n(m.witnessBudget),
+      clear_reward: n(m.clearReward),
+      clear_budget: n(m.clearBudget),
+      order_fee: n(m.orderFee),
+      obs_first_fetched: n(m.obsFirstFetched),
+    };
+  }
+
+  /** Which listed witnesses have been paid for this market (their witness-pay receipt exists). */
+  async witnessPayments(m: MarketView): Promise<WitnessPaymentView[]> {
+    const witnesses = (m.rule.witnesses as string[] | undefined) ?? [];
+    if (!witnesses.length) return [];
+    const market = new PublicKey(m.address);
+    const receipts = witnesses.map((w) => pda.witnessPayReceiptPda(market, w));
+    const infos = await this.connection.getMultipleAccountsInfo(receipts);
+    return witnesses.map((w, i) => ({ address: w, receipt: receipts[i].toBase58(), paid: !!infos[i] }));
   }
 
   async evidence(m: MarketView): Promise<EvidenceView | null> {
@@ -566,6 +594,7 @@ export class ChainSource implements DataSource {
       last_attested_slot: n(w.lastAttestedSlot),
       active: !w.slashed && unbond === 0,
       obligations_until: n(w.obligationsUntil),
+      max_obligation_secs: n(w.maxObligationSecs) || DEFAULT_MAX_OBLIGATION_SECS,
     };
   }
 
@@ -642,7 +671,7 @@ export class ChainSource implements DataSource {
   async build(action: Action): Promise<BuiltTx> {
     const groups = await this.instructions(action);
     const feePayer = new PublicKey(
-      action.type === "order" || action.type === "sets" || action.type === "redeem" || action.type === "collectBond"
+      action.type === "order" || action.type === "sets" || action.type === "redeem"
         ? action.owner
         : action.type === "claim"
           ? action.payer
@@ -703,6 +732,9 @@ export class ChainSource implements DataSource {
         const side = a.side === "yes" ? 1 : 2;
         const isBuy = a.action === "buy";
         const outcomeMint = side === 1 ? k.yesMint : k.noMint;
+        // Every order pays the placement fee from the owner's collateral account,
+        // so a sell passes it too when the market charges one.
+        const paysFee = isBuy || (a.market.order_fee ?? 0) > 0;
         const ix = await methods
           .placeOrder(new BN(a.batchId), side, isBuy, new BN(a.shares.toString()), new BN(a.limit.toString()))
           .accountsStrict({
@@ -712,7 +744,7 @@ export class ChainSource implements DataSource {
             collateralMint: k.collateralMint,
             vault: pda.vaultPda(k.market),
             escrow: pda.escrowPda(k.market),
-            ownerCollateral: isBuy ? k.collateralAta(owner) : null,
+            ownerCollateral: paysFee ? k.collateralAta(owner) : null,
             outcomeMint: isBuy ? null : outcomeMint,
             ownerOutcome: isBuy ? null : pda.outcomeAta(owner, outcomeMint),
             escrowOutcome: isBuy ? null : side === 1 ? pda.escrowYesPda(k.market) : pda.escrowNoPda(k.market),
@@ -772,8 +804,7 @@ export class ChainSource implements DataSource {
         return [[ix]];
       }
       case "observe": {
-        if (a.market.rule_kind === "web_proof") throw new Error("Web-proof evidence is posted with the CLI or a keeper: predicant prove <market>.");
-        const market = new PublicKey(a.market.address);
+        if (a.market.rule_kind === "web_proof") throw new Error("Web-proof evidence is posted with the CLI or a keeper: predicant prove <market>.");        const market = new PublicKey(a.market.address);
         const observer = new PublicKey(a.observer);
         if (a.market.rule_kind === "pyth_price") {
           const feed = a.market.rule.feed_account ?? feedById(String(a.market.rule.feed_id))?.account;
@@ -790,15 +821,15 @@ export class ChainSource implements DataSource {
         const k = marketKeys(a.market);
         const settler = new PublicKey(a.settler);
         // Who earns the keeper bounty: whoever posted the deciding reading or
-        // evidence; the settler when the market settles INVALID for lack of one
-        // (or a web-proof challenge ends without the claim standing).
+        // evidence (on a web-proof market, the challenger when a challenge made
+        // it INVALID); the settler when it settles INVALID for lack of one.
         let bountyOwner = a.market.observation ? new PublicKey(a.market.observation.by) : settler;
         let webRecord: PublicKey | null = null;
         if (a.market.rule_kind === "web_proof" && a.market.observation) {
           webRecord = pda.webProofPda(k.market);
           const e = a.market.evidence ?? (await this.evidence(a.market));
           if (!e) throw new Error("This market's evidence record is missing.");
-          bountyOwner = !e.challenged || (e.recheck_claim && !e.recheck_challenge) ? new PublicKey(e.posted_by) : settler;
+          bountyOwner = new PublicKey(e.challenged && e.challenger ? e.challenger : e.posted_by);
         }
         const ix = await methods
           .settle()
@@ -835,23 +866,6 @@ export class ChainSource implements DataSource {
           .instruction();
         return [[ensureAta(owner, owner, k.collateralMint, k.collateralProgram), ix]];
       }
-      case "collectBond": {
-        const k = marketKeys(a.market);
-        const owner = new PublicKey(a.owner);
-        const ix = await methods
-          .collectBond()
-          .accountsStrict({
-            owner,
-            market: k.market,
-            record: pda.webProofPda(k.market),
-            collateralMint: k.collateralMint,
-            escrow: pda.escrowPda(k.market),
-            ownerCollateral: k.collateralAta(owner),
-            collateralProgram: k.collateralProgram,
-          })
-          .instruction();
-        return [[ensureAta(owner, owner, k.collateralMint, k.collateralProgram), ix]];
-      }
       case "create": {
         const creator = new PublicKey(a.creator);
         const collateralMint = new PublicKey(a.collateralMint);
@@ -880,6 +894,7 @@ export class ChainSource implements DataSource {
                       maxAgeSecs: r.maxAgeSecs,
                       graceSecs: r.graceSecs,
                       mode: r.mode === "before_deadline" ? { beforeDeadline: {} } : { finalResult: {} },
+                      observeAfter: new BN(r.observeAfter),
                     },
                   };
         // Web-proof markets list their witnesses' accounts (writable): each takes on the market's obligations.
@@ -894,6 +909,10 @@ export class ChainSource implements DataSource {
           challengeSlots: p.challengeSlots,
           keeperBounty: new BN(p.keeperBounty.toString()),
           maxVault: new BN(p.maxVault.toString()),
+          witnessFee: new BN((r.kind === "web_proof" ? p.witnessFee : 0n).toString()),
+          clearReward: new BN(p.clearReward.toString()),
+          clearReserve: new BN(p.clearReserve.toString()),
+          orderFee: new BN(p.orderFee.toString()),
         };
         const create = await methods
           .createMarket(Array.from(id), spec, params)
@@ -931,7 +950,13 @@ export class ChainSource implements DataSource {
         const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 });
         // One transaction when it fits the legacy size limit, otherwise two.
         const probe = new Transaction({ feePayer: creator, blockhash: PublicKey.default.toBase58(), lastValidBlockHeight: 0 }).add(budget, create, open);
-        const size = probe.serialize({ requireAllSignatures: false, verifySignatures: false }).length;
+        // web3.js throws (rather than returning a size) once a transaction passes the limit.
+        let size = Infinity;
+        try {
+          size = probe.serialize({ requireAllSignatures: false, verifySignatures: false }).length;
+        } catch {
+          /* too large for one transaction */
+        }
         // The program re-checks this hash; a mismatch here would mean our borsh differs from the program's.
         if (encodeEventSpec(a.spec).length === 0) throw new Error("empty event spec");
         return size <= TX_LIMIT ? [[budget, create, open]] : [[budget, create], [open]];

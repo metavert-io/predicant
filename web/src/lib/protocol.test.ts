@@ -9,15 +9,28 @@ import BN from "bn.js";
 import { PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import idl from "../idl/predicant.json";
-import { E12, fee, findMask, quote, sharesForBudget, PendingOrder } from "./clearing";
+import { E12, fee, findMask, maxBuyLimit, quote, sharesForBudget, sidePrice, PendingOrder } from "./clearing";
 import { SIDE } from "./constants";
 import { bytesToHex, encodeEventSpec, encodeStatement, eventIdHex, EventSpec, hexToBytes, statementDigest, WebRuleSpec } from "./eventspec";
-import { cost, opening, priceYes, split, stateFromPrice, worstCaseLoss } from "./lmsr";
+import { cost, costQ64, FX_ONE, netPriceYesFx, opening, priceYes, priceYesFx, priceYesQ64, split, stateFromPrice, worstCaseLoss } from "./lmsr";
 import { batchPda, hostHash, marketPda, sourcePda, webProofPda, witnessPda, yesMintPda } from "./pda";
 import { ruleSymbolic, ruleText, title } from "./render";
 import v from "./rust-vectors.json";
 import type { RuleKind, RuleView } from "./types";
-import { challengeThreshold, espnTemplate, recognize, recoverAddress, verifySightings, webRuleProblem, webRuleView } from "./webproof";
+import {
+  challengeThreshold,
+  defaultThreshold,
+  espnTemplate,
+  faultTolerance,
+  recognize,
+  recoverAddress,
+  settleExamples,
+  urlHost,
+  validThresholds,
+  verifySightings,
+  webRuleProblem,
+  webRuleView,
+} from "./webproof";
 
 const SOL_FEED = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
 const CREATOR = new PublicKey("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM");
@@ -35,10 +48,11 @@ const specs: Record<string, EventSpec> = {
       url: "https://example.org/news/launch",
       check: { type: "text_contains", text: "Launched ✓ Café", marker: "Example News", visible: true, case_insensitive: false },
       witnesses: ["0x" + "11".repeat(20), "0x" + "22".repeat(20), "0x" + "33".repeat(20)],
-      threshold: 2,
+      threshold: 3,
       maxAgeSecs: 120,
       graceSecs: 3600,
       mode: "before_deadline",
+      observeAfter: 0,
     },
   },
   web_espn: {
@@ -52,6 +66,7 @@ const specs: Record<string, EventSpec> = {
       maxAgeSecs: 300,
       graceSecs: 86_400,
       mode: "final_result",
+      observeAfter: 1_799_109_000,
     },
   },
   web_number: {
@@ -66,6 +81,7 @@ const specs: Record<string, EventSpec> = {
       maxAgeSecs: 600,
       graceSecs: 7200,
       mode: "before_deadline",
+      observeAfter: 1_799_150_000,
     },
   },
   pyth_ne: { version: 1, closeTs: 1_765_000_000, rule: { kind: "pyth_price", feedId: SOL_FEED, cmp: "ne", threshold: 5n, expo: 0, maxConfBps: 1, maxDelaySecs: 1 } },
@@ -119,7 +135,10 @@ describe("PDAs", () => {
 function viewOf(spec: EventSpec): { kind: RuleKind; rule: RuleView } {
   const r = spec.rule;
   if (r.kind === "web_proof") {
-    return { kind: r.kind, rule: webRuleView({ url: r.url, check: r.check, witnesses: r.witnesses, threshold: r.threshold, max_age_secs: r.maxAgeSecs, grace_secs: r.graceSecs, mode: r.mode }) as unknown as RuleView };
+    return {
+      kind: r.kind,
+      rule: webRuleView({ url: r.url, check: r.check, witnesses: r.witnesses, threshold: r.threshold, max_age_secs: r.maxAgeSecs, grace_secs: r.graceSecs, mode: r.mode, observe_after: r.observeAfter }) as unknown as RuleView,
+    };
   }
   if (r.kind === "pyth_price")
     return { kind: r.kind, rule: { feed_id: r.feedId, feed_symbol: "SOL/USD", cmp: r.cmp, threshold: Number(r.threshold), expo: r.expo, max_conf_bps: r.maxConfBps, max_delay_secs: r.maxDelaySecs } };
@@ -142,7 +161,7 @@ describe("rules in words and as code (render.rs, view.rs)", () => {
     for (const name of ["web_text", "web_espn", "web_number"]) {
       const { rule } = viewOf(specs[name]);
       const want = ev[name].rule_json;
-      for (const k of ["url", "host", "check", "check_text", "witnesses", "threshold", "max_age_secs", "grace_secs", "mode", "challenge_threshold"]) {
+      for (const k of ["url", "host", "check", "check_text", "witnesses", "threshold", "max_age_secs", "grace_secs", "mode", "observe_after", "fault_tolerance", "challenge_threshold"]) {
         expect(rule[k], `${name}.${k}`).toEqual(want[k]);
       }
     }
@@ -156,8 +175,30 @@ describe("rules in words and as code (render.rs, view.rs)", () => {
     expect(ruleSymbolic("question", rule, q.close_ts, v.created_ts)).toBe(q.rule_symbolic);
   });
 
-  it("challenge thresholds match web::challenge_threshold", () => {
+  it("challenge thresholds match web::challenge_threshold (f + 1)", () => {
     for (const [n, k, want] of v.challenge_thresholds) expect(challengeThreshold(n, k)).toBe(want);
+  });
+
+  it("BFT thresholds: f = n − k, n ≥ 3f + 1, k ≤ 4, as create_market::validate", () => {
+    for (const t of v.thresholds) {
+      expect(faultTolerance(t.n, t.k), `f for ${t.k} of ${t.n}`).toBe(t.f);
+      expect(validThresholds(t.n).includes(t.k), `${t.k} of ${t.n}`).toBe(t.valid);
+    }
+    // 1–3 witnesses: all must sign; 4: 3 of 4; 5: 4 of 5.
+    expect([1, 2, 3, 4, 5].map(defaultThreshold)).toEqual([1, 2, 3, 3, 4]);
+  });
+
+  it("url hosts match state::url_host (credentials, backslashes, ports, IP literals refused)", () => {
+    for (const h of v.hosts) expect(urlHost(h.url), h.url).toBe(h.host);
+  });
+
+  it("settle examples name the right thresholds and a template's own terms", () => {
+    const { rule } = viewOf(specs.web_espn);
+    const [yes, no, invalid] = settleExamples(rule as never, specs.web_espn.closeTs);
+    expect(yes.body).toContain("BOS");
+    expect(yes.body).toContain("3 of the 4");
+    expect(no.body).toContain("2 witnesses");
+    expect(invalid.body).toContain("0.50");
   });
 
   it("templates are guarded, valid final-result rules, and only exact template rules get a friendly headline", () => {
@@ -168,6 +209,8 @@ describe("rules in words and as code (render.rs, view.rs)", () => {
     const noGuard = { ...r, check: { ...r.check, guard: null } } as WebRuleSpec;
     expect(webRuleProblem(noGuard)).toMatch(/guard/);
     expect(webRuleProblem({ ...r, threshold: 2 })).toMatch(/3 to 4/);
+    expect(webRuleProblem({ ...r, witnesses: [...r.witnesses, "0x" + "ee".repeat(20)], threshold: 5 })).toMatch(/4 must sign/);
+    expect(webRuleProblem(r, r.observeAfter - r.graceSecs - 1)).toMatch(/earliest final/);
   });
 });
 
@@ -218,6 +261,65 @@ describe("trading fee (clearing::fee)", () => {
     const yes = fee((shares * p) / E12, { num: p, den: E12 }, 200);
     const no = fee((shares * (E12 - p)) / E12, { num: E12 - p, den: E12 }, 200);
     expect(yes).toBe(no);
+  });
+});
+
+describe("exact LMSR (Q64.64 and I80F48 bits, as lmsr.rs)", () => {
+  it("cost_q64, price_yes_q64 and price_yes match bit for bit", () => {
+    for (const e of v.exact) {
+      const s = { qYes: BigInt(e.q_yes), qNo: BigInt(e.q_no), b: BigInt(e.b) };
+      expect(costQ64(s).toString()).toBe(e.cost_q64);
+      expect(priceYesQ64(s).toString()).toBe(e.price_yes_q64);
+      expect(priceYesFx(s).toString()).toBe(e.price_yes_bits);
+    }
+  });
+
+  it("net_price_yes and side_price match bit for bit, YES and NO always summing to at most 1 for sellers", () => {
+    for (const e of v.exact) {
+      const s = { qYes: BigInt(e.q_yes), qNo: BigInt(e.q_no), b: BigInt(e.b) };
+      for (const x of e.nets) {
+        const p = netPriceYesFx(s, BigInt(x.d_net));
+        expect(p.toString(), `d_net ${x.d_net}`).toBe(x.p_bits);
+        expect(sidePrice(1n, p).num.toString()).toBe(x.side_up);
+        expect(sidePrice(-1n, p).num.toString()).toBe(x.side_down);
+        expect(sidePrice(1n, FX_ONE - p).num.toString()).toBe(x.no_up);
+        expect(sidePrice(-1n, p).num + sidePrice(-1n, FX_ONE - p).num).toBeLessThanOrEqual(E12);
+      }
+    }
+  });
+});
+
+describe("find_mask on many batches (ties, permutations, re-admission, random)", () => {
+  for (const c of v.clearings) {
+    it(`${c.name}: mask, prices and every fill match the program exactly`, () => {
+      const state = { qYes: Number(c.q_yes), qNo: Number(c.q_no), b: Number(c.b) };
+      const orders: PendingOrder[] = c.orders.map((o) => ({ side: o.side, isBuy: o.is_buy, shares: BigInt(o.shares), limit: BigInt(o.limit) }));
+      const { mask, clearing } = findMask(state, orders, c.fee_bps);
+      expect(mask).toBe(c.mask);
+      expect(clearing.priceYes.num.toString()).toBe(c.price_yes_num);
+      expect(clearing.priceNo.num.toString()).toBe(c.price_no_num);
+      clearing.fills.forEach((f, i) => {
+        expect(f.state === "filled" ? 1 : 2).toBe(c.fills[i].state);
+        expect(f.amount.toString()).toBe(c.fills[i].amount);
+        expect(f.fee.toString()).toBe(c.fills[i].fee);
+      });
+    });
+  }
+
+  it("arrival order never changes who fills or the price", () => {
+    const by = (n: string) => v.clearings.find((c) => c.name === n)!;
+    const filled = (n: string) => by(n).fills.filter((f) => f.state === 1).length;
+    expect(filled("tie")).toBe(filled("tie_swapped"));
+    expect(by("tie").price_yes_num).toBe(by("tie_swapped").price_yes_num);
+    for (const n of ["mixed5_reversed", "mixed5_rotated"]) {
+      expect(filled(n)).toBe(filled("mixed5"));
+      expect(by(n).price_yes_num).toBe(by("mixed5").price_yes_num);
+    }
+  });
+
+  it("an order that can never fill no longer pushes a victim out", () => {
+    expect(v.clearings.find((c) => c.name === "readmit_victim")!.mask).toBe(0b10);
+    expect(v.clearings.find((c) => c.name === "readmit_fillable")!.mask).toBe(0b010);
   });
 });
 
@@ -274,11 +376,13 @@ describe("batch quotes", () => {
         const got = quote(state, mode === "alone" ? [] : pending, v.state_6200.fee_bps, q.side === 1 ? "yes" : "no", q.is_buy ? "buy" : "sell", BigInt(q.shares), q.slippage_bps);
         expect(want).not.toBeNull();
         expect(got).not.toBeNull();
-        // Floating point against I80F48: one base unit of rounding either way.
-        expect(Math.abs(Number(got!.amount) - want!.amount)).toBeLessThanOrEqual(1);
-        expect(Math.abs(Number(got!.fee) - want!.fee)).toBeLessThanOrEqual(1);
-        expect(Math.abs(Number(got!.suggestedLimit) - want!.suggested_limit)).toBeLessThanOrEqual(2);
-        expect(Math.abs(got!.priceYesAfter - want!.price_yes_after)).toBeLessThan(1e-9);
+        // Exact: the same integer and fixed-point arithmetic as the program.
+        expect(Number(got!.amount)).toBe(want!.amount);
+        expect(Number(got!.fee)).toBe(want!.fee);
+        // The SDK's quote doesn't cap a buy's limit; the app caps it at shares + shares/50 + 1 (place_order refuses more).
+        const cap = q.is_buy ? Number(maxBuyLimit(BigInt(q.shares))) : Infinity;
+        expect(Number(got!.suggestedLimit)).toBe(Math.min(want!.suggested_limit, cap));
+        expect(Math.abs(got!.priceYesAfter - want!.price_yes_after)).toBeLessThan(1e-12);
       });
     }
   }
@@ -293,7 +397,7 @@ describe("batch quotes", () => {
     expect(mask).toBe(v.strict.mask);
     clearing.fills.forEach((f, i) => {
       expect(f.state === "filled" ? 1 : 2).toBe(v.strict.fills[i].state);
-      expect(Math.abs(Number(f.amount) - v.strict.fills[i].amount)).toBeLessThanOrEqual(1);
+      expect(Number(f.amount)).toBe(v.strict.fills[i].amount);
     });
   });
 
@@ -317,8 +421,8 @@ describe("batch quotes", () => {
     expect(mask).toBe(v.mixed.mask);
     clearing.fills.forEach((f, i) => {
       expect(f.state === "filled" ? 1 : 2).toBe(v.mixed.fills[i].state);
-      expect(Math.abs(Number(f.amount) - v.mixed.fills[i].amount)).toBeLessThanOrEqual(1);
-      expect(Math.abs(Number(f.fee) - v.mixed.fills[i].fee)).toBeLessThanOrEqual(1);
+      expect(Number(f.amount)).toBe(v.mixed.fills[i].amount);
+      expect(Number(f.fee)).toBe(v.mixed.fills[i].fee);
     });
   });
 
@@ -327,8 +431,8 @@ describe("batch quotes", () => {
     v.budgets.forEach((b, i) => {
       const q = sharesForBudget(state, pendings[i], v.state_6200.fee_bps, b.side === 1 ? "yes" : "no", BigInt(b.budget), b.slippage_bps)!;
       expect(q.suggestedLimit).toBe(BigInt(b.budget));
-      // Same size as the Rust bisection, to within a millionth.
-      expect(Math.abs(Number(q.shares) - b.shares) / b.shares).toBeLessThan(1e-6);
+      // Same size as the Rust bisection, exactly.
+      expect(Number(q.shares)).toBe(b.shares);
       expect(Number(q.amount + q.fee)).toBeLessThanOrEqual(Math.floor((b.budget * 10_000) / (10_000 + b.slippage_bps)));
     });
   });

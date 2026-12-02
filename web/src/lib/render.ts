@@ -171,18 +171,18 @@ export function isCollateral(mint: string): boolean {
   return !!config.collateralMint && config.collateralMint === mint;
 }
 
-/** Who and what decides the market, in a sentence. */
+/** What the outcome follows from, in a sentence. */
 export function sourceLine(m: MarketView): string {
   switch (m.rule_kind) {
     case "pyth_price":
       return `The ${feedName(m.rule)} price from Pyth, verified on Solana by the Pyth receiver program.`;
     case "token_balance":
-      return "The token account's balance, read straight from Solana at or after close.";
+      return "The token account's balance, read straight from Solana at or after close. (Balance markets are retired: no new ones can be created.)";
     case "token_supply":
-      return "The token's total supply, read straight from Solana at or after close.";
+      return "The token's total supply, read straight from Solana at or after close. (Supply markets are retired: no new ones can be created.)";
     case "web_proof":
-      return `What ${webRule(m.rule).threshold} of ${webRule(m.rule).witnesses.length} registered witnesses sign that they saw when fetching ${hostOf(String(m.rule.url))}. The program checks every signature.`;
+      return `The signed readings of ${hostOf(String(m.rule.url))} by the ${webRule(m.rule).witnesses.length} witnesses listed when the market was created: ${webRule(m.rule).threshold} must agree. The program checks every signature; no one adjudicates.`;
     case "question":
-      return "Nobody: question markets decided by votes are retired. This one settles INVALID after close, and every token pays half.";
+      return "No reading: question markets decided by votes are retired. This one settles INVALID after close, and every token pays half.";
   }
 }

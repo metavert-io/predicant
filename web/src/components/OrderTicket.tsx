@@ -1,14 +1,18 @@
 import { CheckCircle, Receipt } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
-import { minShares, quote, sharesForBudget } from "../lib/clearing";
+import { maxBuyLimit, minShares, quote, sharesForBudget } from "../lib/clearing";
+import { PRE_CLOSE_HALT_SECS } from "../lib/constants";
 import { useSlot } from "../lib/data";
-import { cents, duration, parseAmount, pct, shares as fmtShares, slotsToSeconds, usd } from "../lib/format";
+import { cents, duration, parseAmount, shares as fmtShares, slotsToSeconds, usd } from "../lib/format";
 import { lmsrState, pendingOrders } from "../lib/orderplan";
 import type { BatchView, MarketView } from "../lib/types";
 import { Hint } from "./bits";
 import { FinalityTimer, useTx } from "./tx";
+import { useClock } from "./WebProof";
 
-const SLIPPAGE = [50, 100, 300];
+/** Room for the batch price to move (basis points): 2% by default, 5% at most (as the CLI). */
+const SLIPPAGE = [100, 200, 500];
+const DEFAULT_SLIPPAGE = 200;
 
 interface Placed {
   batchId: number;
@@ -24,7 +28,8 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
   const [action, setAction] = useState<"buy" | "sell">("buy");
   const [by, setBy] = useState<"budget" | "shares">("budget");
   const [text, setText] = useState("25");
-  const [slip, setSlip] = useState(100);
+  const [slip, setSlip] = useState(DEFAULT_SLIPPAGE);
+  const now = useClock();
   const [placed, setPlaced] = useState<Placed | null>(null);
   const { run, progress, busy, actor, reset } = useTx();
 
@@ -32,24 +37,35 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
   const amount = parseAmount(text, m.collateral_decimals);
   const state = useMemo(() => lmsrState(m), [m]);
   const pend = pendingOrders(m, batches, slot);
+  // The placement fee: paid when the order is placed, filled or not (burned at clearing).
+  const orderFee = BigInt(m.order_fee ?? 0);
 
   const q = useMemo(() => {
     if (!amount || amount <= 0n) return null;
     try {
-      // "Spend at most" is a hard cap: shares are sized with slippage headroom and the limit is the budget.
-      if (effBy === "budget") return sharesForBudget(state, pend.orders, m.fee_bps, side, amount, slip);
+      // "Spend at most" is a hard cap, placement fee included: shares are sized with slippage headroom and the limit is the rest of the budget.
+      if (effBy === "budget") return amount > orderFee ? sharesForBudget(state, pend.orders, m.fee_bps, side, amount - orderFee, slip) : null;
       return quote(state, pend.orders, m.fee_bps, side, action, amount, slip);
     } catch {
       return null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [amount, effBy, side, action, slip, state, m.fee_bps, pend.batchId, pend.orders.length]);
+  }, [amount, effBy, side, action, slip, state, m.fee_bps, orderFee, pend.batchId, pend.orders.length]);
 
   const held = holdings ? holdings[side] : 0;
   // The program refuses orders smaller than one whole share.
   const tooSmall = q !== null && q.shares < minShares(m.collateral_decimals);
-  const tooMuch = action === "sell" ? amount !== null && Number(amount) > held : q !== null && usdc !== null && Number(q.suggestedLimit) > usdc;
-  const closed = m.status !== "trading" || m.close_ts <= Date.now() / 1000;
+  // A buy's limit can't pass shares + shares/50 + 1 (BadLimit): a quote that needs more can't be placed.
+  const overCap = q !== null && action === "buy" && q.amount + q.fee > maxBuyLimit(q.shares);
+  // Most this order can take from the wallet: the limit (fees included) plus the placement fee.
+  const atMost = q ? (action === "buy" ? q.suggestedLimit + orderFee : orderFee) : null;
+  const tooMuch =
+    action === "sell"
+      ? (amount !== null && Number(amount) > held) || (usdc !== null && Number(orderFee) > usdc)
+      : atMost !== null && usdc !== null && Number(atMost) > usdc;
+  const closed = m.status !== "trading" || m.close_ts <= now;
+  // Orders stop 15 seconds before close (the program refuses them).
+  const halted = !closed && now >= m.close_ts - PRE_CLOSE_HALT_SECS;
   const batchLeft = pend.joining && m.open_batch ? m.open_batch.close_slot - slot : m.batch_slots;
   const payout = q ? Number(q.shares) / 10 ** m.collateral_decimals : 0;
 
@@ -93,6 +109,17 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
 
   // After close the settlement panel takes this place.
   if (closed) return null;
+  if (halted) {
+    return (
+      <div className="card p-5" id="trade">
+        <p className="text-[18px]">Orders have stopped</p>
+        <p className="mt-2 text-[15px] text-soft">
+          New orders stop {PRE_CLOSE_HALT_SECS} seconds before close, so a clock that lags real time can't let anyone trade on a result that is already out. The market closes in{" "}
+          <span className="num text-ink">{Math.max(0, Math.ceil(m.close_ts - now))} s</span>.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="card p-5" id="trade">
@@ -162,18 +189,28 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
           <dd className="num m-0">{q ? usd(q.fee) : "–"}</dd>
         </div>
         <div className="flex justify-between">
-          <dt className="text-soft">{action === "buy" ? "You pay" : "You receive"}</dt>
-          <dd className="num m-0">{q ? usd(action === "buy" ? q.amount + q.fee : q.amount - q.fee) : "–"} USDC</dd>
+          <dt className="flex items-center gap-1 text-soft">
+            Placement fee
+            <Hint>Paid when the order is placed, whether it fills or not, and burned when the batch clears. It makes stuffing a batch with orders that can't fill cost something.</Hint>
+          </dt>
+          <dd className="num m-0">{usd(orderFee)}</dd>
+        </div>
+        <div className="flex justify-between">
+          <dt className="text-soft">{action === "buy" ? "You pay, all fees included" : "You receive, after fees"}</dt>
+          <dd className="num m-0">{q ? usd(action === "buy" ? q.amount + q.fee + orderFee : q.amount - q.fee - orderFee) : "–"} USDC</dd>
         </div>
         <div className="flex items-center justify-between">
           <dt className="flex items-center gap-1 text-soft">
-            {action === "buy" ? "Worst case" : "Least you accept"}
+            {action === "buy" ? "You pay at most" : "You receive at least"}
             <Hint>
-              The batch price can move if others join the same batch. Your order carries this limit; if the batch price would break it, your order is left out and
-              your money comes back in full.
+              {action === "buy"
+                ? "Your limit plus the placement fee: the most this order can cost, trading and placement fees included. If the batch price would push past it, your order is left out and everything but the placement fee comes back."
+                : "Your limit, after the trading fee, less the placement fee. If the batch price would pay less, your order is left out and your shares come back."}
             </Hint>
           </dt>
-          <dd className="num m-0">{q ? usd(q.suggestedLimit) : "–"} USDC</dd>
+          <dd className="num m-0">
+            {q ? usd(action === "buy" ? atMost! : q.suggestedLimit > orderFee ? q.suggestedLimit - orderFee : 0n) : "–"} USDC
+          </dd>
         </div>
         <div className="flex items-center justify-between">
           <dt className="text-soft">Room for price moves</dt>
@@ -212,14 +249,26 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
         ) : (
           <> and opens it for {duration(slotsToSeconds(m.batch_slots))}</>
         )}
-        . It fills at the same price as everyone else on your side of the batch; arriving first or last changes nothing.
+        . Every YES order in the batch fills at one price and every NO order at one minus it; arriving first or last changes nothing.
       </p>
 
-      <button type="button" className="btn btn--primary btn--block mt-4" disabled={busy || (!!actor.address && (!q || tooMuch || tooSmall))} onClick={place}>
-        {!actor.address ? "Connect wallet to trade" : busy ? "Waiting…" : tooSmall ? "The smallest order is one share" : tooMuch ? (action === "sell" ? "More than you hold" : "Not enough USDC") : `${action === "buy" ? "Buy" : "Sell"} ${side.toUpperCase()}`}
+      <button type="button" className="btn btn--primary btn--block mt-4" disabled={busy || (!!actor.address && (!q || tooMuch || tooSmall || overCap))} onClick={place}>
+        {!actor.address
+          ? "Connect wallet to trade"
+          : busy
+            ? "Waiting…"
+            : tooSmall
+              ? "The smallest order is one share"
+              : overCap
+                ? "Price too close to 1 for a buy"
+                : tooMuch
+                  ? action === "sell" && amount !== null && Number(amount) > held
+                    ? "More than you hold"
+                    : "Not enough USDC"
+                  : `${action === "buy" ? "Buy" : "Sell"} ${side.toUpperCase()}`}
       </button>
       {q && action === "buy" && (
-        <p className="mt-2 text-center text-[13px] text-muted">Price after this batch: about {pct(q.priceYesAfter, 1)} YES</p>
+        <p className="mt-2 text-center text-[13px] text-muted">YES price after this batch: about {cents(q.priceYesAfter)}</p>
       )}
 
       {progress && (

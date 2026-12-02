@@ -4,7 +4,11 @@
  * so every page works the same whichever source is behind it.
  */
 
-/** "question" markets are retired: none can be created and any that exist settle INVALID. */
+/**
+ * "question" markets are retired: none can be created and any that exist settle INVALID.
+ * Token supply and balance markets are retired too (a bundle could stage the value around
+ * the reading): none can be created; existing ones still display and settle.
+ */
 export type RuleKind = "pyth_price" | "token_supply" | "token_balance" | "web_proof" | "question";
 /** "proposed" and "voting" only ever appear on retired question markets. */
 export type MarketStatus = "trading" | "observed" | "proposed" | "voting" | "settled";
@@ -59,6 +63,11 @@ export interface WebRuleView {
   max_age_secs: number;
   grace_secs: number;
   mode: WebMode;
+  /** Unix seconds: readings fetched before this never count (0 = from creation). */
+  observe_after: number;
+  /** f = n − k: how many listed witnesses may be faulty (n ≥ 3f + 1). */
+  fault_tolerance: number;
+  /** f + 1: same-minute opposite readings that make the market settle INVALID. */
   challenge_threshold: number;
 }
 
@@ -95,21 +104,25 @@ export interface SightingView {
 export interface EvidenceView {
   claim: WebResultName;
   claim_outcome: "yes" | "no";
-  claim_bond: number;
+  /** The claim's n − f readings. */
   sightings: SightingView[];
   posted_by: string;
   posted_slot: number;
   posted_ts: number;
+  /** f + 1 listed witnesses saw the opposite within the same minute: the market settles INVALID. */
   challenged: boolean;
   challenger: string | null;
-  challenge_bond: number;
   challenged_ts: number;
   challenge_sightings: SightingView[];
-  recheck_end_ts: number;
-  recheck_claim: boolean;
-  recheck_challenge: boolean;
-  owed_claimant: number;
-  owed_challenger: number;
+  /** What settlement will be (the gateway adds it; derived from `challenged` otherwise). */
+  settles?: "yes" | "no" | "invalid";
+}
+
+/** Whether a listed witness has been paid its fee for a market (receipt ["receipt", "witness-pay", market, address]). */
+export interface WitnessPaymentView {
+  address: string;
+  receipt: string;
+  paid: boolean;
 }
 
 /** A registered witness (GET /v1/witnesses). */
@@ -128,6 +141,8 @@ export interface WitnessView {
   active: boolean;
   /** Direct reads only: until when markets may still need this witness. */
   obligations_until?: number;
+  /** Direct reads only: the furthest ahead (seconds) its operator lets a new market tie up its stake. */
+  max_obligation_secs?: number;
 }
 
 /** A web source's public observation history (GET /v1/sources), one per host. */
@@ -202,6 +217,22 @@ export interface MarketView {
   collateral_program?: string;
   /** False while create_market has run but open_market has not. */
   opened?: boolean;
+  /**
+   * Fields appended to the Market account by the witness-pay and placement-fee
+   * change. Not in the gateway's market view (v1); read from chain when absent.
+   */
+  /** Paid once to each listed witness for a timely signed reading (web-proof markets). */
+  witness_fee?: number;
+  /** Witness payments not yet made. */
+  witness_budget?: number;
+  /** Paid to whoever clears a batch with a fill, while the reserve lasts. */
+  clear_reward?: number;
+  /** Clearing rewards not yet paid. */
+  clear_budget?: number;
+  /** Non-refundable fee every order pays when placed; burned when its batch clears. */
+  order_fee?: number;
+  /** Web markets: earliest fetch time among the evidence's readings; batches that took orders at or after it are refunded. */
+  obs_first_fetched?: number;
 }
 
 export type OrderStateName = "pending" | "filled" | "excluded" | "claimed";

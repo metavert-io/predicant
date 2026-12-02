@@ -1,11 +1,13 @@
-import { CheckCircle, Code, FileMagnifyingGlass, Robot, SealCheck, ShieldWarning, Terminal, XCircle } from "@phosphor-icons/react";
+import { CheckCircle, Code, FileMagnifyingGlass, Robot, SealCheck, ShieldWarning, Terminal, UsersThree, Warning, XCircle } from "@phosphor-icons/react";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useData, useLoad } from "../lib/data";
 import { duration, relative, shortAddr, usd, utcDate } from "../lib/format";
 import { ruleSymbolic, webRule } from "../lib/render";
 import type { EvidenceView, MarketView, SightingView, WitnessView } from "../lib/types";
-import { claimResults, SignatureCheck, verifySightings } from "../lib/webproof";
+import { config } from "../lib/config";
+import { MAX_EXTRACTED_BYTES, STATEMENT_VERSION } from "../lib/eventspec";
+import { claimResults, faultTolerance, settleExamples, SignatureCheck, verifySightings, WITNESS_PAY_WINDOW_SECS } from "../lib/webproof";
 import { ExplorerLink, Hint } from "./bits";
 import { CopyButton } from "./CodeBlock";
 
@@ -75,7 +77,7 @@ export function RulesAsCode({ m }: { m: MarketView }) {
             <Robot size={18} aria-hidden /> AI description
             <span className="text-[13px] font-normal text-muted">
               Written by {ex.note.model}
-              {kind === "gateway" ? " on this gateway" : ""}. It explains the rule; it predicts nothing and decides nothing.
+              {kind === "gateway" ? " on this gateway" : ""}. It explains the rule; it predicts nothing and has no say in the outcome.
             </span>
           </p>
           {ex.stale && <p className="mt-2 text-[13px]" style={{ color: "var(--p-accent)" }}>Written for an older version of the description prompt.</p>}
@@ -173,49 +175,54 @@ function Fact({ k, children }: { k: string; children: ReactNode }) {
   );
 }
 
+const OUTCOME_COLOR = { yes: "var(--yes)", no: "var(--no)", invalid: "var(--p-accent)" } as const;
+
+/** What the evidence settles the market as: the claim, or INVALID once f + 1 witnesses challenged it. */
+export function settlesAs(e: EvidenceView): "yes" | "no" | "invalid" {
+  return e.settles ?? (e.challenged ? "invalid" : e.claim_outcome);
+}
+
 /** Where the evidence stands now, in one line, with what (and when) comes next. */
 function phase(m: MarketView, e: EvidenceView, slot: number, now: number): { title: string; body: ReactNode; cmd?: string } {
   const claim = e.claim_outcome.toUpperCase();
+  const r = webRule(m.rule);
   if (m.status === "settled") {
-    const stood = m.outcome === e.claim_outcome;
     return {
-      title: stood ? `The claim stood: ${claim}` : `Settled ${m.outcome.toUpperCase()}`,
+      title: e.challenged ? "Settled INVALID after a challenge" : `Settled ${m.outcome.toUpperCase()}`,
       body: e.challenged
-        ? stood
-          ? "Fresh readings agreed with the claim, so the challenger's bond went to the claimant."
-          : "The source contradicted itself during the re-check, so nothing could be decided: both bonds were returned."
-        : "Nobody challenged the evidence in its window.",
-    };
-  }
-  if (e.challenged) {
-    const running = now < e.recheck_end_ts;
-    return {
-      title: running ? "Challenged: re-check running" : "Re-check over",
-      body: running ? (
-        <>
-          Fresh readings fetched after the challenge decide it. The re-check ends in <TsCountdown until={e.recheck_end_ts} />. If only the claim side is shown again, {claim} stands;
-          otherwise the market settles INVALID.
-        </>
-      ) : (
-        "Anyone can settle the market now."
-      ),
-      cmd: running ? `predicant recheck ${m.address}` : `predicant settle ${m.address}`,
+        ? `${e.challenge_sightings.length} listed witnesses signed the opposite reading within the same minute as the claim, so at least one honest witness disagreed. Nothing was forfeited.`
+        : "No f + 1 listed witnesses contradicted the claim in its window.",
     };
   }
   const end = m.observation?.challenge_end_slot ?? 0;
-  if (slot && slot < end) {
+  const open = slot > 0 && slot < end;
+  if (e.challenged) {
+    return {
+      title: "Challenged: settles INVALID",
+      body: open ? (
+        <>
+          {e.challenge_sightings.length} listed witnesses signed the opposite within the same minute as the claim. Anyone can settle once the window ends in{" "}
+          <TsCountdown until={now + ((end - slot) * 400) / 1000} />; every token then pays 0.50.
+        </>
+      ) : (
+        `${e.challenge_sightings.length} listed witnesses signed the opposite within the same minute as the claim. Anyone can settle now; every token pays 0.50.`
+      ),
+      cmd: open ? undefined : `predicant settle ${m.address}`,
+    };
+  }
+  if (open) {
     return {
       title: `${claim} claimed: challenge window open`,
       body: (
         <>
-          For about <TsCountdown until={now + ((end - slot) * 400) / 1000} />, {webRule(m.rule).challenge_threshold} of the listed witnesses can contradict it with readings from the same
-          minute, locking a matching bond.
+          For about <TsCountdown until={now + ((end - slot) * 400) / 1000} />, {r.challenge_threshold} listed witness{r.challenge_threshold === 1 ? "" : "es"} who saw the opposite
+          within the same minute can challenge it. A challenge makes the market settle INVALID.
         </>
       ),
       cmd: `predicant challenge ${m.address}`,
     };
   }
-  return { title: `${claim} claimed: window closed`, body: "Nobody challenged it in time. Anyone can settle the market now.", cmd: `predicant settle ${m.address}` };
+  return { title: `${claim} claimed: window closed`, body: "No challenge arrived in time. Anyone can settle the market now.", cmd: `predicant settle ${m.address}` };
 }
 
 /** The evidence a web-proof market was (or is being) settled on, and an in-browser check of every signature. */
@@ -240,6 +247,7 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
   if (!e) {
     const closed = m.close_ts <= now;
     const grace = m.close_ts + rule.grace_secs;
+    const from = rule.observe_after > 0 ? rule.observe_after : 0;
     return (
       <section className="card p-5 sm:p-6" aria-labelledby="evidence">
         <div className="flex items-center gap-2">
@@ -253,7 +261,8 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
             ? `No evidence yet. Once ${rule.host} publishes the final record, any keeper can collect ${rule.threshold} of ${rule.witnesses.length} witness signatures and post them; the first evidence stops trading.`
             : closed
               ? `No evidence yet. NO evidence can be posted from ${utcDate(m.close_ts + rule.max_age_secs)}; YES evidence must have been fetched before close.`
-              : `No evidence yet. YES evidence is a signed reading fetched before close showing the check holds.`}{" "}
+              : `No evidence yet. YES evidence is ${rule.threshold} signed readings fetched before close showing the check holds.`}{" "}
+          {from > 0 && <>Readings fetched before {utcDate(from)} don't count. </>}
           {now > grace ? "The grace period is over, so the market can be settled INVALID." : closed ? <>Evidence can be posted for <TsCountdown until={grace} /> more.</> : null}
         </p>
         <div className="mt-4">
@@ -265,6 +274,7 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
 
   const { claim: claimResult, challenge: challengeResult } = claimResults(e);
   const p = phase(m, e, slot, now);
+  const outcome = settlesAs(e);
 
   async function verify() {
     setVerifying(true);
@@ -281,13 +291,6 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
     }
   }
 
-  const owedLine =
-    m.status === "settled" && (e.owed_claimant > 0 || e.owed_challenger > 0)
-      ? `Still to collect: ${e.owed_claimant > 0 ? `${usd(e.owed_claimant)} USDC to the claimant` : ""}${e.owed_claimant > 0 && e.owed_challenger > 0 ? ", " : ""}${
-          e.owed_challenger > 0 ? `${usd(e.owed_challenger)} USDC to the challenger` : ""
-        }.`
-      : null;
-
   return (
     <section className="card p-5 sm:p-6" aria-labelledby="evidence">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -297,55 +300,57 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
             Evidence
           </h2>
         </div>
-        <span className="rounded-sm px-2 py-1 text-[13px] font-medium" style={{ color: e.claim_outcome === "yes" ? "var(--yes)" : "var(--no)", background: "rgb(255 255 255 / .06)" }}>
-          Claims {e.claim_outcome.toUpperCase()}: the check {e.claim === "holds" ? "holds" : "does not hold"}
+        <span className="rounded-sm px-2 py-1 text-[13px] font-medium" style={{ color: OUTCOME_COLOR[outcome], background: "rgb(255 255 255 / .06)" }}>
+          Settles {outcome.toUpperCase()}
         </span>
       </div>
 
       <div className="mt-4 rounded-md border border-line p-4">
         <p className="text-[17px]">{p.title}</p>
         <p className="mt-1 text-[15px] text-soft">{p.body}</p>
-        {owedLine && <p className="mt-1 text-[15px] text-soft">{owedLine}</p>}
         {p.cmd && (
           <div className="mt-3">
             <CliCommand cmd={p.cmd} />
-            <p className="mt-1.5 text-[13px] text-muted">Challenges and re-checks need witness signatures, so keepers and the CLI post them; this page shows where they stand.</p>
+            <p className="mt-1.5 text-[13px] text-muted">Claims and challenges carry witness signatures, so keepers and the CLI post them; this page shows where they stand.</p>
           </div>
         )}
       </div>
 
       <dl className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <Fact k="Claim">
+          <span style={{ color: e.claim_outcome === "yes" ? "var(--yes)" : "var(--no)" }}>
+            {e.claim_outcome.toUpperCase()}: the check {e.claim === "holds" ? "holds" : "does not hold"}
+          </span>
+        </Fact>
         <Fact k="Posted by">
           <ExplorerLink id={e.posted_by} />
         </Fact>
         <Fact k="Posted">{relative(e.posted_ts)}</Fact>
-        <Fact k="Claim bond">
-          <span className="num">{usd(e.claim_bond)} USDC</span>
-        </Fact>
-        <Fact k="Signatures needed">
+        <Fact k="Readings">
           <span className="num">
-            {rule.threshold} of {rule.witnesses.length}
+            {e.sightings.length} (needs {rule.threshold} of {rule.witnesses.length})
           </span>
         </Fact>
       </dl>
 
-      <h3 className="mt-6 text-[18px]">Each witness's reading</h3>
+      <h3 className="mt-6 text-[18px]">Claim readings</h3>
       <SightingTable rows={e.sightings} witnesses={witnesses.data} checks={checks?.claim ?? null} label="Claim readings" />
 
       {e.challenged && (
         <div className="mt-6 border-t border-line pt-5">
           <h3 className="flex items-center gap-2 text-[18px]">
-            <ShieldWarning size={20} style={{ color: "var(--p-accent)" }} aria-hidden /> Challenge
+            <ShieldWarning size={20} style={{ color: "var(--p-accent)" }} aria-hidden /> Challenge readings
           </h3>
           <dl className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-4">
             <Fact k="Challenger">{e.challenger ? <ExplorerLink id={e.challenger} /> : "–"}</Fact>
-            <Fact k="Challenge bond">
-              <span className="num">{usd(e.challenge_bond)} USDC</span>
+            <Fact k="Challenged">{relative(e.challenged_ts)}</Fact>
+            <Fact k="Readings">
+              <span className="num">
+                {e.challenge_sightings.length} (needs f + 1 = {rule.challenge_threshold})
+              </span>
             </Fact>
-            <Fact k="Re-check">{now < e.recheck_end_ts ? <>ends in <TsCountdown until={e.recheck_end_ts} /></> : `ended ${relative(e.recheck_end_ts)}`}</Fact>
-            <Fact k="Fresh readings">
-              <span className="block text-[14px]">Claim side: {e.recheck_claim ? "shown" : "not yet"}</span>
-              <span className="block text-[14px]">Challenge side: {e.recheck_challenge ? "shown" : "not yet"}</span>
+            <Fact k="Result">
+              <span style={{ color: "var(--p-accent)" }}>INVALID, nothing forfeited</span>
             </Fact>
           </dl>
           <SightingTable rows={e.challenge_sightings} witnesses={witnesses.data} checks={checks?.challenge ?? null} label="Challenge readings" />
@@ -368,10 +373,176 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
         )}
       </div>
       <p className="mt-2 text-[13px] leading-relaxed text-muted">
-        Your browser rebuilds each statement from the market's rule and the witness's reading, hashes it as keccak256("predicant-witness-statement-v2" ‖ borsh(statement)) and
-        recovers the secp256k1 key that signed it. No server is trusted: the signatures are read from the evidence account on Solana.{" "}
-        <ExplorerLink id={m.address}>Market account</ExplorerLink>
+        Your browser rebuilds each statement (version {STATEMENT_VERSION}, value at most {MAX_EXTRACTED_BYTES} bytes) from the market's rule and the witness's reading, hashes it as
+        keccak256("predicant-witness-statement-v2" ‖ borsh(statement)) and recovers the secp256k1 key that signed it. No server is trusted: the signatures are read from the
+        evidence account on Solana. <ExplorerLink id={m.address}>Market account</ExplorerLink>
       </p>
+    </section>
+  );
+}
+
+/**
+ * The trust assumption of a web-proof market, stated plainly: which witnesses,
+ * run by whom, how many may be faulty, what a claim and a challenge need, and
+ * what the witnesses are paid.
+ */
+export function TrustPanel({ m }: { m: MarketView }) {
+  const r = webRule(m.rule);
+  const witnesses = useLoad((s) => s.witnesses(), [], { refreshMs: 120_000 });
+  const pay = useLoad((s) => s.witnessPayments(m), [m.address, m.status], { market: m.address, refreshMs: 60_000 });
+  const n = r.witnesses.length;
+  const f = r.fault_tolerance ?? faultTolerance(n, r.threshold);
+  const listed = r.witnesses.map((a) => ({ address: a, w: witnesses.data?.find((x) => x.address.toLowerCase() === a.toLowerCase()) ?? null }));
+  const operators = new Set(listed.map((x) => x.w?.operator).filter(Boolean) as string[]);
+  const oneOperator = witnesses.data && operators.size === 1 && listed.every((x) => x.w);
+  const paidCount = pay.data?.filter((p) => p.paid).length ?? null;
+  const fee = m.witness_fee ?? null;
+  const payEnds = m.close_ts + r.grace_secs + WITNESS_PAY_WINDOW_SECS;
+  return (
+    <section className="card p-5 sm:p-6" aria-labelledby="trust">
+      <div className="flex items-center gap-2">
+        <UsersThree size={22} style={{ color: "var(--p-accent)" }} aria-hidden />
+        <h2 id="trust" className="text-[24px]">
+          Who this market trusts
+        </h2>
+      </div>
+      <p className="mt-3 text-[16px] leading-relaxed text-soft">
+        The outcome follows from signatures by the {n} witness{n === 1 ? "" : "es"} listed when the market was created, with no discretionary adjudication.{" "}
+        {f === 0 ? (
+          <>
+            Every one of them must sign a claim, so the market trusts all {n}: if any one is faulty or dishonest it can stall or void the market, and {n === 1 ? "it alone" : `all ${n} together`}{" "}
+            could sign a false result.
+          </>
+        ) : (
+          <>
+            It stays correct if at most {f} of the {n} are faulty or dishonest; {r.threshold} colluding witnesses could sign a false result.
+          </>
+        )}
+      </p>
+
+      <dl className="mt-5 grid grid-cols-1 gap-4 border-y border-line py-4 sm:grid-cols-3">
+        <div>
+          <dt className="label">Tolerates</dt>
+          <dd className="num m-0 mt-1 text-[20px]">
+            {f} faulty of {n}
+          </dd>
+          <dd className="m-0 text-[13px] text-muted">n ≥ 3f + 1</dd>
+        </div>
+        <div>
+          <dt className="label">A claim needs</dt>
+          <dd className="num m-0 mt-1 text-[20px]">n − f = {r.threshold}</dd>
+          <dd className="m-0 text-[13px] text-muted">signed readings of one result</dd>
+        </div>
+        <div>
+          <dt className="label">A challenge needs</dt>
+          <dd className="num m-0 mt-1 text-[20px]" style={{ color: "var(--p-accent)" }}>
+            f + 1 = {r.challenge_threshold}
+          </dd>
+          <dd className="m-0 text-[13px] text-muted">opposite readings, same minute → INVALID</dd>
+        </div>
+      </dl>
+
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full min-w-[620px] text-left text-[14px]" aria-label="Listed witnesses">
+          <thead>
+            <tr className="text-[13px] text-muted">
+              <th className="pb-2 font-medium">Witness</th>
+              <th className="pb-2 font-medium">Operator</th>
+              <th className="pb-2 text-right font-medium">Stake</th>
+              <th className="pb-2 text-right font-medium">Attestations</th>
+              <th className="pb-2 text-right font-medium">
+                Paid
+                <Hint>Each listed witness is paid once, for one timely signed reading of any result (a failed fetch included), to its operator. It is not evidence and doesn't touch the outcome.</Hint>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {listed.map(({ address, w }) => {
+              const paid = pay.data?.find((p) => p.address.toLowerCase() === address.toLowerCase());
+              return (
+                <tr key={address} className="border-t border-line align-top">
+                  <td className="py-2.5 pr-3">
+                    <span className="block">{w?.name || "Not in the registry"}</span>
+                    <span className="flex items-center">
+                      <span className="num text-[12px] text-muted" title={address}>
+                        {address.slice(0, 10)}…{address.slice(-6)}
+                      </span>
+                      <CopyButton text={address} label="witness address" />
+                    </span>
+                  </td>
+                  <td className="py-2.5 pr-3 text-[13px]">{w ? <ExplorerLink id={w.operator} /> : "–"}</td>
+                  <td className="num py-2.5 pr-3 text-right">{w ? `${sol(w.stake)} SOL` : "–"}</td>
+                  <td className="num py-2.5 pr-3 text-right">{w ? w.attestations.toLocaleString("en-US") : "–"}</td>
+                  <td className="py-2.5 text-right text-[13px]">
+                    {!paid ? (
+                      <span className="text-muted">…</span>
+                    ) : paid.paid ? (
+                      <span className="inline-flex items-center gap-1" style={{ color: "var(--yes)" }}>
+                        <CheckCircle size={15} weight="fill" aria-hidden /> paid
+                      </span>
+                    ) : (
+                      <span className="text-muted">not yet</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <p className="mt-4 text-[14px] leading-relaxed text-soft">
+        {fee !== null && fee > 0 ? (
+          <>
+            Witness pay: <span className="num text-ink">{usd(fee)} USDC</span> to each listed witness's operator, once, from a budget of{" "}
+            <span className="num text-ink">{usd(fee * n)} USDC</span> the creator funded at opening.{" "}
+            {paidCount !== null && (
+              <>
+                Paid so far: <span className="num text-ink">{paidCount}</span> of {n}
+                {m.witness_budget !== undefined && <> ({usd(m.witness_budget)} USDC left)</>}.{" "}
+              </>
+            )}
+            Unclaimed pay returns to the creator after {utcDate(payEnds)}.
+          </>
+        ) : (
+          "This market funded no witness pay."
+        )}
+      </p>
+      {oneOperator && (
+        <p className="mt-3 flex gap-2 rounded-md border border-line p-3 text-[14px] leading-relaxed" style={{ background: "color-mix(in oklab, var(--p-accent) 7%, var(--p-surface))" }}>
+          <Warning size={18} className="mt-0.5 shrink-0" style={{ color: "var(--p-accent)" }} aria-hidden />
+          <span>
+            All {n} listed witnesses have the same operator, so they are not independent: in practice this market trusts that one operator.
+            {config.cluster === "devnet" && " On devnet, every listed witness is run by one operator on one server."}
+          </span>
+        </p>
+      )}
+      {!oneOperator && config.cluster === "devnet" && (
+        <p className="mt-3 text-[13px] text-muted">On devnet, the listed witnesses are run by one operator on one server, so the fault tolerance above is a property of the rule, not of the setup.</p>
+      )}
+    </section>
+  );
+}
+
+/** Three short cases (YES, NO, INVALID) generated from the market's own rule. */
+export function SettleExamples({ m }: { m: MarketView }) {
+  const examples = settleExamples(webRule(m.rule), m.close_ts);
+  return (
+    <section className="card p-5 sm:p-6" aria-labelledby="examples">
+      <h2 id="examples" className="text-[24px]">
+        How it settles, by example
+      </h2>
+      <p className="mt-2 text-[14px] text-muted">Written from this market's rule. The rule above is what the program checks.</p>
+      <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+        {examples.map((x) => (
+          <article key={x.outcome} className="rounded-md border border-line p-4" style={{ borderTop: `2px solid ${OUTCOME_COLOR[x.outcome]}` }}>
+            <h3 className="text-[16px]" style={{ color: OUTCOME_COLOR[x.outcome] }}>
+              {x.title}
+            </h3>
+            <p className="mt-2 text-[14px] leading-relaxed text-soft [overflow-wrap:anywhere]">{x.body}</p>
+          </article>
+        ))}
+      </div>
     </section>
   );
 }

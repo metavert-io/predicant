@@ -3,15 +3,15 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { closesLine, ErrorNote, PriceChart, Skeleton, StatusBadge, YesNoBar } from "../components/bits";
 import { useLoad } from "../lib/data";
-import { pct, usdCompact } from "../lib/format";
+import { cents, usdCompact } from "../lib/format";
 import { headline, KIND_LABEL } from "../lib/render";
 import type { MarketFilter, MarketView, RuleKind } from "../lib/types";
 
 const KINDS: Array<[RuleKind | "", string]> = [
   ["", "All kinds"],
   ["pyth_price", "Price"],
-  ["token_balance", "Wallet balance"],
-  ["token_supply", "Token supply"],
+  ["token_balance", "Wallet balance (retired)"],
+  ["token_supply", "Token supply (retired)"],
   ["web_proof", "Web proof"],
 ];
 
@@ -33,7 +33,7 @@ export { Seg };
 function MarketCard({ m }: { m: MarketView }) {
   const settled = m.status === "settled";
   return (
-    <Link to={`/m/${m.address}`} className="card flex h-full flex-col p-5">
+    <Link to={`/m/${m.address}`} className="card flex h-full min-w-0 flex-col p-5">
       <div className="flex items-center justify-between gap-3">
         <span className="label">{KIND_LABEL[m.rule_kind]}</span>
         <StatusBadge m={m} />
@@ -55,8 +55,8 @@ function MarketCard({ m }: { m: MarketView }) {
           <>
             <div className="flex items-end justify-between">
               <p>
-                <span className="num text-[32px] leading-none">{pct(m.price_yes)}</span>
-                <span className="ml-2 text-[14px] text-muted">chance of YES</span>
+                <span className="num text-[32px] leading-none">{cents(m.price_yes)}</span>
+                <span className="ml-2 text-[14px] text-muted">YES market price</span>
               </p>
               {m.open_batch && (
                 <span className="flex items-center gap-1.5 text-[13px] text-soft">
@@ -88,8 +88,8 @@ function Featured({ m }: { m: MarketView }) {
       </div>
       <p className="mt-2 text-[18px] leading-snug">{headline(m)}</p>
       <div className="mt-4 flex items-baseline gap-3">
-        <span className="num text-[44px] leading-none">{pct(m.price_yes)}</span>
-        <span className="text-muted">chance of YES</span>
+        <span className="num text-[44px] leading-none">{cents(m.price_yes)}</span>
+        <span className="text-muted">YES market price</span>
       </div>
       <div className="mt-2">{history ? <PriceChart points={history} current={m.price_yes} height={170} /> : <Skeleton className="h-[150px]" />}</div>
     </Link>
@@ -117,8 +117,8 @@ export function MarketsPage() {
         <div className="enter lg:col-span-6">
           <h1 className="text-[44px] leading-[1.05] sm:text-[60px]">Prediction markets on Solana, settled by code</h1>
           <p className="mt-6 max-w-[54ch] text-[18px] leading-relaxed text-soft">
-            Buy YES or NO on prices, wallet balances and public web data like game results. Orders clear in batches every few seconds, everyone on a
-            side pays one price, and no one holds a key that decides an outcome.
+            Buy YES or NO on prices and public web data like game results. Orders clear in batches every few seconds at one price for the batch, and
+            every outcome follows from a reading fixed in the market's rule: no admin key, no discretionary adjudication.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <a href="#markets" className="btn btn--primary">
@@ -156,8 +156,8 @@ export function MarketsPage() {
               <ol className="mt-4 grid gap-4">
                 {[
                   ["Your order joins a batch", "Orders collect for a few seconds, usually 10 slots, and nobody sees a better place in line."],
-                  ["Everyone on a side pays one price", "When the batch closes, all YES orders fill at one price and all NO orders at another."],
-                  ["Code settles the market", "A Pyth price, a token balance or witness-signed web data decides it. No admin key exists."],
+                  ["One price for the batch", "When the batch closes, every YES order fills at one price and every NO order at one minus it."],
+                  ["Code settles the market", "A Pyth price or readings signed by the market's listed witnesses. No admin key exists."],
                 ].map(([t, d], i) => (
                   <li key={t} className="grid grid-cols-[32px_1fr] gap-3">
                     <span className="num grid h-8 w-8 place-items-center rounded-sm text-[14px]" style={{ background: "rgb(255 255 255 / .08)" }}>

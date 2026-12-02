@@ -10,14 +10,14 @@
     {
       "budget": 10000000,
       "cost": 9708737,
-      "shares": 23764307,
+      "shares": 23770323,
       "side": 2,
       "slippage_bps": 300
     },
     {
       "budget": 1000000000,
       "cost": 995024875,
-      "shares": 1042761489,
+      "shares": 1042186101,
       "side": 1,
       "slippage_bps": 50
     }
@@ -31,7 +31,7 @@
     [
       2,
       1,
-      1
+      2
     ],
     [
       2,
@@ -41,7 +41,7 @@
     [
       3,
       1,
-      1
+      3
     ],
     [
       3,
@@ -56,12 +56,12 @@
     [
       4,
       1,
-      1
+      4
     ],
     [
       4,
       2,
-      2
+      3
     ],
     [
       4,
@@ -76,12 +76,12 @@
     [
       5,
       1,
-      1
+      5
     ],
     [
       5,
       2,
-      2
+      4
     ],
     [
       5,
@@ -98,6 +98,5165 @@
       5,
       1
     ]
+  ],
+  "clearings": [
+    {
+      "b": "100000000",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 3,
+      "name": "tie",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "60000000",
+          "shares": "100000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "600000",
+          "shares": "1000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "500000000000",
+      "price_yes_num": "500000000000",
+      "q_no": "0",
+      "q_yes": "0"
+    },
+    {
+      "b": "100000000",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 3,
+      "name": "tie_swapped",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "600000",
+          "shares": "1000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "60000000",
+          "shares": "100000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "500000000000",
+      "price_yes_num": "500000000000",
+      "q_no": "0",
+      "q_yes": "0"
+    },
+    {
+      "b": "100000000",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "16120807",
+          "fee": "149163",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "2313199",
+          "fee": "24861",
+          "state": 1
+        },
+        {
+          "amount": "2686802",
+          "fee": "24861",
+          "state": 1
+        }
+      ],
+      "mask": 6,
+      "name": "mixed5",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "18000000",
+          "shares": "30000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "12000000",
+          "shares": "30000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "6000000",
+          "shares": "10000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "3000000",
+          "shares": "5000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "3000000",
+          "shares": "5000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "462639786972",
+      "price_yes_num": "537360213029",
+      "q_no": "0",
+      "q_yes": "0"
+    },
+    {
+      "b": "100000000",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "2686802",
+          "fee": "24861",
+          "state": 1
+        },
+        {
+          "amount": "2313199",
+          "fee": "24861",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "16120807",
+          "fee": "149163",
+          "state": 1
+        }
+      ],
+      "mask": 12,
+      "name": "mixed5_reversed",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "3000000",
+          "shares": "5000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "3000000",
+          "shares": "5000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "6000000",
+          "shares": "10000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "12000000",
+          "shares": "30000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "18000000",
+          "shares": "30000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "462639786972",
+      "price_yes_num": "537360213029",
+      "q_no": "0",
+      "q_yes": "0"
+    },
+    {
+      "b": "100000000",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "2313199",
+          "fee": "24861",
+          "state": 1
+        },
+        {
+          "amount": "2686802",
+          "fee": "24861",
+          "state": 1
+        },
+        {
+          "amount": "16120807",
+          "fee": "149163",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 17,
+      "name": "mixed5_rotated",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "6000000",
+          "shares": "10000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "3000000",
+          "shares": "5000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "3000000",
+          "shares": "5000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "18000000",
+          "shares": "30000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "12000000",
+          "shares": "30000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "462639786972",
+      "price_yes_num": "537360213029",
+      "q_no": "0",
+      "q_yes": "0"
+    },
+    {
+      "b": "100000000",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "930689822",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "930689821",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "69310178",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "complete_sets",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "2000000000",
+          "shares": "1000000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "1000000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "1000000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "69310178166",
+      "price_yes_num": "930689821834",
+      "q_no": "0",
+      "q_yes": "0"
+    },
+    {
+      "b": "1000000000",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "5012500",
+          "fee": "50000",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 2,
+      "name": "readmit_victim",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "5113125",
+          "shares": "10000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "41000000",
+          "shares": "41000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "498750005209",
+      "price_yes_num": "501249994792",
+      "q_no": "0",
+      "q_yes": "0"
+    },
+    {
+      "b": "174000000",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "8231454",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "54190408",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 2,
+      "name": "readmit_fillable",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "7998908",
+          "shares": "12000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "17506632",
+          "shares": "61000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "49798100",
+          "shares": "79000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "314045468018",
+      "price_yes_num": "685954531982",
+      "q_no": "0",
+      "q_yes": "182178141"
+    },
+    {
+      "b": "100000000",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "12400000",
+          "fee": "94241",
+          "state": 1
+        },
+        {
+          "amount": "7600001",
+          "fee": "94241",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "nets_out",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "20000000",
+          "shares": "20000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "20000000",
+          "shares": "20000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "380000001254",
+      "price_yes_num": "619999998747",
+      "q_no": "0",
+      "q_yes": "48954822"
+    },
+    {
+      "b": "225750167",
+      "fee_bps": 100,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "39991628",
+          "fee": "109129",
+          "state": 1
+        },
+        {
+          "amount": "29084820",
+          "fee": "79367",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "1910157",
+          "fee": "13890",
+          "state": 1
+        },
+        {
+          "amount": "48717073",
+          "fee": "132939",
+          "state": 1
+        }
+      ],
+      "mask": 9,
+      "name": "random_0",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "4200000",
+          "shares": "7000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "46750000",
+          "shares": "55000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "28000000",
+          "shares": "40000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "3600000",
+          "shares": "9000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "6650000",
+          "shares": "7000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "30150000",
+          "shares": "67000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "272879494172",
+      "price_yes_num": "727120505828",
+      "q_no": "0",
+      "q_yes": "251040890"
+    },
+    {
+      "b": "303468522",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "31341919",
+          "fee": "871586",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "40985588",
+          "fee": "1139767",
+          "state": 1
+        },
+        {
+          "amount": "6356332",
+          "fee": "268181",
+          "state": 1
+        },
+        {
+          "amount": "23438975",
+          "fee": "988915",
+          "state": 1
+        }
+      ],
+      "mask": 2,
+      "name": "random_1",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "23400000",
+          "shares": "52000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "53200000",
+          "shares": "76000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "44200000",
+          "shares": "68000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "4000000",
+          "shares": "16000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "17700000",
+          "shares": "59000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "397270769826",
+      "price_yes_num": "602729230174",
+      "q_no": "0",
+      "q_yes": "81234358"
+    },
+    {
+      "b": "321452511",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "7334121",
+          "fee": "92894",
+          "state": 1
+        },
+        {
+          "amount": "8232821",
+          "fee": "60381",
+          "state": 1
+        },
+        {
+          "amount": "43063989",
+          "fee": "315837",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "random_2",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "20400001",
+          "shares": "20000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "1300000",
+          "shares": "13000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "34000000",
+          "shares": "68000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "633293967032",
+      "price_yes_num": "366706032968",
+      "q_no": "226485697",
+      "q_yes": "0"
+    },
+    {
+      "b": "164731231",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "32246258",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "16804388",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "7095755",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "6812589",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "10900143",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "2725036",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "32203815",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "20741440",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 645,
+      "name": "random_3",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "15200000",
+          "shares": "38000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "72420001",
+          "shares": "71000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "18600000",
+          "shares": "62000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "37740001",
+          "shares": "37000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "13000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "2250000",
+          "shares": "15000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "24000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "34650000",
+          "shares": "77000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "5100000",
+          "shares": "6000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "4550000",
+          "shares": "13000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "44250000",
+          "shares": "59000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "26600000",
+          "shares": "38000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "454172640292",
+      "price_yes_num": "545827359709",
+      "q_no": "0",
+      "q_yes": "25783653"
+    },
+    {
+      "b": "145655764",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 1,
+      "name": "random_4",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "11000000",
+          "shares": "22000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "511297221298",
+      "price_yes_num": "488702778703",
+      "q_no": "6583142",
+      "q_yes": "0"
+    },
+    {
+      "b": "410718562",
+      "fee_bps": 100,
+      "fills": [
+        {
+          "amount": "8541347",
+          "fee": "29295",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "14454589",
+          "fee": "49576",
+          "state": 1
+        },
+        {
+          "amount": "38764577",
+          "fee": "132953",
+          "state": 1
+        }
+      ],
+      "mask": 2,
+      "name": "random_5",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "8450000",
+          "shares": "13000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "55300000",
+          "shares": "79000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "16500000",
+          "shares": "22000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "59000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "342973262574",
+      "price_yes_num": "657026737426",
+      "q_no": "0",
+      "q_yes": "292076373"
+    },
+    {
+      "b": "325429828",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "32281883",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "random_6",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "23200000",
+          "shares": "58000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "556584206246",
+      "price_yes_num": "443415793754",
+      "q_no": "103022372",
+      "q_yes": "0"
+    },
+    {
+      "b": "142100276",
+      "fee_bps": 100,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "7728595",
+          "fee": "27510",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "29626282",
+          "fee": "105455",
+          "state": 1
+        },
+        {
+          "amount": "1423802",
+          "fee": "9170",
+          "state": 1
+        },
+        {
+          "amount": "8542810",
+          "fee": "55020",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 395,
+      "name": "random_7",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "9300000",
+          "shares": "31000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "19750000",
+          "shares": "79000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "3600000",
+          "shares": "12000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "18900000",
+          "shares": "63000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "46920001",
+          "shares": "46000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "2600000",
+          "shares": "4000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "13200000",
+          "shares": "24000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "6300000",
+          "shares": "21000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "21450000",
+          "shares": "33000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "644049596086",
+      "price_yes_num": "355950403915",
+      "q_no": "81266278",
+      "q_yes": "0"
+    },
+    {
+      "b": "159626170",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "8972004",
+          "fee": "137074",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "41250309",
+          "fee": "194789",
+          "state": 1
+        },
+        {
+          "amount": "16999588",
+          "fee": "259718",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "1652738",
+          "fee": "25251",
+          "state": 1
+        },
+        {
+          "amount": "5430424",
+          "fee": "82966",
+          "state": 1
+        },
+        {
+          "amount": "24444628",
+          "fee": "115431",
+          "state": 1
+        }
+      ],
+      "mask": 203,
+      "name": "random_8",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "50700000",
+          "shares": "78000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "15200000",
+          "shares": "38000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "38000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "9000000",
+          "shares": "20000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "24300000",
+          "shares": "54000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "73440001",
+          "shares": "72000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "7500000",
+          "shares": "25000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "8500000",
+          "shares": "17000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "4900000",
+          "shares": "7000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "18400000",
+          "shares": "23000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "25600000",
+          "shares": "32000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "763894615493",
+      "price_yes_num": "236105384507",
+      "q_no": "231442675",
+      "q_yes": "0"
+    },
+    {
+      "b": "26609975",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "563932",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "1227381",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "10635103",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "530760",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "40606757",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "1194208",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "38673102",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 36,
+      "name": "random_9",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "5950000",
+          "shares": "17000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "33300000",
+          "shares": "37000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "16650000",
+          "shares": "37000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "11000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "13600000",
+          "shares": "16000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "29150000",
+          "shares": "53000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "16800000",
+          "shares": "42000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "10800000",
+          "shares": "36000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "40000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "966827556941",
+      "price_yes_num": "33172443059",
+      "q_no": "232706622",
+      "q_yes": "0"
+    },
+    {
+      "b": "328116876",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "19552674",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "15892294",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "8295073",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "592506",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 33,
+      "name": "random_10",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "23800000",
+          "shares": "68000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "33000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "15600000",
+          "shares": "39000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "2800000",
+          "shares": "14000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "900000",
+          "shares": "1000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "29250000",
+          "shares": "65000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "592505276393",
+      "price_yes_num": "407494723606",
+      "q_no": "126325730",
+      "q_yes": "0"
+    },
+    {
+      "b": "322921489",
+      "fee_bps": 100,
+      "fills": [
+        {
+          "amount": "22623795",
+          "fee": "154149",
+          "state": 1
+        },
+        {
+          "amount": "4142385",
+          "fee": "28225",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "random_11",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "42600000",
+          "shares": "71000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "11700000",
+          "shares": "13000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "681355005623",
+      "price_yes_num": "318644994378",
+      "q_no": "287752343",
+      "q_yes": "0"
+    },
+    {
+      "b": "25123360",
+      "fee_bps": 100,
+      "fills": [
+        {
+          "amount": "1743863",
+          "fee": "2234",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 14,
+      "name": "random_12",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "500000",
+          "shares": "2000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "5850000",
+          "shares": "9000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "52500000",
+          "shares": "70000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "5950000",
+          "shares": "17000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "128068111966",
+      "price_yes_num": "871931888034",
+      "q_no": "0",
+      "q_yes": "49195284"
+    },
+    {
+      "b": "226638817",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "11849803",
+          "fee": "361427",
+          "state": 1
+        },
+        {
+          "amount": "31372105",
+          "fee": "1239178",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "random_13",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "14700000",
+          "shares": "21000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "43200000",
+          "shares": "72000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "564276320162",
+      "price_yes_num": "435723679839",
+      "q_no": "84155702",
+      "q_yes": "0"
+    },
+    {
+      "b": "349277352",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "8153294",
+          "fee": "60795",
+          "state": 1
+        },
+        {
+          "amount": "16031412",
+          "fee": "201091",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "7526118",
+          "fee": "56119",
+          "state": 1
+        }
+      ],
+      "mask": 4,
+      "name": "random_14",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "4550000",
+          "shares": "13000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "43000000",
+          "shares": "43000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "3500000",
+          "shares": "7000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "12240001",
+          "shares": "12000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "627176468730",
+      "price_yes_num": "372823531270",
+      "q_no": "203725836",
+      "q_yes": "0"
+    },
+    {
+      "b": "31323577",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 1,
+      "name": "random_15",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "6450000",
+          "shares": "43000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "908923818798",
+      "price_yes_num": "91076181203",
+      "q_no": "72061924",
+      "q_yes": "0"
+    },
+    {
+      "b": "77748757",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 3,
+      "name": "random_16",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "8550000",
+          "shares": "19000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "14100000",
+          "shares": "47000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "31075510838",
+      "price_yes_num": "968924489163",
+      "q_no": "0",
+      "q_yes": "267437578"
+    },
+    {
+      "b": "309580657",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "362621",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "36330656",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "5076681",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "37605415",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "26132577",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "8702883",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 17,
+      "name": "random_17",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "15400000",
+          "shares": "28000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "700000",
+          "shares": "1000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "58140001",
+          "shares": "57000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "1400000",
+          "shares": "14000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "33750000",
+          "shares": "75000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "32450000",
+          "shares": "59000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "36900000",
+          "shares": "41000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "24480001",
+          "shares": "24000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "362620083741",
+      "price_yes_num": "637379916260",
+      "q_no": "0",
+      "q_yes": "160635642"
+    },
+    {
+      "b": "171074959",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "38771459",
+          "fee": "312899",
+          "state": 1
+        },
+        {
+          "amount": "41753879",
+          "fee": "336968",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "5245709",
+          "fee": "62580",
+          "state": 1
+        },
+        {
+          "amount": "13719131",
+          "fee": "110718",
+          "state": 1
+        },
+        {
+          "amount": "21789866",
+          "fee": "259947",
+          "state": 1
+        },
+        {
+          "amount": "10140227",
+          "fee": "81835",
+          "state": 1
+        },
+        {
+          "amount": "21473423",
+          "fee": "173298",
+          "state": 1
+        },
+        {
+          "amount": "27035573",
+          "fee": "322526",
+          "state": 1
+        },
+        {
+          "amount": "26245296",
+          "fee": "211808",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 1028,
+      "name": "random_18",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "66300001",
+          "shares": "65000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "56000000",
+          "shares": "70000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "26000000",
+          "shares": "40000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "12350000",
+          "shares": "13000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "23000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "54000000",
+          "shares": "54000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "5100000",
+          "shares": "17000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "19800000",
+          "shares": "36000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "67000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "35200000",
+          "shares": "44000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "2100000",
+          "shares": "3000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "403516019785",
+      "price_yes_num": "596483980216",
+      "q_no": "0",
+      "q_yes": "15860118"
+    },
+    {
+      "b": "305102009",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "10305263",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "29571623",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "37532268",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "43051718",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "35844392",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "14785812",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "29253090",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "1103891",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "39188103",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "25539129",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 10,
+      "name": "random_19",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "23460001",
+          "shares": "23000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "19000000",
+          "shares": "76000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "33000000",
+          "shares": "66000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "37000000",
+          "shares": "74000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "51000000",
+          "shares": "68000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "78000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "68000000",
+          "shares": "80000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "26400000",
+          "shares": "33000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "53000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "2040001",
+          "shares": "2000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "49700000",
+          "shares": "71000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "37050000",
+          "shares": "57000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "448054889248",
+      "price_yes_num": "551945110753",
+      "q_no": "0",
+      "q_yes": "189001001"
+    },
+    {
+      "b": "195623388",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "23167838",
+          "fee": "284441",
+          "state": 1
+        },
+        {
+          "amount": "20078793",
+          "fee": "246516",
+          "state": 1
+        },
+        {
+          "amount": "28959797",
+          "fee": "355551",
+          "state": 1
+        },
+        {
+          "amount": "24554775",
+          "fee": "189628",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "random_20",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "48000000",
+          "shares": "60000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "31200000",
+          "shares": "52000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "37500000",
+          "shares": "75000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "16000000",
+          "shares": "40000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "613869379666",
+      "price_yes_num": "386130620334",
+      "q_no": "206677167",
+      "q_yes": "0"
+    },
+    {
+      "b": "22927321",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "11979669",
+          "fee": "1421",
+          "state": 1
+        },
+        {
+          "amount": "79630",
+          "fee": "5565",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 103,
+      "name": "random_21",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "17750000",
+          "shares": "71000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "10400000",
+          "shares": "52000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "18700000",
+          "shares": "34000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "12000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "16450000",
+          "shares": "47000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "33000000",
+          "shares": "44000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "44800000",
+          "shares": "64000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "1694248223",
+      "price_yes_num": "998305751777",
+      "q_no": "0",
+      "q_yes": "181739589"
+    },
+    {
+      "b": "305145347",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "32993816",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "28455314",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "18772344",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 41,
+      "name": "random_22",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "26250000",
+          "shares": "35000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "46400000",
+          "shares": "58000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "67320001",
+          "shares": "66000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "19000000",
+          "shares": "38000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "29700000",
+          "shares": "33000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "35250000",
+          "shares": "47000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "568858883540",
+      "price_yes_num": "431141116461",
+      "q_no": "72097110",
+      "q_yes": "0"
+    },
+    {
+      "b": "167766727",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "37299209",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "30845147",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "12530840",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 1,
+      "name": "random_23",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "14500000",
+          "shares": "29000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "10800000",
+          "shares": "72000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "65280001",
+          "shares": "64000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "26000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "481955420813",
+      "price_yes_num": "518044579187",
+      "q_no": "0",
+      "q_yes": "67222641"
+    },
+    {
+      "b": "90138978",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "2622126",
+          "fee": "49943",
+          "state": 1
+        }
+      ],
+      "mask": 3,
+      "name": "random_24",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "4400000",
+          "shares": "11000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "1800000",
+          "shares": "18000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "33000000",
+          "shares": "55000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "952324986053",
+      "price_yes_num": "47675013948",
+      "q_no": "298682497",
+      "q_yes": "0"
+    },
+    {
+      "b": "49835850",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "14022061",
+          "fee": "471794",
+          "state": 1
+        },
+        {
+          "amount": "12016611",
+          "fee": "436846",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "15381262",
+          "fee": "559163",
+          "state": 1
+        },
+        {
+          "amount": "24408771",
+          "fee": "821270",
+          "state": 1
+        },
+        {
+          "amount": "10906047",
+          "fee": "366951",
+          "state": 1
+        },
+        {
+          "amount": "31679470",
+          "fee": "1065904",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "26436544",
+          "fee": "961061",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 1289,
+      "name": "random_25",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "19500000",
+          "shares": "65000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "22950000",
+          "shares": "27000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "23750000",
+          "shares": "25000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "32000000",
+          "shares": "80000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "27200000",
+          "shares": "32000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "2350000",
+          "shares": "47000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "16800000",
+          "shares": "21000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "62220001",
+          "shares": "61000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "35500000",
+          "shares": "71000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "49500000",
+          "shares": "55000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "15900000",
+          "shares": "53000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "519335569460",
+      "price_yes_num": "480664430541",
+      "q_no": "28936834",
+      "q_yes": "0"
+    },
+    {
+      "b": "365259874",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "17189269",
+          "fee": "805500",
+          "state": 1
+        },
+        {
+          "amount": "44852289",
+          "fee": "1037856",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "29455234",
+          "fee": "681577",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "16528143",
+          "fee": "774519",
+          "state": 1
+        },
+        {
+          "amount": "25438612",
+          "fee": "588635",
+          "state": 1
+        },
+        {
+          "amount": "8264072",
+          "fee": "387260",
+          "state": 1
+        },
+        {
+          "amount": "11239137",
+          "fee": "526673",
+          "state": 1
+        },
+        {
+          "amount": "50207787",
+          "fee": "1161779",
+          "state": 1
+        },
+        {
+          "amount": "12230826",
+          "fee": "573144",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 2068,
+      "name": "random_26",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "46800000",
+          "shares": "52000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "63650000",
+          "shares": "67000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "2000000",
+          "shares": "8000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "44000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "19250000",
+          "shares": "35000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "22500000",
+          "shares": "50000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "38760001",
+          "shares": "38000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "11250000",
+          "shares": "25000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "13600000",
+          "shares": "34000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "75000000",
+          "shares": "75000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "37000000",
+          "shares": "37000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "30800000",
+          "shares": "56000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "330562852688",
+      "price_yes_num": "669437147313",
+      "q_no": "0",
+      "q_yes": "288890724"
+    },
+    {
+      "b": "51636055",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "21834865",
+          "fee": "185771",
+          "state": 1
+        },
+        {
+          "amount": "13187347",
+          "fee": "151550",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "random_27",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "30400000",
+          "shares": "38000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "31000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "574601696568",
+      "price_yes_num": "425398303432",
+      "q_no": "0",
+      "q_yes": "18406662"
+    },
+    {
+      "b": "95134100",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "16067422",
+          "fee": "247588",
+          "state": 1
+        },
+        {
+          "amount": "5967900",
+          "fee": "91962",
+          "state": 1
+        },
+        {
+          "amount": "60866768",
+          "fee": "279421",
+          "state": 1
+        },
+        {
+          "amount": "51621183",
+          "fee": "236977",
+          "state": 1
+        },
+        {
+          "amount": "57014441",
+          "fee": "261736",
+          "state": 1
+        },
+        {
+          "amount": "17674164",
+          "fee": "272347",
+          "state": 1
+        },
+        {
+          "amount": "16950240",
+          "fee": "77814",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "8263246",
+          "fee": "127331",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 640,
+      "name": "random_28",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "38500000",
+          "shares": "70000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "24700000",
+          "shares": "26000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "63200000",
+          "shares": "79000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "56950000",
+          "shares": "67000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "70300000",
+          "shares": "74000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "34650000",
+          "shares": "77000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "22440001",
+          "shares": "22000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "21600000",
+          "shares": "72000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "32400000",
+          "shares": "36000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "46900000",
+          "shares": "67000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "229534589796",
+      "price_yes_num": "770465410205",
+      "q_no": "0",
+      "q_yes": "98959619"
+    },
+    {
+      "b": "187012576",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "472702",
+          "fee": "25269",
+          "state": 1
+        },
+        {
+          "amount": "43528021",
+          "fee": "720151",
+          "state": 1
+        },
+        {
+          "amount": "11344825",
+          "fee": "606443",
+          "state": 1
+        },
+        {
+          "amount": "6854165",
+          "fee": "366393",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "15126433",
+          "fee": "808591",
+          "state": 1
+        },
+        {
+          "amount": "40473422",
+          "fee": "669615",
+          "state": 1
+        },
+        {
+          "amount": "51164514",
+          "fee": "846494",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "10163073",
+          "fee": "543272",
+          "state": 1
+        }
+      ],
+      "mask": 560,
+      "name": "random_29",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "1400000",
+          "shares": "2000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "57000000",
+          "shares": "57000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "48000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "5800000",
+          "shares": "29000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "15000000",
+          "shares": "25000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "3000000",
+          "shares": "4000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "3200000",
+          "shares": "64000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "13250000",
+          "shares": "53000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "40200000",
+          "shares": "67000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "29200000",
+          "shares": "73000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "19350000",
+          "shares": "43000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "763649477282",
+      "price_yes_num": "236350522717",
+      "q_no": "202954942",
+      "q_yes": "0"
+    },
+    {
+      "b": "109964649",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "62251450",
+          "fee": "740709",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "679922",
+          "fee": "39505",
+          "state": 1
+        },
+        {
+          "amount": "9858880",
+          "fee": "572815",
+          "state": 1
+        },
+        {
+          "amount": "9130213",
+          "fee": "108638",
+          "state": 1
+        },
+        {
+          "amount": "4249517",
+          "fee": "246903",
+          "state": 1
+        }
+      ],
+      "mask": 6,
+      "name": "random_30",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "75000000",
+          "shares": "75000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "27300000",
+          "shares": "42000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "7500000",
+          "shares": "15000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "400000",
+          "shares": "4000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "49300000",
+          "shares": "58000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "11220001",
+          "shares": "11000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "23750000",
+          "shares": "25000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "830019327238",
+      "price_yes_num": "169980672763",
+      "q_no": "170890263",
+      "q_yes": "0"
+    },
+    {
+      "b": "332442242",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "34118062",
+          "fee": "850851",
+          "state": 1
+        },
+        {
+          "amount": "19312111",
+          "fee": "481614",
+          "state": 1
+        },
+        {
+          "amount": "25105745",
+          "fee": "626098",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 8,
+      "name": "random_31",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "23850000",
+          "shares": "53000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "3000000",
+          "shares": "30000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "35100000",
+          "shares": "39000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "2600000",
+          "shares": "4000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "356262965596",
+      "price_yes_num": "643737034404",
+      "q_no": "0",
+      "q_yes": "218749623"
+    },
+    {
+      "b": "183067408",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "28423468",
+          "fee": "1204191",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "38734696",
+          "fee": "1070392",
+          "state": 1
+        },
+        {
+          "amount": "22107142",
+          "fee": "936593",
+          "state": 1
+        },
+        {
+          "amount": "27239156",
+          "fee": "1154017",
+          "state": 1
+        },
+        {
+          "amount": "12709823",
+          "fee": "351223",
+          "state": 1
+        },
+        {
+          "amount": "45392222",
+          "fee": "1254366",
+          "state": 1
+        },
+        {
+          "amount": "21183036",
+          "fee": "585371",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "17764667",
+          "fee": "752620",
+          "state": 1
+        },
+        {
+          "amount": "31581631",
+          "fee": "1337990",
+          "state": 1
+        },
+        {
+          "amount": "23603955",
+          "fee": "652270",
+          "state": 1
+        }
+      ],
+      "mask": 258,
+      "name": "random_32",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "50400000",
+          "shares": "72000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "15500000",
+          "shares": "31000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "48000000",
+          "shares": "64000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "39200000",
+          "shares": "56000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "65550000",
+          "shares": "69000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "21420001",
+          "shares": "21000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "67500000",
+          "shares": "75000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "35000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "3250000",
+          "shares": "13000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "40500000",
+          "shares": "45000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "60000000",
+          "shares": "80000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "39000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "394770376183",
+      "price_yes_num": "605229623818",
+      "q_no": "0",
+      "q_yes": "198874190"
+    },
+    {
+      "b": "409591966",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "1314671",
+          "fee": "31535",
+          "state": 1
+        }
+      ],
+      "mask": 1,
+      "name": "random_33",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "300000",
+          "shares": "1000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "800000",
+          "shares": "2000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "657335586526",
+      "price_yes_num": "342664413474",
+      "q_no": "267825985",
+      "q_yes": "0"
+    },
+    {
+      "b": "410990885",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 3,
+      "name": "random_34",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "6000000",
+          "shares": "15000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "25500000",
+          "shares": "34000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "527571082179",
+      "price_yes_num": "472428917822",
+      "q_no": "45371878",
+      "q_yes": "0"
+    },
+    {
+      "b": "129488190",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "55432430",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "random_35",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "80580001",
+          "shares": "79000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "701676327386",
+      "price_yes_num": "298323672615",
+      "q_no": "72058933",
+      "q_yes": "0"
+    },
+    {
+      "b": "90299434",
+      "fee_bps": 100,
+      "fills": [
+        {
+          "amount": "4955391",
+          "fee": "18860",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "36546013",
+          "fee": "139086",
+          "state": 1
+        }
+      ],
+      "mask": 30,
+      "name": "random_36",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "4800000",
+          "shares": "8000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "10400000",
+          "shares": "16000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "31600000",
+          "shares": "79000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "45000000",
+          "shares": "75000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "29600000",
+          "shares": "74000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "59000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "380576035458",
+      "price_yes_num": "619423964542",
+      "q_no": "0",
+      "q_yes": "77978755"
+    },
+    {
+      "b": "381953299",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "3814972",
+          "fee": "139701",
+          "state": 1
+        },
+        {
+          "amount": "18309497",
+          "fee": "611190",
+          "state": 1
+        },
+        {
+          "amount": "31387710",
+          "fee": "1047754",
+          "state": 1
+        }
+      ],
+      "mask": 1,
+      "name": "random_37",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "19200000",
+          "shares": "48000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "4000000",
+          "shares": "8000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "3500000",
+          "shares": "35000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "21000000",
+          "shares": "60000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "523128509978",
+      "price_yes_num": "476871490022",
+      "q_no": "86914796",
+      "q_yes": "0"
+    },
+    {
+      "b": "334772720",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "22231526",
+          "fee": "1007051",
+          "state": 1
+        },
+        {
+          "amount": "18349832",
+          "fee": "831217",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "random_38",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "6300000",
+          "shares": "63000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "23400000",
+          "shares": "52000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "647118624244",
+      "price_yes_num": "352881375756",
+      "q_no": "197509828",
+      "q_yes": "0"
+    },
+    {
+      "b": "154167188",
+      "fee_bps": 100,
+      "fills": [
+        {
+          "amount": "11801267",
+          "fee": "62305",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "random_39",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "13750000",
+          "shares": "25000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "527949347572",
+      "price_yes_num": "472050652429",
+      "q_no": "29762916",
+      "q_yes": "0"
+    },
+    {
+      "b": "306032278",
+      "fee_bps": 100,
+      "fills": [
+        {
+          "amount": "22141667",
+          "fee": "154259",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "random_40",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "74460001",
+          "shares": "73000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "696689502170",
+      "price_yes_num": "303310497831",
+      "q_no": "291276519",
+      "q_yes": "0"
+    },
+    {
+      "b": "258211647",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "19101387",
+          "fee": "855203",
+          "state": 1
+        },
+        {
+          "amount": "5766457",
+          "fee": "258175",
+          "state": 1
+        },
+        {
+          "amount": "33898613",
+          "fee": "855203",
+          "state": 1
+        },
+        {
+          "amount": "21624212",
+          "fee": "968154",
+          "state": 1
+        },
+        {
+          "amount": "3604036",
+          "fee": "161360",
+          "state": 1
+        },
+        {
+          "amount": "19461791",
+          "fee": "871339",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "10233544",
+          "fee": "258175",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 704,
+      "name": "random_41",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "53000000",
+          "shares": "53000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "16320001",
+          "shares": "16000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "15900000",
+          "shares": "53000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "61200001",
+          "shares": "60000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "5000000",
+          "shares": "10000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "37800000",
+          "shares": "54000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "12500000",
+          "shares": "25000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "14950000",
+          "shares": "23000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "12800000",
+          "shares": "16000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "8400000",
+          "shares": "24000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "360403519103",
+      "price_yes_num": "639596480897",
+      "q_no": "0",
+      "q_yes": "265488429"
+    },
+    {
+      "b": "157625436",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "9769528",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "1085504",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "19572484",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "30533076",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "3039409",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "8684024",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 8,
+      "name": "random_42",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "38250000",
+          "shares": "45000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "2250000",
+          "shares": "5000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "25000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "4800000",
+          "shares": "12000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "15600000",
+          "shares": "39000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "7000000",
+          "shares": "14000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "40000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "217100604307",
+      "price_yes_num": "782899395693",
+      "q_no": "0",
+      "q_yes": "247333453"
+    },
+    {
+      "b": "160838224",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "14366440",
+          "fee": "377494",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "18017864",
+          "fee": "787813",
+          "state": 1
+        },
+        {
+          "amount": "13741812",
+          "fee": "361081",
+          "state": 1
+        },
+        {
+          "amount": "39351553",
+          "fee": "1034004",
+          "state": 1
+        },
+        {
+          "amount": "2252234",
+          "fee": "98477",
+          "state": 1
+        },
+        {
+          "amount": "18393237",
+          "fee": "804225",
+          "state": 1
+        }
+      ],
+      "mask": 2,
+      "name": "random_43",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "18400000",
+          "shares": "23000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "18400000",
+          "shares": "46000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "48000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "8800000",
+          "shares": "22000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "44100000",
+          "shares": "63000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "6120001",
+          "shares": "6000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "19600000",
+          "shares": "49000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "624627824628",
+      "price_yes_num": "375372175373",
+      "q_no": "53614612",
+      "q_yes": "0"
+    },
+    {
+      "b": "266531265",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "11477049",
+          "fee": "583856",
+          "state": 1
+        },
+        {
+          "amount": "29069478",
+          "fee": "556054",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "5813895",
+          "fee": "111211",
+          "state": 1
+        },
+        {
+          "amount": "29069477",
+          "fee": "556054",
+          "state": 1
+        },
+        {
+          "amount": "7994107",
+          "fee": "152915",
+          "state": 1
+        },
+        {
+          "amount": "38517058",
+          "fee": "736771",
+          "state": 1
+        },
+        {
+          "amount": "18035363",
+          "fee": "917488",
+          "state": 1
+        }
+      ],
+      "mask": 9,
+      "name": "random_44",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "23100000",
+          "shares": "42000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "33600000",
+          "shares": "42000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "40800001",
+          "shares": "40000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "4900000",
+          "shares": "14000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "1600000",
+          "shares": "8000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "10000000",
+          "shares": "40000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "9350000",
+          "shares": "11000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "54060001",
+          "shares": "53000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "39600000",
+          "shares": "66000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "726736931966",
+      "price_yes_num": "273263068035",
+      "q_no": "286893775",
+      "q_yes": "0"
+    },
+    {
+      "b": "55378553",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "52367180",
+          "fee": "237801",
+          "state": 1
+        },
+        {
+          "amount": "4411283",
+          "fee": "288759",
+          "state": 1
+        },
+        {
+          "amount": "4735641",
+          "fee": "309991",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "13091794",
+          "fee": "59451",
+          "state": 1
+        }
+      ],
+      "mask": 49,
+      "name": "random_45",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "3000000",
+          "shares": "4000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "53200000",
+          "shares": "56000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "20400000",
+          "shares": "68000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "74460001",
+          "shares": "73000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "30000000",
+          "shares": "50000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "42750000",
+          "shares": "57000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "5600000",
+          "shares": "14000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "935128205697",
+      "price_yes_num": "64871794304",
+      "q_no": "203538611",
+      "q_yes": "0"
+    },
+    {
+      "b": "205593875",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "10945167",
+          "fee": "104812",
+          "state": 1
+        },
+        {
+          "amount": "7182024",
+          "fee": "74866",
+          "state": 1
+        },
+        {
+          "amount": "18763145",
+          "fee": "179677",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 24,
+      "name": "random_46",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "2100000",
+          "shares": "21000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "9000000",
+          "shares": "15000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "36720001",
+          "shares": "36000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "7800000",
+          "shares": "26000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "12500000",
+          "shares": "25000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "478801542117",
+      "price_yes_num": "521198457884",
+      "q_no": "0",
+      "q_yes": "17443549"
+    },
+    {
+      "b": "379451446",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "13315344",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "43890309",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "8102826",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "23633244",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "25656395",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "21109691",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 65,
+      "name": "random_47",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "1750000",
+          "shares": "7000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "36900000",
+          "shares": "41000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "45500000",
+          "shares": "65000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "12000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "28000000",
+          "shares": "35000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "27650000",
+          "shares": "79000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "24000000",
+          "shares": "40000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "16250000",
+          "shares": "65000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "675235517146",
+      "price_yes_num": "324764482855",
+      "q_no": "261285679",
+      "q_yes": "0"
+    },
+    {
+      "b": "402510656",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "33679085",
+          "fee": "228766",
+          "state": 1
+        },
+        {
+          "amount": "26830436",
+          "fee": "354363",
+          "state": 1
+        },
+        {
+          "amount": "42263951",
+          "fee": "287079",
+          "state": 1
+        },
+        {
+          "amount": "9245239",
+          "fee": "62799",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "44905448",
+          "fee": "305021",
+          "state": 1
+        }
+      ],
+      "mask": 112,
+      "name": "random_48",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "12750000",
+          "shares": "51000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "27650000",
+          "shares": "79000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "51200000",
+          "shares": "64000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "700000",
+          "shares": "14000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "19600000",
+          "shares": "28000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "1500000",
+          "shares": "3000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "31900000",
+          "shares": "58000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "64600000",
+          "shares": "68000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "660374228477",
+      "price_yes_num": "339625771524",
+      "q_no": "273659212",
+      "q_yes": "0"
+    },
+    {
+      "b": "357490690",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "46901409",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "17542796",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "1803901",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 9,
+      "name": "random_49",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "21700000",
+          "shares": "62000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "74100000",
+          "shares": "78000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "22000000",
+          "shares": "44000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "4950000",
+          "shares": "11000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "2250000",
+          "shares": "3000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "601300111982",
+      "price_yes_num": "398699888019",
+      "q_no": "128419956",
+      "q_yes": "0"
+    },
+    {
+      "b": "76793639",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "65782677",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 111,
+      "name": "random_50",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "21750000",
+          "shares": "29000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "45600000",
+          "shares": "57000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "850000",
+          "shares": "1000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "28800000",
+          "shares": "64000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "21600000",
+          "shares": "72000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "31950000",
+          "shares": "71000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "11200000",
+          "shares": "16000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "86351696270",
+      "price_yes_num": "913648303730",
+      "q_no": "0",
+      "q_yes": "219470293"
+    },
+    {
+      "b": "158744040",
+      "fee_bps": 100,
+      "fills": [
+        {
+          "amount": "15182114",
+          "fee": "81974",
+          "state": 1
+        }
+      ],
+      "mask": 0,
+      "name": "random_51",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "31350000",
+          "shares": "33000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "539935939778",
+      "price_yes_num": "460064060223",
+      "q_no": "41935328",
+      "q_yes": "0"
+    },
+    {
+      "b": "42258993",
+      "fee_bps": 100,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "3082601",
+          "fee": "26507",
+          "state": 1
+        },
+        {
+          "amount": "3923310",
+          "fee": "33736",
+          "state": 1
+        },
+        {
+          "amount": "3439528",
+          "fee": "4820",
+          "state": 1
+        },
+        {
+          "amount": "10228630",
+          "fee": "87955",
+          "state": 1
+        }
+      ],
+      "mask": 1,
+      "name": "random_52",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "8500000",
+          "shares": "34000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "22440001",
+          "shares": "22000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "7000000",
+          "shares": "28000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "4080001",
+          "shares": "4000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "36500000",
+          "shares": "73000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "859881786227",
+      "price_yes_num": "140118213774",
+      "q_no": "145758818",
+      "q_yes": "0"
+    },
+    {
+      "b": "208130570",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "55168895",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "21377947",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "39997449",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "17240280",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "8964946",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "23899939",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "15519441",
+          "fee": "0",
+          "state": 1
+        }
+      ],
+      "mask": 148,
+      "name": "random_53",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "81600001",
+          "shares": "80000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "31620001",
+          "shares": "31000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "350000",
+          "shares": "1000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "59160001",
+          "shares": "58000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "16200000",
+          "shares": "54000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "23750000",
+          "shares": "25000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "13000000",
+          "shares": "13000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "17000000",
+          "shares": "34000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "57750000",
+          "shares": "77000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "45000000",
+          "shares": "50000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "689611185365",
+      "price_yes_num": "310388814636",
+      "q_no": "126636625",
+      "q_yes": "0"
+    },
+    {
+      "b": "109951474",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "8469178",
+          "fee": "174436",
+          "state": 1
+        },
+        {
+          "amount": "10298229",
+          "fee": "508769",
+          "state": 1
+        },
+        {
+          "amount": "6178938",
+          "fee": "305262",
+          "state": 1
+        },
+        {
+          "amount": "882706",
+          "fee": "43609",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 16,
+      "name": "random_54",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "12000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "28000000",
+          "shares": "35000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "10500000",
+          "shares": "21000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "1200000",
+          "shares": "3000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "29700000",
+          "shares": "66000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "705764898113",
+      "price_yes_num": "294235101887",
+      "q_no": "132481440",
+      "q_yes": "0"
+    },
+    {
+      "b": "142399064",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "37334298",
+          "fee": "492326",
+          "state": 1
+        },
+        {
+          "amount": "42203989",
+          "fee": "556542",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "13940477",
+          "fee": "792002",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 20,
+      "name": "random_55",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "4600000",
+          "shares": "46000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "10400000",
+          "shares": "52000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "62050000",
+          "shares": "73000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "25900000",
+          "shares": "74000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "31500000",
+          "shares": "63000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "188384811142",
+      "price_yes_num": "811615188858",
+      "q_no": "0",
+      "q_yes": "299329566"
+    },
+    {
+      "b": "342259045",
+      "fee_bps": 200,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "29856432",
+          "fee": "356208",
+          "state": 1
+        },
+        {
+          "amount": "23400987",
+          "fee": "279191",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "28633666",
+          "fee": "231054",
+          "state": 1
+        }
+      ],
+      "mask": 19,
+      "name": "random_56",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "3600000",
+          "shares": "9000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "800000",
+          "shares": "2000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "37000000",
+          "shares": "74000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "37700000",
+          "shares": "58000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "2700000",
+          "shares": "6000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "24000000",
+          "shares": "48000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "596534711921",
+      "price_yes_num": "403465288079",
+      "q_no": "224599995",
+      "q_yes": "0"
+    },
+    {
+      "b": "51967188",
+      "fee_bps": 0,
+      "fills": [
+        {
+          "amount": "14715753",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "45758949",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "10680788",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "42708352",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "16614559",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "9019332",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "26692721",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "33556562",
+          "fee": "0",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 3202,
+      "name": "random_57",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "34100000",
+          "shares": "62000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "55500000",
+          "shares": "74000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "0",
+          "shares": "60000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "45900001",
+          "shares": "45000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "14000000",
+          "shares": "56000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "28000000",
+          "shares": "70000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "24700000",
+          "shares": "38000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "14750000",
+          "shares": "59000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "35700001",
+          "shares": "35000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "26400000",
+          "shares": "44000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "38500000",
+          "shares": "77000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "44250000",
+          "shares": "59000000",
+          "side": 1
+        }
+      ],
+      "price_no_num": "762649158380",
+      "price_yes_num": "237350841620",
+      "q_no": "271303259",
+      "q_yes": "0"
+    },
+    {
+      "b": "245204485",
+      "fee_bps": 100,
+      "fills": [
+        {
+          "amount": "6059265",
+          "fee": "43905",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "9419526",
+          "fee": "25944",
+          "state": 1
+        },
+        {
+          "amount": "7970367",
+          "fee": "21953",
+          "state": 1
+        },
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        },
+        {
+          "amount": "21207425",
+          "fee": "153665",
+          "state": 1
+        },
+        {
+          "amount": "2754212",
+          "fee": "19957",
+          "state": 1
+        },
+        {
+          "amount": "17389894",
+          "fee": "47896",
+          "state": 1
+        },
+        {
+          "amount": "50720523",
+          "fee": "139696",
+          "state": 1
+        }
+      ],
+      "mask": 18,
+      "name": "random_58",
+      "orders": [
+        {
+          "is_buy": true,
+          "limit": "8800000",
+          "shares": "22000000",
+          "side": 1
+        },
+        {
+          "is_buy": false,
+          "limit": "5100000",
+          "shares": "17000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "11050000",
+          "shares": "13000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "7150000",
+          "shares": "11000000",
+          "side": 2
+        },
+        {
+          "is_buy": false,
+          "limit": "2000000",
+          "shares": "5000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "42350000",
+          "shares": "77000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "4500000",
+          "shares": "10000000",
+          "side": 1
+        },
+        {
+          "is_buy": true,
+          "limit": "24480001",
+          "shares": "24000000",
+          "side": 2
+        },
+        {
+          "is_buy": true,
+          "limit": "70000000",
+          "shares": "70000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "724578898990",
+      "price_yes_num": "275421101011",
+      "q_no": "243696611",
+      "q_yes": "0"
+    },
+    {
+      "b": "48152705",
+      "fee_bps": 700,
+      "fills": [
+        {
+          "amount": "0",
+          "fee": "0",
+          "state": 2
+        }
+      ],
+      "mask": 1,
+      "name": "random_59",
+      "orders": [
+        {
+          "is_buy": false,
+          "limit": "44100000",
+          "shares": "63000000",
+          "side": 2
+        }
+      ],
+      "price_no_num": "4217251391",
+      "price_yes_num": "995782748610",
+      "q_no": "0",
+      "q_yes": "263123018"
+    }
   ],
   "costs": [
     {
@@ -249,10 +5408,10 @@
       "yes_mint": "9erPuAmcXuP419nD51rqCDDJ6vxzKD5MDrt5eFFYL2w1"
     },
     "web_espn": {
-      "batch3": "457RdtC33V1QKenri4vB5AErA3eDMCztF1R6KrtEG5Mq",
-      "borsh": "01045400000068747470733a2f2f736974652e6170692e6573706e2e636f6d2f617069732f736974652f76322f73706f7274732f6261736b657462616c6c2f6e62612f73756d6d6172793f6576656e743d3430313730343536370101002c0000002f6865616465722f636f6d7065746974696f6e732f302f7374617475732f747970652f636f6d706c65746564040000007472756501220000002f6865616465722f636f6d7065746974696f6e732f302f636f6d70657469746f7273120000002f7465616d2f616262726576696174696f6e0500000022424f5322070000002f77696e6e657200040000007472756504000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbccccccccccccccccccccccccccccccccccccccccdddddddddddddddddddddddddddddddddddddddd032c010000805101000060163c6b00000000",
-      "event_id": "49584e016ae837a3f4f8b977f724d1524dcdd0fa12bae276248a15a35ae8bb88",
-      "market": "8gnumJWV3L26ofTbQZpAVap8kapGS3gTD5HqQGgeMbz2",
+      "batch3": "98owga8q7L7eLdBvVhAfW7BWasYUEnN3WG61GCAA2DZL",
+      "borsh": "01045400000068747470733a2f2f736974652e6170692e6573706e2e636f6d2f617069732f736974652f76322f73706f7274732f6261736b657462616c6c2f6e62612f73756d6d6172793f6576656e743d3430313730343536370101002c0000002f6865616465722f636f6d7065746974696f6e732f302f7374617475732f747970652f636f6d706c65746564040000007472756501220000002f6865616465722f636f6d7065746974696f6e732f302f636f6d70657469746f7273120000002f7465616d2f616262726576696174696f6e0500000022424f5322070000002f77696e6e657200040000007472756504000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbccccccccccccccccccccccccccccccccccccccccdddddddddddddddddddddddddddddddddddddddd032c010000805101000088393c6b0000000060163c6b00000000",
+      "event_id": "accecf672da9d983258d1be4b2cf67404eea1a2eba64e5a623ba66762599590e",
+      "market": "8ifL92de9PtcNbhaUp79KjCpDRdnSzQTtR7xSotiNzDD",
       "rule_json": {
         "challenge_threshold": 2,
         "check": {
@@ -277,11 +5436,13 @@
           "type": "json"
         },
         "check_text": "the response is strict JSON and in the list at /header/competitions/0/competitors, the one item whose /team/abbreviation is \"BOS\" (no match or several matches make the page unreadable), its value at /winner is exactly true (the page only counts once the value at /header/competitions/0/status/type/completed is true)",
+        "fault_tolerance": 1,
         "grace_secs": 86400,
         "host": "site.api.espn.com",
         "kind": "web_proof",
         "max_age_secs": 300,
         "mode": "final_result",
+        "observe_after": 1799109000,
         "threshold": 3,
         "url": "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401704567",
         "witnesses": [
@@ -291,17 +5452,17 @@
           "0xdddddddddddddddddddddddddddddddddddddddd"
         ]
       },
-      "rule_symbolic": "rule        web_proof\nrequest     GET https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401704567  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/header/competitions/0/status/type/completed\") == true\n            (unreadable or failed fetches are never evidence either way)\ncheck       json_pointer(only(item in json_pointer(\"/header/competitions/0/competitors\") where item/team/abbreviation == \"BOS\"), \"/winner\") == true\nwitnesses   3 of 4:\n              0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n              0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n              0xcccccccccccccccccccccccccccccccccccccccc\n              0xdddddddddddddddddddddddddddddddddddddddd\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2026-11-18 11:06:40 UTC, posted by close + 86400s; first evidence stops trading\nINVALID     no evidence by close + 86400s\nbond        evidence and challenge each lock max(10 tokens, 2% of vault)\nchallenge   >= 2 witnesses sign the opposite, fetched within 60s of the claim's readings\nre-check    30 min of fresh evidence: claim side only -> claim stands, challenger's bond to claimant;\n            otherwise -> INVALID, both bonds returned",
-      "rule_text": "This market reads a final record. YES if at least 3 of these 4 registered witnesses sign that fetching https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401704567 (plain GET, no login) returned a successful response where the response is strict JSON and in the list at /header/competitions/0/competitors, the one item whose /team/abbreviation is \"BOS\" (no match or several matches make the page unreadable), its value at /winner is exactly true (the page only counts once the value at /header/competitions/0/status/type/completed is true); NO if they sign that it did not. Either can be posted from now until 1 day after 2027-01-04 22:00:00 UTC; the first one stops trading. Readings must be posted within 300 seconds of being fetched. If no readable evidence arrives in time (for example the site was down), the market settles INVALID and every token redeems for half. Whoever posts evidence locks a bond. During the challenge window, 2 of the listed witnesses can contradict it with readings from the same minute (the challenger locks a matching bond); fresh readings over the next 30 minutes then decide: if the source returns to the claim, the claim stands and the challenger's bond goes to the claimant; otherwise the source contradicted itself and the market settles INVALID with both bonds returned. Nobody votes or judges. Witnesses: 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, 0xcccccccccccccccccccccccccccccccccccccccc, 0xdddddddddddddddddddddddddddddddddddddddd.",
+      "rule_symbolic": "rule        web_proof\nrequest     GET https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401704567  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/header/competitions/0/status/type/completed\") == true\n            (unreadable or failed fetches are never evidence either way)\ncheck       json_pointer(only(item in json_pointer(\"/header/competitions/0/competitors\") where item/team/abbreviation == \"BOS\"), \"/winner\") == true\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n              0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n              0xcccccccccccccccccccccccccccccccccccccccc\n              0xdddddddddddddddddddddddddddddddddddddddd\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2027-01-05 00:30:00 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite, fetched within 60s of the claim's\n            readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
+      "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401704567 (plain GET, no login) returned a successful response where the response is strict JSON and in the list at /header/competitions/0/competitors, the one item whose /team/abbreviation is \"BOS\" (no match or several matches make the page unreadable), its value at /winner is exactly true (the page only counts once the value at /header/competitions/0/status/type/completed is true); NO if 3 sign that it did not. Either can be posted until 1 day after 2027-01-04 22:00:00 UTC; the first one stops trading. Readings fetched before 2027-01-05 00:30:00 UTC don't count. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite within the same minute settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, 0xcccccccccccccccccccccccccccccccccccccccc, 0xdddddddddddddddddddddddddddddddddddddddd.",
       "title": "site.api.espn.com — /header/competitions/0/competitors[/team/abbreviation=\"BOS\"]/winner = true by 2027-01-04 22:00:00 UTC",
-      "web_record": "Ae3gZN79fjrGXZx2gPxTWson3jM4yE4KLCQ6fcUG4xkM",
-      "yes_mint": "GMFbhAT4WA8oS7fZHPKtvz9WvqgdmjndpW7YZ8QaXK9V"
+      "web_record": "CLUWQheC6PXHEkRhsqmmpfsT8z1j72Zs1MzcUZtcJaBY",
+      "yes_mint": "Ee1fkmcYJbTN756G1Ew5undGjJpMQJVZhkU5AABbkh4S"
     },
     "web_number": {
-      "batch3": "5SNk9hvAYyhmfQZFAAjXYABphQScJC7kxNghCWpWAJxR",
-      "borsh": "01043900000068747470733a2f2f6170692e776561746865722e676f762f73746174696f6e732f4b4e59432f6f62736572766174696f6e732f6c61746573740100001d0000002f70726f706572746965732f74656d70657261747572652f76616c7565010083ffffffffffffff01010100000001010101010101010101010101010101010101010158020000201c000001009d3d6b00000000",
-      "event_id": "8d2fce9c42795d57bc5dabfa268ff94139a4e640419b41b7c597f0a68b3bf5c7",
-      "market": "9CVs3VDtCzZjSubWoFT8XiTw5UsqKmsLwiXLjXzPhXKK",
+      "batch3": "Guge4ZmEXfhojimRex3fLZQChSTMK2wsRKB9uRSNzyG",
+      "borsh": "01043900000068747470733a2f2f6170692e776561746865722e676f762f73746174696f6e732f4b4e59432f6f62736572766174696f6e732f6c61746573740100001d0000002f70726f706572746965732f74656d70657261747572652f76616c7565010083ffffffffffffff01010100000001010101010101010101010101010101010101010158020000201c000001b0d93c6b00000000009d3d6b00000000",
+      "event_id": "15149bb0ea7932be7dfdbba246608032436c4168d804e89fec1b673cce236a49",
+      "market": "ABe8Dtn9NKz71ABf2T1kRmouN5EXHr9Ch1o9Xyg6GkP6",
       "rule_json": {
         "challenge_threshold": 1,
         "check": {
@@ -320,30 +5481,32 @@
           "type": "json"
         },
         "check_text": "the response is strict JSON and the value at /properties/temperature/value is a number (or a string holding a plain decimal) at or above -12.5",
+        "fault_tolerance": 0,
         "grace_secs": 7200,
         "host": "api.weather.gov",
         "kind": "web_proof",
         "max_age_secs": 600,
         "mode": "before_deadline",
+        "observe_after": 1799150000,
         "threshold": 1,
         "url": "https://api.weather.gov/stations/KNYC/observations/latest",
         "witnesses": [
           "0x0101010101010101010101010101010101010101"
         ]
       },
-      "rule_symbolic": "rule        web_proof\nrequest     GET https://api.weather.gov/stations/KNYC/observations/latest  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body)\n            (unreadable or failed fetches are never evidence either way)\ncheck       fixed_point(number_or_numeric_string(json_pointer(\"/properties/temperature/value\")), 1) ≥ -125\nwitnesses   1 of 1:\n              0x0101010101010101010101010101010101010101\nfreshness   posted_at - fetched_at <= 600s\nmode        before_deadline\nYES  iff    >= 1 witnesses sign check == true, fetched in [2026-11-18 11:06:40 UTC, 2027-01-06 01:46:40 UTC)\nNO   iff    >= 1 witnesses sign check == false, fetched >= 2027-01-06 01:46:40 UTC,\n            posted in [close + 600s, close + 7200s]\nINVALID     no evidence by close + 7200s\nbond        evidence and challenge each lock max(10 tokens, 2% of vault)\nchallenge   >= 1 witnesses sign the opposite, fetched within 60s of the claim's readings\nre-check    30 min of fresh evidence: claim side only -> claim stands, challenger's bond to claimant;\n            otherwise -> INVALID, both bonds returned",
-      "rule_text": "YES if at least 1 of these 1 registered witnesses sign that, before 2027-01-06 01:46:40 UTC, fetching https://api.weather.gov/stations/KNYC/observations/latest (plain GET, no login) returned a successful response where the response is strict JSON and the value at /properties/temperature/value is a number (or a string holding a plain decimal) at or above -12.5. NO if they sign that it did not, fetched after 2027-01-06 01:46:40 UTC and posted within 2 hours of it. Readings must be posted within 600 seconds of being fetched. If no readable evidence arrives in time (for example the site was down), the market settles INVALID and every token redeems for half. Whoever posts evidence locks a bond. During the challenge window, 1 of the listed witnesses can contradict it with readings from the same minute (the challenger locks a matching bond); fresh readings over the next 30 minutes then decide: if the source returns to the claim, the claim stands and the challenger's bond goes to the claimant; otherwise the source contradicted itself and the market settles INVALID with both bonds returned. Nobody votes or judges. Witnesses: 0x0101010101010101010101010101010101010101.",
+      "rule_symbolic": "rule        web_proof\nrequest     GET https://api.weather.gov/stations/KNYC/observations/latest  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body)\n            (unreadable or failed fetches are never evidence either way)\ncheck       fixed_point(number_or_numeric_string(json_pointer(\"/properties/temperature/value\")), 1) ≥ -125\nwitnesses   n = 1, tolerates f = 0 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\nfreshness   posted_at - fetched_at <= 600s\nmode        before_deadline\nYES  iff    >= 1 witnesses sign check == true, fetched in [2027-01-05 11:53:20 UTC, 2027-01-06 01:46:40 UTC)\nNO   iff    >= 1 witnesses sign check == false, fetched >= 2027-01-06 01:46:40 UTC,\n            posted in [close + 600s, close + 7200s]\nchallenge   >= 1 (f + 1) witnesses sign check == opposite, fetched within 60s of the claim's\n            readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 7200s",
+      "rule_text": "YES if 1 of these 1 registered witnesses sign that, before 2027-01-06 01:46:40 UTC, fetching https://api.weather.gov/stations/KNYC/observations/latest (plain GET, no login) returned a successful response where the response is strict JSON and the value at /properties/temperature/value is a number (or a string holding a plain decimal) at or above -12.5. NO if 1 sign that it did not, fetched after 2027-01-06 01:46:40 UTC and posted within 2 hours of it. Readings fetched before 2027-01-05 11:53:20 UTC don't count. Readings must be posted within 600 seconds of being fetched. Every listed witness must sign, so the market trusts all 1 of them; any one dissenting reading voids it. During the challenge window, 1 listed witnesses who saw the opposite within the same minute settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101.",
       "title": "api.weather.gov — /properties/temperature/value ≥ -12.5 by 2027-01-06 01:46:40 UTC",
-      "web_record": "FGTJzvS2DCnBrmzjDibGat6m6VxweQjXMkuEWLnWdkjA",
-      "yes_mint": "4icpQWv5bkyGckmm3s46m4QVSCxLQT8VyDKnG4WV1MWN"
+      "web_record": "2svfy2VETMG8JtnNVfqAGZjumFGkHwqPnhPPupPxSjAn",
+      "yes_mint": "GqFCxARPnjN1uG2SyRsb7aZBsXiS9LSWNFfGHnb9qBMP"
     },
     "web_text": {
-      "batch3": "DGaLBMJY9DaYN2kNKTA64rGkvwyMgKur6KcbGnhi5VgV",
-      "borsh": "01041f00000068747470733a2f2f6578616d706c652e6f72672f6e6577732f6c61756e636800120000004c61756e6368656420e29c9320436166c3a90c0000004578616d706c65204e6577730100030000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333330278000000100e000001c08f3a6b00000000",
-      "event_id": "362c6b02db8cb41f3744fc28f53f0d00f3535240d5a09b793437e6bfa744d336",
-      "market": "A6fvc9rXKjWiAHRiaPBMZgKE1xpSJ6LPopVJ6EFi13pE",
+      "batch3": "H46YigQUEGFyGwuT8Z27jdWzDzXGhHvYRa7RXrA8tHxq",
+      "borsh": "01041f00000068747470733a2f2f6578616d706c652e6f72672f6e6577732f6c61756e636800120000004c61756e6368656420e29c9320436166c3a90c0000004578616d706c65204e6577730100030000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333330378000000100e0000010000000000000000c08f3a6b00000000",
+      "event_id": "e5f08e7da03ebea96713ebbc6670b8557709676c1d4d9abe1d52b0029108b540",
+      "market": "CPWExPF6Lk5LKMqqVE8ozJkB4J7Jeg8EMq9YvAsSpGFj",
       "rule_json": {
-        "challenge_threshold": 2,
+        "challenge_threshold": 1,
         "check": {
           "case_insensitive": false,
           "marker": "Example News",
@@ -352,12 +5515,14 @@
           "visible": true
         },
         "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"Launched ✓ Café\" (case-sensitive); a page without \"Example News\" on it doesn't count",
+        "fault_tolerance": 0,
         "grace_secs": 3600,
         "host": "example.org",
         "kind": "web_proof",
         "max_age_secs": 120,
         "mode": "before_deadline",
-        "threshold": 2,
+        "observe_after": 0,
+        "threshold": 3,
         "url": "https://example.org/news/launch",
         "witnesses": [
           "0x1111111111111111111111111111111111111111",
@@ -365,13 +5530,655 @@
           "0x3333333333333333333333333333333333333333"
         ]
       },
-      "rule_symbolic": "rule        web_proof\nrequest     GET https://example.org/news/launch  (no cookies, no redirects)\nreadable    http_status in 200..299 and nfc(visible_text(body)) contains \"Example News\"\n            (unreadable or failed fetches are never evidence either way)\ncheck       nfc(visible_text(body)) contains \"Launched ✓ Café\"\nwitnesses   2 of 3:\n              0x1111111111111111111111111111111111111111\n              0x2222222222222222222222222222222222222222\n              0x3333333333333333333333333333333333333333\nfreshness   posted_at - fetched_at <= 120s\nmode        before_deadline\nYES  iff    >= 2 witnesses sign check == true, fetched in [2026-11-18 11:06:40 UTC, 2027-01-03 18:13:20 UTC)\nNO   iff    >= 2 witnesses sign check == false, fetched >= 2027-01-03 18:13:20 UTC,\n            posted in [close + 120s, close + 3600s]\nINVALID     no evidence by close + 3600s\nbond        evidence and challenge each lock max(10 tokens, 2% of vault)\nchallenge   >= 2 witnesses sign the opposite, fetched within 60s of the claim's readings\nre-check    30 min of fresh evidence: claim side only -> claim stands, challenger's bond to claimant;\n            otherwise -> INVALID, both bonds returned",
-      "rule_text": "YES if at least 2 of these 3 registered witnesses sign that, before 2027-01-03 18:13:20 UTC, fetching https://example.org/news/launch (plain GET, no login) returned a successful response where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Launched ✓ Café\" (case-sensitive); a page without \"Example News\" on it doesn't count. NO if they sign that it did not, fetched after 2027-01-03 18:13:20 UTC and posted within 1 hour of it. Readings must be posted within 120 seconds of being fetched. If no readable evidence arrives in time (for example the site was down), the market settles INVALID and every token redeems for half. Whoever posts evidence locks a bond. During the challenge window, 2 of the listed witnesses can contradict it with readings from the same minute (the challenger locks a matching bond); fresh readings over the next 30 minutes then decide: if the source returns to the claim, the claim stands and the challenger's bond goes to the claimant; otherwise the source contradicted itself and the market settles INVALID with both bonds returned. Nobody votes or judges. Witnesses: 0x1111111111111111111111111111111111111111, 0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333.",
+      "rule_symbolic": "rule        web_proof\nrequest     GET https://example.org/news/launch  (no cookies, no redirects)\nreadable    http_status in 200..299 and nfc(visible_text(body)) contains \"Example News\"\n            (unreadable or failed fetches are never evidence either way)\ncheck       nfc(visible_text(body)) contains \"Launched ✓ Café\"\nwitnesses   n = 3, tolerates f = 0 faulty (n >= 3f + 1):\n              0x1111111111111111111111111111111111111111\n              0x2222222222222222222222222222222222222222\n              0x3333333333333333333333333333333333333333\nfreshness   posted_at - fetched_at <= 120s\nmode        before_deadline\nYES  iff    >= 3 witnesses sign check == true, fetched in [2026-11-18 11:06:40 UTC, 2027-01-03 18:13:20 UTC)\nNO   iff    >= 3 witnesses sign check == false, fetched >= 2027-01-03 18:13:20 UTC,\n            posted in [close + 120s, close + 3600s]\nchallenge   >= 1 (f + 1) witnesses sign check == opposite, fetched within 60s of the claim's\n            readings, during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 3600s",
+      "rule_text": "YES if 3 of these 3 registered witnesses sign that, before 2027-01-03 18:13:20 UTC, fetching https://example.org/news/launch (plain GET, no login) returned a successful response where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Launched ✓ Café\" (case-sensitive); a page without \"Example News\" on it doesn't count. NO if 3 sign that it did not, fetched after 2027-01-03 18:13:20 UTC and posted within 1 hour of it. Readings must be posted within 120 seconds of being fetched. Every listed witness must sign, so the market trusts all 3 of them; any one dissenting reading voids it. During the challenge window, 1 listed witnesses who saw the opposite within the same minute settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x1111111111111111111111111111111111111111, 0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333.",
       "title": "example.org — page shows \"Launched ✓ Café\" by 2027-01-03 18:13:20 UTC",
-      "web_record": "4ahANJ4DKb9wBrQVVtfPx2xmSzZHvC62Rvpmjw5xz1vH",
-      "yes_mint": "88DnoyGoB4bMjcdXcqkQwVqZg9HSGGvPxLyKvkz38vXh"
+      "web_record": "DzVhcg62Pesd8V9vGnkZZKLfWhVtfTchzW8jvzmD5SbD",
+      "yes_mint": "8fPbmnBLfN73ziaKJcG4EQc47gopcxc9odpTbv92Kwtx"
     }
   },
+  "exact": [
+    {
+      "b": "100000000",
+      "cost_q64": "1278630864520265564200000000",
+      "nets": [
+        {
+          "d_net": "0",
+          "no_up": "500000000000",
+          "p_bits": "140737488355328",
+          "side_down": "500000000000",
+          "side_up": "500000000000"
+        },
+        {
+          "d_net": "1",
+          "no_up": "499999998762",
+          "p_bits": "140737488704064",
+          "side_down": "500000001238",
+          "side_up": "500000001239"
+        },
+        {
+          "d_net": "-1",
+          "no_up": "500000001239",
+          "p_bits": "140737488006592",
+          "side_down": "499999998761",
+          "side_up": "499999998762"
+        },
+        {
+          "d_net": "1000000",
+          "no_up": "498750005209",
+          "p_bits": "141089330610210",
+          "side_down": "501249994791",
+          "side_up": "501249994792"
+        },
+        {
+          "d_net": "-1000000",
+          "no_up": "501249994792",
+          "p_bits": "140385646100445",
+          "side_down": "498750005208",
+          "side_up": "498750005209"
+        },
+        {
+          "d_net": "37500000",
+          "no_up": "453397110454",
+          "p_bits": "153855035605046",
+          "side_down": "546602889546",
+          "side_up": "546602889547"
+        },
+        {
+          "d_net": "-37500000",
+          "no_up": "546602889547",
+          "p_bits": "127619941105609",
+          "side_down": "453397110453",
+          "side_up": "453397110454"
+        },
+        {
+          "d_net": "250000000",
+          "no_up": "245702978507",
+          "p_bits": "212315736557671",
+          "side_down": "754297021493",
+          "side_up": "754297021494"
+        },
+        {
+          "d_net": "-250000000",
+          "no_up": "754297021494",
+          "p_bits": "69159240152984",
+          "side_down": "245702978506",
+          "side_up": "245702978507"
+        },
+        {
+          "d_net": "3000000000",
+          "no_up": "23104906019",
+          "p_bits": "274971523827151",
+          "side_down": "976895093981",
+          "side_up": "976895093982"
+        }
+      ],
+      "price_yes_bits": "140737488355328",
+      "price_yes_q64": "9223372036854775808",
+      "q_no": "0",
+      "q_yes": "0"
+    },
+    {
+      "b": "100000000",
+      "cost_q64": "1784877484142920620261092352",
+      "nets": [
+        {
+          "d_net": "0",
+          "no_up": "380000001254",
+          "p_bits": "174514485207894",
+          "side_down": "619999998746",
+          "side_up": "619999998747"
+        },
+        {
+          "d_net": "1",
+          "no_up": "380000000076",
+          "p_bits": "174514485539391",
+          "side_down": "619999999924",
+          "side_up": "619999999925"
+        },
+        {
+          "d_net": "-1",
+          "no_up": "380000002429",
+          "p_bits": "174514484877160",
+          "side_down": "619999997571",
+          "side_up": "619999997572"
+        },
+        {
+          "d_net": "1000000",
+          "no_up": "378822947704",
+          "p_bits": "174845796328458",
+          "side_down": "621177052296",
+          "side_up": "621177052297"
+        },
+        {
+          "d_net": "-1000000",
+          "no_up": "381178939586",
+          "p_bits": "174182643568145",
+          "side_down": "618821060414",
+          "side_up": "618821060415"
+        },
+        {
+          "d_net": "37500000",
+          "no_up": "337346116293",
+          "p_bits": "186520486483807",
+          "side_down": "662653883707",
+          "side_up": "662653883708"
+        },
+        {
+          "d_net": "-37500000",
+          "no_up": "425270756020",
+          "p_bits": "161771900564340",
+          "side_down": "574729243980",
+          "side_up": "574729243981"
+        },
+        {
+          "d_net": "250000000",
+          "no_up": "171580116503",
+          "p_bits": "233179467413974",
+          "side_down": "828419883497",
+          "side_up": "828419883498"
+        },
+        {
+          "d_net": "-250000000",
+          "no_up": "663241529960",
+          "p_bits": "94789082511643",
+          "side_down": "336758470040",
+          "side_up": "336758470041"
+        },
+        {
+          "d_net": "3000000000",
+          "no_up": "15934526766",
+          "p_bits": "276989806160450",
+          "side_down": "984065473234",
+          "side_up": "984065473235"
+        }
+      ],
+      "price_yes_bits": "174514485207894",
+      "price_yes_q64": "11436981302584545262",
+      "q_no": "0",
+      "q_yes": "48954822"
+    },
+    {
+      "b": "1000000000",
+      "cost_q64": "92357596683492291198000000000",
+      "nets": [
+        {
+          "d_net": "0",
+          "no_up": "6692850925",
+          "p_bits": "279591106652615",
+          "side_down": "993307149075",
+          "side_up": "993307149076"
+        },
+        {
+          "d_net": "1",
+          "no_up": "6692851026",
+          "p_bits": "279591106623986",
+          "side_down": "993307148974",
+          "side_up": "993307148975"
+        },
+        {
+          "d_net": "-1",
+          "no_up": "6692850918",
+          "p_bits": "279591106654504",
+          "side_down": "993307149082",
+          "side_up": "993307149083"
+        },
+        {
+          "d_net": "1000000",
+          "no_up": "6689527989",
+          "p_bits": "279592041975785",
+          "side_down": "993310472011",
+          "side_up": "993310472012"
+        },
+        {
+          "d_net": "-1000000",
+          "no_up": "6696176047",
+          "p_bits": "279590170714039",
+          "side_down": "993303823953",
+          "side_up": "993303823954"
+        },
+        {
+          "d_net": "37500000",
+          "no_up": "6569723218",
+          "p_bits": "279625764021083",
+          "side_down": "993430276782",
+          "side_up": "993430276783"
+        },
+        {
+          "d_net": "-37500000",
+          "no_up": "6819053394",
+          "p_bits": "279555583815597",
+          "side_down": "993180946606",
+          "side_up": "993180946607"
+        },
+        {
+          "d_net": "250000000",
+          "no_up": "5926201350",
+          "p_bits": "279806899323822",
+          "side_down": "994073798650",
+          "side_up": "994073798651"
+        },
+        {
+          "d_net": "-250000000",
+          "no_up": "7596541093",
+          "p_bits": "279336740483639",
+          "side_down": "992403458907",
+          "side_up": "992403458908"
+        },
+        {
+          "d_net": "3000000000",
+          "no_up": "2126647373",
+          "p_bits": "280876378691129",
+          "side_down": "997873352627",
+          "side_up": "997873352628"
+        }
+      ],
+      "price_yes_bits": "279591106652615",
+      "price_yes_q64": "18323282765585778463",
+      "q_no": "0",
+      "q_yes": "5000000000"
+    },
+    {
+      "b": "1000000000",
+      "cost_q64": "129129484884578821616000000000",
+      "nets": [
+        {
+          "d_net": "0",
+          "no_up": "999876605425",
+          "p_bits": "34732485401",
+          "side_down": "123394575",
+          "side_up": "123394576"
+        },
+        {
+          "d_net": "1",
+          "no_up": "999876605433",
+          "p_bits": "34732482910",
+          "side_down": "123394567",
+          "side_up": "123394568"
+        },
+        {
+          "d_net": "-1",
+          "no_up": "999876605433",
+          "p_bits": "34732482911",
+          "side_down": "123394567",
+          "side_up": "123394568"
+        },
+        {
+          "d_net": "1000000",
+          "no_up": "999876543714",
+          "p_bits": "34749855289",
+          "side_down": "123456286",
+          "side_up": "123456287"
+        },
+        {
+          "d_net": "-1000000",
+          "no_up": "999876667094",
+          "p_bits": "34715127087",
+          "side_down": "123332906",
+          "side_up": "123332907"
+        },
+        {
+          "d_net": "37500000",
+          "no_up": "999874262879",
+          "p_bits": "35391853383",
+          "side_down": "125737121",
+          "side_up": "125737122"
+        },
+        {
+          "d_net": "-37500000",
+          "no_up": "999878890146",
+          "p_bits": "34089393389",
+          "side_down": "121109854",
+          "side_up": "121109855"
+        },
+        {
+          "d_net": "250000000",
+          "no_up": "999859813674",
+          "p_bits": "39458943096",
+          "side_down": "140186326",
+          "side_up": "140186327"
+        },
+        {
+          "d_net": "-250000000",
+          "no_up": "999890819376",
+          "p_bits": "30731613699",
+          "side_down": "109180624",
+          "side_up": "109180625"
+        },
+        {
+          "d_net": "3000000000",
+          "no_up": "999215905685",
+          "p_bits": "220702929335",
+          "side_down": "784094315",
+          "side_up": "784094316"
+        }
+      ],
+      "price_yes_bits": "34732485401",
+      "price_yes_q64": "2276228163301922",
+      "q_no": "7000000000",
+      "q_yes": "-2000000000"
+    },
+    {
+      "b": "174000000",
+      "cost_q64": "4326199517131054571298425856",
+      "nets": [
+        {
+          "d_net": "0",
+          "no_up": "259801443316",
+          "p_bits": "208347371504139",
+          "side_down": "740198556684",
+          "side_up": "740198556685"
+        },
+        {
+          "d_net": "1",
+          "no_up": "259801442730",
+          "p_bits": "208347371668968",
+          "side_down": "740198557270",
+          "side_up": "740198557271"
+        },
+        {
+          "d_net": "-1",
+          "no_up": "259801443900",
+          "p_bits": "208347371339746",
+          "side_down": "740198556100",
+          "side_up": "740198556101"
+        },
+        {
+          "d_net": "1000000",
+          "no_up": "259249352528",
+          "p_bits": "208502771245785",
+          "side_down": "740750647472",
+          "side_up": "740750647473"
+        },
+        {
+          "d_net": "-1000000",
+          "no_up": "260354551217",
+          "p_bits": "208191685470445",
+          "side_down": "739645448783",
+          "side_up": "739645448784"
+        },
+        {
+          "d_net": "37500000",
+          "no_up": "239804331221",
+          "p_bits": "213976058165232",
+          "side_down": "760195668779",
+          "side_up": "760195668780"
+        },
+        {
+          "d_net": "-37500000",
+          "no_up": "281224541081",
+          "p_bits": "202317305559584",
+          "side_down": "718775458919",
+          "side_up": "718775458920"
+        },
+        {
+          "d_net": "250000000",
+          "no_up": "153612473677",
+          "p_bits": "238236909260127",
+          "side_down": "846387526323",
+          "side_up": "846387526324"
+        },
+        {
+          "d_net": "-250000000",
+          "no_up": "421826729836",
+          "p_bits": "162741307754204",
+          "side_down": "578173270164",
+          "side_up": "578173270165"
+        },
+        {
+          "d_net": "3000000000",
+          "no_up": "17448534256",
+          "p_bits": "276563650937328",
+          "side_down": "982551465744",
+          "side_up": "982551465745"
+        }
+      ],
+      "price_yes_bits": "208347371504139",
+      "price_yes_q64": "13654253338895276804",
+      "q_no": "0",
+      "q_yes": "182178141"
+    },
+    {
+      "b": "50000000",
+      "cost_q64": "2716788274538420626041121024",
+      "nets": [
+        {
+          "d_net": "0",
+          "no_up": "378992406608",
+          "p_bits": "174798097887387",
+          "side_down": "621007593392",
+          "side_up": "621007593393"
+        },
+        {
+          "d_net": "1",
+          "no_up": "378992404262",
+          "p_bits": "174798098547509",
+          "side_down": "621007595738",
+          "side_up": "621007595739"
+        },
+        {
+          "d_net": "-1",
+          "no_up": "378992408946",
+          "p_bits": "174798097229150",
+          "side_down": "621007591054",
+          "side_up": "621007591055"
+        },
+        {
+          "d_net": "1000000",
+          "no_up": "376642664513",
+          "p_bits": "175459491488889",
+          "side_down": "623357335487",
+          "side_up": "623357335488"
+        },
+        {
+          "d_net": "-1000000",
+          "no_up": "381349743093",
+          "p_bits": "174134566654969",
+          "side_down": "618650256907",
+          "side_up": "618650256908"
+        },
+        {
+          "d_net": "37500000",
+          "no_up": "297473186054",
+          "p_bits": "197743718594066",
+          "side_down": "702526813946",
+          "side_up": "702526813947"
+        },
+        {
+          "d_net": "-37500000",
+          "no_up": "470669833921",
+          "p_bits": "148993196169368",
+          "side_down": "529330166079",
+          "side_up": "529330166080"
+        },
+        {
+          "d_net": "250000000",
+          "no_up": "94461664878",
+          "p_bits": "254886381789075",
+          "side_down": "905538335122",
+          "side_up": "905538335123"
+        },
+        {
+          "d_net": "-250000000",
+          "no_up": "808148204233",
+          "p_bits": "54001479745655",
+          "side_down": "191851795767",
+          "side_up": "191851795768"
+        },
+        {
+          "d_net": "3000000000",
+          "no_up": "7940199491",
+          "p_bits": "279240009243953",
+          "side_down": "992059800509",
+          "side_up": "992059800510"
+        }
+      ],
+      "price_yes_bits": "174798097887387",
+      "price_yes_q64": "11455568143147801048",
+      "q_no": "98765432",
+      "q_yes": "123456789"
+    },
+    {
+      "b": "100000000",
+      "cost_q64": "81165673924322027110400000000",
+      "nets": [
+        {
+          "d_net": "0",
+          "no_up": "1000000000000",
+          "p_bits": "0",
+          "side_down": "0",
+          "side_up": "0"
+        },
+        {
+          "d_net": "1",
+          "no_up": "1000000000000",
+          "p_bits": "0",
+          "side_down": "0",
+          "side_up": "0"
+        },
+        {
+          "d_net": "-1",
+          "no_up": "1000000000000",
+          "p_bits": "0",
+          "side_down": "0",
+          "side_up": "0"
+        },
+        {
+          "d_net": "1000000",
+          "no_up": "1000000000000",
+          "p_bits": "0",
+          "side_down": "0",
+          "side_up": "0"
+        },
+        {
+          "d_net": "-1000000",
+          "no_up": "1000000000000",
+          "p_bits": "0",
+          "side_down": "0",
+          "side_up": "0"
+        },
+        {
+          "d_net": "37500000",
+          "no_up": "1000000000000",
+          "p_bits": "0",
+          "side_down": "0",
+          "side_up": "0"
+        },
+        {
+          "d_net": "-37500000",
+          "no_up": "1000000000000",
+          "p_bits": "0",
+          "side_down": "0",
+          "side_up": "0"
+        },
+        {
+          "d_net": "250000000",
+          "no_up": "1000000000000",
+          "p_bits": "0",
+          "side_down": "0",
+          "side_up": "0"
+        },
+        {
+          "d_net": "-250000000",
+          "no_up": "1000000000000",
+          "p_bits": "0",
+          "side_down": "0",
+          "side_up": "0"
+        },
+        {
+          "d_net": "3000000000",
+          "no_up": "999999972283",
+          "p_bits": "7801814",
+          "side_down": "27717",
+          "side_up": "27718"
+        }
+      ],
+      "price_yes_bits": "0",
+      "price_yes_q64": "0",
+      "q_no": "4400000000",
+      "q_yes": "0"
+    },
+    {
+      "b": "1000",
+      "cost_q64": "166020696663385964544000000000000",
+      "nets": [
+        {
+          "d_net": "0",
+          "no_up": "0",
+          "p_bits": "281474976710656",
+          "side_down": "1000000000000",
+          "side_up": "1000000000000"
+        },
+        {
+          "d_net": "1",
+          "no_up": "0",
+          "p_bits": "281474976710656",
+          "side_down": "1000000000000",
+          "side_up": "1000000000000"
+        },
+        {
+          "d_net": "-1",
+          "no_up": "0",
+          "p_bits": "281474976710656",
+          "side_down": "1000000000000",
+          "side_up": "1000000000000"
+        },
+        {
+          "d_net": "1000000",
+          "no_up": "0",
+          "p_bits": "281474976710656",
+          "side_down": "1000000000000",
+          "side_up": "1000000000000"
+        },
+        {
+          "d_net": "-1000000",
+          "no_up": "0",
+          "p_bits": "281474976710656",
+          "side_down": "1000000000000",
+          "side_up": "1000000000000"
+        },
+        {
+          "d_net": "37500000",
+          "no_up": "0",
+          "p_bits": "281474976710656",
+          "side_down": "1000000000000",
+          "side_up": "1000000000000"
+        },
+        {
+          "d_net": "-37500000",
+          "no_up": "0",
+          "p_bits": "281474976710656",
+          "side_down": "1000000000000",
+          "side_up": "1000000000000"
+        },
+        {
+          "d_net": "250000000",
+          "no_up": "0",
+          "p_bits": "281474976710656",
+          "side_down": "1000000000000",
+          "side_up": "1000000000000"
+        },
+        {
+          "d_net": "-250000000",
+          "no_up": "0",
+          "p_bits": "281474976710656",
+          "side_down": "1000000000000",
+          "side_up": "1000000000000"
+        },
+        {
+          "d_net": "3000000000",
+          "no_up": "0",
+          "p_bits": "281474976710656",
+          "side_down": "1000000000000",
+          "side_up": "1000000000000"
+        }
+      ],
+      "price_yes_bits": "281474976710656",
+      "price_yes_q64": "18446744073709551616",
+      "q_no": "0",
+      "q_yes": "9000000000000"
+    }
+  ],
   "fees": [
     {
       "amount": "500000",
@@ -458,11 +6265,65 @@
       "rate_bps": 450
     }
   ],
+  "hosts": [
+    {
+      "host": "statsapi.mlb.com",
+      "url": "https://statsapi.mlb.com/api?x=1"
+    },
+    {
+      "host": "api.weather.gov",
+      "url": "https://API.Weather.gov:443/x"
+    },
+    {
+      "host": null,
+      "url": "https://user:pw@evil.com/"
+    },
+    {
+      "host": null,
+      "url": "https://good.com:pw@evil.com/"
+    },
+    {
+      "host": null,
+      "url": "https://evil.com\\@good.com/"
+    },
+    {
+      "host": null,
+      "url": "https://good.com:8443/"
+    },
+    {
+      "host": null,
+      "url": "https://[::1]/"
+    },
+    {
+      "host": null,
+      "url": "https://localhost/"
+    },
+    {
+      "host": null,
+      "url": "http://good.com/"
+    },
+    {
+      "host": null,
+      "url": "https://g%6fod.com/"
+    },
+    {
+      "host": "site.api.espn.com",
+      "url": "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=1"
+    },
+    {
+      "host": "a-b.example.org",
+      "url": "https://a-b.example.org#frag"
+    },
+    {
+      "host": null,
+      "url": "https://example.org/path\\x"
+    }
+  ],
   "mixed": {
     "fills": [
       {
-        "amount": 19392136,
-        "fee": 137140,
+        "amount": 19396458,
+        "fee": 137115,
         "state": 1
       },
       {
@@ -481,19 +6342,19 @@
         "state": 2
       },
       {
-        "amount": 4248828,
-        "fee": 54890,
+        "amount": 4241417,
+        "fee": 54846,
         "state": 1
       },
       {
-        "amount": 1770344,
-        "fee": 22871,
+        "amount": 1767257,
+        "fee": 22853,
         "state": 1
       }
     ],
     "mask": 14,
-    "price_no_e12": 354068921792,
-    "price_yes_e12": 646404505222
+    "price_no_e12": 353451408297,
+    "price_yes_e12": 646548591704
   },
   "openings": [
     {
@@ -555,7 +6416,7 @@
         "fee": 113930,
         "is_buy": true,
         "mask": 0,
-        "price_no_e12": 351022386874,
+        "price_no_e12": 351198907904,
         "price_yes_after": 0.6768970564927734,
         "price_yes_e12": 648801092097,
         "shares": 25000000,
@@ -567,17 +6428,17 @@
       "side": 1,
       "slippage_bps": 100,
       "with_pending": {
-        "amount": 16329788,
-        "avg_price": 0.65319152,
-        "fee": 113267,
+        "amount": 16331922,
+        "avg_price": 0.65327688,
+        "fee": 113254,
         "is_buy": true,
         "mask": 0,
-        "price_no_e12": 347427200617,
+        "price_no_e12": 346723142438,
         "price_yes_after": 0.6855827368376453,
-        "price_yes_e12": 653191517178,
+        "price_yes_e12": 653276857563,
         "shares": 25000000,
         "side": 1,
-        "suggested_limit": 16607485
+        "suggested_limit": 16609627
       }
     },
     {
@@ -589,7 +6450,7 @@
         "mask": 0,
         "price_no_e12": 409972405519,
         "price_yes_after": 0.5596023121864384,
-        "price_yes_e12": 590140982274,
+        "price_yes_e12": 590027594482,
         "shares": 25000000,
         "side": 2,
         "suggested_limit": 10577664
@@ -599,17 +6460,17 @@
       "side": 2,
       "slippage_bps": 200,
       "with_pending": {
-        "amount": 10130671,
-        "avg_price": 0.40522684,
-        "fee": 120510,
+        "amount": 10127861,
+        "avg_price": 0.40511444,
+        "fee": 120499,
         "is_buy": true,
         "mask": 0,
-        "price_no_e12": 405226831585,
+        "price_no_e12": 405114409635,
         "price_yes_after": 0.5694354605750256,
-        "price_yes_e12": 594478060798,
+        "price_yes_e12": 594885590366,
         "shares": 25000000,
         "side": 2,
-        "suggested_limit": 10456204
+        "suggested_limit": 10453327
       }
     },
     {
@@ -619,7 +6480,7 @@
         "fee": 14187,
         "is_buy": false,
         "mask": 0,
-        "price_no_e12": 383540307429,
+        "price_no_e12": 383542372541,
         "price_yes_after": 0.6129069958951234,
         "price_yes_e12": 616457627459,
         "shares": 3000000,
@@ -631,17 +6492,17 @@
       "side": 1,
       "slippage_bps": 100,
       "with_pending": {
-        "amount": 1863479,
-        "avg_price": 0.6211596666666667,
-        "fee": 14120,
+        "amount": 1863531,
+        "avg_price": 0.621177,
+        "fee": 14119,
         "is_buy": false,
         "mask": 0,
-        "price_no_e12": 378844329929,
+        "price_no_e12": 378822947704,
         "price_yes_after": 0.622353155352414,
-        "price_yes_e12": 621159946517,
+        "price_yes_e12": 621177052297,
         "shares": 3000000,
         "side": 1,
-        "suggested_limit": 1830866
+        "suggested_limit": 1830918
       }
     },
     {
@@ -653,7 +6514,7 @@
         "mask": 0,
         "price_no_e12": 378822947703,
         "price_yes_after": 0.622353155352414,
-        "price_yes_e12": 621177289922,
+        "price_yes_e12": 621177052297,
         "shares": 1000000,
         "side": 2,
         "suggested_limit": 374115
@@ -663,17 +6524,17 @@
       "side": 2,
       "slippage_bps": 0,
       "with_pending": {
-        "amount": 374177,
-        "avg_price": 0.374177,
+        "amount": 374134,
+        "avg_price": 0.374134,
         "fee": 4684,
         "is_buy": false,
         "mask": 0,
-        "price_no_e12": 374177277190,
+        "price_no_e12": 374134063327,
         "price_yes_after": 0.6317073159367474,
-        "price_yes_e12": 625849731476,
+        "price_yes_e12": 625865936674,
         "shares": 1000000,
         "side": 2,
-        "suggested_limit": 369493
+        "suggested_limit": 369450
       }
     }
   ],
@@ -763,6 +6624,113 @@
     "mask": 2,
     "price_yes_e12": 597441856735
   },
+  "thresholds": [
+    {
+      "challenge": 1,
+      "f": 0,
+      "k": 1,
+      "n": 1,
+      "valid": true
+    },
+    {
+      "challenge": 2,
+      "f": 1,
+      "k": 1,
+      "n": 2,
+      "valid": false
+    },
+    {
+      "challenge": 1,
+      "f": 0,
+      "k": 2,
+      "n": 2,
+      "valid": true
+    },
+    {
+      "challenge": 3,
+      "f": 2,
+      "k": 1,
+      "n": 3,
+      "valid": false
+    },
+    {
+      "challenge": 2,
+      "f": 1,
+      "k": 2,
+      "n": 3,
+      "valid": false
+    },
+    {
+      "challenge": 1,
+      "f": 0,
+      "k": 3,
+      "n": 3,
+      "valid": true
+    },
+    {
+      "challenge": 4,
+      "f": 3,
+      "k": 1,
+      "n": 4,
+      "valid": false
+    },
+    {
+      "challenge": 3,
+      "f": 2,
+      "k": 2,
+      "n": 4,
+      "valid": false
+    },
+    {
+      "challenge": 2,
+      "f": 1,
+      "k": 3,
+      "n": 4,
+      "valid": true
+    },
+    {
+      "challenge": 1,
+      "f": 0,
+      "k": 4,
+      "n": 4,
+      "valid": true
+    },
+    {
+      "challenge": 5,
+      "f": 4,
+      "k": 1,
+      "n": 5,
+      "valid": false
+    },
+    {
+      "challenge": 4,
+      "f": 3,
+      "k": 2,
+      "n": 5,
+      "valid": false
+    },
+    {
+      "challenge": 3,
+      "f": 2,
+      "k": 3,
+      "n": 5,
+      "valid": false
+    },
+    {
+      "challenge": 2,
+      "f": 1,
+      "k": 4,
+      "n": 5,
+      "valid": true
+    },
+    {
+      "challenge": 1,
+      "f": 0,
+      "k": 5,
+      "n": 5,
+      "valid": false
+    }
+  ],
   "witness": [
     {
       "address": "4a62316623ad457f02cdc5d997ded67a383ec569",

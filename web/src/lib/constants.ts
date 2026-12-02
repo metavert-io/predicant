@@ -22,6 +22,12 @@ export const PRICE_UPDATE_V2_DISCRIMINATOR = [34, 241, 35, 99, 157, 126, 244, 20
 /** Legacy transaction size limit (bytes on the wire). */
 export const TX_LIMIT = 1232;
 
+/** trade::PRE_CLOSE_HALT_SECS: new orders stop this many seconds before close. */
+export const PRE_CLOSE_HALT_SECS = 15;
+/** create_market::MIN_BATCH_SLOTS: batches collect for at least this many slots. */
+export const MIN_BATCH_SLOTS = 5;
+export const MAX_BATCH_SLOTS = 150;
+
 /** Approximate slot time on Solana, used only to turn slot counts into seconds for display. */
 export const SLOT_MS = 400;
 

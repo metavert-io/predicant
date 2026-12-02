@@ -17,6 +17,7 @@ import type {
   PortfolioView,
   StreamMessage,
   WebSourceView,
+  WitnessPaymentView,
   WitnessView,
 } from "./types";
 
@@ -43,6 +44,11 @@ export interface DataSource {
    * can re-check the signatures themselves.
    */
   evidence(market: MarketView): Promise<EvidenceView | null>;
+  /**
+   * Which of a web-proof market's listed witnesses have been paid their fee
+   * (a witness-pay receipt exists). Read from chain whatever the source.
+   */
+  witnessPayments(market: MarketView): Promise<WitnessPaymentView[]>;
   /** Every registered witness. */
   witnesses(): Promise<WitnessView[]>;
   /** Every web source seen in evidence, most proofs first. */

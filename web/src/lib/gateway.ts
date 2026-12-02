@@ -22,6 +22,7 @@ import type {
   PositionView,
   StreamMessage,
   WebSourceView,
+  WitnessPaymentView,
   WitnessView,
 } from "./types";
 
@@ -113,8 +114,18 @@ export class GatewaySource implements DataSource {
     return { slot: res.slot, markets };
   }
 
-  getMarket(address: string) {
-    return this.get<MarketDetail>(`/v1/markets/${address}`);
+  async getMarket(address: string): Promise<MarketDetail> {
+    const d = await this.get<MarketDetail>(`/v1/markets/${address}`);
+    // The gateway's v1 market view predates the witness-pay and placement-fee
+    // fields: read them from the account itself when they're missing.
+    if (d.market.order_fee === undefined) {
+      const extra = await this.chain.marketExtras(address).catch(() => null);
+      if (extra) Object.assign(d.market, extra);
+    }
+    if (d.market.evidence && !d.market.evidence.settles) {
+      d.market.evidence.settles = d.market.evidence.challenged ? "invalid" : d.market.evidence.claim_outcome;
+    }
+    return d;
   }
 
   async history(address: string): Promise<HistoryPoint[]> {
@@ -209,6 +220,10 @@ export class GatewaySource implements DataSource {
   async build(a: Action): Promise<BuiltTx> {
     switch (a.type) {
       case "order":
+        // The gateway's v1 builder leaves the owner's collateral account out of
+        // sells, but every order now pays the placement fee from it: build
+        // sells on markets that charge one here instead.
+        if (a.action === "sell" && (a.market.order_fee ?? 0) > 0) return this.chain.build(a);
         return this.tx("order", {
           owner: a.owner,
           market: a.market.address,
@@ -227,8 +242,6 @@ export class GatewaySource implements DataSource {
         return this.tx("settle", { settler: a.settler, market: a.market.address });
       case "redeem":
         return this.tx("redeem", { owner: a.owner, market: a.market.address });
-      case "collectBond":
-        return this.tx("collect-bond", { owner: a.owner, market: a.market.address });
       case "create": {
         const r = a.spec.rule;
         const rule =
@@ -247,6 +260,7 @@ export class GatewaySource implements DataSource {
                     max_age_secs: r.maxAgeSecs,
                     grace_secs: r.graceSecs,
                     mode: r.mode,
+                    observe_after: r.observeAfter,
                   };
         const p = a.params;
         return this.tx("create-market", {
@@ -261,6 +275,10 @@ export class GatewaySource implements DataSource {
             challenge_slots: p.challengeSlots,
             keeper_bounty: str(p.keeperBounty),
             max_vault: str(p.maxVault),
+            witness_fee: str(r.kind === "web_proof" ? p.witnessFee : 0n),
+            clear_reward: str(p.clearReward),
+            clear_reserve: str(p.clearReserve),
+            order_fee: str(p.orderFee),
           },
           collateral_mint: a.collateralMint,
         });
@@ -271,6 +289,10 @@ export class GatewaySource implements DataSource {
   /** The record on chain: the gateway's evidence view leaves out the signatures. */
   evidence(m: MarketView): Promise<EvidenceView | null> {
     return this.chain.evidence(m);
+  }
+
+  witnessPayments(m: MarketView): Promise<WitnessPaymentView[]> {
+    return this.chain.witnessPayments(m);
   }
 
   async witnesses(): Promise<WitnessView[]> {

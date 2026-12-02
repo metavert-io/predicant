@@ -16,14 +16,19 @@ export const CMP_WORDS: Record<CmpName, string> = { gte: "at or above", gt: "abo
 export const WEB_RESULT = { holds: 1, does_not_hold: 2, malformed: 3, fetch_failed: 4 } as const;
 export const WEB_RESULT_NAMES = ["unknown", "holds", "does_not_hold", "malformed", "fetch_failed"] as const;
 
-/** Program constants (instructions/web.rs, create_market.rs). */
-export const RECHECK_SECS = 1_800;
+/** Program constants (instructions/web.rs, create_market.rs, trade.rs). */
 export const CONTRADICTION_WINDOW_SECS = 60;
-export const BOND_MIN_TOKENS = 10;
-export const BOND_VAULT_BPS = 200;
 export const MAX_WITNESSES = 5;
+/** At most 4 readings per claim, so the evidence fits in one transaction. */
+export const MAX_THRESHOLD = 4;
 export const MIN_WEB_CHALLENGE_SLOTS = 300;
 export const MAX_FEE_RATE_BPS = 700;
+/** After close + grace, how long listed witnesses may still be paid before the creator takes back the rest. */
+export const WITNESS_PAY_WINDOW_SECS = 86_400;
+/** Default horizon of a witness that set none (Witness::DEFAULT_MAX_OBLIGATION_SECS): 60 days. */
+export const DEFAULT_MAX_OBLIGATION_SECS = 60 * 86_400;
+/** create_market::OBLIGATION_MARGIN_SECS */
+export const OBLIGATION_MARGIN_SECS = 3_600;
 
 export function fmtTimeUtc(ts: number): string {
   const d = new Date(ts * 1000);
@@ -40,30 +45,50 @@ export function fmtDuration(secs: number): string {
   return plural(secs, "second");
 }
 
-/** Witnesses a challenge needs (web::challenge_threshold): n − k + 1, between 1 and k. */
+/** Faulty witnesses a market with `n` witnesses and claim threshold `k` tolerates (web::fault_tolerance): f = n − k. */
+export function faultTolerance(n: number, k: number): number {
+  return Math.max(n - k, 0);
+}
+
+/** Opposite readings a challenge needs (web::challenge_threshold): f + 1. */
 export function challengeThreshold(n: number, k: number): number {
-  return Math.min(Math.max(n + 1 - k, 1), Math.max(k, 1));
+  return faultTolerance(n, k) + 1;
 }
 
-/** The fewest witnesses a market may require: a two-thirds supermajority, ⌈2n/3⌉. */
-export function minThreshold(n: number): number {
-  return Math.ceil((2 * n) / 3);
+/**
+ * Claim thresholds the program accepts for n witnesses (create_market::validate):
+ * 1 ≤ k ≤ min(n, 4) with n ≥ 3f + 1, f = n − k. Smallest k (largest f) first.
+ */
+export function validThresholds(n: number): number[] {
+  const out: number[] = [];
+  for (let k = 1; k <= Math.min(n, MAX_THRESHOLD); k++) if (n >= 3 * (n - k) + 1) out.push(k);
+  return out;
 }
 
-/** The bond posting evidence (or a challenge) locks: max(10 tokens, 2% of the vault). */
-export function bondAmount(decimals: number, vault: number): number {
-  return Math.max(BOND_MIN_TOKENS * 10 ** decimals, Math.floor((vault * BOND_VAULT_BPS) / 10_000));
+/** The default threshold: the one that tolerates the most faulty witnesses (null when none is valid). */
+export function defaultThreshold(n: number): number | null {
+  return validThresholds(n)[0] ?? null;
 }
 
 export function hostOf(url: string): string {
   return url.replace(/^https:\/\//, "").split(/[/?#]/)[0] ?? url;
 }
 
-/** state::url_host: the lowercase host of an https URL, or null. */
+/**
+ * state::url_host: the lowercase host of an https URL, or null. Refuses what a
+ * URL parser could read differently: credentials (@), backslashes, ports other
+ * than 443, characters outside a plain host name, hosts without a dot.
+ */
 export function urlHost(url: string): string | null {
   if (!url.startsWith("https://")) return null;
-  const host = url.slice(8).split(/[/?#]/)[0].split(":")[0];
-  if (!host || host.includes("@") || host.length > 100) return null;
+  const rest = url.slice(8);
+  const authority = rest.split(/[/?#]/)[0];
+  if (authority.includes("@") || authority.includes("\\") || rest.includes("\\")) return null;
+  const colon = authority.indexOf(":");
+  const host = colon < 0 ? authority : authority.slice(0, colon);
+  const port = colon < 0 ? null : authority.slice(colon + 1);
+  if (port !== null && port !== "443") return null;
+  if (!host || host.length > 100 || !/^[A-Za-z0-9.-]+$/.test(host) || !host.includes(".")) return null;
   return host.toLowerCase();
 }
 
@@ -130,35 +155,39 @@ export function webTitle(r: Pick<WebRuleView, "url" | "check">, closeTs: number)
   return `${hostOf(r.url)} — ${checkShort(r.check)} by ${fmtTimeUtc(closeTs)}`;
 }
 
+type WebRuleFields = Pick<WebRuleView, "url" | "check" | "witnesses" | "threshold" | "max_age_secs" | "grace_secs" | "mode"> & { observe_after?: number };
+
 /** render::rule_text for a web-proof rule. */
-export function webRuleText(r: Pick<WebRuleView, "url" | "check" | "witnesses" | "threshold" | "max_age_secs" | "grace_secs" | "mode">, closeTs: number): string {
+export function webRuleText(r: WebRuleFields, closeTs: number): string {
   const when = fmtTimeUtc(closeTs);
   const n = r.witnesses.length;
-  const challenge = challengeThreshold(n, r.threshold);
+  const k = r.threshold;
+  const f = faultTolerance(n, k);
+  const challenge = challengeThreshold(n, k);
   const grace = fmtDuration(r.grace_secs);
   const check = checkText(r.check);
   const list = r.witnesses.join(", ");
+  const observeAfter = r.observe_after ?? 0;
+  const from = observeAfter > 0 ? ` Readings fetched before ${fmtTimeUtc(observeAfter)} don't count.` : "";
   const evidence =
     r.mode === "final_result"
-      ? `This market reads a final record. YES if at least ${r.threshold} of these ${n} registered witnesses sign that fetching ${r.url} (plain GET, no login) returned a successful response where ${check}; NO if they sign that it did not. Either can be posted from now until ${grace} after ${when}; the first one stops trading.`
-      : `YES if at least ${r.threshold} of these ${n} registered witnesses sign that, before ${when}, fetching ${r.url} (plain GET, no login) returned a successful response where ${check}. NO if they sign that it did not, fetched after ${when} and posted within ${grace} of it.`;
+      ? `This market reads a final record. YES if ${k} of these ${n} registered witnesses sign that fetching ${r.url} (plain GET, no login) returned a successful response where ${check}; NO if ${k} sign that it did not. Either can be posted until ${grace} after ${when}; the first one stops trading.${from}`
+      : `YES if ${k} of these ${n} registered witnesses sign that, before ${when}, fetching ${r.url} (plain GET, no login) returned a successful response where ${check}. NO if ${k} sign that it did not, fetched after ${when} and posted within ${grace} of it.${from}`;
+  const tolerance =
+    f === 0
+      ? `Every listed witness must sign, so the market trusts all ${n} of them; any one dissenting reading voids it.`
+      : `It stays correct if at most ${f} of the ${n} witnesses are faulty or dishonest.`;
   return (
-    `${evidence} Readings must be posted within ${r.max_age_secs} seconds of being fetched. If no readable evidence arrives in time (for example the site was down), ` +
-    `the market settles INVALID and every token redeems for half. Whoever posts evidence locks a bond. During the challenge window, ${challenge} of the listed witnesses ` +
-    `can contradict it with readings from the same minute (the challenger locks a matching bond); fresh readings over the next 30 minutes then decide: if the source ` +
-    `returns to the claim, the claim stands and the challenger's bond goes to the claimant; otherwise the source contradicted itself and the market settles INVALID with ` +
-    `both bonds returned. Nobody votes or judges. Witnesses: ${list}.`
+    `${evidence} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} During the challenge window, ${challenge} listed witnesses who saw ` +
+    `the opposite within the same minute settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market ` +
+    `settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: ${list}.`
   );
 }
 
 /** view::rule_symbolic for a web-proof rule. */
-export function webRuleSymbolic(
-  r: Pick<WebRuleView, "url" | "check" | "witnesses" | "threshold" | "max_age_secs" | "grace_secs" | "mode">,
-  closeTs: number,
-  createdTs: number,
-): string {
+export function webRuleSymbolic(r: WebRuleFields, closeTs: number, createdTs: number): string {
   const close = fmtTimeUtc(closeTs);
-  const created = fmtTimeUtc(createdTs);
+  const created = fmtTimeUtc(Math.max(createdTs, r.observe_after ?? 0));
   const selectExpr = (sel: SelectJson) =>
     sel.type === "pointer" ? `json_pointer(${rustDebug(sel.pointer)})` : `json_pointer(only(item in json_pointer(${rustDebug(sel.array)}) where item${sel.key} == ${sel.key_value}), ${rustDebug(sel.field)})`;
   let pre: string;
@@ -188,20 +217,19 @@ export function webRuleSymbolic(
     `readable    http_status in 200..299 and ${pre}`,
     "            (unreadable or failed fetches are never evidence either way)",
     `check       ${line}`,
-    `witnesses   ${k} of ${n}:`,
+    `witnesses   n = ${n}, tolerates f = ${faultTolerance(n, k)} faulty (n >= 3f + 1):`,
     ...r.witnesses.map((w) => `              ${w}`),
     `freshness   posted_at - fetched_at <= ${r.max_age_secs}s`,
     windows,
+    `challenge   >= ${challengeThreshold(n, k)} (f + 1) witnesses sign check == opposite, fetched within 60s of the claim's`,
+    "            readings, during the challenge window -> INVALID (nothing forfeited)",
     `INVALID     no evidence by close + ${r.grace_secs}s`,
-    "bond        evidence and challenge each lock max(10 tokens, 2% of vault)",
-    `challenge   >= ${challengeThreshold(n, k)} witnesses sign the opposite, fetched within 60s of the claim's readings`,
-    "re-check    30 min of fresh evidence: claim side only -> claim stands, challenger's bond to claimant;",
-    "            otherwise -> INVALID, both bonds returned",
   ].join("\n");
 }
 
 /** view::rule_json's fields for a web-proof rule (what the gateway shows as `rule`). */
-export function webRuleView(r: { url: string; check: CheckJson; witnesses: string[]; threshold: number; max_age_secs: number; grace_secs: number; mode: WebMode }): WebRuleView {
+export function webRuleView(r: { url: string; check: CheckJson; witnesses: string[]; threshold: number; max_age_secs: number; grace_secs: number; mode: WebMode; observe_after: number }): WebRuleView {
+  const n = r.witnesses.length;
   return {
     url: r.url,
     host: hostOf(r.url),
@@ -212,7 +240,9 @@ export function webRuleView(r: { url: string; check: CheckJson; witnesses: strin
     max_age_secs: r.max_age_secs,
     grace_secs: r.grace_secs,
     mode: r.mode,
-    challenge_threshold: challengeThreshold(r.witnesses.length, r.threshold),
+    observe_after: r.observe_after,
+    fault_tolerance: faultTolerance(n, r.threshold),
+    challenge_threshold: challengeThreshold(n, r.threshold),
   };
 }
 
@@ -308,6 +338,8 @@ export interface WebDraft {
   mode: WebMode;
   maxAgeSecs: number;
   graceSecs: number;
+  /** Unix seconds: readings fetched before this never count (0 = from creation). */
+  observeAfter: number;
 }
 
 /** A JSON literal for a string ("BOS" → "\"BOS\""). */
@@ -363,6 +395,7 @@ export function espnTemplate(p: EspnParams): WebDraft {
     mode: "final_result",
     maxAgeSecs: 300,
     graceSecs: 2 * 86_400,
+    observeAfter: 0,
   };
 }
 
@@ -381,6 +414,7 @@ export function mlbTemplate(p: MlbParams): WebDraft {
     mode: "final_result",
     maxAgeSecs: 300,
     graceSecs: 2 * 86_400,
+    observeAfter: 0,
   };
 }
 
@@ -393,6 +427,7 @@ export function noaaTemplate(p: NoaaParams): WebDraft {
     mode: "before_deadline",
     maxAgeSecs: 300,
     graceSecs: 6 * 3_600,
+    observeAfter: 0,
   };
 }
 
@@ -410,6 +445,7 @@ export function treasuryTemplate(p: TreasuryParams): WebDraft {
     mode: "final_result",
     maxAgeSecs: 300,
     graceSecs: 7 * 86_400,
+    observeAfter: 0,
   };
 }
 
@@ -505,7 +541,10 @@ function selectProblem(sel: SelectJson, what: string): string | null {
 }
 
 /** Why the program would refuse this web-proof rule, or null when it is valid. */
-export function webRuleProblem(r: { url: string; check: CheckJson; witnesses: string[]; threshold: number; maxAgeSecs: number; graceSecs: number; mode: WebMode }): string | null {
+export function webRuleProblem(
+  r: { url: string; check: CheckJson; witnesses: string[]; threshold: number; maxAgeSecs: number; graceSecs: number; mode: WebMode; observeAfter?: number },
+  closeTs?: number,
+): string | null {
   if (!r.url || bytes(r.url) > 200 || /\s/.test(r.url) || urlHost(r.url) === null) return "The URL must be https, without spaces, at most 200 bytes.";
   const c = r.check;
   if (c.type === "text_contains") {
@@ -533,11 +572,17 @@ export function webRuleProblem(r: { url: string; check: CheckJson; witnesses: st
   if (r.graceSecs < 60 || r.graceSecs > 604_800) return "The grace period is 1 minute to 7 days.";
   if (r.maxAgeSecs < 30 || r.maxAgeSecs > 600) return "Readings must be posted 30 to 600 seconds after their fetch.";
   if (r.graceSecs < r.maxAgeSecs) return "The grace period can't be shorter than the posting delay.";
+  const observeAfter = r.observeAfter ?? 0;
+  if (!Number.isSafeInteger(observeAfter) || observeAfter < 0) return "The earliest final time must be a valid date (or none).";
+  if (closeTs !== undefined && observeAfter > closeTs + r.graceSecs) return "The earliest final time must come before the end of the grace period after close.";
   const n = r.witnesses.length;
   if (n < 1 || n > MAX_WITNESSES) return "Pick 1 to 5 witnesses.";
   if (new Set(r.witnesses.map((w) => w.toLowerCase())).size !== n) return "A witness is listed twice.";
   if (!r.witnesses.every(isAddress)) return "A witness address is not 20 bytes of hex.";
-  if (r.threshold < minThreshold(n) || r.threshold > n) return `With ${n} witnesses, ${minThreshold(n)} to ${n} must sign.`;
+  const valid = validThresholds(n);
+  if (!valid.includes(r.threshold)) {
+    return `With ${n} witnesses, ${valid.length > 1 ? `${valid[0]} to ${valid[valid.length - 1]}` : valid[0]} must sign: n ≥ 3f + 1 for the f = n − k faulty witnesses it tolerates, and at most ${MAX_THRESHOLD} signatures per claim.`;
+  }
   return null;
 }
 
@@ -591,7 +636,7 @@ export function parseCheck(v: unknown): CheckJson {
 
 /** The advanced editor's document: everything about a web rule except its witnesses. */
 export function draftToJson(d: WebDraft): string {
-  return JSON.stringify({ url: d.url, mode: d.mode, max_age_secs: d.maxAgeSecs, grace_secs: d.graceSecs, check: d.check }, null, 2);
+  return JSON.stringify({ url: d.url, mode: d.mode, max_age_secs: d.maxAgeSecs, grace_secs: d.graceSecs, observe_after: d.observeAfter, check: d.check }, null, 2);
 }
 
 export function draftFromJson(text: string): WebDraft {
@@ -599,5 +644,76 @@ export function draftFromJson(text: string): WebDraft {
   if (typeof o.url !== "string") throw new Error("url is required");
   const mode = (o.mode ?? "final_result") as WebMode;
   if (mode !== "final_result" && mode !== "before_deadline") throw new Error("mode must be final_result or before_deadline");
-  return { url: o.url.trim(), mode, maxAgeSecs: Number(o.max_age_secs ?? 300), graceSecs: Number(o.grace_secs ?? 86_400), check: parseCheck(o.check) };
+  const observeAfter = Number(o.observe_after ?? 0);
+  if (!Number.isSafeInteger(observeAfter) || observeAfter < 0) throw new Error("observe_after is a unix time in seconds (0 = from creation)");
+  return { url: o.url.trim(), mode, maxAgeSecs: Number(o.max_age_secs ?? 300), graceSecs: Number(o.grace_secs ?? 86_400), observeAfter, check: parseCheck(o.check) };
+}
+
+// ---------------------------------------------------------------- how it settles, by example
+
+export interface SettleExample {
+  outcome: "yes" | "no" | "invalid";
+  title: string;
+  body: string;
+}
+
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/**
+ * Three short cases (YES, NO, INVALID) written from the market's own rule:
+ * template-aware where the rule is exactly one of the templates, generic
+ * otherwise. Illustrations only; the rule itself is what the program checks.
+ */
+export function settleExamples(r: WebRuleView, closeTs: number): SettleExample[] {
+  const n = r.witnesses.length;
+  const k = r.threshold;
+  const f = faultTolerance(n, k);
+  const c = challengeThreshold(n, k);
+  const when = fmtTimeUtc(closeTs);
+  const grace = fmtDuration(r.grace_secs);
+  const after = r.observe_after ? `, fetched after ${fmtTimeUtc(r.observe_after)}` : "";
+  const known = recognize(r);
+  let yesCase: string;
+  let noCase: string;
+  const c0 = r.check;
+  if (known?.id === "espn" && c0.type === "json" && c0.select.type === "find") {
+    const team = JSON.parse(c0.select.key_value) as string;
+    yesCase = `ESPN marks the game completed with ${team} as the winner`;
+    noCase = `ESPN marks the game completed and ${team} is not the winner`;
+  } else if (known?.id === "mlb" && c0.type === "json" && c0.select.type === "find") {
+    const side = c0.select.field.includes("/away/") ? "away" : "home";
+    yesCase = `MLB lists the game as Final with the ${side} team as the winner`;
+    noCase = `MLB lists the game as Final and the ${side} team did not win`;
+  } else if (known?.id === "noaa" && c0.type === "json" && c0.test.type === "number") {
+    const t = `${CMP_WORDS[c0.test.cmp]} ${fmtScaled(BigInt(c0.test.value), -1)} °C`;
+    yesCase = `a reading fetched before ${when} shows a temperature ${t}`;
+    noCase = `readings fetched after ${when} show it never got there (not ${t})`;
+  } else if (known?.id === "treasury" && c0.type === "json" && c0.test.type === "number") {
+    const t = `${CMP_WORDS[c0.test.cmp]} $${Number(BigInt(c0.test.value) / 100n).toLocaleString("en-US")}`;
+    yesCase = `the Treasury publishes that day's total public debt ${t}`;
+    noCase = `the Treasury publishes that day's figure and it is not ${t}`;
+  } else {
+    yesCase = r.mode === "before_deadline" ? `a reading fetched before ${when} shows that ${r.check_text}` : `the final record shows that ${r.check_text}`;
+    noCase = r.mode === "before_deadline" ? `readings fetched after ${when} show it did not hold` : "the final record shows it did not hold";
+  }
+  const others = `${c} witness${c === 1 ? "" : "es"}`;
+  return [
+    {
+      outcome: "yes",
+      title: "Settles YES",
+      body: `${cap(yesCase)}. ${k} of the ${n} witnesses sign that reading${after}; anyone posts it, and no ${others} saw the opposite within the same minute.`,
+    },
+    {
+      outcome: "no",
+      title: "Settles NO",
+      body: `${cap(noCase)}. ${k} of the ${n} witnesses sign that the check did not hold${after}; anyone posts it, and no ${others} saw the opposite within the same minute.`,
+    },
+    {
+      outcome: "invalid",
+      title: "Settles INVALID",
+      body: `${hostOf(r.url)} is down or changes its page shape until ${grace} after close, so ${k} readable readings never arrive. Or, after a claim, ${others} sign the opposite reading from the same minute${
+        f === 0 ? " (every witness must sign, so one dissent is enough)" : ""
+      }. Every YES and NO token then pays 0.50.`,
+    },
+  ];
 }

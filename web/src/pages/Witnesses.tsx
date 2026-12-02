@@ -49,8 +49,8 @@ export function WitnessesPage() {
     <div className="wrap pb-8 pt-10">
       <PageHead icon={<UsersThree size={16} aria-hidden />} title="Witness registry">
         A witness is a key that fetches a public page, applies a market's check and signs what it saw. Anyone can run one. Each market lists the witnesses it trusts when it is
-        created and needs at least two thirds of them to agree. A witness caught signing two different answers about the same fetch loses its whole stake: half to whoever
-        reported it, half burned.
+        created and declares how many may be faulty: n witnesses tolerate f with n ≥ 3f + 1, a claim needs n − f signatures, and f + 1 opposite readings from the same minute
+        make it INVALID. A witness caught signing two different answers about the same fetch loses its whole stake: half to whoever reported it, half burned.
       </PageHead>
 
       <section className="mt-10 grid grid-cols-2 gap-5 border-y border-line py-6 sm:grid-cols-4" aria-label="Totals">
@@ -73,7 +73,7 @@ export function WitnessesPage() {
             <div className="card p-6 text-soft">No witness is registered on this cluster yet.</div>
           ) : (
             <div className="card overflow-x-auto p-2 sm:p-4">
-              <table className="w-full min-w-[760px] text-left text-[15px]">
+              <table className="w-full min-w-[860px] text-left text-[15px]">
                 <thead>
                   <tr className="text-[13px] text-muted">
                     <th className="px-3 pb-2 font-medium">Witness</th>
@@ -81,7 +81,11 @@ export function WitnessesPage() {
                     <th className="px-3 pb-2 text-right font-medium">Stake</th>
                     <th className="px-3 pb-2 text-right font-medium">
                       Proofs
-                      <Hint>Signed readings that counted as evidence for a market's claim, challenge or re-check.</Hint>
+                      <Hint>Signed readings that counted as evidence for a market's claim or challenge.</Hint>
+                    </th>
+                    <th className="px-3 pb-2 text-right font-medium">
+                      Horizon
+                      <Hint>How far ahead its operator lets a new market tie up its stake. Markets that would need it longer can't list it.</Hint>
                     </th>
                     <th className="px-3 pb-2 font-medium">Status</th>
                   </tr>
@@ -108,6 +112,7 @@ export function WitnessesPage() {
                       </td>
                       <td className="num px-3 py-3 text-right">{sol(w.stake)} SOL</td>
                       <td className="num px-3 py-3 text-right">{w.attestations.toLocaleString("en-US")}</td>
+                      <td className="num px-3 py-3 text-right">{w.max_obligation_secs ? `${Math.round(w.max_obligation_secs / 86_400)} days` : "–"}</td>
                       <td className="px-3 py-3">
                         <WitnessStatus w={w} slot={slot} />
                       </td>
@@ -130,8 +135,12 @@ export function WitnessesPage() {
           </p>
           <div className="mt-4 grid gap-2">
             <CliCommand cmd="predicant witness keygen witness.key" />
-            <CliCommand cmd='predicant witness register --key-file witness.key --name "My witness" --endpoint https://witness.example --stake 0.5' />
+            <CliCommand cmd='predicant witness register --key-file witness.key --name "My witness" --endpoint https://witness.example --stake 0.5 --max-obligation-days 60' />
           </div>
+          <p className="mt-3 text-[14px] text-muted">
+            Markets that list your witness fund a fixed fee for it, paid once to your operator wallet for a timely signed reading of any result, a failed fetch included (
+            <span className="num">predicant pay-witnesses &lt;market&gt;</span>).
+          </p>
           <p className="mt-3 text-[14px] text-muted">
             To stop, unbond: the witness leaves new markets at once, and its stake unlocks after 7 days and once every market it served is done.
           </p>
@@ -175,7 +184,7 @@ export function SourcesPage() {
     <div className="wrap pb-8 pt-10">
       <PageHead icon={<Globe size={16} aria-hidden />} title="Web sources">
         Every site a web-proof market has read, with what registered witnesses saw there. It is an observation history, written only by witness-signed evidence: counts, not a
-        rating, and it never decides a market.
+        rating, and it has no effect on how any market settles.
       </PageHead>
 
       <div className="mt-10">
@@ -200,7 +209,7 @@ export function SourcesPage() {
                 </div>
                 <div className="mt-4 grid grid-cols-3 gap-4">
                   <Stat label="Settled YES" value={s.proofs} />
-                  <Stat label="Disagreements" value={s.disagreements} sub="Witnesses saw different things within a minute" />
+                  <Stat label="Disagreements" value={s.disagreements} sub="Claims challenged: f + 1 witnesses saw the opposite within a minute" />
                   <Stat label="Retractions" value={s.retractions} sub="Later fetches no longer showed a claim" />
                 </div>
                 <div className="mt-5">

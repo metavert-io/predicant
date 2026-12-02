@@ -46,6 +46,11 @@ export function witnessPda(address: string | Uint8Array): PublicKey {
   return find([enc("witness"), typeof address === "string" ? addressBytes(address) : address]);
 }
 
+/** Marks a listed witness as paid for a market: ["receipt", "witness-pay", market, address]. */
+export function witnessPayReceiptPda(market: PublicKey, address: string): PublicKey {
+  return find([enc("receipt"), enc("witness-pay"), market.toBytes(), addressBytes(address)]);
+}
+
 /** sha256 of a host, lowercased: what a web source's record is keyed by. */
 export function hostHash(host: string): Uint8Array {
   return sha256(enc(host.toLowerCase()));

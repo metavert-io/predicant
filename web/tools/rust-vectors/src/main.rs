@@ -109,7 +109,7 @@ fn main() {
             url: "https://example.org/news/launch".into(),
             check: WebCheck::TextContains { text: "Launched ✓ Café".into(), marker: "Example News".into(), visible: true, case_insensitive: false },
             witnesses: vec![[0x11; 20], [0x22; 20], [0x33; 20]],
-            threshold: 2, max_age_secs: 120, grace_secs: 3600, mode: WebMode::BeforeDeadline,
+            threshold: 3, max_age_secs: 120, grace_secs: 3600, mode: WebMode::BeforeDeadline, observe_after: 0,
         }, close_ts: 1_799_000_000 }),
         ("web_espn", EventSpec { version: 1, rule: Rule::WebProof {
             url: "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401704567".into(),
@@ -119,7 +119,7 @@ fn main() {
                 test: JsonTest::Equals { value: "true".into() },
             },
             witnesses: vec![[0xaa; 20], [0xbb; 20], [0xcc; 20], [0xdd; 20]],
-            threshold: 3, max_age_secs: 300, grace_secs: 86_400, mode: WebMode::FinalResult,
+            threshold: 3, max_age_secs: 300, grace_secs: 86_400, mode: WebMode::FinalResult, observe_after: 1_799_109_000,
         }, close_ts: 1_799_100_000 }),
         ("web_number", EventSpec { version: 1, rule: Rule::WebProof {
             url: "https://api.weather.gov/stations/KNYC/observations/latest".into(),
@@ -129,7 +129,7 @@ fn main() {
                 test: JsonTest::Number { cmp: Cmp::Gte, value: -125, decimals: 1, allow_string: true },
             },
             witnesses: vec![[0x01; 20]],
-            threshold: 1, max_age_secs: 600, grace_secs: 7200, mode: WebMode::BeforeDeadline,
+            threshold: 1, max_age_secs: 600, grace_secs: 7200, mode: WebMode::BeforeDeadline, observe_after: 1_799_150_000,
         }, close_ts: 1_799_200_000 }),
         ("pyth_ne", EventSpec { version: 1, rule: Rule::PythPrice { feed_id, cmp: Cmp::Ne, threshold: 5, expo: 0, max_conf_bps: 1, max_delay_secs: 1 }, close_ts: 1_765_000_000 }),
     ];
@@ -270,6 +270,116 @@ fn main() {
     let (witness_pda, _) = Pubkey::find_program_address(&[Witness::SEED, address.as_ref()], &predicant::ID);
     let pdas = json!({"host": host, "host_hash": hex::encode(hh), "source": source_pda.to_string(), "witness_address": hex::encode(address), "witness": witness_pda.to_string()});
 
+    // ---------------------------------------------------------------- exact LMSR and the batch price
+    let states: Vec<(i128, i128, u64)> = vec![
+        (0, 0, 100_000_000), (qy, qn, 100_000_000), (5_000_000_000, 0, 1_000_000_000), (-2_000_000_000, 7_000_000_000, 1_000_000_000),
+        (182_178_141, 0, 174_000_000), (123_456_789, 98_765_432, 50_000_000), (0, 4_400_000_000, 100_000_000), (9_000_000_000_000, 0, 1_000),
+    ];
+    let mut exact = vec![];
+    for &(qy0, qn0, b) in &states {
+        let s = lmsr::State { q_yes: qy0, q_no: qn0, b };
+        let nets: Vec<Value> = [0i128, 1, -1, 1_000_000, -1_000_000, 37_500_000, -37_500_000, 250_000_000, -250_000_000, 3_000_000_000]
+            .iter()
+            .map(|&d| {
+                let p = lmsr::net_price_yes(&s, d);
+                let up = clearing::side_price(1, p);
+                let down = clearing::side_price(-1, p);
+                let no_up = clearing::side_price(1, Fx::ONE - p);
+                json!({"d_net": d.to_string(), "p_bits": p.to_bits().to_string(), "side_up": up.num.to_string(), "side_down": down.num.to_string(), "no_up": no_up.num.to_string()})
+            })
+            .collect();
+        exact.push(json!({"q_yes": qy0.to_string(), "q_no": qn0.to_string(), "b": b.to_string(),
+            "cost_q64": lmsr::cost_q64(&s).to_string(), "price_yes_q64": lmsr::price_yes_q64(&s).to_string(),
+            "price_yes_bits": lmsr::price_yes(&s).to_bits().to_string(), "nets": nets}));
+    }
+
+    // ---------------------------------------------------------------- find_mask on many batches
+    let o = |sd: u8, buy: bool, sh: u64, lim: u64| order(sd, buy, sh, lim);
+    let mut batches: Vec<(String, lmsr::State, u16, Vec<Order>)> = vec![];
+    let z = lmsr::State { q_yes: 0, q_no: 0, b: 100_000_000 };
+    // Ties: equal per-share limits are kept or left out together, whatever the arrival order.
+    let big = o(side::YES, true, 100_000_000, 60_000_000);
+    let small = o(side::YES, true, 1_000_000, 600_000);
+    batches.push(("tie".into(), z, 0, vec![big, small]));
+    batches.push(("tie_swapped".into(), z, 0, vec![small, big]));
+    let mixed5 = vec![
+        o(side::YES, true, 30_000_000, 18_000_000), o(side::NO, true, 30_000_000, 12_000_000), o(side::YES, false, 10_000_000, 6_000_000),
+        o(side::NO, true, 5_000_000, 3_000_000), o(side::YES, true, 5_000_000, 3_000_000),
+    ];
+    let mut rev = mixed5.clone();
+    rev.reverse();
+    batches.push(("mixed5".into(), z, 200, mixed5.clone()));
+    batches.push(("mixed5_reversed".into(), z, 200, rev));
+    let mut rot = mixed5.clone();
+    rot.rotate_left(2);
+    batches.push(("mixed5_rotated".into(), z, 200, rot));
+    // Complete sets sold into a batch with a large YES buy.
+    batches.push(("complete_sets".into(), z, 0, vec![o(side::YES, true, 1_000_000_000, 2_000_000_000), o(side::YES, false, 1_000_000_000, 0), o(side::NO, false, 1_000_000_000, 0)]));
+    // Re-admission (clearing.rs tests): an order that can never fill can't push a victim out.
+    let b1 = lmsr::State { q_yes: 0, q_no: 0, b: 1_000_000_000 };
+    batches.push(("readmit_victim".into(), b1, 200, vec![o(side::YES, true, 10_000_000, 5_113_125), o(side::NO, false, 41_000_000, 41_000_000)]));
+    let b2 = lmsr::State { q_yes: 182_178_141, q_no: 0, b: 174_000_000 };
+    batches.push(("readmit_fillable".into(), b2, 0, vec![o(side::YES, false, 12_000_000, 7_998_908), o(side::NO, true, 61_000_000, 17_506_632), o(side::YES, false, 79_000_000, 49_798_100)]));
+    // Nets out exactly (d_net = 0): the marginal price.
+    batches.push(("nets_out".into(), st, FEE, vec![o(side::YES, true, 20_000_000, 20_000_000), o(side::NO, true, 20_000_000, 20_000_000)]));
+    // Deterministic pseudo-random batches (an LCG), mixing groups, ties and strict limits.
+    let mut seed: u64 = 0x5eed_1234;
+    let mut next = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as u64
+    };
+    for i in 0..60 {
+        let b = 20_000_000 + next() % 400_000_000;
+        let q0 = (next() % 600_000_000) as i128 - 300_000_000;
+        let stx = lmsr::State { q_yes: q0.max(0), q_no: (-q0).max(0), b };
+        let fee = [0u16, 100, 200, 700][(next() % 4) as usize];
+        let n = 1 + (next() % 12) as usize;
+        let mut orders = vec![];
+        for _ in 0..n {
+            let sd = if next() % 2 == 0 { side::YES } else { side::NO };
+            let buy = next() % 3 != 0;
+            let sh = (1 + next() % 80) * 1_000_000;
+            // Per-share limit around the price, on a coarse grid so ties happen.
+            let per = (5 + next() % 19) * 5; // cents: 25..115 in steps of 5
+            let lim = if buy { sh * per / 100 } else { sh * per.saturating_sub(40) / 100 };
+            orders.push(o(sd, buy, sh, lim.min(sh + sh / 50 + 1)));
+        }
+        batches.push((format!("random_{i}"), stx, fee, orders));
+    }
+    let clearings: Vec<Value> = batches
+        .iter()
+        .map(|(name, sx, fee, orders)| {
+            let (mask, c) = clearing::find_mask(sx, orders, *fee);
+            json!({
+                "name": name, "q_yes": sx.q_yes.to_string(), "q_no": sx.q_no.to_string(), "b": sx.b.to_string(), "fee_bps": fee,
+                "orders": orders.iter().map(|x| json!({"side": x.side, "is_buy": x.is_buy, "shares": x.shares.to_string(), "limit": x.limit.to_string()})).collect::<Vec<_>>(),
+                "mask": mask,
+                "price_yes_num": c.price_yes.num.to_string(), "price_no_num": c.price_no.num.to_string(),
+                "fills": c.fills.iter().map(|x| json!({"state": x.state, "amount": x.amount.to_string(), "fee": x.fee.to_string()})).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+
+    // ---------------------------------------------------------------- web-proof thresholds and hosts
+    let thresholds: Vec<Value> = (1..=5usize)
+        .flat_map(|n| {
+            (1..=n as u8).map(move |k| {
+                let f = predicant::instructions::web::fault_tolerance(n, k);
+                // create_market::validate: 1 <= k <= min(n, 4) and n >= 3f + 1.
+                let valid = k <= 4 && n >= 3 * f + 1;
+                json!({"n": n, "k": k, "f": f, "challenge": predicant::instructions::web::challenge_threshold(n, k), "valid": valid})
+            })
+        })
+        .collect();
+    let hosts: Vec<Value> = [
+        "https://statsapi.mlb.com/api?x=1", "https://API.Weather.gov:443/x", "https://user:pw@evil.com/", "https://good.com:pw@evil.com/",
+        "https://evil.com\\@good.com/", "https://good.com:8443/", "https://[::1]/", "https://localhost/", "http://good.com/", "https://g%6fod.com/",
+        "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=1", "https://a-b.example.org#frag", "https://example.org/path\\x",
+    ]
+    .iter()
+    .map(|u| json!({"url": u, "host": url_host(u)}))
+    .collect();
+
     let out = json!({
         "pdas": pdas,
         "created_ts": CREATED_TS,
@@ -283,6 +393,10 @@ fn main() {
         "fees": fees,
         "witness": witness_vectors,
         "challenge_thresholds": (1..=5usize).flat_map(|n| (1..=n as u8).map(move |k| json!([n, k, predicant::instructions::web::challenge_threshold(n, k)]))).collect::<Vec<_>>(),
+        "thresholds": thresholds,
+        "hosts": hosts,
+        "exact": exact,
+        "clearings": clearings,
     });
     println!("{}", serde_json::to_string_pretty(&out).unwrap());
 }
