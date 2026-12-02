@@ -35,7 +35,7 @@ pub fn rule_json(rule: &Rule) -> Value {
                 "witnesses": witnesses.iter().map(crate::witness::address_hex).collect::<Vec<_>>(),
                 "threshold": threshold,
                 "fault_tolerance": crate::fault_tolerance(witnesses.len(), *threshold),
-                "volume_source": predicant::instructions::price::market_data_url(mint),
+                "volume_sources": (0..predicant::instructions::price::PRICE_SOURCES).map(|i| predicant::instructions::price::market_data_url(mint, i)).collect::<Vec<_>>(),
                 "min_daily_volume_usd": predicant::instructions::price::MIN_DAILY_VOLUME_USD,
                 "max_price_gap_bps": predicant::instructions::price::MAX_PRICE_GAP_BPS as i64,
             })
@@ -49,12 +49,20 @@ pub fn rule_json(rule: &Rule) -> Value {
         Rule::Question { text, source, proposal_bond } => {
             json!({"kind": "question", "text": text, "source": source, "proposal_bond": proposal_bond, "retired": true})
         }
-        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => json!({
+        Rule::WebProof { sources, sources_needed, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => json!({
             "kind": "web_proof",
-            "url": url,
-            "host": render::host_of(url),
-            "check": check_json(check),
-            "check_text": render::check_text(check),
+            // The first source, for clients that show one.
+            "url": sources.first().map(|s| s.url.as_str()).unwrap_or(""),
+            "host": sources.first().map(|s| render::host_of(&s.url)).unwrap_or_default(),
+            "check": sources.first().map(|s| check_json(&s.check)).unwrap_or(Value::Null),
+            "check_text": sources.first().map(|s| render::check_text(&s.check)).unwrap_or_default(),
+            "sources": sources.iter().map(|s| json!({
+                "url": s.url,
+                "host": render::host_of(&s.url),
+                "check": check_json(&s.check),
+                "check_text": render::check_text(&s.check),
+            })).collect::<Vec<_>>(),
+            "sources_needed": sources_needed,
             "witnesses": witnesses.iter().map(crate::witness::address_hex).collect::<Vec<_>>(),
             "threshold": threshold,
             "max_age_secs": max_age_secs,
@@ -161,14 +169,14 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
             render::cmp_symbol(*cmp)
         ),
         Rule::Question { .. } => format!("rule        retired_question\nresult      INVALID after {close} (every token pays 0.5)"),
-        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {
+        Rule::WebProof { sources, sources_needed, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {
             let select_expr = |sel: &crate::JsonSelect| match sel {
                 crate::JsonSelect::Pointer { pointer } => format!("json_pointer({pointer:?})"),
                 crate::JsonSelect::Find { array, key, key_value, field } => format!(
                     "json_pointer(only(item in json_pointer({array:?}) where item{key} == {key_value}), {field:?})"
                 ),
             };
-            let (pre, check_line) = match check {
+            let lines_of = |check: &crate::WebCheck| -> (String, String) { match check {
                 crate::WebCheck::TextContains { text, marker, visible, case_insensitive } => {
                     let f = if *case_insensitive { "lowercase" } else { "nfc" };
                     let body = if *visible { "visible_text(body)" } else { "body" };
@@ -193,6 +201,27 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
                     };
                     (pre, line)
                 }
+            } };
+            let src_block = sources
+                .iter()
+                .enumerate()
+                .map(|(i, src)| {
+                    let (pre, check_line) = lines_of(&src.check);
+                    format!(
+                        "source {}    GET {}  (no cookies, no redirects)\n\
+                         readable    http_status in 200..299 and {pre}\n\
+                         check       {check_line}",
+                        i + 1,
+                        src.url
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let s_count = sources.len();
+            let agree = if s_count == 1 {
+                String::new()
+            } else {
+                format!(", on >= {sources_needed} of the {s_count} sources (each with its own readings)")
             };
             let n = witnesses.len();
             let f = crate::fault_tolerance(n, *threshold);
@@ -200,14 +229,14 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
             let windows = match mode {
                 crate::WebMode::FinalResult => format!(
                     "mode        final_result\n\
-                     YES  iff    >= {threshold} witnesses sign check == true\n\
-                     NO   iff    >= {threshold} witnesses sign check == false\n\
+                     YES  iff    >= {threshold} witnesses sign check == true{agree}\n\
+                     NO   iff    >= {threshold} witnesses sign check == false{agree}\n\
                      \x20           fetched >= {created}, posted by close + {grace_secs}s; first evidence stops trading"
                 ),
                 crate::WebMode::BeforeDeadline => format!(
                     "mode        before_deadline\n\
-                     YES  iff    >= {threshold} witnesses sign check == true, fetched in [{created}, {close})\n\
-                     NO   iff    >= {threshold} witnesses sign check == false, fetched >= {close},\n\
+                     YES  iff    >= {threshold} witnesses sign check == true{agree}, fetched in [{created}, {close})\n\
+                     NO   iff    >= {threshold} witnesses sign check == false{agree}, fetched >= {close},\n\
                      \x20           posted in [close + {max_age_secs}s, close + {grace_secs}s]"
                 ),
             };
@@ -216,11 +245,11 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
             let c = crate::challenge_threshold(n, *threshold);
             let challenge = match mode {
                 crate::WebMode::FinalResult => format!(
-                    "challenge   >= {c} (f + 1) witnesses sign check == opposite, fetched >= {created} and within\n\
+                    "challenge   >= {c} (f + 1) witnesses sign check == opposite on any listed source, fetched >= {created} and within\n\
                      \x20           60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)"
                 ),
                 crate::WebMode::BeforeDeadline => format!(
-                    "challenge   >= {c} (f + 1) witnesses sign check == opposite, fetched >= {created} and\n\
+                    "challenge   >= {c} (f + 1) witnesses sign check == opposite on any listed source, fetched >= {created} and\n\
                      \x20           against YES: in [claim's first reading, its last + 60s], before {close}\n\
                      \x20           against NO:  within 60s of the claim's readings\n\
                      \x20           during the challenge window -> INVALID (nothing forfeited)"
@@ -228,10 +257,8 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
             };
             format!(
                 "rule        web_proof\n\
-                 request     GET {url}  (no cookies, no redirects)\n\
-                 readable    http_status in 200..299 and {pre}\n\
+                 {src_block}\n\
                  \x20           (unreadable or failed fetches are never evidence either way)\n\
-                 check       {check_line}\n\
                  witnesses   n = {n}, tolerates f = {f} faulty (n >= 3f + 1):\n{}\n\
                  freshness   posted_at - fetched_at <= {max_age_secs}s\n\
                  {windows}\n\

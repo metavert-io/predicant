@@ -1298,8 +1298,8 @@ fn web_spec(ws: &[W], threshold: u8, close: i64, mode: WebMode) -> EventSpec {
     EventSpec {
         version: 1,
         rule: Rule::WebProof {
-            url: URL.into(),
-            check: web_check(),
+            sources: vec![predicant_sdk::SourceSpec { url: URL.into(), check: web_check() }],
+            sources_needed: 1,
             witnesses: ws.iter().map(|w| w.addr).collect(),
             threshold,
             max_age_secs: MAX_AGE,
@@ -1357,13 +1357,13 @@ impl Web {
     fn claim(&self, by: &Pubkey, result: u8, readings: &[(usize, i64)]) -> Instruction {
         let s = readings.iter().map(|&(w, t)| self.sighting(w, t, result)).collect();
         let who: Vec<[u8; 20]> = readings.iter().map(|&(w, _)| self.ws[w].addr).collect();
-        ix::observe_web(&self.k, URL, by, result, s, &who)
+        ix::observe_web(&self.k, URL, 0, by, result, s, &who)
     }
 
     fn challenge(&self, by: &Pubkey, result: u8, readings: &[(usize, i64)]) -> Instruction {
         let s = readings.iter().map(|&(w, t)| self.sighting(w, t, result)).collect();
         let who: Vec<[u8; 20]> = readings.iter().map(|&(w, _)| self.ws[w].addr).collect();
-        ix::contradict_web(&self.k, URL, by, s, &who)
+        ix::contradict_web(&self.k, URL, 0, by, s, &who)
     }
 
     fn try_tx(&mut self, i: Instruction, payer: &Keypair) -> Result<(), String> {
@@ -1513,12 +1513,12 @@ fn web_scenario(n: usize, thr: u8, which: &str) -> WRow {
             // FETCH_FAILED readings are paid service but never evidence.
             let failed: Vec<Sighting> = k.iter().map(|&i| w.sighting(i, t + 5, web_result::FETCH_FAILED)).collect();
             let who: Vec<[u8; 20]> = k.iter().map(|&i| w.ws[i].addr).collect();
-            let i = ix::observe_web(&w.k, URL, &claimant.pubkey(), web_result::HOLDS, failed.clone(), &who);
+            let i = ix::observe_web(&w.k, URL, 0, &claimant.pubkey(), web_result::HOLDS, failed.clone(), &who);
             assert!(w.try_tx(i, &claimant).unwrap_err().contains("CheckDidNotHold"));
             let usdc = w.h.usdc;
             for (j, &i) in k.iter().enumerate() {
                 let op = w.ws[i].operator.pubkey();
-                let pay = ix::pay_witness(&w.k, &anyone.pubkey(), w.ws[i].addr, &op, web_result::FETCH_FAILED, failed[j].clone());
+                let pay = ix::pay_witness(&w.k, &anyone.pubkey(), w.ws[i].addr, &op, web_result::FETCH_FAILED, failed[j].clone(), 0);
                 w.h.ok(&[ix::create_ata_idempotent(&anyone.pubkey(), &op, &usdc, &TOKEN_PROGRAM), pay], &anyone, &[]);
                 assert_eq!(w.h.usdc_of(&op), WITNESS_FEE, "a failed fetch is still paid");
             }
@@ -1753,7 +1753,7 @@ fn g3_timing_late_submission_stake_reuse_and_restart() {
     for k in &keys {
         let s: Vec<Sighting> = (0..3).map(|i| signed(&ws[i], t + i as i64, web_result::HOLDS)).collect();
         let who: Vec<[u8; 20]> = ws[..3].iter().map(|w| w.addr).collect();
-        h.ok(&[ix::observe_web(k, URL, &poster.pubkey(), web_result::HOLDS, s, &who)], &poster, &[]);
+        h.ok(&[ix::observe_web(k, URL, 0, &poster.pubkey(), web_result::HOLDS, s, &who)], &poster, &[]);
     }
     h.warp(CH_SLOTS as u64);
     for k in &keys {
@@ -1796,7 +1796,7 @@ fn g3_timing_late_submission_stake_reuse_and_restart() {
         let usdc = w.h.usdc;
         let op = w.ws[0].operator.pubkey();
         let r = signed(&w.ws[0], w.h.now() - 1, web_result::HOLDS);
-        let pay = ix::pay_witness(&w.k, &p.pubkey(), w.ws[0].addr, &op, web_result::HOLDS, r);
+        let pay = ix::pay_witness(&w.k, &p.pubkey(), w.ws[0].addr, &op, web_result::HOLDS, r, 0);
         w.h.ok(&[ix::create_ata_idempotent(&p.pubkey(), &op, &usdc, &TOKEN_PROGRAM), pay], &p, &[]);
         println!("| {n}/{thr}: one witness restarts while the result appears | {after}; it is paid for its reading after restart |");
     }

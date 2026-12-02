@@ -167,17 +167,38 @@ fn split<'a>(picked: impl Iterator<Item = &'a Attestation>) -> (Vec<Sighting>, V
 }
 
 /// Ask every witness listed on `m` (at its registered endpoint, unless
-/// `overrides` maps its 0x address to another base URL).
+/// `overrides` maps its 0x address to another base URL) to read listed source
+/// `source`.
 pub async fn gather(
     rpc: &Rpc,
     http: &reqwest::Client,
     m: &Market,
+    source: u8,
     overrides: &HashMap<String, String>,
 ) -> Result<Gathered, AttestError> {
-    let Rule::WebProof { url, check, witnesses, .. } = &m.rule else {
+    let Rule::WebProof { sources, witnesses, .. } = &m.rule else {
         return Err(AttestError::Bad("not a web-proof market".into()));
     };
-    gather_from(rpc, http, witnesses, url, check, overrides).await
+    let src = sources.get(source as usize).ok_or_else(|| AttestError::Bad(format!("the market has no source {source}")))?;
+    gather_from(rpc, http, witnesses, &src.url, &src.check, overrides).await
+}
+
+/// Every listed source's readings, indexed like the rule's `sources`.
+pub async fn gather_all(
+    rpc: &Rpc,
+    http: &reqwest::Client,
+    m: &Market,
+    overrides: &HashMap<String, String>,
+) -> Result<Vec<Gathered>, AttestError> {
+    let n = match &m.rule {
+        Rule::WebProof { sources, .. } => sources.len(),
+        _ => return Err(AttestError::Bad("not a web-proof market".into())),
+    };
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        out.push(gather(rpc, http, m, i as u8, overrides).await?);
+    }
+    Ok(out)
 }
 
 /// Which reading a price market needs before it opens.
@@ -195,6 +216,7 @@ pub async fn gather_price(
     http: &reqwest::Client,
     m: &Market,
     which: PriceCheck,
+    source: u8,
     overrides: &HashMap<String, String>,
 ) -> Result<Gathered, AttestError> {
     use predicant::instructions::price as p;
@@ -202,10 +224,10 @@ pub async fn gather_price(
         return Err(AttestError::Bad("not a price market".into()));
     };
     let check = match which {
-        PriceCheck::Volume => p::volume_check(mint),
-        PriceCheck::Price => p::price_check(mint),
+        PriceCheck::Volume => p::volume_check(mint, source),
+        PriceCheck::Price => p::price_check(mint, source),
     };
-    gather_from(rpc, http, witnesses, &p::market_data_url(mint), &check, overrides).await
+    gather_from(rpc, http, witnesses, &p::market_data_url(mint, source), &check, overrides).await
 }
 
 async fn gather_from(
@@ -255,8 +277,8 @@ async fn gather_from(
 /// the window the program allows, one per witness). Fewer readings keep the
 /// transaction under Solana's size limit. None if neither side qualifies, or
 /// if both do (the witnesses disagree).
-pub fn evidence(m: &Market, g: &Gathered, now: i64) -> Option<(u8, Vec<Sighting>, Vec<[u8; 20]>)> {
-    let rule = predicant::instructions::web::web_rule(m).ok()?;
+pub fn evidence(m: &Market, source: u8, g: &Gathered, now: i64) -> Option<(u8, Vec<Sighting>, Vec<[u8; 20]>)> {
+    let rule = predicant::instructions::web::web_rule(m).ok()?.with_source(source).ok()?;
     let k = rule.threshold as usize;
     let pick = |claim: u8| {
         let window = predicant::instructions::web::evidence_window(&rule, claim, m.created_ts, m.close_ts, now).ok()?;
@@ -270,18 +292,18 @@ pub fn evidence(m: &Market, g: &Gathered, now: i64) -> Option<(u8, Vec<Sighting>
 }
 
 /// Which claim the readings support right now, if any.
-pub fn claimable(m: &Market, g: &Gathered, now: i64) -> Option<u8> {
-    evidence(m, g, now).map(|(c, _, _)| c)
+pub fn claimable(m: &Market, source: u8, g: &Gathered, now: i64) -> Option<u8> {
+    evidence(m, source, g, now).map(|(c, _, _)| c)
 }
 
-/// A challenge the program will accept against `rec`: f + 1 readings of the
-/// opposite result from the same minute as the claim's readings.
-pub fn challenge(m: &Market, rec: &crate::WebProofRecord, g: &Gathered) -> Option<(Vec<Sighting>, Vec<[u8; 20]>)> {
+/// A challenge the program will accept against `rec` from listed source
+/// `source`: f + 1 readings of the opposite result from the same minute as
+/// the claim's readings.
+pub fn challenge(m: &Market, rec: &crate::WebProofRecord, source: u8, g: &Gathered) -> Option<(Vec<Sighting>, Vec<[u8; 20]>)> {
     use predicant::instructions::web as w;
-    let rule = w::web_rule(m).ok()?;
+    let rule = w::web_rule(m).ok()?.with_source(source).ok()?;
     let need = w::challenge_threshold(rule.witnesses.len(), rule.threshold);
-    let first = rec.sightings.iter().map(|s| s.sighting.fetched_at).min()?;
-    let last = rec.sightings.iter().map(|s| s.sighting.fetched_at).max()?;
+    let (first, last) = rec.fetched_span()?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let window = w::challenge_window(&rule, rec.claim, first, last, m.created_ts, m.close_ts, now);
     let opposite = if rec.claim == web_result::HOLDS { web_result::DOES_NOT_HOLD } else { web_result::HOLDS };

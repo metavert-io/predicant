@@ -116,7 +116,13 @@ pub fn title(rule: &Rule, close_ts: i64, collateral_decimals: u8) -> String {
             let _ = collateral_decimals;
             text.clone()
         }
-        Rule::WebProof { url, check, .. } => format!("{} — {} by {}", host_of(url), check_short(check), when),
+        Rule::WebProof { sources, .. } => match sources.first() {
+            Some(s) if sources.len() > 1 => {
+                format!("{} — {} by {} (and {} more source{})", host_of(&s.url), check_short(&s.check), when, sources.len() - 1, if sources.len() > 2 { "s" } else { "" })
+            }
+            Some(s) => format!("{} — {} by {}", host_of(&s.url), check_short(&s.check), when),
+            None => format!("Web market by {when}"),
+        },
     }
 }
 
@@ -230,12 +236,38 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             "\"{text}\" This kind of market (decided by votes) is retired. Nobody decides it: after {when} it settles \
              INVALID and every YES and NO token redeems for half."
         ),
-        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {
+        Rule::WebProof { sources, sources_needed, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {
             let n = witnesses.len();
             let f = crate::fault_tolerance(n, *threshold);
             let challenge = crate::challenge_threshold(n, *threshold);
             let grace = fmt_duration(*grace_secs as i64);
-            let check = check_text(check);
+            let s_count = sources.len();
+            // What the witnesses sign: one source, or each of several.
+            let (fetching, did_not) = if s_count == 1 {
+                let s = &sources[0];
+                (
+                    format!("fetching {} (plain GET, no login) returned a successful response where {}", s.url, check_text(&s.check)),
+                    "that it did not".to_string(),
+                )
+            } else {
+                let list = sources
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| format!("({}) {}, where {}", i + 1, s.url, check_text(&s.check)))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let how_many = if *sources_needed as usize == s_count {
+                    format!("each of these {s_count} sources")
+                } else if *sources_needed == 1 {
+                    format!("any one of these {s_count} sources")
+                } else {
+                    format!("at least {sources_needed} of these {s_count} sources")
+                };
+                (
+                    format!("fetching {how_many} (plain GET, no login; each source with its own readings) returned a successful response where its check holds: {list}"),
+                    format!("that it did not, on {how_many}"),
+                )
+            };
             let list = witnesses.iter().map(crate::witness::address_hex).collect::<Vec<_>>().join(", ");
             let from = if *observe_after > 0 {
                 format!(" Readings fetched before {} don't count, a challenge's included.", fmt_time(*observe_after))
@@ -245,13 +277,12 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             let when_evidence = match mode {
                 crate::WebMode::FinalResult => format!(
                     "This market reads a final record. YES if {threshold} of these {n} registered witnesses sign that \
-                     fetching {url} (plain GET, no login) returned a successful response where {check}; NO if {threshold} \
-                     sign that it did not. Either can be posted until {grace} after {when}; the first one stops trading.{from}"
+                     {fetching}; NO if {threshold} sign {did_not}. Either can be posted until {grace} after {when}; the first \
+                     reading posted stops trading.{from}"
                 ),
                 crate::WebMode::BeforeDeadline => format!(
-                    "YES if {threshold} of these {n} registered witnesses sign that, before {when}, fetching {url} \
-                     (plain GET, no login) returned a successful response where {check}. NO if {threshold} sign that it \
-                     did not, fetched after {when} and posted within {grace} of it.{from}"
+                    "YES if {threshold} of these {n} registered witnesses sign that, before {when}, {fetching}. NO if \
+                     {threshold} sign {did_not}, fetched after {when} and posted within {grace} of it.{from}"
                 ),
             };
             let tolerance = if f == 0 {
@@ -263,9 +294,9 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             // readings from its first reading on (and before close); every other
             // claim by readings within 60 seconds either side of its own.
             let opposite = match mode {
-                crate::WebMode::FinalResult => "who saw the opposite within 60 seconds of the claim's readings".to_string(),
+                crate::WebMode::FinalResult => "who saw the opposite on any listed source within 60 seconds of the claim's readings".to_string(),
                 crate::WebMode::BeforeDeadline => format!(
-                    "who saw the opposite (against a YES claim, fetched from the claim's first reading until 60 seconds \
+                    "who saw the opposite on any listed source (against a YES claim, fetched from the claim's first reading until 60 seconds \
                      after its last, and before {when}; against a NO claim, within 60 seconds of the claim's readings)"
                 ),
             };

@@ -3,7 +3,8 @@
 //! and a check the program fixes, not the creator:
 //!
 //! 1. the token (its Solana mint) traded at least `MIN_DAILY_VOLUME_USD` in
-//!    the last day (`check_volume`), and
+//!    the last day (`check_volume`), read from any one of the fixed public
+//!    sources (CoinGecko or GeckoTerminal), and
 //! 2. its price agrees with the market's Pyth feed to within
 //!    `MAX_PRICE_GAP_BPS`, at a verified Pyth reading recorded as the market's
 //!    opening price (`record_open_price`). That ties the feed to the mint: a
@@ -31,31 +32,39 @@ pub const MAX_PRICE_GAP_BPS: i128 = 200;
 /// The opening Pyth reading must be at most this old when recorded.
 pub const OPEN_PRICE_MAX_AGE_SECS: i64 = 60;
 
-/// The public source both checks read: price and 24-hour volume of one
-/// Solana mint, in US dollars.
-pub fn market_data_url(mint: &Pubkey) -> String {
-    format!(
-        "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses={mint}&vs_currencies=usd&include_24hr_vol=true"
-    )
+/// How many public sources the checks may read (any one of them is enough,
+/// so one being down or rate-limited doesn't stop a market opening).
+pub const PRICE_SOURCES: u8 = 2;
+
+/// Public sources of a Solana token's US-dollar price and 24-hour volume:
+/// 0 = CoinGecko (volume across every venue that trades it), 1 =
+/// GeckoTerminal (volume in Solana's on-chain pools).
+pub fn market_data_url(mint: &Pubkey, source: u8) -> String {
+    match source {
+        0 => format!(
+            "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses={mint}&vs_currencies=usd&include_24hr_vol=true"
+        ),
+        _ => format!("https://api.geckoterminal.com/api/v2/networks/solana/tokens/{mint}"),
+    }
 }
 
 /// The volume check: the day's volume (whole dollars) ≥ the minimum.
-pub fn volume_check(mint: &Pubkey) -> WebCheck {
-    WebCheck::Json {
-        guard: None,
-        select: JsonSelect::Pointer { pointer: format!("/{mint}/usd_24h_vol") },
-        test: JsonTest::Floor { cmp: Cmp::Gte, value: MIN_DAILY_VOLUME_USD },
-    }
+pub fn volume_check(mint: &Pubkey, source: u8) -> WebCheck {
+    let pointer = match source {
+        0 => format!("/{mint}/usd_24h_vol"),
+        _ => "/data/attributes/volume_usd/h24".to_string(),
+    };
+    WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer }, test: JsonTest::Floor { cmp: Cmp::Gte, value: MIN_DAILY_VOLUME_USD } }
 }
 
 /// The price check: any non-negative price (its value is read from the
 /// signed reading itself and compared with Pyth).
-pub fn price_check(mint: &Pubkey) -> WebCheck {
-    WebCheck::Json {
-        guard: None,
-        select: JsonSelect::Pointer { pointer: format!("/{mint}/usd") },
-        test: JsonTest::Floor { cmp: Cmp::Gte, value: 0 },
-    }
+pub fn price_check(mint: &Pubkey, source: u8) -> WebCheck {
+    let pointer = match source {
+        0 => format!("/{mint}/usd"),
+        _ => "/data/attributes/price_usd".to_string(),
+    };
+    WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer }, test: JsonTest::Floor { cmp: Cmp::Gte, value: 0 } }
 }
 
 pub struct PriceRule {
@@ -81,11 +90,13 @@ pub fn price_rule(m: &Market) -> Result<PriceRule> {
     }
 }
 
-/// The statements' rule: the market's witnesses reading the fixed source.
-fn witness_rule(r: &PriceRule, check: WebCheck) -> WebRule {
+/// The statements' rule: the market's witnesses reading a fixed source.
+fn witness_rule(r: &PriceRule, source: u8, check: WebCheck) -> WebRule {
     WebRule {
-        url: market_data_url(&r.mint),
+        url: market_data_url(&r.mint, source),
         check,
+        sources: vec![],
+        sources_needed: 1,
         witnesses: r.witnesses.clone(),
         threshold: r.threshold,
         max_age: VOLUME_MAX_AGE_SECS,
@@ -130,11 +141,12 @@ pub struct CheckVolume<'info> {
 
 /// Show, with n − f of the market's witnesses, that its token traded at
 /// least the minimum over the last day. Anyone may submit; before opening.
-pub fn check_volume<'info>(ctx: Context<'info, CheckVolume<'info>>, sightings: Vec<Sighting>) -> Result<()> {
+pub fn check_volume<'info>(ctx: Context<'info, CheckVolume<'info>>, source: u8, sightings: Vec<Sighting>) -> Result<()> {
     let clock = Clock::get()?;
     require!(!ctx.accounts.market.opened, PredicantError::WrongPhase);
+    require!(source < PRICE_SOURCES, PredicantError::BadRule);
     let r = price_rule(&ctx.accounts.market)?;
-    let rule = witness_rule(&r, volume_check(&r.mint));
+    let rule = witness_rule(&r, source, volume_check(&r.mint, source));
     let now = clock.unix_timestamp;
     let recorded = verify_sightings(
         ctx.remaining_accounts,
@@ -167,10 +179,11 @@ pub struct RecordOpenPrice<'info> {
 /// Record a fresh verified Pyth reading as the market's opening price, with
 /// n − f of its witnesses' readings of the token's price from the same few
 /// minutes, each within `MAX_PRICE_GAP_BPS` of it. Before opening.
-pub fn record_open_price<'info>(ctx: Context<'info, RecordOpenPrice<'info>>, sightings: Vec<Sighting>) -> Result<()> {
+pub fn record_open_price<'info>(ctx: Context<'info, RecordOpenPrice<'info>>, source: u8, sightings: Vec<Sighting>) -> Result<()> {
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
     require!(!ctx.accounts.market.opened, PredicantError::WrongPhase);
+    require!(source < PRICE_SOURCES, PredicantError::BadRule);
     let r = price_rule(&ctx.accounts.market)?;
     let reading = pyth::read_price_update(&ctx.accounts.price_update.to_account_info())?;
     require!(reading.feed_id == r.feed_id, PredicantError::WrongFeed);
@@ -184,7 +197,7 @@ pub fn record_open_price<'info>(ctx: Context<'info, RecordOpenPrice<'info>>, sig
         reading.publish_time >= now - OPEN_PRICE_MAX_AGE_SECS && reading.publish_time <= now + CLOCK_SKEW_SECS,
         PredicantError::OpenPriceMissing
     );
-    let rule = witness_rule(&r, price_check(&r.mint));
+    let rule = witness_rule(&r, source, price_check(&r.mint, source));
     let recorded = verify_sightings(
         ctx.remaining_accounts,
         ctx.program_id,
@@ -236,7 +249,7 @@ mod tests {
     #[test]
     fn the_source_is_fixed_by_the_mint() {
         let mint = Pubkey::new_unique();
-        let url = market_data_url(&mint);
+        let url = market_data_url(&mint, 0);
         assert!(url.starts_with("https://api.coingecko.com/") && url.contains(&mint.to_string()));
         assert!(url.len() <= 200);
     }

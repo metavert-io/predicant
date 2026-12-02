@@ -139,7 +139,11 @@ pub fn web_record_view(r: &WebProofRecord) -> Value {
     json!({
         "claim": result_name(r.claim),
         "claim_outcome": if r.claim == web_result::HOLDS { "yes" } else { "no" },
-        "sightings": sightings_json(&r.sightings),
+        // Every posted source's readings (the first source's also as "sightings").
+        "sightings": sightings_json(r.evidence.first().map(|e| e.sightings.as_slice()).unwrap_or(&[])),
+        "evidence": r.evidence.iter().map(|e| json!({"source": e.source, "sightings": sightings_json(&e.sightings)})).collect::<Vec<_>>(),
+        "complete": r.complete,
+        "challenge_source": if r.challenged { json!(r.challenge_source) } else { Value::Null },
         "posted_by": r.posted_by.to_string(),
         "posted_slot": r.posted_slot,
         "posted_ts": r.posted_ts,
@@ -147,10 +151,11 @@ pub fn web_record_view(r: &WebProofRecord) -> Value {
         "challenger": if r.challenged { json!(r.challenger.to_string()) } else { Value::Null },
         "challenged_ts": r.challenged_ts,
         "challenge_sightings": sightings_json(&r.challenge_sightings),
-        "settles": match (r.challenged, r.claim == web_result::HOLDS) {
-            (true, _) => "invalid",
-            (false, true) => "yes",
-            (false, false) => "no",
+        "settles": match (r.challenged, r.complete, r.claim == web_result::HOLDS) {
+            (true, _, _) => "invalid",
+            (false, false, _) => "waiting for more sources",
+            (false, true, true) => "yes",
+            (false, true, false) => "no",
         },
     })
 }
@@ -523,9 +528,24 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
             return Err(bad(format!("{kind} markets are retired; use pyth_price or web_proof")))
         }
         "web_proof" => {
-            let url = r.get("url").and_then(|v| v.as_str()).ok_or_else(|| bad("url"))?.trim().to_string();
-            if url.len() > 200 || predicant::state::url_host(&url).is_none() {
-                return Err(bad("url must be an https URL of at most 200 characters"));
+            // Sources: {sources: [{url, check}, ...], sources_needed?} or one {url, check}.
+            let source_of = |v: &Value| -> Result<predicant_sdk::SourceSpec, ApiError> {
+                let url = v.get("url").and_then(|x| x.as_str()).ok_or_else(|| bad("url"))?.trim().to_string();
+                if url.len() > 200 || predicant::state::url_host(&url).is_none() {
+                    return Err(bad("url must be an https URL of at most 200 characters"));
+                }
+                Ok(predicant_sdk::SourceSpec { url, check: check_from_json(v.get("check").ok_or_else(|| bad("check"))?)? })
+            };
+            let sources = match r.get("sources").and_then(|v| v.as_array()) {
+                Some(list) => list.iter().map(source_of).collect::<Result<Vec<_>, _>>()?,
+                None => vec![source_of(r)?],
+            };
+            if sources.is_empty() || sources.len() > 3 {
+                return Err(bad("sources: 1 to 3"));
+            }
+            let sources_needed = r.get("sources_needed").and_then(|v| v.as_u64()).unwrap_or(sources.len() as u64) as u8;
+            if sources_needed == 0 || sources_needed as usize > sources.len() {
+                return Err(bad("sources_needed must be between 1 and the number of sources"));
             }
             let (witnesses, threshold) = witness_panel(r)?;
             let mode = match r.get("mode").and_then(|v| v.as_str()).unwrap_or("final_result") {
@@ -534,8 +554,8 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
                 other => return Err(bad(format!("mode must be final_result or before_deadline, not {other}"))),
             };
             Rule::WebProof {
-                url,
-                check: check_from_json(r.get("check").ok_or_else(|| bad("check"))?)?,
+                sources,
+                sources_needed,
                 witnesses,
                 threshold,
                 max_age_secs: u32_of("max_age_secs", 300)?,
@@ -847,23 +867,33 @@ pub async fn build_check_volume(st: &Shared, b: PriceStepBody) -> R {
     let mk = key(&b.market)?;
     let m = unopened_price_market(st, &mk).await?;
     let Rule::PythPrice { mint, threshold, .. } = &m.rule else { unreachable!() };
-    let g = predicant_sdk::attest::gather_price(&st.rpc, &http_client(), &m, predicant_sdk::attest::PriceCheck::Volume, &Default::default())
-        .await
-        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
-    let now = chain_now(st).await?;
-    let Some((sightings, signers)) = volume_evidence(&g, *threshold as usize, now) else {
+    // Any one of the fixed sources is enough.
+    let mut found = None;
+    let mut answers = vec![];
+    for src in 0..pm::PRICE_SOURCES {
+        let g = predicant_sdk::attest::gather_price(&st.rpc, &http_client(), &m, predicant_sdk::attest::PriceCheck::Volume, src, &Default::default())
+            .await
+            .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
+        let now = chain_now(st).await?;
+        answers.push(json!({"source": pm::market_data_url(mint, src), "readings": readings_json(&g)}));
+        if let Some(ev) = volume_evidence(&g, *threshold as usize, now) {
+            found = Some((src, ev, g));
+            break;
+        }
+    }
+    let Some((src, (sightings, signers), g)) = found else {
         return Err(ApiError(
             StatusCode::UNPROCESSABLE_ENTITY,
-            format!("the volume check needs {threshold} witnesses showing at least ${} of daily volume; they answered: {}", pm::MIN_DAILY_VOLUME_USD, readings_json(&g)),
+            format!("the volume check needs {threshold} witnesses showing at least ${} of daily volume on one source; they answered: {}", pm::MIN_DAILY_VOLUME_USD, Value::from(answers)),
         ));
     };
     let n = signers.len();
     unsigned(
         st,
-        vec![vec![ix::check_volume(&mk, &submitter, sightings, &signers)]],
+        vec![vec![ix::check_volume(&mk, &submitter, src, sightings, &signers)]],
         &submitter,
         format!("Post {n} witness readings showing token {mint} traded at least ${} in the last day (step 2 of 4). Send within a few minutes: the readings must be under 10 minutes old.", pm::MIN_DAILY_VOLUME_USD),
-        json!({"readings": readings_json(&g), "source": pm::market_data_url(mint)}),
+        json!({"readings": readings_json(&g), "source": pm::market_data_url(mint, src)}),
     )
     .await
 }
@@ -880,10 +910,7 @@ pub async fn build_open_price(st: &Shared, b: PriceStepBody) -> R {
     let submitter = key(&b.submitter)?;
     let mk = key(&b.market)?;
     let m = unopened_price_market(st, &mk).await?;
-    let Rule::PythPrice { threshold, expo, max_conf_bps, .. } = m.rule.clone() else { unreachable!() };
-    let g = predicant_sdk::attest::gather_price(&st.rpc, &http_client(), &m, predicant_sdk::attest::PriceCheck::Price, &Default::default())
-        .await
-        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let Rule::PythPrice { threshold, expo, max_conf_bps, mint, .. } = m.rule.clone() else { unreachable!() };
     let acct = match b.price_update.as_deref() {
         Some(s) => key(s)?,
         None => client::pyth_account_for(&m.rule).ok_or_else(|| bad("no known Pyth account for this feed; pass price_update"))?,
@@ -900,21 +927,33 @@ pub async fn build_open_price(st: &Shared, b: PriceStepBody) -> R {
     if r.price <= 0 || (r.conf as u128) * 10_000 > (max_conf_bps as u128) * (r.price as u128) {
         return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "Pyth's confidence interval is wider than this market accepts right now; try again shortly".into()));
     }
-    let Some((sightings, signers)) = price_evidence(&g, threshold as usize, expo, r.price, r.publish_time) else {
+    let mut found = None;
+    let mut answers = vec![];
+    for src in 0..pm::PRICE_SOURCES {
+        let g = predicant_sdk::attest::gather_price(&st.rpc, &http_client(), &m, predicant_sdk::attest::PriceCheck::Price, src, &Default::default())
+            .await
+            .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
+        answers.push(json!({"source": pm::market_data_url(&mint, src), "readings": readings_json(&g)}));
+        if let Some(ev) = price_evidence(&g, threshold as usize, expo, r.price, r.publish_time) {
+            found = Some((src, ev, g));
+            break;
+        }
+    }
+    let Some((src, (sightings, signers), g)) = found else {
         return Err(ApiError(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!(
-                "the opening price needs {threshold} witnesses within {}% of Pyth's {}; they answered: {}",
+                "the opening price needs {threshold} witnesses on one source within {}% of Pyth's {}; they answered: {}",
                 pm::MAX_PRICE_GAP_BPS as f64 / 100.0,
                 render::fmt_scaled(r.price as i128, r.expo),
-                readings_json(&g)
+                Value::from(answers)
             ),
         ));
     };
     let shown = render::fmt_scaled(r.price as i128, r.expo);
     unsigned(
         st,
-        vec![vec![ix::record_open_price(&mk, &submitter, &acct, sightings, &signers)]],
+        vec![vec![ix::record_open_price(&mk, &submitter, &acct, src, sightings, &signers)]],
         &submitter,
         format!("Record Pyth's {shown} as the opening price, with {} witness readings that agree (step 3 of 4). Send now: the Pyth reading must be at most 60 seconds old when it lands.", signers.len()),
         json!({"readings": readings_json(&g), "price_update": acct.to_string(), "pyth_price": r.price.to_string(), "pyth_price_display": shown, "pyth_publish_time": r.publish_time}),

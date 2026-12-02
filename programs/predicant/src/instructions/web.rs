@@ -42,8 +42,11 @@ pub fn challenge_threshold(n: usize, k: u8) -> usize {
 }
 
 pub struct WebRule {
+    /// The source in use (see `with_source`); the first listed by default.
     pub url: String,
     pub check: WebCheck,
+    pub sources: Vec<SourceSpec>,
+    pub sources_needed: u8,
     pub witnesses: Vec<[u8; 20]>,
     pub threshold: u8,
     pub max_age: i64,
@@ -54,10 +57,13 @@ pub struct WebRule {
 
 pub fn web_rule(m: &Market) -> Result<WebRule> {
     match &m.rule {
-        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {
+        Rule::WebProof { sources, sources_needed, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {
+            let first = sources.first().ok_or(PredicantError::BadRule)?;
             Ok(WebRule {
-                url: url.clone(),
-                check: check.clone(),
+                url: first.url.clone(),
+                check: first.check.clone(),
+                sources: sources.clone(),
+                sources_needed: *sources_needed,
                 witnesses: witnesses.clone(),
                 threshold: *threshold,
                 max_age: (*max_age_secs).min(MAX_STATEMENT_AGE_SECS) as i64,
@@ -67,6 +73,25 @@ pub fn web_rule(m: &Market) -> Result<WebRule> {
             })
         }
         _ => err!(PredicantError::WrongRule),
+    }
+}
+
+impl WebRule {
+    /// The same rule, reading listed source `i`.
+    pub fn with_source(&self, i: u8) -> Result<WebRule> {
+        let src = self.sources.get(i as usize).ok_or(PredicantError::BadRule)?;
+        Ok(WebRule {
+            url: src.url.clone(),
+            check: src.check.clone(),
+            sources: self.sources.clone(),
+            sources_needed: self.sources_needed,
+            witnesses: self.witnesses.clone(),
+            threshold: self.threshold,
+            max_age: self.max_age,
+            grace: self.grace,
+            mode: self.mode,
+            observe_after: self.observe_after,
+        })
     }
 }
 
@@ -180,11 +205,11 @@ pub struct ObserveWeb<'info> {
     #[account(mut)]
     pub market: Box<Account<'info, Market>>,
     #[account(
-        init, payer = observer, space = 8 + WebProofRecord::INIT_SPACE,
+        init_if_needed, payer = observer, space = 8 + WebProofRecord::INIT_SPACE,
         seeds = [WebProofRecord::SEED, market.key().as_ref()], bump,
     )]
     pub record: Box<Account<'info, WebProofRecord>>,
-    /// The source's integrity record (host of the market's URL).
+    /// The source's integrity record (host of the posted source's URL).
     #[account(
         init_if_needed, payer = observer, space = 8 + WebSource::INIT_SPACE,
         seeds = [WebSource::SEED, host_hash.as_ref()], bump,
@@ -194,24 +219,38 @@ pub struct ObserveWeb<'info> {
     // remaining_accounts: the Witness account of each signer, in sighting order (writable)
 }
 
-/// Claim the outcome with n − f witnesses' readings (`claim` HOLDS for YES,
-/// DOES_NOT_HOLD for NO) within the window the market's mode allows. Trading
-/// stops; a challenge window follows.
+/// Claim the outcome with n − f witnesses' readings of listed source `source`
+/// (`claim` HOLDS for YES, DOES_NOT_HOLD for NO) within the window the
+/// market's mode allows. The first post stops trading. Once `sources_needed`
+/// different sources have each shown the same claim, the challenge window
+/// starts; until then more sources may be posted.
 pub fn observe_web<'info>(
     ctx: Context<'info, ObserveWeb<'info>>,
     host_hash_arg: [u8; 32],
+    source: u8,
     claim: u8,
     sightings: Vec<Sighting>,
 ) -> Result<()> {
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
     let market_key = ctx.accounts.market.key();
-    let rule = web_rule(&ctx.accounts.market)?;
+    let rule = web_rule(&ctx.accounts.market)?.with_source(source)?;
+    let first_post = !ctx.accounts.market.has_observation;
     let (created_ts, close_ts, challenge_slots) = {
         let m = &ctx.accounts.market;
-        require!(m.opened && m.status == status::TRADING && !m.has_observation, PredicantError::AlreadySettled);
+        if first_post {
+            require!(m.opened && m.status == status::TRADING, PredicantError::AlreadySettled);
+        } else {
+            require!(m.status == status::OBSERVED, PredicantError::AlreadySettled);
+        }
         (m.created_ts, m.close_ts, m.challenge_slots)
     };
+    if !first_post {
+        let r = &ctx.accounts.record;
+        require!(!r.complete && !r.challenged, PredicantError::AlreadySettled);
+        require!(r.claim == claim, PredicantError::StatementMismatch);
+        require!(r.evidence.iter().all(|e| e.source != source), PredicantError::StatementMismatch);
+    }
     let host = check_host(&rule, &host_hash_arg)?;
     let (fetched_min, fetched_max) = evidence_window(&rule, claim, created_ts, close_ts, now)?;
     let recorded = verify_sightings(
@@ -234,31 +273,44 @@ pub fn observe_web<'info>(
     let latest = recorded.iter().map(|r| r.sighting.fetched_at).max().unwrap_or(now);
     let earliest = recorded.iter().map(|r| r.sighting.fetched_at).min().unwrap_or(now);
     let r = &mut ctx.accounts.record;
-    r.market = market_key;
-    r.bump = ctx.bumps.record;
-    r.claim = claim;
-    r.sightings = recorded.clone();
-    r.posted_by = ctx.accounts.observer.key();
-    r.posted_slot = clock.slot;
-    r.posted_ts = now;
+    if first_post {
+        r.market = market_key;
+        r.bump = ctx.bumps.record;
+        r.claim = claim;
+        r.posted_by = ctx.accounts.observer.key();
+        r.posted_slot = clock.slot;
+        r.posted_ts = now;
+    }
+    r.evidence.push(SourceEvidence { source, sightings: recorded.clone() });
+    let became_complete = r.evidence.len() >= rule.sources_needed as usize;
+    r.complete = became_complete;
 
     let m = &mut ctx.accounts.market;
-    m.has_observation = true;
-    m.obs_first_fetched = earliest.max(1);
-    m.obs_value = if claim == web_result::HOLDS { 1 } else { 2 };
-    m.obs_publish_time = latest;
-    m.obs_slot = clock.slot;
-    m.obs_by = ctx.accounts.observer.key();
-    m.challenge_end_slot = clock.slot + challenge_slots as u64;
-    m.status = status::OBSERVED;
+    if first_post {
+        m.has_observation = true;
+        m.obs_first_fetched = earliest.max(1);
+        m.obs_value = if claim == web_result::HOLDS { 1 } else { 2 };
+        m.obs_slot = clock.slot;
+        m.obs_by = ctx.accounts.observer.key();
+        m.status = status::OBSERVED;
+        m.challenge_end_slot = u64::MAX;
+    } else {
+        m.obs_first_fetched = m.obs_first_fetched.min(earliest.max(1));
+    }
+    m.obs_publish_time = m.obs_publish_time.max(latest);
+    if became_complete {
+        m.challenge_end_slot = clock.slot + challenge_slots as u64;
+    }
     emit!(WebProven {
         market: market_key,
+        source,
         url: rule.url,
         fetched_at: latest,
         content_sha256: recorded[0].sighting.content_sha256,
         extracted: recorded[0].sighting.extracted.clone(),
         signers: recorded.iter().map(|r| r.address).collect(),
-        by: m.obs_by,
+        by: ctx.accounts.observer.key(),
+        complete: became_complete,
     });
     Ok(())
 }
@@ -278,17 +330,18 @@ pub struct ContradictWeb<'info> {
     // remaining_accounts: the Witness account of each signer, in sighting order (writable)
 }
 
-/// During the challenge window, show that f + 1 listed witnesses saw the
-/// opposite within a minute of the claim's readings. At least one of them is
-/// honest, so the source (or the claim) is in doubt: the market will settle
-/// INVALID. Nothing is forfeited by anyone.
+/// Before the challenge window ends, show that f + 1 listed witnesses saw
+/// the opposite on any listed source (`source`) within a minute of the
+/// claim's readings. At least one of them is honest, so the sources (or the
+/// claim) are in doubt: the market will settle INVALID. Nothing is forfeited.
 pub fn contradict_web<'info>(
     ctx: Context<'info, ContradictWeb<'info>>,
     host_hash_arg: [u8; 32],
+    source: u8,
     sightings: Vec<Sighting>,
 ) -> Result<()> {
     let clock = Clock::get()?;
-    let rule = web_rule(&ctx.accounts.market)?;
+    let rule = web_rule(&ctx.accounts.market)?.with_source(source)?;
     check_host(&rule, &host_hash_arg)?;
     {
         let m = &ctx.accounts.market;
@@ -301,8 +354,8 @@ pub fn contradict_web<'info>(
     // can't contradict it (the condition may simply have become true then),
     // nor can readings from after close.
     let claim = rec.claim;
-    let first = rec.sightings.iter().map(|s| s.sighting.fetched_at).min().unwrap_or(0);
-    let last = rec.sightings.iter().map(|s| s.sighting.fetched_at).max().unwrap_or(0);
+    let (first, last) = rec.fetched_span().unwrap_or((0, 0));
+    let claimed_here = rec.evidence.iter().any(|e| e.source == source);
     let (lo, hi) = {
         let m = &ctx.accounts.market;
         challenge_window(&rule, claim, first, last, m.created_ts, m.close_ts, clock.unix_timestamp)
@@ -319,19 +372,24 @@ pub fn contradict_web<'info>(
     r.challenged = true;
     r.challenger = ctx.accounts.challenger.key();
     r.challenged_ts = now;
+    r.challenge_source = source;
     r.challenge_sightings = recorded.clone();
     let s = &mut ctx.accounts.source;
     s.disagreements = s.disagreements.saturating_add(1);
-    if claim == web_result::HOLDS {
+    if claim == web_result::HOLDS && claimed_here {
         s.proofs = s.proofs.saturating_sub(1);
     }
     s.last_seen_slot = clock.slot;
     let m = &mut ctx.accounts.market;
     m.obs_value = 3; // contradicted: INVALID at settlement
+    if m.challenge_end_slot == u64::MAX {
+        // Contradicted before enough sources agreed: settled INVALID now.
+        m.challenge_end_slot = clock.slot;
+    }
     emit!(SourceDisagreement {
         source: s.key(),
         host: s.host.clone(),
-        witness_a: r.sightings.first().map(|x| x.address).unwrap_or_default(),
+        witness_a: r.evidence.first().and_then(|e| e.sightings.first()).map(|x| x.address).unwrap_or_default(),
         witness_b: recorded[0].address,
     });
     emit!(WebChallenged { market: m.key(), challenger: r.challenger });
@@ -352,6 +410,11 @@ pub struct WebSettlement {
 pub fn web_settlement(r: &WebProofRecord) -> WebSettlement {
     if r.challenged {
         return WebSettlement { outcome: outcome::INVALID, bounty_owner: r.challenger };
+    }
+    if !r.complete {
+        // Not enough sources agreed in time: nobody showed the outcome. The
+        // bounty goes to whoever settles (Pubkey::default() = the settler).
+        return WebSettlement { outcome: outcome::INVALID, bounty_owner: Pubkey::default() };
     }
     let outcome = if r.claim == web_result::HOLDS { outcome::YES } else { outcome::NO };
     WebSettlement { outcome, bounty_owner: r.posted_by }
@@ -385,13 +448,13 @@ pub struct PayWitness<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// Pay a listed witness its fixed fee for one signed reading of this market's
-/// URL and check, of any result (a failed fetch included), fetched between
+/// Pay a listed witness its fixed fee for one signed reading of one of this
+/// market's sources (`source`), of any result (a failed fetch included), fetched between
 /// the start of the observation period and close + grace. This pays for the
 /// service of reporting; it is not evidence and doesn't touch the outcome.
-pub fn pay_witness(ctx: Context<PayWitness>, address: [u8; 20], result: u8, sighting: Sighting) -> Result<()> {
+pub fn pay_witness(ctx: Context<PayWitness>, address: [u8; 20], result: u8, sighting: Sighting, source: u8) -> Result<()> {
     let clock = Clock::get()?;
-    let rule = web_rule(&ctx.accounts.market)?;
+    let rule = web_rule(&ctx.accounts.market)?.with_source(source)?;
     require!(rule.witnesses.contains(&address), PredicantError::NotEnoughWitnesses);
     require!((1..=4).contains(&result), PredicantError::StatementMismatch);
     require!(sighting.extracted.len() <= 64, PredicantError::StatementMismatch);

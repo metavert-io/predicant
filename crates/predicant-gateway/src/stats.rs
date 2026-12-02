@@ -262,7 +262,7 @@ fn derive(s: &Snapshot) -> Derived {
             }
             Event::WitnessPaid(x) => {
                 let host = s.markets.get(&x.market).and_then(|m| match &m.rule {
-                    Rule::WebProof { url, .. } => Some(render::host_of(url)),
+                    Rule::WebProof { sources, .. } => sources.first().map(|s| render::host_of(&s.url)),
                     _ => None,
                 });
                 readings.push(ReadingItem { class: witness_class(&x.address), witness: x.address, result: x.result, market_class: market_class(&x.market), host });
@@ -365,7 +365,7 @@ fn derive(s: &Snapshot) -> Derived {
 
     let mut latencies = vec![];
     for (_, r) in s.web_records {
-        for w in &r.sightings {
+        for w in r.evidence.iter().flat_map(|e| e.sightings.iter()) {
             latencies.push(LatencyItem { class: witness_class(&w.address), witness: w.address, secs: (r.posted_ts - w.sighting.fetched_at) as f64, claim: true });
         }
         if r.challenged {
@@ -598,8 +598,8 @@ mod tests {
         m.initial_price_bps = 5_000;
         m.collateral_decimals = 6;
         m.rule = Rule::WebProof {
-            url: "https://statsapi.example.org/x".into(),
-            check: predicant_sdk::WebCheck::TextContains { text: "Final".into(), marker: "Box".into(), visible: true, case_insensitive: false },
+            sources: vec![predicant_sdk::SourceSpec { url: "https://statsapi.example.org/x".into(), check: predicant_sdk::WebCheck::TextContains { text: "Final".into(), marker: "Box".into(), visible: true, case_insensitive: false } }],
+            sources_needed: 1,
             witnesses: vec![[1; 20], [2; 20], [3; 20], [4; 20]],
             threshold: 3,
             max_age_secs: 300,
@@ -674,7 +674,7 @@ mod tests {
             ev(26, 111, claimed(theirs_m, alice, 0, 0, 1, 5_500_000, 55_000)),
             // Ours: the bot's batch is still collecting when the evidence lands (slot 40 < close 45): whole refund.
             ev(30, 120, placed(ours_m, bot, 0, 0, 6_000_000, 45)),
-            ev(40, 130, Event::WebProven(ev::WebProven { market: ours_m, url: String::new(), fetched_at: 125, content_sha256: [0; 32], extracted: String::new(), signers: vec![[1; 20], [2; 20], [3; 20]], by: bot })),
+            ev(40, 130, Event::WebProven(ev::WebProven { market: ours_m, source: 0, complete: true, url: String::new(), fetched_at: 125, content_sha256: [0; 32], extracted: String::new(), signers: vec![[1; 20], [2; 20], [3; 20]], by: bot })),
             ev(50, 140, cleared(ours_m, 0, 0, 1)),
             ev(51, 141, claimed(ours_m, bot, 0, 0, 2, 0, 0)),
             ev(60, 1_300, Event::WebChallenged(ev::WebChallenged { market: ours_m, challenger: alice })),
@@ -690,7 +690,8 @@ mod tests {
         let mut rec = WebProofRecord::deserialize(&mut &zeros[..]).unwrap();
         rec.market = ours_m;
         rec.posted_ts = 130;
-        rec.sightings = vec![sighting(1, 120), sighting(2, 125), sighting(3, 128)];
+        rec.evidence = vec![predicant_sdk::SourceEvidence { source: 0, sightings: vec![sighting(1, 120), sighting(2, 125), sighting(3, 128)] }];
+        rec.complete = true;
         let records = vec![(ours_m, rec)];
         let known = KnownKeys::of(&[&bot.to_string()]);
         let history = HashMap::new();

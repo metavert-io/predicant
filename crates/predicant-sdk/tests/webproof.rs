@@ -58,8 +58,8 @@ fn spec_with(ws: &[&W], threshold: u8, close: i64, mode: WebMode, observe_after:
     EventSpec {
         version: 1,
         rule: Rule::WebProof {
-            url: URL.into(),
-            check: check(),
+            sources: vec![predicant_sdk::SourceSpec { url: URL.into(), check: check() }],
+            sources_needed: 1,
             witnesses: ws.iter().map(|w| w.addr).collect(),
             threshold,
             max_age_secs: MAX_AGE,
@@ -123,13 +123,13 @@ fn no(w: &W, t: i64) -> Sighting {
 fn claim(k: &MarketKeys, by: &Keypair, result: u8, readings: Vec<(&W, i64)>) -> anchor_lang::solana_program::instruction::Instruction {
     let s = readings.iter().map(|(w, t)| if result == web_result::HOLDS { yes(w, *t) } else { no(w, *t) }).collect();
     let who: Vec<[u8; 20]> = readings.iter().map(|(w, _)| w.addr).collect();
-    ix::observe_web(k, URL, &by.pubkey(), result, s, &who)
+    ix::observe_web(k, URL, 0, &by.pubkey(), result, s, &who)
 }
 
 fn challenge(k: &MarketKeys, by: &Keypair, result: u8, readings: Vec<(&W, i64)>) -> anchor_lang::solana_program::instruction::Instruction {
     let s = readings.iter().map(|(w, t)| if result == web_result::HOLDS { yes(w, *t) } else { no(w, *t) }).collect();
     let who: Vec<[u8; 20]> = readings.iter().map(|(w, _)| w.addr).collect();
-    ix::contradict_web(k, URL, &by.pubkey(), s, &who)
+    ix::contradict_web(k, URL, 0, &by.pubkey(), s, &who)
 }
 
 fn settle_web(h: &mut H, k: &MarketKeys, by: &Keypair, bounty_owner: &anchor_lang::prelude::Pubkey) {
@@ -166,7 +166,7 @@ fn three_of_four_settles_yes_and_tolerates_one_faulty_witness() {
     let mut forged = no(&ws[0], NOW + 90);
     forged.extracted = WON.into();
     let who = [ws[0].addr, ws[1].addr, ws[2].addr];
-    h.fails_with(&[ix::observe_web(&k, URL, &poster.pubkey(), web_result::HOLDS, vec![forged, yes(&ws[1], NOW + 91), yes(&ws[2], NOW + 92)], &who)], &poster, &[], "NotEnoughWitnesses");
+    h.fails_with(&[ix::observe_web(&k, URL, 0, &poster.pubkey(), web_result::HOLDS, vec![forged, yes(&ws[1], NOW + 91), yes(&ws[2], NOW + 92)], &who)], &poster, &[], "NotEnoughWitnesses");
     // Fetched before the market existed.
     h.fails_with(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], NOW - 1), (&ws[1], NOW + 91), (&ws[2], NOW + 92)])], &poster, &[], "StatementTooOld");
     // Three of four, each signing its own fetch: YES. The fourth witness can be offline.
@@ -241,7 +241,7 @@ fn four_sightings_with_long_values_fit_in_one_transaction() {
     let long = "x".repeat(64);
     let s: Vec<Sighting> = ws.iter().take(4).map(|w| sighting(w, NOW + 50, &long, web_result::HOLDS)).collect();
     let who: Vec<[u8; 20]> = ws.iter().take(4).map(|w| w.addr).collect();
-    let ixs = vec![ix::compute_limit(1_000_000), ix::observe_web(&k, URL, &payer.pubkey(), web_result::HOLDS, s, &who)];
+    let ixs = vec![ix::compute_limit(1_000_000), ix::observe_web(&k, URL, 0, &payer.pubkey(), web_result::HOLDS, s, &who)];
     let msg = predicant_sdk::tx::message(&ixs, &payer.pubkey(), Default::default());
     let wire = predicant_sdk::tx::wire(&msg, &[[0u8; 64]]);
     assert!(wire.len() <= 1_232, "evidence transaction is {} bytes", wire.len());
@@ -269,7 +269,7 @@ fn witnesses_are_paid_once_for_any_timely_reading() {
     let close = NOW + 600;
     let k = create(&mut h, &creator, spec(&refs(&ws), 3, close, WebMode::FinalResult));
     let usdc = h.usdc;
-    let pay = |w: &W, result: u8, s: Sighting| ix::pay_witness(&k, &relayer.pubkey(), w.addr, &w.operator.pubkey(), result, s);
+    let pay = |w: &W, result: u8, s: Sighting| ix::pay_witness(&k, &relayer.pubkey(), w.addr, &w.operator.pubkey(), result, s, 0);
     let ata = |w: &W| ix::create_ata_idempotent(&relayer.pubkey(), &w.operator.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
     h.set_time(NOW + 100);
     // A failed fetch is still paid service; anyone can submit it; it pays the operator.
@@ -424,17 +424,21 @@ fn market_rules_are_validated() {
     };
     try_spec(&mut h, spec(&all, 3, NOW + 600, WebMode::FinalResult), MarketParams { challenge_slots: 10, ..params() });
     try_spec(&mut h, edit(&|r| if let Rule::WebProof { grace_secs, .. } = r { *grace_secs = 10 }), params());
-    try_spec(&mut h, edit(&|r| if let Rule::WebProof { check: WebCheck::Json { guard, .. }, .. } = r { *guard = None }), params());
-    try_spec(&mut h, edit(&|r| if let Rule::WebProof { check, .. } = r {
-        *check = WebCheck::TextContains { text: "Nationals win".into(), marker: " ".into(), visible: true, case_insensitive: false };
+    try_spec(&mut h, edit(&|r| if let Rule::WebProof { sources, .. } = r { if let WebCheck::Json { guard, .. } = &mut sources[0].check { *guard = None } }), params());
+    try_spec(&mut h, edit(&|r| if let Rule::WebProof { sources, .. } = r {
+        sources[0].check = WebCheck::TextContains { text: "Nationals win".into(), marker: " ".into(), visible: true, case_insensitive: false };
     }), params());
-    try_spec(&mut h, edit(&|r| if let Rule::WebProof { check: WebCheck::Json { select, .. }, .. } = r {
-        *select = JsonSelect::Find { array: "/dates/0/games".into(), key: "gamePk".into(), key_value: "776496".into(), field: "/status".into() };
+    try_spec(&mut h, edit(&|r| if let Rule::WebProof { sources, .. } = r {
+        if let WebCheck::Json { select, .. } = &mut sources[0].check {
+            *select = JsonSelect::Find { array: "/dates/0/games".into(), key: "gamePk".into(), key_value: "776496".into(), field: "/status".into() };
+        }
     }), params());
-    try_spec(&mut h, edit(&|r| if let Rule::WebProof { check: WebCheck::Json { select, .. }, .. } = r {
-        *select = JsonSelect::Pointer { pointer: format!("/{}", "a".repeat(100)) };
+    try_spec(&mut h, edit(&|r| if let Rule::WebProof { sources, .. } = r {
+        if let WebCheck::Json { select, .. } = &mut sources[0].check {
+            *select = JsonSelect::Pointer { pointer: format!("/{}", "a".repeat(100)) };
+        }
     }), params());
-    try_spec(&mut h, edit(&|r| if let Rule::WebProof { url, .. } = r { *url = "https://user@statsapi.mlb.com/api".into() }), params());
+    try_spec(&mut h, edit(&|r| if let Rule::WebProof { sources, .. } = r { sources[0].url = "https://user@statsapi.mlb.com/api".into() }), params());
     try_spec(&mut h, edit(&|r| if let Rule::WebProof { observe_after, .. } = r { *observe_after = NOW + 100 * 86_400 }), params());
     try_spec(&mut h, spec(&all, 3, NOW + 600, WebMode::FinalResult), MarketParams { clear_reward: 2, clear_reserve: 1, ..params() });
     let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec(&all, 3, NOW + 600, WebMode::FinalResult), &MarketParams { fee_bps: 701, ..params() }, &usdc, &predicant_sdk::TOKEN_PROGRAM);
@@ -570,4 +574,93 @@ fn a_before_deadline_market_records_no_retractions() {
     let later = statement(close + 500, LOST, web_result::DOES_NOT_HOLD, 7);
     h.set_time(close + 600);
     h.fails_with(&[ix::report_retraction(&reporter.pubkey(), &k.market, later.clone(), sign_statement(&ws[0].key, &later), &ws[0].addr)], &reporter, &[], "WrongRule");
+}
+
+// ---------------------------------------------------------------- several sources
+
+const URL2: &str = "https://scores.example.net/api/game/776496";
+
+fn two_sources(ws: &[&W], threshold: u8, close: i64, needed: u8) -> EventSpec {
+    let mut s = spec(ws, threshold, close, WebMode::FinalResult);
+    if let Rule::WebProof { sources, sources_needed, .. } = &mut s.rule {
+        sources.push(predicant_sdk::SourceSpec { url: URL2.into(), check: check() });
+        *sources_needed = needed;
+    }
+    s
+}
+
+/// A witness's signed reading of the second source.
+fn sighting2(w: &W, fetched_at: i64, extracted: &str, result: u8) -> Sighting {
+    let st = WebStatement { version: 2, url: URL2.into(), check: check(), fetched_at, http_status: 200, content_sha256: [fetched_at as u8; 32], extracted: extracted.into(), result };
+    Sighting { fetched_at, http_status: 200, content_sha256: st.content_sha256, extracted: extracted.into(), signature: sign_statement(&w.key, &st) }
+}
+
+fn post2(k: &MarketKeys, by: &Keypair, result: u8, readings: Vec<(&W, i64)>, contradict: bool) -> anchor_lang::solana_program::instruction::Instruction {
+    let text = if result == web_result::HOLDS { WON } else { LOST };
+    let s = readings.iter().map(|(w, t)| sighting2(w, *t, text, result)).collect();
+    let who: Vec<[u8; 20]> = readings.iter().map(|(w, _)| w.addr).collect();
+    if contradict { ix::contradict_web(k, URL2, 1, &by.pubkey(), s, &who) } else { ix::observe_web(k, URL2, 1, &by.pubkey(), result, s, &who) }
+}
+
+#[test]
+fn with_any_one_of_two_sources_the_second_stands_in_and_a_disagreeing_one_voids() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let poster = h.user(0);
+    let ws = witnesses(&mut h, 4);
+    // The first source is down: the second settles it.
+    let a = create(&mut h, &creator, two_sources(&refs(&ws), 3, NOW + 3_600, 1));
+    h.set_time(NOW + 100);
+    h.ok(&[post2(&a, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 90), (&ws[1], NOW + 91), (&ws[2], NOW + 92)], false)], &poster, &[]);
+    assert!(record(&h, &a).complete);
+    h.warp(CHALLENGE_SLOTS as u64);
+    settle_web(&mut h, &a, &poster, &poster.pubkey());
+    assert_eq!(h.market(&a.market).outcome, outcome::YES);
+    // A claim on the first source, contradicted by f + 1 readings of the second.
+    h.set_time(NOW);
+    let b = create(&mut h, &creator, two_sources(&refs(&ws), 3, NOW + 3_601, 1));
+    h.set_time(NOW + 100);
+    h.ok(&[claim(&b, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 90), (&ws[1], NOW + 91), (&ws[2], NOW + 92)])], &poster, &[]);
+    let challenger = h.user(0);
+    h.ok(&[post2(&b, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[3], NOW + 93), (&ws[0], NOW + 94)], true)], &challenger, &[]);
+    let r = record(&h, &b);
+    assert!(r.challenged);
+    assert_eq!(r.challenge_source, 1);
+    h.warp(CHALLENGE_SLOTS as u64);
+    settle_web(&mut h, &b, &challenger, &challenger.pubkey());
+    assert_eq!(h.market(&b.market).outcome, outcome::INVALID);
+}
+
+#[test]
+fn when_every_source_must_agree_one_alone_settles_nothing() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let poster = h.user(0);
+    let keeper = h.user(0);
+    let ws = witnesses(&mut h, 4);
+    let close = NOW + 3_600;
+    let k = create(&mut h, &creator, two_sources(&refs(&ws), 3, close, 2));
+    h.set_time(NOW + 100);
+    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 90), (&ws[1], NOW + 91), (&ws[2], NOW + 92)])], &poster, &[]);
+    assert!(!record(&h, &k).complete);
+    // The second source has to show the same claim; it can't be posted twice.
+    h.fails_with(&[post2(&k, &poster, web_result::DOES_NOT_HOLD, vec![(&ws[0], NOW + 95), (&ws[1], NOW + 96), (&ws[2], NOW + 97)], false)], &poster, &[], "StatementMismatch");
+    h.fails_with(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 93), (&ws[1], NOW + 94), (&ws[2], NOW + 95)])], &poster, &[], "StatementMismatch");
+    // Not settled while it waits for the second source.
+    h.warp(CHALLENGE_SLOTS as u64 * 2);
+    h.fails_with(&[ix::settle_web(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[], "NothingToSettle");
+    h.ok(&[post2(&k, &poster, web_result::HOLDS, vec![(&ws[1], NOW + 98), (&ws[2], NOW + 99), (&ws[3], NOW + 100)], false)], &poster, &[]);
+    assert!(record(&h, &k).complete);
+    h.warp(CHALLENGE_SLOTS as u64);
+    settle_web(&mut h, &k, &poster, &poster.pubkey());
+    assert_eq!(h.market(&k.market).outcome, outcome::YES);
+
+    // Only one source ever shows it: INVALID after the evidence deadline.
+    h.set_time(NOW);
+    let j = create(&mut h, &creator, two_sources(&refs(&ws), 3, close + 1, 2));
+    h.set_time(NOW + 100);
+    h.ok(&[claim(&j, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 90), (&ws[1], NOW + 91), (&ws[2], NOW + 92)])], &poster, &[]);
+    h.set_time(close + 2 + GRACE as i64);
+    settle_web(&mut h, &j, &keeper, &keeper.pubkey());
+    assert_eq!(h.market(&j.market).outcome, outcome::INVALID);
 }

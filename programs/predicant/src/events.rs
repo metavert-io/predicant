@@ -129,12 +129,16 @@ pub struct WitnessSlashed {
 #[derive(Debug, Clone)]
 pub struct WebProven {
     pub market: Pubkey,
+    /// Which listed source this evidence read.
+    pub source: u8,
     pub url: String,
     pub fetched_at: i64,
     pub content_sha256: [u8; 32],
     pub extracted: String,
     pub signers: Vec<[u8; 20]>,
     pub by: Pubkey,
+    /// Enough sources have now shown the claim; the challenge window started.
+    pub complete: bool,
 }
 
 #[event]

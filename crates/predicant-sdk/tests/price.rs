@@ -51,14 +51,14 @@ fn create_only(h: &mut H, creator: &Keypair, s: &EventSpec) -> (anchor_lang::pre
 fn volume(h: &mut H, market: &anchor_lang::prelude::Pubkey, by: &Keypair, fetched_at: i64, text: &str, result: u8) -> anchor_lang::solana_program::instruction::Instruction {
     let _ = h;
     let s = price_sighting(&sol().mint(), true, fetched_at, text, result);
-    ix::check_volume(market, &by.pubkey(), vec![s], &[price_witness_addr()])
+    ix::check_volume(market, &by.pubkey(), 0, vec![s], &[price_witness_addr()])
 }
 
 fn open_price(h: &mut H, market: &anchor_lang::prelude::Pubkey, by: &Keypair, pyth: i64, pyth_time: i64, seen: &str, seen_at: i64) -> anchor_lang::solana_program::instruction::Instruction {
     let acct = anchor_lang::prelude::Pubkey::new_unique();
     h.set_pyth(&acct, reading(pyth, pyth_time, pyth_time - 1));
     let s = price_sighting(&sol().mint(), false, seen_at, seen, web_result::HOLDS);
-    ix::record_open_price(market, &by.pubkey(), &acct, vec![s], &[price_witness_addr()])
+    ix::record_open_price(market, &by.pubkey(), &acct, 0, vec![s], &[price_witness_addr()])
 }
 
 /// Close the market with `price` as the feed's first update after close, and settle it.
@@ -113,7 +113,7 @@ fn the_volume_reading_must_be_recent_and_must_hold() {
     // A witness's reading that the volume is below the minimum can't be passed off as one that meets it.
     let mut low = price_sighting(&sol().mint(), true, now - 10, "46867635.98", web_result::DOES_NOT_HOLD);
     low.extracted = "46867635.98".into();
-    let ixn = ix::check_volume(&market, &creator.pubkey(), vec![low], &[price_witness_addr()]);
+    let ixn = ix::check_volume(&market, &creator.pubkey(), 0, vec![low], &[price_witness_addr()]);
     h.fails_with(&[ixn], &creator, &[], "NotEnoughWitnesses");
     // A good reading, then the market waits too long to open: the check has to be redone.
     let v = volume(&mut h, &market, &creator, now - 10, "294010286.6", web_result::HOLDS);

@@ -182,10 +182,16 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
     let (result, bounty_owner) = if m.has_observation && m.status == status::OBSERVED
         && matches!(m.rule, Rule::WebProof { .. })
     {
-        require!(clock.slot >= m.challenge_end_slot, PredicantError::ChallengeWindowOpen);
         let r = ctx.accounts.web_record.as_ref().ok_or(PredicantError::WrongPhase)?;
+        if !r.complete && !r.challenged {
+            // Too few sources showed the claim before the evidence deadline.
+            let grace = crate::instructions::web::web_rule(m)?.grace;
+            require!(clock.unix_timestamp > m.close_ts + grace, PredicantError::NothingToSettle);
+        } else {
+            require!(clock.slot >= m.challenge_end_slot, PredicantError::ChallengeWindowOpen);
+        }
         let w = crate::instructions::web::web_settlement(r);
-        (w.outcome, w.bounty_owner)
+        (w.outcome, if w.bounty_owner == Pubkey::default() { settler } else { w.bounty_owner })
     } else if m.has_observation && m.status == status::OBSERVED {
         require!(clock.slot >= m.challenge_end_slot, PredicantError::ChallengeWindowOpen);
         let result = match &m.rule {

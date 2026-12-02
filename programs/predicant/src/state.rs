@@ -1,5 +1,13 @@
 use anchor_lang::prelude::*;
 
+/// One public source a web market reads: where, and what is checked there.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub struct SourceSpec {
+    #[max_len(200)]
+    pub url: String,
+    pub check: WebCheck,
+}
+
 /// What a price market asks about the closing price.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
 pub enum PriceTest {
@@ -97,9 +105,16 @@ pub enum Rule {
     /// (and was fetched at most `max_age_secs` before it was posted). NO at
     /// close otherwise. No votes, no judges: the witnesses are fixed up front.
     WebProof {
-        #[max_len(200)]
-        url: String,
-        check: WebCheck,
+        /// The public sources the witnesses read, each with its own check
+        /// (1–3). Who vouches that they are independent is the creator; the
+        /// market shows all of them.
+        #[max_len(3)]
+        sources: Vec<SourceSpec>,
+        /// How many listed sources must each show the claimed result (with
+        /// n − f readings each): 1 = any one source (another can stand in when
+        /// one is down), all = every source agrees. Any listed source showing
+        /// the opposite (f + 1 readings, same minute) voids the claim.
+        sources_needed: u8,
         /// Ethereum-style secp256k1 addresses of registered witnesses.
         #[max_len(5)]
         witnesses: Vec<[u8; 20]>,
@@ -330,8 +345,12 @@ pub struct WebProofRecord {
     pub bump: u8,
     /// web_result::HOLDS (claims YES) or web_result::DOES_NOT_HOLD (claims NO).
     pub claim: u8,
-    #[max_len(5)]
-    pub sightings: Vec<WitnessSighting>,
+    /// Evidence per source, in the order posted (each n − f readings of `claim`).
+    #[max_len(3)]
+    pub evidence: Vec<SourceEvidence>,
+    /// Enough sources (`sources_needed`) have shown the claim; the challenge
+    /// window runs from then.
+    pub complete: bool,
     pub posted_by: Pubkey,
     pub posted_slot: u64,
     pub posted_ts: i64,
@@ -341,8 +360,27 @@ pub struct WebProofRecord {
     pub challenged: bool,
     pub challenger: Pubkey,
     pub challenged_ts: i64,
+    /// Which listed source the challenge's readings came from.
+    pub challenge_source: u8,
     #[max_len(5)]
     pub challenge_sightings: Vec<WitnessSighting>,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Debug, InitSpace)]
+pub struct SourceEvidence {
+    /// Index into the rule's `sources`.
+    pub source: u8,
+    #[max_len(4)]
+    pub sightings: Vec<WitnessSighting>,
+}
+
+impl WebProofRecord {
+    /// Earliest and latest fetch times across every posted source.
+    pub fn fetched_span(&self) -> Option<(i64, i64)> {
+        let all = self.evidence.iter().flat_map(|e| e.sightings.iter().map(|s| s.sighting.fetched_at));
+        let v: Vec<i64> = all.collect();
+        Some((*v.iter().min()?, *v.iter().max()?))
+    }
 }
 
 impl WebProofRecord {

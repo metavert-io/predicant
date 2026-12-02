@@ -220,10 +220,10 @@ pub fn price_text(price_e8: i64) -> String {
 /// The test witness's signed reading of the program's fixed source for `mint`.
 pub fn price_sighting(mint: &Pubkey, volume: bool, fetched_at: i64, extracted: &str, result: u8) -> predicant_sdk::Sighting {
     use predicant::instructions::price as p;
-    let check = if volume { p::volume_check(mint) } else { p::price_check(mint) };
+    let check = if volume { p::volume_check(mint, 0) } else { p::price_check(mint, 0) };
     let st = predicant_sdk::WebStatement {
         version: 2,
-        url: p::market_data_url(mint),
+        url: p::market_data_url(mint, 0),
         check,
         fetched_at,
         http_status: 200,
@@ -265,11 +265,11 @@ impl H {
             let now = self.now();
             let w = [price_witness_addr()];
             let vol = price_sighting(&mint, true, now - 10, "294010286.63858014", predicant_sdk::web_result::HOLDS);
-            self.ok(&[ix::check_volume(&market, &creator.pubkey(), vec![vol], &w)], creator, &[]);
+            self.ok(&[ix::check_volume(&market, &creator.pubkey(), 0, vec![vol], &w)], creator, &[]);
             let feed_account = Pubkey::new_unique();
             self.set_pyth(&feed_account, PriceReading { feed_id, price: open_price, conf: 1_000_000, expo: -8, publish_time: now - 5, prev_publish_time: now - 6 });
             let px = price_sighting(&mint, false, now - 20, &price_text(open_price), predicant_sdk::web_result::HOLDS);
-            self.ok(&[ix::record_open_price(&market, &creator.pubkey(), &feed_account, vec![px], &w)], creator, &[]);
+            self.ok(&[ix::record_open_price(&market, &creator.pubkey(), &feed_account, 0, vec![px], &w)], creator, &[]);
             self.ok(&ixs[1..], creator, &[]);
         } else {
             self.ok(&ixs, creator, &[]);

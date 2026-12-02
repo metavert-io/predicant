@@ -65,6 +65,8 @@ pub const CODES: &[&str] = &[
     "witness_slashed",
     "witness_unregistered",
     "small_witness_stake",
+    "single_source",
+    "any_one_source",
     "text_check",
     "short_match_text",
     "before_deadline",
@@ -257,7 +259,20 @@ pub fn warnings(s: &Subject, ctx: &Context) -> Vec<Warning> {
             Severity::Serious,
             "Whoever controls this token can mint or burn it just before the reading, so they can choose the outcome.".into(),
         ),
-        Rule::WebProof { check, witnesses, threshold, grace_secs, mode, observe_after, .. } => {
+        Rule::WebProof { sources, sources_needed, witnesses, threshold, grace_secs, mode, observe_after, .. } => {
+            if sources.len() == 1 {
+                add(
+                    "single_source",
+                    Severity::Info,
+                    "It reads one source. If that source publishes something wrong, the witnesses will report it faithfully; a market that lists more sources can catch it.".into(),
+                );
+            } else if *sources_needed == 1 {
+                add(
+                    "any_one_source",
+                    Severity::Info,
+                    format!("Any one of its {} sources can show the result (another stands in if one is down); a listed source showing the opposite voids it.", sources.len()),
+                );
+            }
             let n = witnesses.len();
             let k = *threshold as usize;
             let f = crate::fault_tolerance(n, *threshold);
@@ -348,7 +363,9 @@ pub fn warnings(s: &Subject, ctx: &Context) -> Vec<Warning> {
                     }
                 }
             }
-            if let WebCheck::TextContains { text, marker, .. } = check {
+            if let Some(WebCheck::TextContains { text, marker, .. }) =
+                sources.iter().map(|s| &s.check).find(|c| matches!(c, WebCheck::TextContains { .. }))
+            {
                 add(
                     "text_check",
                     Severity::Caution,
@@ -546,8 +563,11 @@ mod tests {
 
     fn web(n: u8, k: u8, check: WebCheck, mode: WebMode, observe_after: i64) -> Rule {
         Rule::WebProof {
-            url: "https://statsapi.example.org/game/1".into(),
-            check,
+            sources: vec![
+                crate::SourceSpec { url: "https://statsapi.example.org/game/1".into(), check: check.clone() },
+                crate::SourceSpec { url: "https://scores.example.net/game/1".into(), check },
+            ],
+            sources_needed: 2,
             witnesses: (1..=n).map(|i| [i; 20]).collect(),
             threshold: k,
             max_age_secs: 300,
@@ -796,5 +816,18 @@ mod tests {
         assert!(!codes(&market_warnings(&m, &Context::default())).contains(&"collateral_not_stablecoin"));
         m.collateral_mint = pk(7);
         assert!(codes(&market_warnings(&m, &Context::default())).contains(&"collateral_not_stablecoin"));
+    }
+
+    #[test]
+    fn one_source_or_any_one_of_several_is_noted() {
+        let mut m = good_web();
+        if let Rule::WebProof { sources_needed, .. } = &mut m.rule {
+            *sources_needed = 1;
+        }
+        assert!(codes(&market_warnings(&m, &Context::default())).contains(&"any_one_source"));
+        if let Rule::WebProof { sources, .. } = &mut m.rule {
+            sources.truncate(1);
+        }
+        assert!(codes(&market_warnings(&m, &Context::default())).contains(&"single_source"));
     }
 }

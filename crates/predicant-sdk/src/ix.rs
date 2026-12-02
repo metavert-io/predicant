@@ -426,6 +426,7 @@ fn witness_metas(metas: &mut Vec<AccountMeta>, signers: &[[u8; 20]]) {
 pub fn observe_web(
     k: &MarketKeys,
     url: &str,
+    source_index: u8,
     observer: &Pubkey,
     claim: u8,
     sightings: Vec<predicant::state::Sighting>,
@@ -441,7 +442,7 @@ pub fn observe_web(
     }
     .to_account_metas(None);
     witness_metas(&mut metas, signers);
-    ix(metas, data::ObserveWeb { host_hash, claim, sightings }.data())
+    ix(metas, data::ObserveWeb { host_hash, source: source_index, claim, sightings }.data())
 }
 
 /// Challenge a posted claim with f + 1 opposite sightings from the same minute:
@@ -449,6 +450,7 @@ pub fn observe_web(
 pub fn contradict_web(
     k: &MarketKeys,
     url: &str,
+    source_index: u8,
     challenger: &Pubkey,
     sightings: Vec<predicant::state::Sighting>,
     signers: &[[u8; 20]],
@@ -458,7 +460,7 @@ pub fn contradict_web(
         acc::ContradictWeb { challenger: *challenger, market: k.market, record: pda::web_proof(&k.market), source }
             .to_account_metas(None);
     witness_metas(&mut metas, signers);
-    ix(metas, data::ContradictWeb { host_hash, sightings }.data())
+    ix(metas, data::ContradictWeb { host_hash, source: source_index, sightings }.data())
 }
 
 /// Pay a listed witness its fee for one timely signed reading (any result),
@@ -470,6 +472,7 @@ pub fn pay_witness(
     operator: &Pubkey,
     result: u8,
     sighting: predicant::state::Sighting,
+    source_index: u8,
 ) -> Instruction {
     ix(
         acc::PayWitness {
@@ -484,7 +487,7 @@ pub fn pay_witness(
             system_program: system_program::ID,
         }
         .to_account_metas(None),
-        data::PayWitness { address, result, sighting }.data(),
+        data::PayWitness { address, result, sighting, source: source_index }.data(),
     )
 }
 
@@ -514,10 +517,10 @@ pub fn report_retraction(reporter: &Pubkey, market: &Pubkey, statement: crate::W
 
 /// Price markets: post n − f witness readings showing the token's daily
 /// volume meets the minimum (before opening). `signers` in sighting order.
-pub fn check_volume(market: &Pubkey, submitter: &Pubkey, sightings: Vec<predicant::state::Sighting>, signers: &[[u8; 20]]) -> Instruction {
+pub fn check_volume(market: &Pubkey, submitter: &Pubkey, source: u8, sightings: Vec<predicant::state::Sighting>, signers: &[[u8; 20]]) -> Instruction {
     let mut metas = acc::CheckVolume { submitter: *submitter, market: *market }.to_account_metas(None);
     witness_metas(&mut metas, signers);
-    ix(metas, data::CheckVolume { sightings }.data())
+    ix(metas, data::CheckVolume { source, sightings }.data())
 }
 
 /// Price markets: record a fresh verified Pyth reading as the opening price,
@@ -526,10 +529,11 @@ pub fn record_open_price(
     market: &Pubkey,
     submitter: &Pubkey,
     price_update: &Pubkey,
+    source: u8,
     sightings: Vec<predicant::state::Sighting>,
     signers: &[[u8; 20]],
 ) -> Instruction {
     let mut metas = acc::RecordOpenPrice { submitter: *submitter, market: *market, price_update: *price_update }.to_account_metas(None);
     witness_metas(&mut metas, signers);
-    ix(metas, data::RecordOpenPrice { sightings }.data())
+    ix(metas, data::RecordOpenPrice { source, sightings }.data())
 }

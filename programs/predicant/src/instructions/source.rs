@@ -71,7 +71,14 @@ pub fn report_retraction<'info>(
     let (url, check, witnesses) = match &ctx.accounts.market.rule {
         // A before-deadline YES only says the condition held at some moment,
         // so a later reading that it no longer holds is not a retraction.
-        Rule::WebProof { url, check, witnesses, mode: WebMode::FinalResult, .. } => (url.clone(), check.clone(), witnesses.clone()),
+        Rule::WebProof { sources, witnesses, mode: WebMode::FinalResult, .. } => {
+            // Any listed source can show the value it once gave is gone.
+            let s = sources
+                .iter()
+                .find(|s| s.url == statement.url && s.check == statement.check)
+                .ok_or(PredicantError::StatementMismatch)?;
+            (s.url.clone(), s.check.clone(), witnesses.clone())
+        }
         _ => return err!(PredicantError::WrongRule),
     };
     // Only a market that settled YES on this evidence can be retracted.

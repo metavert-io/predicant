@@ -127,39 +127,12 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
         // resistant reading (e.g. a checkpoint) exists.
         Rule::TokenSupply { .. } | Rule::TokenBalance { .. } => return err!(PredicantError::TokenStateRetired),
         Rule::Question { .. } => return err!(PredicantError::QuestionsRetired),
-        Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {
-            require!(
-                url.len() <= 200 && !url.chars().any(|c| c.is_whitespace()) && url_host(url).is_some(),
-                PredicantError::BadRule
-            );
-            let pointer_ok = |p: &str| p.is_empty() || p.starts_with('/');
-            let select_ok = |sel: &JsonSelect| match sel {
-                JsonSelect::Pointer { pointer } => pointer_ok(pointer) && pointer.len() <= 96,
-                JsonSelect::Find { array, key, key_value, field } => {
-                    pointer_ok(array) && array.len() <= 96 && pointer_ok(field) && field.len() <= 96
-                        && key.starts_with('/') && key.len() <= 64 && !key_value.is_empty() && key_value.len() <= 64
-                }
-            };
-            match check {
-                WebCheck::TextContains { text, marker, .. } => {
-                    require!(!text.trim().is_empty() && text.len() <= 96, PredicantError::BadRule);
-                    // An error or bot-check page must never read as "the text isn't there".
-                    require!(!marker.trim().is_empty() && marker.len() <= 64, PredicantError::BadRule);
-                }
-                WebCheck::Json { guard, select, test } => {
-                    require!(select_ok(select), PredicantError::BadRule);
-                    match test {
-                        JsonTest::Equals { value } => require!(!value.is_empty() && value.len() <= 96, PredicantError::BadRule),
-                        JsonTest::Number { decimals, .. } => require!(*decimals <= 18, PredicantError::BadRule),
-                        JsonTest::Floor { .. } => {}
-                    }
-                    match guard {
-                        Some(g) => require!(select_ok(&g.select) && !g.value.is_empty() && g.value.len() <= 64, PredicantError::BadRule),
-                        // A final-result market reads evidence at any time, so the page
-                        // must say when it is final.
-                        None => require!(*mode != WebMode::FinalResult, PredicantError::BadRule),
-                    }
-                }
+        Rule::WebProof { sources, sources_needed, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {
+            require!(!sources.is_empty() && sources.len() <= 3, PredicantError::BadRule);
+            require!(*sources_needed >= 1 && (*sources_needed as usize) <= sources.len(), PredicantError::BadRule);
+            for (i, src) in sources.iter().enumerate() {
+                require!(!sources[..i].contains(src), PredicantError::BadRule);
+                validate_source(&src.url, &src.check, *mode)?;
             }
             // Evidence may arrive up to a week after close; after that, INVALID.
             require!((60..=604_800).contains(grace_secs), PredicantError::BadRule);
@@ -418,5 +391,44 @@ pub fn open_handler(ctx: Context<OpenMarket>) -> Result<()> {
     let m = &mut ctx.accounts.market;
     m.escrow_reserved = bounty;
     m.opened = true;
+    Ok(())
+}
+
+/// One listed source: a public https URL and a check that says when its
+/// answer is final (a guard or a marker, for final-result markets).
+fn validate_source(url: &str, check: &WebCheck, mode: WebMode) -> Result<()> {
+    require!(
+        url.len() <= 200 && !url.chars().any(|c| c.is_whitespace()) && url_host(url).is_some(),
+        PredicantError::BadRule
+    );
+        let pointer_ok = |p: &str| p.is_empty() || p.starts_with('/');
+        let select_ok = |sel: &JsonSelect| match sel {
+            JsonSelect::Pointer { pointer } => pointer_ok(pointer) && pointer.len() <= 96,
+            JsonSelect::Find { array, key, key_value, field } => {
+                pointer_ok(array) && array.len() <= 96 && pointer_ok(field) && field.len() <= 96
+                    && key.starts_with('/') && key.len() <= 64 && !key_value.is_empty() && key_value.len() <= 64
+            }
+        };
+        match check {
+            WebCheck::TextContains { text, marker, .. } => {
+                require!(!text.trim().is_empty() && text.len() <= 96, PredicantError::BadRule);
+                // An error or bot-check page must never read as "the text isn't there".
+                require!(!marker.trim().is_empty() && marker.len() <= 64, PredicantError::BadRule);
+            }
+            WebCheck::Json { guard, select, test } => {
+                require!(select_ok(select), PredicantError::BadRule);
+                match test {
+                    JsonTest::Equals { value } => require!(!value.is_empty() && value.len() <= 96, PredicantError::BadRule),
+                    JsonTest::Number { decimals, .. } => require!(*decimals <= 18, PredicantError::BadRule),
+                    JsonTest::Floor { .. } => {}
+                }
+                match guard {
+                    Some(g) => require!(select_ok(&g.select) && !g.value.is_empty() && g.value.len() <= 64, PredicantError::BadRule),
+                    // A final-result market reads evidence at any time, so the page
+                    // must say when it is final.
+                    None => require!(mode != WebMode::FinalResult, PredicantError::BadRule),
+                }
+            }
+        }
     Ok(())
 }

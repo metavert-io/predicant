@@ -78,6 +78,10 @@ export type Predicant = {
       ],
       "args": [
         {
+          "name": "source",
+          "type": "u8"
+        },
+        {
           "name": "sightings",
           "type": {
             "vec": {
@@ -609,6 +613,10 @@ export type Predicant = {
           }
         },
         {
+          "name": "source",
+          "type": "u8"
+        },
+        {
           "name": "sightings",
           "type": {
             "vec": {
@@ -993,7 +1001,7 @@ export type Predicant = {
         {
           "name": "source",
           "docs": [
-            "The source's integrity record (host of the market's URL)."
+            "The source's integrity record (host of the posted source's URL)."
           ],
           "writable": true,
           "pda": {
@@ -1030,6 +1038,10 @@ export type Predicant = {
               32
             ]
           }
+        },
+        {
+          "name": "source",
+          "type": "u8"
         },
         {
           "name": "claim",
@@ -1393,6 +1405,10 @@ export type Predicant = {
               "name": "sighting"
             }
           }
+        },
+        {
+          "name": "source",
+          "type": "u8"
         }
       ]
     },
@@ -1587,6 +1603,10 @@ export type Predicant = {
         }
       ],
       "args": [
+        {
+          "name": "source",
+          "type": "u8"
+        },
         {
           "name": "sightings",
           "type": {
@@ -4288,16 +4308,29 @@ export type Predicant = {
             "name": "webProof",
             "fields": [
               {
-                "name": "url",
-                "type": "string"
-              },
-              {
-                "name": "check",
+                "name": "sources",
+                "docs": [
+                  "The public sources the witnesses read, each with its own check",
+                  "(1–3). Who vouches that they are independent is the creator; the",
+                  "market shows all of them."
+                ],
                 "type": {
-                  "defined": {
-                    "name": "webCheck"
+                  "vec": {
+                    "defined": {
+                      "name": "sourceSpec"
+                    }
                   }
                 }
+              },
+              {
+                "name": "sourcesNeeded",
+                "docs": [
+                  "How many listed sources must each show the claimed result (with",
+                  "n − f readings each): 1 = any one source (another can stand in when",
+                  "one is down), all = every source agrees. Any listed source showing",
+                  "the opposite (f + 1 readings, same minute) voids the claim."
+                ],
+                "type": "u8"
               },
               {
                 "name": "witnesses",
@@ -4490,6 +4523,31 @@ export type Predicant = {
       }
     },
     {
+      "name": "sourceEvidence",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "source",
+            "docs": [
+              "Index into the rule's `sources`."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "sightings",
+            "type": {
+              "vec": {
+                "defined": {
+                  "name": "witnessSighting"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "sourceReported",
       "type": {
         "kind": "struct",
@@ -4546,6 +4604,29 @@ export type Predicant = {
                 "u8",
                 20
               ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "sourceSpec",
+      "docs": [
+        "One public source a web market reads: where, and what is checked there."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "url",
+            "type": "string"
+          },
+          {
+            "name": "check",
+            "type": {
+              "defined": {
+                "name": "webCheck"
+              }
             }
           }
         ]
@@ -4697,14 +4778,25 @@ export type Predicant = {
             "type": "u8"
           },
           {
-            "name": "sightings",
+            "name": "evidence",
+            "docs": [
+              "Evidence per source, in the order posted (each n − f readings of `claim`)."
+            ],
             "type": {
               "vec": {
                 "defined": {
-                  "name": "witnessSighting"
+                  "name": "sourceEvidence"
                 }
               }
             }
+          },
+          {
+            "name": "complete",
+            "docs": [
+              "Enough sources (`sources_needed`) have shown the claim; the challenge",
+              "window runs from then."
+            ],
+            "type": "bool"
           },
           {
             "name": "postedBy",
@@ -4736,6 +4828,13 @@ export type Predicant = {
             "type": "i64"
           },
           {
+            "name": "challengeSource",
+            "docs": [
+              "Which listed source the challenge's readings came from."
+            ],
+            "type": "u8"
+          },
+          {
             "name": "challengeSightings",
             "type": {
               "vec": {
@@ -4756,6 +4855,13 @@ export type Predicant = {
           {
             "name": "market",
             "type": "pubkey"
+          },
+          {
+            "name": "source",
+            "docs": [
+              "Which listed source this evidence read."
+            ],
+            "type": "u8"
           },
           {
             "name": "url",
@@ -4792,6 +4898,13 @@ export type Predicant = {
           {
             "name": "by",
             "type": "pubkey"
+          },
+          {
+            "name": "complete",
+            "docs": [
+              "Enough sources have now shown the claim; the challenge window started."
+            ],
+            "type": "bool"
           }
         ]
       }

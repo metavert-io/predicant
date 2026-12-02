@@ -156,10 +156,11 @@ pub mod predicant {
     pub fn observe_web<'info>(
         ctx: Context<'info, ObserveWeb<'info>>,
         host_hash: [u8; 32],
+        source: u8,
         claim: u8,
         sightings: Vec<state::Sighting>,
     ) -> Result<()> {
-        web::observe_web(ctx, host_hash, claim, sightings)
+        web::observe_web(ctx, host_hash, source, claim, sightings)
     }
 
     /// During the challenge window, post f + 1 listed witnesses' opposite
@@ -167,25 +168,26 @@ pub mod predicant {
     pub fn contradict_web<'info>(
         ctx: Context<'info, ContradictWeb<'info>>,
         host_hash: [u8; 32],
+        source: u8,
         sightings: Vec<state::Sighting>,
     ) -> Result<()> {
-        web::contradict_web(ctx, host_hash, sightings)
+        web::contradict_web(ctx, host_hash, source, sightings)
     }
 
     /// Price markets: witnesses show the token's daily volume meets the minimum.
-    pub fn check_volume<'info>(ctx: Context<'info, CheckVolume<'info>>, sightings: Vec<state::Sighting>) -> Result<()> {
-        price::check_volume(ctx, sightings)
+    pub fn check_volume<'info>(ctx: Context<'info, CheckVolume<'info>>, source: u8, sightings: Vec<state::Sighting>) -> Result<()> {
+        price::check_volume(ctx, source, sightings)
     }
 
     /// Price markets: a fresh verified Pyth reading becomes the opening price,
     /// with witnesses showing the token's price agrees with it.
-    pub fn record_open_price<'info>(ctx: Context<'info, RecordOpenPrice<'info>>, sightings: Vec<state::Sighting>) -> Result<()> {
-        price::record_open_price(ctx, sightings)
+    pub fn record_open_price<'info>(ctx: Context<'info, RecordOpenPrice<'info>>, source: u8, sightings: Vec<state::Sighting>) -> Result<()> {
+        price::record_open_price(ctx, source, sightings)
     }
 
     /// Pay a listed witness its fixed fee for one timely signed reading (any result).
-    pub fn pay_witness(ctx: Context<PayWitness>, address: [u8; 20], result: u8, sighting: state::Sighting) -> Result<()> {
-        web::pay_witness(ctx, address, result, sighting)
+    pub fn pay_witness(ctx: Context<PayWitness>, address: [u8; 20], result: u8, sighting: state::Sighting, source: u8) -> Result<()> {
+        web::pay_witness(ctx, address, result, sighting, source)
     }
 
     /// After a market settled YES, the source no longer shows what settled it.

@@ -163,8 +163,11 @@ fn apply_test(found: &Json, test: &JsonTest) -> Outcome {
             }
         }
         JsonTest::Floor { cmp, value } => {
+            // Some sources print numbers as strings ("2450611827.99"); a
+            // string must hold a plain decimal.
             let raw = match found {
                 Json::Number(n) => n.clone(),
+                Json::String(s) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b'-') => s.clone(),
                 _ => return out(web_result::MALFORMED, found.canonical(), "value is not a number"),
             };
             match floor_of(&raw) {
@@ -873,5 +876,6 @@ mod tests {
         assert_eq!(floor_of("-2"), Some(-2));
         assert_eq!(floor_of("1.5e3"), Some(1_500));
         assert_eq!(floor_of("1e40"), None);
+        assert_eq!(floor_of("2450611827.99772"), Some(2_450_611_827));
     }
 }

@@ -236,6 +236,12 @@ enum CreateKind {
         /// Readings fetched before this time don't count (e.g. the game's scheduled end); same formats as --at.
         #[arg(long)]
         observe_after: Option<String>,
+        /// Another source the witnesses read, as JSON {"url": ..., "check": {...}} in the API's check shape (repeat; up to 3 sources in all)
+        #[arg(long = "extra-source")]
+        extra_sources: Vec<String>,
+        /// How many listed sources must each show the result (default: all of them agree; 1 = any one, another stands in if one is down)
+        #[arg(long)]
+        sources_needed: Option<u8>,
         /// final-result (a final record; needs --guard-* or --marker) or before-deadline.
         #[arg(long, value_enum, default_value = "final-result")]
         mode: ModeArg,
@@ -748,6 +754,7 @@ async fn main() -> Result<()> {
                 CreateKind::Web {
                     url, witnesses, threshold, max_age_secs, grace_secs, observe_after, mode, text, marker, guard_pointer, guard_equals,
                     raw, ignore_case, pointer, find_array, find_key, find_value, field, equals, cmp, number, allow_string,
+                    extra_sources, sources_needed,
                 } => {
                     let witnesses = witnesses
                         .iter()
@@ -784,7 +791,22 @@ async fn main() -> Result<()> {
                         ModeArg::FinalResult => WebMode::FinalResult,
                         ModeArg::BeforeDeadline => WebMode::BeforeDeadline,
                     };
-                    Rule::WebProof { url, check, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after }
+                    let mut sources = vec![predicant_sdk::SourceSpec { url, check }];
+                    for e in &extra_sources {
+                        let v: Value = serde_json::from_str(e).map_err(|err| anyhow!("--extra-source must be JSON {{\"url\": ..., \"check\": {{...}}}}: {err}"))?;
+                        let url = v.get("url").and_then(Value::as_str).ok_or_else(|| anyhow!("--extra-source needs a url"))?.to_string();
+                        let check = predicant_sdk::view::check_from_json(v.get("check").ok_or_else(|| anyhow!("--extra-source needs a check"))?)
+                            .map_err(|err| anyhow!("--extra-source check: {err}"))?;
+                        sources.push(predicant_sdk::SourceSpec { url, check });
+                    }
+                    if sources.len() > 3 {
+                        bail!("a market lists at most 3 sources");
+                    }
+                    let sources_needed = sources_needed.unwrap_or(sources.len() as u8);
+                    if sources_needed == 0 || sources_needed as usize > sources.len() {
+                        bail!("--sources-needed must be between 1 and the number of sources ({})", sources.len());
+                    }
+                    Rule::WebProof { sources, sources_needed, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after }
                 }
             };
             let web = matches!(rule, Rule::WebProof { .. });
@@ -1014,31 +1036,46 @@ async fn main() -> Result<()> {
         Cmd::Witness { action } => witness_cmd(&c, action).await?,
         Cmd::Prove { market, dry_run } => {
             let (key, m) = c.load(&market).await?;
-            let g = attest::gather(&c.rpc, &c.http, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let Rule::WebProof { sources, sources_needed, .. } = &m.rule else { bail!("not a web-proof market") };
+            let rec = c.rpc.account(&pda::web_proof(&key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data));
             let (_, now) = c.clock().await?;
-            let ev = attest::evidence(&m, &g, now);
-            let claim = ev.as_ref().map(|e| e.0);
-            let summary = attest_summary(&g);
-            if dry_run || claim.is_none() {
-                c.out(
-                    || format!("{}\n{}", summary.0, match claim {
-                        Some(r) => format!("Enough witnesses agree: could post {} evidence.", if r == web_result::HOLDS { "YES" } else { "NO" }),
-                        None => "Not enough agreeing, readable evidence to post right now.".into(),
-                    }),
-                    json!({"witnesses": summary.1, "claimable": claim.map(|r| if r == web_result::HOLDS { "yes" } else { "no" })}),
-                );
-                if !dry_run && claim.is_none() {
-                    bail!("nothing to post");
+            let mut posted = vec![];
+            let mut lines = vec![];
+            let mut claim_so_far = rec.as_ref().map(|r| r.claim);
+            let mut have = rec.as_ref().map(|r| r.evidence.len()).unwrap_or(0);
+            for (i, src) in sources.iter().enumerate() {
+                if have >= *sources_needed as usize || rec.as_ref().is_some_and(|r| r.complete || r.challenged || r.evidence.iter().any(|e| e.source as usize == i)) {
+                    continue;
                 }
-            } else if let Some((claim, sightings, signers)) = ev {
+                let g = attest::gather(&c.rpc, &c.http, &m, i as u8, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+                let summary = attest_summary(&g);
+                lines.push(format!("source {} ({}):\n{}", i + 1, render::host_of(&src.url), summary.0));
+                let Some((claim, sightings, signers)) = attest::evidence(&m, i as u8, &g, now) else { continue };
+                if claim_so_far.is_some_and(|c0| c0 != claim) {
+                    lines.push(format!("source {} shows the opposite of the claim already posted: a challenge (predicant challenge) would void the market", i + 1));
+                    continue;
+                }
+                if dry_run {
+                    lines.push(format!("  could post {} evidence from source {}", if claim == web_result::HOLDS { "YES" } else { "NO" }, i + 1));
+                    claim_so_far = Some(claim);
+                    have += 1;
+                    continue;
+                }
                 let kp = c.signer()?;
                 let k = MarketKeys::from_market(key, &m);
-                let Rule::WebProof { url, .. } = &m.rule else { unreachable!() };
-                let s = c.send(vec![ix::observe_web(&k, url, &kp.pubkey(), claim, sightings, &signers)], &kp, &[]).await?;
-                c.out(
-                    || format!("{}\nPosted {} evidence.\n{}", summary.0, if claim == web_result::HOLDS { "YES" } else { "NO" }, sent_line(&s)),
-                    json!({"witnesses": summary.1, "posted": if claim == web_result::HOLDS { "yes" } else { "no" }, "tx": sent_json(&s)}),
-                );
+                let s = c.send(vec![ix::observe_web(&k, &src.url, i as u8, &kp.pubkey(), claim, sightings, &signers)], &kp, &[]).await?;
+                lines.push(format!("  posted {} evidence from source {}\n{}", if claim == web_result::HOLDS { "YES" } else { "NO" }, i + 1, sent_line(&s)));
+                posted.push(json!({"source": i, "claim": if claim == web_result::HOLDS { "yes" } else { "no" }, "tx": sent_json(&s)}));
+                claim_so_far = Some(claim);
+                have += 1;
+            }
+            let complete = have >= *sources_needed as usize;
+            c.out(
+                || format!("{}\n{} of {} needed sources {}.", lines.join("\n"), have, sources_needed, if complete { "have shown the claim" } else { "so far" }),
+                json!({"posted": posted, "sources_shown": have, "sources_needed": sources_needed, "complete": complete}),
+            );
+            if posted.is_empty() && !dry_run && have == 0 {
+                bail!("nothing to post");
             }
         }
         Cmd::Challenge { market } => {
@@ -1046,19 +1083,27 @@ async fn main() -> Result<()> {
             let (key, m) = c.load(&market).await?;
             let rec = c.rpc.account(&pda::web_proof(&key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data))
                 .ok_or_else(|| anyhow!("no evidence posted on this market"))?;
-            let g = attest::gather(&c.rpc, &c.http, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
-            let Rule::WebProof { url, .. } = &m.rule else { bail!("not a web-proof market") };
-            let Some((sightings, signers)) = attest::challenge(&m, &rec, &g) else {
-                bail!("{}\nnot enough witnesses saw the opposite within a minute of the claim's readings", attest_summary(&g).0);
+            let Rule::WebProof { sources, .. } = &m.rule else { bail!("not a web-proof market") };
+            let mut answers = vec![];
+            let mut sent = None;
+            for (i, src) in sources.iter().enumerate() {
+                let g = attest::gather(&c.rpc, &c.http, &m, i as u8, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+                answers.push(format!("source {} ({}):\n{}", i + 1, render::host_of(&src.url), attest_summary(&g).0));
+                if let Some((sightings, signers)) = attest::challenge(&m, &rec, i as u8, &g) {
+                    sent = Some(c.send(vec![ix::contradict_web(&MarketKeys::from_market(key, &m), &src.url, i as u8, &kp.pubkey(), sightings, &signers)], &kp, &[]).await?);
+                    break;
+                }
+            }
+            let Some(s) = sent else {
+                bail!("{}\nnot enough witnesses saw the opposite on any listed source within a minute of the claim's readings", answers.join("\n"));
             };
-            let s = c.send(vec![ix::contradict_web(&MarketKeys::from_market(key, &m), url, &kp.pubkey(), sightings, &signers)], &kp, &[]).await?;
             c.out(|| format!("Challenge posted: the market will settle INVALID.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
         }
         Cmd::PayWitnesses { market } => {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
-            let g = attest::gather(&c.rpc, &c.http, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
-            let paid = pay_witnesses(&c, &kp, &key, &m, &g).await?;
+            let gs = attest::gather_all(&c.rpc, &c.http, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let paid = pay_witnesses(&c, &kp, &key, &m, &gs).await?;
             c.out(|| format!("Paid {paid} witness(es)."), json!({"paid": paid}));
         }
         Cmd::Positions { owner } => {
@@ -1284,7 +1329,7 @@ fn price_open_words(m: &Market) -> String {
     let Rule::PythPrice { mint, expo, .. } = &m.rule else { return String::new() };
     let mut s = format!("\n  token mint {mint}");
     s += &if m.volume_checked_ts > 0 {
-        format!("\n  volume check passed {} (≥ {} a day; {})", render::fmt_time(m.volume_checked_ts), usd_whole(pm::MIN_DAILY_VOLUME_USD), pm::market_data_url(mint))
+        format!("\n  volume check passed {} (≥ {} a day; {})", render::fmt_time(m.volume_checked_ts), usd_whole(pm::MIN_DAILY_VOLUME_USD), (0..pm::PRICE_SOURCES).map(|i| render::host_of(&pm::market_data_url(mint, i))).collect::<Vec<_>>().join(" or "))
     } else {
         format!("\n  volume check not done yet (needs ≥ {} a day)", usd_whole(pm::MIN_DAILY_VOLUME_USD))
     };
@@ -1307,7 +1352,7 @@ fn price_open_json(m: &Market) -> Value {
         "mint": mint.to_string(),
         "volume_checked_ts": m.volume_checked_ts,
         "min_daily_volume_usd": pm::MIN_DAILY_VOLUME_USD,
-        "volume_source": pm::market_data_url(mint),
+        "volume_sources": (0..pm::PRICE_SOURCES).map(|i| pm::market_data_url(mint, i)).collect::<Vec<_>>(),
         "open_price": m.open_price.to_string(),
         "open_price_display": if m.open_publish_time > 0 { Value::from(render::fmt_scaled(m.open_price as i128, *expo)) } else { Value::Null },
         "open_publish_time": m.open_publish_time,
@@ -1364,13 +1409,23 @@ async fn open_price_market(c: &Ctx, kp: &Keypair, key: &Pubkey) -> Result<Vec<St
     // 10 minutes the check stays valid.
     if m.volume_checked_ts == 0 || now - m.volume_checked_ts > pm::VOLUME_MAX_AGE_SECS - 180 {
         c.progress(&format!("2/4  Asking the {n} witnesses whether token {mint} trades at least {} a day…", usd_whole(pm::MIN_DAILY_VOLUME_USD)));
-        let g = attest::gather_price(&c.rpc, &c.http, &m, attest::PriceCheck::Volume, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
-        let (_, now) = c.clock().await?;
-        let summary = attest_summary(&g);
-        let Some((sightings, signers)) = volume_evidence(&g, k, now) else {
-            bail!("the volume check needs {k} witnesses showing at least {} of daily volume; they answered:\n{}", usd_whole(pm::MIN_DAILY_VOLUME_USD), summary.0);
+        // Any one of the fixed sources is enough (another stands in if one is down or rate-limited).
+        let mut found = None;
+        let mut answers = vec![];
+        for src in 0..pm::PRICE_SOURCES {
+            let g = attest::gather_price(&c.rpc, &c.http, &m, attest::PriceCheck::Volume, src, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let (_, now) = c.clock().await?;
+            let summary = attest_summary(&g);
+            answers.push(format!("source {} ({}):\n{}", src + 1, render::host_of(&pm::market_data_url(&mint, src)), summary.0));
+            if let Some(ev) = volume_evidence(&g, k, now) {
+                found = Some((src, ev, summary));
+                break;
+            }
+        }
+        let Some((src, (sightings, signers), summary)) = found else {
+            bail!("the volume check needs {k} witnesses showing at least {} of daily volume on one source; they answered:\n{}", usd_whole(pm::MIN_DAILY_VOLUME_USD), answers.join("\n"));
         };
-        let s = c.send(vec![ix::check_volume(key, &kp.pubkey(), sightings, &signers)], kp, &[]).await?;
+        let s = c.send(vec![ix::check_volume(key, &kp.pubkey(), src, sightings, &signers)], kp, &[]).await?;
         done.push(Step {
             line: format!("  volume check posted ({} witnesses)\n{}", signers.len(), sent_line(&s)),
             json: json!({"step": "check_volume", "witnesses": summary.1, "tx": sent_json(&s)}),
@@ -1384,7 +1439,6 @@ async fn open_price_market(c: &Ctx, kp: &Keypair, key: &Pubkey) -> Result<Vec<St
     let (_, now) = c.clock().await?;
     if m.open_publish_time == 0 || now - m.open_publish_time > pm::VOLUME_MAX_AGE_SECS - 60 {
         c.progress(&format!("3/4  Asking the witnesses for the token's price and recording Pyth's as the opening price…"));
-        let g = attest::gather_price(&c.rpc, &c.http, &m, attest::PriceCheck::Price, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
         let acct = client::pyth_account_for(&m.rule).ok_or_else(|| anyhow!("no known Pyth account for this feed"))?;
         let a = c.rpc.account(&acct).await?.ok_or_else(|| anyhow!("Pyth account {acct} not found"))?;
         let r = predicant::pyth::parse_price_update(&a.data).map_err(|_| anyhow!("{acct} is not a Pyth price update"))?;
@@ -1399,17 +1453,27 @@ async fn open_price_market(c: &Ctx, kp: &Keypair, key: &Pubkey) -> Result<Vec<St
         if r.price <= 0 || (r.conf as u128) * 10_000 > (max_conf_bps as u128) * (r.price as u128) {
             bail!("Pyth's confidence interval is wider than this market accepts right now; try again shortly");
         }
-        let summary = attest_summary(&g);
-        let Some((sightings, signers)) = price_evidence(&g, k, expo, r.price, r.publish_time) else {
+        let mut found = None;
+        let mut answers = vec![];
+        for src in 0..pm::PRICE_SOURCES {
+            let g = attest::gather_price(&c.rpc, &c.http, &m, attest::PriceCheck::Price, src, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let summary = attest_summary(&g);
+            answers.push(format!("source {} ({}):\n{}", src + 1, render::host_of(&pm::market_data_url(&mint, src)), summary.0));
+            if let Some(ev) = price_evidence(&g, k, expo, r.price, r.publish_time) {
+                found = Some((src, ev, summary));
+                break;
+            }
+        }
+        let Some((src, (sightings, signers), summary)) = found else {
             bail!(
-                "the opening price needs {k} witnesses whose price is within {}% of Pyth's {} (fetched within {} s of it); they answered:\n{}",
+                "the opening price needs {k} witnesses on one source whose price is within {}% of Pyth's {} (fetched within {} s of it); they answered:\n{}",
                 pm::MAX_PRICE_GAP_BPS as f64 / 100.0,
                 render::fmt_scaled(r.price as i128, r.expo),
                 pm::PRICE_WITNESS_WINDOW_SECS,
-                summary.0
+                answers.join("\n")
             );
         };
-        let s = c.send(vec![ix::record_open_price(key, &kp.pubkey(), &acct, sightings, &signers)], kp, &[]).await?;
+        let s = c.send(vec![ix::record_open_price(key, &kp.pubkey(), &acct, src, sightings, &signers)], kp, &[]).await?;
         done.push(Step {
             line: format!("  opening price {} recorded ({} witnesses agree)\n{}", render::fmt_scaled(r.price as i128, r.expo), signers.len(), sent_line(&s)),
             json: json!({"step": "record_open_price", "price_update": acct.to_string(), "pyth_price": r.price.to_string(), "pyth_publish_time": r.publish_time, "witnesses": summary.1, "tx": sent_json(&s)}),
@@ -1482,20 +1546,22 @@ fn attest_summary(g: &attest::Gathered) -> (String, Value) {
 
 /// Pay each listed witness that hasn't been paid for this market, using the
 /// readings just gathered (any result counts). Returns how many were paid.
-async fn pay_witnesses(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, g: &attest::Gathered) -> Result<usize> {
+async fn pay_witnesses(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, gs: &[attest::Gathered]) -> Result<usize> {
     if m.witness_budget == 0 {
         return Ok(0);
     }
     let k = MarketKeys::from_market(*key, m);
     let mut paid = 0;
-    for a in g.all_signed() {
-        if c.rpc.account(&pda::witness_pay_receipt(key, &a.address)).await?.is_some() {
+    let mut done: std::collections::HashSet<[u8; 20]> = std::collections::HashSet::new();
+    // A witness is paid once per market, for a reading of any listed source.
+    for (src, a) in gs.iter().enumerate().flat_map(|(i, g)| g.all_signed().into_iter().map(move |a| (i as u8, a))) {
+        if !done.insert(a.address) || c.rpc.account(&pda::witness_pay_receipt(key, &a.address)).await?.is_some() {
             continue;
         }
         let Some(w) = c.rpc.account(&pda::witness(&a.address)).await?.and_then(|x| predicant_sdk::decode_witness(&x.data)) else { continue };
         let ixs = vec![
             ix::create_ata_idempotent(&kp.pubkey(), &w.operator, &k.collateral_mint, &k.collateral_program),
-            ix::pay_witness(&k, &kp.pubkey(), a.address, &w.operator, a.result, a.sighting.clone()),
+            ix::pay_witness(&k, &kp.pubkey(), a.address, &w.operator, a.result, a.sighting.clone(), src),
         ];
         match c.send(ixs, kp, &[]).await {
             Ok(_) => paid += 1,
@@ -1587,26 +1653,44 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, a
         return Ok(());
     }
     asked.insert(*key, now);
-    let Rule::WebProof { url, .. } = &m.rule else { return Ok(()) };
-    let g = attest::gather(&c.rpc, &c.http, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+    let Rule::WebProof { sources, sources_needed, .. } = &m.rule else { return Ok(()) };
+    let gs = attest::gather_all(&c.rpc, &c.http, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
     let k = MarketKeys::from_market(*key, m);
-    if m.status == status::TRADING && !m.has_observation {
-        if let Some((claim, sightings, signers)) = attest::evidence(m, &g, now) {
-            let s = c.send(vec![ix::observe_web(&k, url, &kp.pubkey(), claim, sightings, &signers)], kp, &[]).await?;
-            println!("{}  posted {} evidence from {} witnesses ({} ms)", &key.to_string()[..8],
-                if claim == web_result::HOLDS { "YES" } else { "NO" }, signers.len(), s.confirmed_ms.unwrap_or(0));
+    let rec = c.rpc.account(&pda::web_proof(key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data));
+    let open_for_evidence = (m.status == status::TRADING && !m.has_observation)
+        || (m.status == status::OBSERVED && rec.as_ref().is_some_and(|r| !r.complete && !r.challenged));
+    if open_for_evidence {
+        // Post each source that shows the same claim, until enough agree.
+        let mut claim_so_far = rec.as_ref().map(|r| r.claim);
+        let mut have = rec.as_ref().map(|r| r.evidence.len()).unwrap_or(0);
+        for (i, g) in gs.iter().enumerate() {
+            if have >= *sources_needed as usize || rec.as_ref().is_some_and(|r| r.evidence.iter().any(|e| e.source as usize == i)) {
+                continue;
+            }
+            let Some((claim, sightings, signers)) = attest::evidence(m, i as u8, g, now) else { continue };
+            if claim_so_far.is_some_and(|c0| c0 != claim) {
+                continue;
+            }
+            let s = c.send(vec![ix::observe_web(&k, &sources[i].url, i as u8, &kp.pubkey(), claim, sightings, &signers)], kp, &[]).await?;
+            println!("{}  posted {} evidence from source {} ({} witnesses, {} ms)", &key.to_string()[..8],
+                if claim == web_result::HOLDS { "YES" } else { "NO" }, i + 1, signers.len(), s.confirmed_ms.unwrap_or(0));
+            claim_so_far = Some(claim);
+            have += 1;
         }
-    } else if m.status == status::OBSERVED {
-        if let Some(rec) = c.rpc.account(&pda::web_proof(key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data)) {
-            if !rec.challenged {
-                if let Some((sightings, signers)) = attest::challenge(m, &rec, &g) {
-                    c.send(vec![ix::contradict_web(&k, url, &kp.pubkey(), sightings, &signers)], kp, &[]).await?;
-                    println!("{}  challenged the claim: {} witnesses saw the opposite", &key.to_string()[..8], signers.len());
+    }
+    if m.status == status::OBSERVED {
+        if let Some(rec) = rec.as_ref().filter(|r| !r.challenged) {
+            // Any listed source showing the opposite voids the claim.
+            for (i, g) in gs.iter().enumerate() {
+                if let Some((sightings, signers)) = attest::challenge(m, rec, i as u8, g) {
+                    c.send(vec![ix::contradict_web(&k, &sources[i].url, i as u8, &kp.pubkey(), sightings, &signers)], kp, &[]).await?;
+                    println!("{}  challenged the claim: {} witnesses saw the opposite on source {}", &key.to_string()[..8], signers.len(), i + 1);
+                    break;
                 }
             }
         }
     }
-    let paid = pay_witnesses(c, kp, key, m, &g).await?;
+    let paid = pay_witnesses(c, kp, key, m, &gs).await?;
     if paid > 0 {
         println!("{}  paid {paid} witness(es)", &key.to_string()[..8]);
     }
