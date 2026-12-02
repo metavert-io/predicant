@@ -95,11 +95,11 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
         Rule::Question { .. } => return err!(PredicantError::QuestionsRetired),
         Rule::WebProof { url, check, witnesses, threshold, max_age_secs } => {
             require!(
-                url.starts_with("https://") && url.len() <= 200 && !url.chars().any(|c| c.is_whitespace()),
+                url.len() <= 200 && !url.chars().any(|c| c.is_whitespace()) && url_host(url).is_some(),
                 PredicantError::BadRule
             );
             match check {
-                WebCheck::TextContains { text } => require!(!text.is_empty() && text.len() <= 96, PredicantError::BadRule),
+                WebCheck::TextContains { text, .. } => require!(!text.trim().is_empty() && text.len() <= 96, PredicantError::BadRule),
                 WebCheck::JsonEquals { pointer, value } => {
                     require!(pointer.is_empty() || pointer.starts_with('/'), PredicantError::BadRule);
                     require!(!value.is_empty() && value.len() <= 96, PredicantError::BadRule);

@@ -12,6 +12,7 @@ use crate::state::*;
 pub const MAX_STATEMENT_AGE_SECS: u32 = 600;
 
 #[derive(Accounts)]
+#[instruction(host_hash: [u8; 32])]
 pub struct ObserveWeb<'info> {
     #[account(mut)]
     pub observer: Signer<'info>,
@@ -22,12 +23,19 @@ pub struct ObserveWeb<'info> {
         seeds = [WebProofRecord::SEED, market.key().as_ref()], bump,
     )]
     pub record: Box<Account<'info, WebProofRecord>>,
+    /// The source's integrity record (host of the market's URL).
+    #[account(
+        init_if_needed, payer = observer, space = 8 + WebSource::INIT_SPACE,
+        seeds = [WebSource::SEED, host_hash.as_ref()], bump,
+    )]
+    pub source: Box<Account<'info, WebSource>>,
     pub system_program: Program<'info, System>,
     // remaining_accounts: the Witness account of each signer, in signature order (writable)
 }
 
 pub fn observe_web<'info>(
     ctx: Context<'info, ObserveWeb<'info>>,
+    host_hash_arg: [u8; 32],
     extracted: String,
     sightings: Vec<Sighting>,
 ) -> Result<()> {
@@ -47,6 +55,8 @@ pub fn observe_web<'info>(
         m.created_ts
     };
     require!(extracted.len() <= 96, PredicantError::StatementMismatch);
+    let host = url_host(&url).ok_or(PredicantError::BadRule)?;
+    require!(host_hash(&host) == host_hash_arg, PredicantError::StatementMismatch);
     require!(sightings.len() <= witnesses.len(), PredicantError::NotEnoughWitnesses);
     require!(ctx.remaining_accounts.len() == sightings.len(), PredicantError::NotEnoughWitnesses);
     let age_limit = max_age.min(MAX_STATEMENT_AGE_SECS) as i64;
@@ -71,7 +81,7 @@ pub fn observe_web<'info>(
             http_status: s.http_status,
             content_sha256: s.content_sha256,
             extracted: extracted.clone(),
-            holds: true,
+            result: web_result::HOLDS,
         };
         let address = crypto::recover_address(&statement_digest(&statement)?, &s.signature)?;
         require!(witnesses.contains(&address), PredicantError::NotEnoughWitnesses);
@@ -87,6 +97,17 @@ pub fn observe_web<'info>(
         recorded.push(WitnessSighting { address, sighting: *s });
     }
     require!(recorded.len() >= threshold as usize, PredicantError::NotEnoughWitnesses);
+
+    let src = &mut ctx.accounts.source;
+    if src.first_seen_slot == 0 {
+        src.host = host.clone();
+        src.bump = ctx.bumps.source;
+        src.first_seen_slot = clock.slot;
+    }
+    src.last_seen_slot = clock.slot;
+    src.proofs = src.proofs.saturating_add(1);
+    src.sightings[web_result::HOLDS as usize] =
+        src.sightings[web_result::HOLDS as usize].saturating_add(recorded.len() as u64);
 
     let r = &mut ctx.accounts.record;
     r.market = market_key;

@@ -28,6 +28,8 @@ solana-keypair = "3"
 solana-signer = "3"
 k256 = { version = "0.13", features = ["ecdsa"] }
 sha3 = "0.10"
+unicode-normalization = "0.1"
+encoding_rs = "0.8"
 
 [dev-dependencies]
 litesvm = "0.15.0"

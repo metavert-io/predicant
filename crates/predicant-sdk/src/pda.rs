@@ -54,3 +54,17 @@ pub fn witness(address: &[u8; 20]) -> Pubkey {
 pub fn web_proof(market: &Pubkey) -> Pubkey {
     by_market(b"webproof", market)
 }
+
+/// A web source's integrity record: keyed by the SHA-256 of its lowercased host.
+pub fn web_source(host: &str) -> Pubkey {
+    let h = predicant::state::host_hash(&host.to_ascii_lowercase());
+    Pubkey::find_program_address(&[b"source", &h], &PROGRAM_ID).0
+}
+
+pub fn receipt(key: &[u8; 32]) -> Pubkey {
+    Pubkey::find_program_address(&[b"receipt", key], &PROGRAM_ID).0
+}
+
+pub fn retraction_receipt(market: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[b"receipt", b"retraction", market.as_ref()], &PROGRAM_ID).0
+}

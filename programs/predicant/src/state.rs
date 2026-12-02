@@ -75,10 +75,16 @@ pub enum Rule {
 /// always give the same answer.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
 pub enum WebCheck {
-    /// The response body contains this exact text (case-sensitive, UTF-8).
+    /// The response contains `text`. `visible`: match against the page as a
+    /// reader sees it (scripts and styles removed, tags stripped, entities
+    /// decoded, whitespace collapsed); otherwise against the raw body. Both are
+    /// Unicode-NFC normalised. `case_insensitive`: compare after Unicode
+    /// lowercasing.
     TextContains {
         #[max_len(96)]
         text: String,
+        visible: bool,
+        case_insensitive: bool,
     },
     /// The body is JSON and the value at `pointer` (RFC 6901) equals `value`,
     /// itself a JSON literal: `"announced"`, `true`, `3`, `null`.
@@ -96,7 +102,22 @@ pub enum WebCheck {
         cmp: Cmp,
         value: i64,
         decimals: u8,
+        /// Also accept a JSON string holding a plain decimal number ("12.50").
+        allow_string: bool,
     },
+}
+
+/// What a witness found when it applied a check.
+pub mod web_result {
+    /// The check held.
+    pub const HOLDS: u8 = 1;
+    /// The page parsed and the check did not hold.
+    pub const DOES_NOT_HOLD: u8 = 2;
+    /// The page could not be read the way the check needs (not JSON, duplicate
+    /// keys, pointer missing, wrong type, not a plain number...).
+    pub const MALFORMED: u8 = 3;
+    /// The fetch failed (error status, timeout, too large, not text).
+    pub const FETCH_FAILED: u8 = 4;
 }
 
 /// What a witness signs: the exact request, what it found and when.
@@ -114,8 +135,8 @@ pub struct WebStatement {
     /// The value found (JSON checks) or the matched text (text checks).
     #[max_len(96)]
     pub extracted: String,
-    /// Whether the check held.
-    pub holds: bool,
+    /// One of `web_result::*`. Only HOLDS can settle a market YES.
+    pub result: u8,
 }
 
 impl WebStatement {
@@ -189,6 +210,56 @@ pub struct WebProofRecord {
 
 impl WebProofRecord {
     pub const SEED: &'static [u8] = b"webproof";
+}
+
+/// Public integrity record of a web source (one per host), moved only by
+/// witness-signed evidence.
+#[account]
+#[derive(InitSpace)]
+pub struct WebSource {
+    #[max_len(100)]
+    pub host: String,
+    pub bump: u8,
+    /// Markets settled YES by proofs from this source.
+    pub proofs: u64,
+    /// Reported witness sightings, indexed by `web_result::*` (index 0 unused).
+    pub sightings: [u64; 5],
+    /// Two registered witnesses, fetching within a minute, saw different things.
+    pub disagreements: u64,
+    /// After a market settled YES, a witness later found the value gone or changed.
+    pub retractions: u64,
+    pub first_seen_slot: u64,
+    pub last_seen_slot: u64,
+}
+
+impl WebSource {
+    pub const SEED: &'static [u8] = b"source";
+}
+
+/// Marks a piece of evidence as already counted (one account per statement).
+#[account]
+#[derive(InitSpace)]
+pub struct Receipt {
+    pub bump: u8,
+}
+
+impl Receipt {
+    pub const SEED: &'static [u8] = b"receipt";
+}
+
+/// Host of an https URL, lowercased: what a WebSource is keyed by.
+pub fn url_host(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    let host = host.split(':').next()?;
+    if host.is_empty() || host.contains('@') || host.len() > 100 {
+        return None;
+    }
+    Some(host.to_ascii_lowercase())
+}
+
+pub fn host_hash(host: &str) -> [u8; 32] {
+    solana_sha256_hasher::hash(host.as_bytes()).to_bytes()
 }
 
 /// The part of a market that defines *what is being predicted*. Its hash is the

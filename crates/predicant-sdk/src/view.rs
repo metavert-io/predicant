@@ -58,11 +58,14 @@ pub fn rule_json(rule: &Rule) -> Value {
 
 pub fn check_json(c: &crate::WebCheck) -> Value {
     match c {
-        crate::WebCheck::TextContains { text } => json!({"type": "text_contains", "text": text}),
-        crate::WebCheck::JsonEquals { pointer, value } => json!({"type": "json_equals", "pointer": pointer, "value": value}),
-        crate::WebCheck::JsonNumber { pointer, cmp, value, decimals } => {
-            json!({"type": "json_number", "pointer": pointer, "cmp": cmp_name(*cmp), "value": value, "decimals": decimals})
+        crate::WebCheck::TextContains { text, visible, case_insensitive } => {
+            json!({"type": "text_contains", "text": text, "visible": visible, "case_insensitive": case_insensitive})
         }
+        crate::WebCheck::JsonEquals { pointer, value } => json!({"type": "json_equals", "pointer": pointer, "value": value}),
+        crate::WebCheck::JsonNumber { pointer, cmp, value, decimals, allow_string } => json!({
+            "type": "json_number", "pointer": pointer, "cmp": cmp_name(*cmp), "value": value, "decimals": decimals,
+            "allow_string": allow_string,
+        }),
     }
 }
 
@@ -88,15 +91,22 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
         Rule::Question { .. } => format!("rule        retired_question\nresult      INVALID after {close} (every token pays 0.5)"),
         Rule::WebProof { url, check, witnesses, threshold, max_age_secs } => {
             let check_line = match check {
-                crate::WebCheck::TextContains { text } => format!("body contains {:?}", text),
+                crate::WebCheck::TextContains { text, visible, case_insensitive } => format!(
+                    "{}({}) contains {:?}",
+                    if *case_insensitive { "lowercase" } else { "nfc" },
+                    if *visible { "visible_text(body)" } else { "body" },
+                    text
+                ),
                 crate::WebCheck::JsonEquals { pointer, value } => format!("json_pointer({pointer:?}) == {value}"),
-                crate::WebCheck::JsonNumber { pointer, cmp, value, decimals } => format!(
-                    "fixed_point(json_pointer({pointer:?}), {decimals}) {} {value}",
+                crate::WebCheck::JsonNumber { pointer, cmp, value, decimals, allow_string } => format!(
+                    "fixed_point({}(json_pointer({pointer:?})), {decimals}) {} {value}",
+                    if *allow_string { "number_or_numeric_string" } else { "number" },
                     render::cmp_symbol(*cmp)
                 ),
             };
             format!(
-                "rule        web_proof\nrequest     GET {url}  (no cookies, no redirects)\ncheck       http_status in 200..299 and {check_line}\nwitnesses   {threshold} of {}:\n{}\nwindow      fetched_at >= {}, posted before {close},\n            posted_at - fetched_at <= {max_age_secs}s\nYES  iff    a statement satisfying check is signed by >= {threshold} listed witnesses\n            that are registered, staked and not unbonding when it is posted\nNO          otherwise, at {close}",
+                "rule        web_proof\nrequest     GET {url}  (no cookies, no redirects)\ncheck       strict_parse(body) and http_status in 200..299 and {check_line}
+            (malformed or failed fetches never count as YES)\nwitnesses   {threshold} of {}:\n{}\nwindow      fetched_at >= {}, posted before {close},\n            posted_at - fetched_at <= {max_age_secs}s\nYES  iff    a statement satisfying check is signed by >= {threshold} listed witnesses\n            that are registered, staked and not unbonding when it is posted\nNO          otherwise, at {close}",
                 witnesses.len(),
                 witnesses.iter().map(|w| format!("              {}", crate::witness::address_hex(w))).collect::<Vec<_>>().join("\n"),
                 render::fmt_time(created_ts),

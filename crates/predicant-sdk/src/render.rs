@@ -102,9 +102,9 @@ pub fn host_of(url: &str) -> String {
 
 pub fn check_short(c: &crate::WebCheck) -> String {
     match c {
-        crate::WebCheck::TextContains { text } => format!("page shows \"{text}\""),
+        crate::WebCheck::TextContains { text, .. } => format!("page shows \"{text}\""),
         crate::WebCheck::JsonEquals { pointer, value } => format!("{pointer} = {value}"),
-        crate::WebCheck::JsonNumber { pointer, cmp, value, decimals } => {
+        crate::WebCheck::JsonNumber { pointer, cmp, value, decimals, .. } => {
             format!("{pointer} {} {}", cmp_symbol(*cmp), fmt_scaled(*value as i128, -(*decimals as i32)))
         }
     }
@@ -113,12 +113,17 @@ pub fn check_short(c: &crate::WebCheck) -> String {
 /// The check in words.
 pub fn check_text(c: &crate::WebCheck) -> String {
     match c {
-        crate::WebCheck::TextContains { text } => format!("the page contains the exact text \"{text}\" (case-sensitive)"),
+        crate::WebCheck::TextContains { text, visible, case_insensitive } => format!(
+            "the page {} contains the text \"{text}\" ({})",
+            if *visible { "as a reader sees it (scripts, styles and tags removed)" } else { "source" },
+            if *case_insensitive { "ignoring case" } else { "case-sensitive" }
+        ),
         crate::WebCheck::JsonEquals { pointer, value } => {
-            format!("the response is JSON and the value at {pointer} is exactly {value}")
+            format!("the response is strict JSON and the value at {pointer} is exactly {value}")
         }
-        crate::WebCheck::JsonNumber { pointer, cmp, value, decimals } => format!(
-            "the response is JSON and the number at {pointer} is {} {}",
+        crate::WebCheck::JsonNumber { pointer, cmp, value, decimals, allow_string } => format!(
+            "the response is strict JSON and the number at {pointer}{} is {} {}",
+            if *allow_string { " (a JSON number, or a string holding a plain decimal)" } else { " (a JSON number)" },
             cmp_words(*cmp),
             fmt_scaled(*value as i128, -(*decimals as i32))
         ),

@@ -374,20 +374,91 @@ pub fn slash_witness(
 /// addresses in the same order as `sightings`.
 pub fn observe_web(
     market: &Pubkey,
+    url: &str,
     observer: &Pubkey,
     extracted: &str,
     sightings: Vec<predicant::state::Sighting>,
     signers: &[[u8; 20]],
 ) -> Instruction {
+    let host = predicant::state::url_host(url).expect("https URL");
     let mut metas = acc::ObserveWeb {
         observer: *observer,
         market: *market,
         record: pda::web_proof(market),
+        source: pda::web_source(&host),
         system_program: system_program::ID,
     }
     .to_account_metas(None);
     for s in signers {
         metas.push(AccountMeta::new(pda::witness(s), false));
     }
-    ix(metas, data::ObserveWeb { extracted: extracted.into(), sightings }.data())
+    ix(metas, data::ObserveWeb { host_hash: predicant::state::host_hash(&host), extracted: extracted.into(), sightings }.data())
+}
+
+fn source_of(url: &str) -> (Pubkey, [u8; 32]) {
+    let host = predicant::state::url_host(url).expect("https URL");
+    (pda::web_source(&host), predicant::state::host_hash(&host))
+}
+
+/// Count one witness-signed sighting of a source.
+pub fn report_source(reporter: &Pubkey, statement: crate::WebStatement, sig: [u8; 65], witness: &[u8; 20]) -> Instruction {
+    let (source, host_hash) = source_of(&statement.url);
+    let digest = crate::witness::statement_digest(&statement);
+    ix(
+        acc::ReportSource {
+            reporter: *reporter,
+            witness: pda::witness(witness),
+            source,
+            receipt: pda::receipt(&digest),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data::ReportSource { host_hash, digest, statement, sig }.data(),
+    )
+}
+
+/// Two registered witnesses saw different things within a minute.
+pub fn report_disagreement(
+    reporter: &Pubkey,
+    a: crate::WebStatement,
+    sig_a: [u8; 65],
+    witness_a: &[u8; 20],
+    b: crate::WebStatement,
+    sig_b: [u8; 65],
+    witness_b: &[u8; 20],
+) -> Instruction {
+    let (source, host_hash) = source_of(&a.url);
+    let (da, db) = (crate::witness::statement_digest(&a), crate::witness::statement_digest(&b));
+    let (lo, hi) = if da <= db { (da, db) } else { (db, da) };
+    let pair = crate::witness::keccak(&[&lo, &hi]);
+    ix(
+        acc::ReportDisagreement {
+            reporter: *reporter,
+            witness_a: pda::witness(witness_a),
+            witness_b: pda::witness(witness_b),
+            source,
+            receipt: pda::receipt(&pair),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data::ReportDisagreement { host_hash, pair, a, sig_a, b, sig_b }.data(),
+    )
+}
+
+/// After a market settled YES, the value that settled it is gone or changed.
+pub fn report_retraction(reporter: &Pubkey, market: &Pubkey, statement: crate::WebStatement, sig: [u8; 65], witness: &[u8; 20]) -> Instruction {
+    let (source, host_hash) = source_of(&statement.url);
+    ix(
+        acc::ReportRetraction {
+            reporter: *reporter,
+            market: *market,
+            record: pda::web_proof(market),
+            witness: pda::witness(witness),
+            source,
+            receipt: pda::retraction_receipt(market),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data::ReportRetraction { host_hash, statement, sig }.data(),
+    )
 }

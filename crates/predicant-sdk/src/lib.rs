@@ -5,6 +5,7 @@
 //! address, build every instruction, decode every account, quote a batch with
 //! the same code the program runs, and render a market's rule in plain words.
 
+pub mod check;
 pub mod client;
 pub mod events;
 pub mod feeds;
@@ -24,6 +25,11 @@ pub use predicant::state::{
     Sighting, WebProofRecord, WebStatement, Witness,
 };
 pub use predicant::ID as PROGRAM_ID;
+
+/// Web-proof types the check engine uses.
+pub mod state_web {
+    pub use predicant::state::{web_result, Cmp, WebCheck};
+}
 
 use anchor_lang::prelude::Pubkey;
 use anchor_lang::{AccountDeserialize, Discriminator};

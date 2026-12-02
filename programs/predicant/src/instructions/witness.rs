@@ -160,7 +160,7 @@ pub fn slash_witness(
         PredicantError::NoEquivocation
     );
     require!(
-        a.holds != b.holds || a.content_sha256 != b.content_sha256 || a.extracted != b.extracted
+        a.result != b.result || a.content_sha256 != b.content_sha256 || a.extracted != b.extracted
             || a.http_status != b.http_status,
         PredicantError::NoEquivocation
     );

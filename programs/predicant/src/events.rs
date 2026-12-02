@@ -136,3 +136,31 @@ pub struct WebProven {
     pub signers: Vec<[u8; 20]>,
     pub by: Pubkey,
 }
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct SourceReported {
+    pub source: Pubkey,
+    pub host: String,
+    pub witness: [u8; 20],
+    pub result: u8,
+    pub fetched_at: i64,
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct SourceDisagreement {
+    pub source: Pubkey,
+    pub host: String,
+    pub witness_a: [u8; 20],
+    pub witness_b: [u8; 20],
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct SourceRetraction {
+    pub source: Pubkey,
+    pub host: String,
+    pub market: Pubkey,
+    pub witness: [u8; 20],
+}

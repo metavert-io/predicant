@@ -154,10 +154,45 @@ pub mod predicant {
     /// by enough of its listed witnesses. The market then settles YES.
     pub fn observe_web<'info>(
         ctx: Context<'info, ObserveWeb<'info>>,
+        host_hash: [u8; 32],
         extracted: String,
         sightings: Vec<state::Sighting>,
     ) -> Result<()> {
-        web::observe_web(ctx, extracted, sightings)
+        web::observe_web(ctx, host_hash, extracted, sightings)
+    }
+
+    /// Count a witness-signed sighting of a web source (once per statement).
+    pub fn report_source<'info>(
+        ctx: Context<'info, ReportSource<'info>>,
+        host_hash: [u8; 32],
+        digest: [u8; 32],
+        statement: state::WebStatement,
+        sig: [u8; 65],
+    ) -> Result<()> {
+        source::report_source(ctx, host_hash, digest, statement, sig)
+    }
+
+    /// Two registered witnesses saw different things from the same source within a minute.
+    pub fn report_disagreement<'info>(
+        ctx: Context<'info, ReportDisagreement<'info>>,
+        host_hash: [u8; 32],
+        pair: [u8; 32],
+        a: state::WebStatement,
+        sig_a: [u8; 65],
+        b: state::WebStatement,
+        sig_b: [u8; 65],
+    ) -> Result<()> {
+        source::report_disagreement(ctx, host_hash, pair, a, sig_a, b, sig_b)
+    }
+
+    /// After a market settled YES, the source no longer shows what settled it.
+    pub fn report_retraction<'info>(
+        ctx: Context<'info, ReportRetraction<'info>>,
+        host_hash: [u8; 32],
+        statement: state::WebStatement,
+        sig: [u8; 65],
+    ) -> Result<()> {
+        source::report_retraction(ctx, host_hash, statement, sig)
     }
 
     /// Creator takes fees, and after settlement any collateral beyond what winners can claim.
