@@ -111,14 +111,12 @@ A market is made from an event (a rule plus a close time) and parameters chosen 
 
 The parameters are the liquidity b, the opening price, the trading-fee rate, the batch length (at least 5 slots), the challenge window, a keeper bounty, an optional vault cap, a placement fee per order with a clearing reward, and for web markets a fee per witness.
 
-There are two live rule types. A price rule names a token that trades on Solana (its mint), the Pyth feed that prices it, and one of three questions about the price at close: is it above (or below) a level; has it moved at least some percentage from the market's opening price, up or down; or does it fall inside a range. A web-proof rule names one to three public sources, each a URL with its own check (a JSON pointer with a test, or text that must appear after a marker), how many of those sources must agree, a list of witnesses, a threshold and a mode:
+There are two rule types. A price rule names a token that trades on Solana (its mint), the Pyth feed that prices it, and one of three questions about the price at close: is it above (or below) a level; has it moved at least some percentage from the market's opening price, up or down; or does it fall inside a range. A web-proof rule names one to three public sources, each a URL with its own check (a JSON pointer with a test, or text that must appear after a marker), how many of those sources must agree, a list of witnesses, a threshold and a mode:
 
 - In _final result_ mode, the outcome is whatever the source shows once it is final. The page must pass a guard (a game's status field reading "Final," for example) or contain a marker, and readings from before an `observe_after` time don't count.
 - In _before deadline_ mode, the answer is YES if the condition held at any moment before close, and NO only after close, once every YES reading has had time to be posted.
 
 Each market also names its collateral, the token it is funded and paid out in. Any standard SPL token works, because the protocol has no reason to care, but the reference app creates markets in USDC (on devnet, a test dollar called pUSDC), and it warns you when a market is settled in anything that isn't a known dollar stablecoin, since a payout in a volatile token can gain or lose value by itself.
-
-Two older types are retired. Token-balance and token-supply markets could be staged around the reading inside one transaction bundle, and question markets decided by votes were exactly the kind of decider this design removes. Existing ones still settle; new ones can't be created.
 
 ### 4.2 Pricing
 
@@ -328,6 +326,10 @@ What would you want a market like this to settle?
 - [Blockchain Games: Myths and Realities](https://meditations.metavert.io/p/blockchain-games-myths-and-realities-fe45bc05942b): what blockchains are actually good for, which is letting people exchange value without central gatekeepers.
 - [Zero Trust Architecture](https://doi.org/10.6028/NIST.SP.800-207) (Rose, Borchert, Mitchell and Connelly, NIST 2020). The definition of zero trust this paper borrows.
 - [The High-Frequency Trading Arms Race](https://doi.org/10.1093/qje/qjv027) (Budish, Cramton and Shim, QJE 2015). The case for frequent batch auctions.
+
+## Reference Implementation
+
+The reference implementation of Predicant is open source at [github.com/metavert-io/predicant](https://github.com/metavert-io/predicant): the Solana program, the Rust SDK and CLI, the gateway, the witness service and the web app this paper is published in.
 
 ## References
 
