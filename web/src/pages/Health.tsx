@@ -5,6 +5,7 @@ import { ErrorNote, ExplorerLink, Skeleton, Stat } from "../components/bits";
 import { config } from "../lib/config";
 import { useData } from "../lib/data";
 import { ago, buckets, count, HealthDetail, PROCESS_NAMES } from "../lib/health";
+import { pollVisible } from "../lib/visible";
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 const clock = (ts: number) => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -82,8 +83,8 @@ export function HealthPage() {
   }, []);
   useEffect(() => {
     void load();
-    const t = setInterval(load, 30_000);
-    return () => clearInterval(t);
+    const stopPoll = pollVisible(load, 30_000);
+    return () => stopPoll();
   }, [load]);
 
   const plan = h?.rpc.plan;

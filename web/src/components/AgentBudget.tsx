@@ -42,6 +42,7 @@ import { CodeBlock, CopyButton } from "./CodeBlock";
 import { useDialog } from "./Dialog";
 import { FinalityTimer } from "./tx";
 import { CASH } from "../lib/cash";
+import { pollVisible } from "../lib/visible";
 
 const DECIMALS = 6;
 /** Longest single approval the passkey may give an agent; extending later starts a new window. */
@@ -143,8 +144,8 @@ export function AgentBudget() {
 
   useEffect(() => {
     void refresh();
-    const t = setInterval(() => void refresh(), 15_000);
-    return () => clearInterval(t);
+    const stopPoll = pollVisible(() => void refresh(), 15_000);
+    return () => stopPoll();
   }, [refresh]);
   useEffect(() => {
     if (kind !== "mock") void measureSlotSeconds(connection).then(setSlotSecs);

@@ -18,6 +18,7 @@ import { marketTradingEnd } from "../lib/constants";
 import { settledInvalidWords } from "../lib/invalid";
 import { CardPosition, SettledMine, useMyPositions } from "../components/MyPosition";
 import { holds, isMine, type MyPosition } from "../lib/mypositions";
+import { pollVisible } from "../lib/visible";
 
 /** Settled markets listed before "Show all". */
 const SETTLED_FIRST = 6;
@@ -185,10 +186,10 @@ function useOpenPositions(): number | null | undefined {
           if (live) setN((v) => (v === undefined ? null : v));
         });
     void load();
-    const t = setInterval(load, 60_000);
+    const stopPoll = pollVisible(load, 60_000);
     return () => {
       live = false;
-      clearInterval(t);
+      stopPoll();
     };
   }, [totals]);
   return n;
