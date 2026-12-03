@@ -3,6 +3,7 @@ import { ReactNode, useCallback, useEffect, useState } from "react";
 import { ErrorNote, Skeleton } from "../components/bits";
 import { config } from "../lib/config";
 import { useData } from "../lib/data";
+import { pollVisible } from "../lib/visible";
 
 /** A distribution from GET /v1/stats. */
 interface Dist {
@@ -68,8 +69,8 @@ export function PilotPage() {
   }, []);
   useEffect(() => {
     void load();
-    const t = setInterval(load, 30_000);
-    return () => clearInterval(t);
+    const stopPoll = pollVisible(load, 30_000);
+    return () => stopPoll();
   }, [load]);
 
   const rows = (f: (s: Section) => ReactNode) => ({ ours: stats ? f(stats.ours) : "…", others: stats ? f(stats.others) : "…" });
