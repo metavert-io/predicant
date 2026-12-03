@@ -396,7 +396,7 @@ there and reads only newer transactions from the chain. A wallet's token
 balances are kept until an event names the wallet. The bots on the same machine
 (keeper, market maker, swarm) use a JSON-RPC endpoint the gateway serves on
 localhost. It answers from memory what memory covers, keeps wallet accounts
-(token, SOL, Swig) for up to a minute until a bot's transaction or an event
+(token, SOL, Swig) for up to five minutes until a bot's transaction or an event
 names them, and passes the rest on, counted per bot. Idle cost no longer grows
 with the number of browsers or bots.
 

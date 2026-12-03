@@ -180,6 +180,8 @@ pub struct AppState {
     pub limits: crate::limits::Limits,
     /// The last /v1/stats answer and when it was computed.
     pub stats_memo: Mutex<Option<(Instant, serde_json::Value)>>,
+    /// The last /v1/feeds answer and when it was read.
+    pub feeds_memo: Mutex<Option<(Instant, serde_json::Value)>>,
     /// The program's transactions as they land (WebSocket).
     pub feed: crate::feed::Feed,
     /// Wallets' token accounts, kept until the wallet does something.
@@ -208,6 +210,7 @@ impl AppState {
             explainer: Default::default(),
             limits: Default::default(),
             stats_memo: Mutex::new(None),
+            feeds_memo: Mutex::new(None),
             feed: Default::default(),
             wallet_cache: Default::default(),
             local_memo: Default::default(),

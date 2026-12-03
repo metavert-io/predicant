@@ -9,7 +9,7 @@
 //! is passed on to the RPC provider and counted as `<name>><method>`.
 //!
 //! Wallet accounts the gateway doesn't follow (token accounts, wallets' SOL, Swig
-//! wallets: what the swarm reads every tick) are kept for up to a minute. One is
+//! wallets: what the swarm reads every tick) are kept for up to five minutes. One is
 //! dropped as soon as a bot here sends a transaction naming it, or an event names
 //! its owner; for half a minute after such a send it's always read from the provider.
 //!
@@ -48,8 +48,8 @@ const FRESH_WAIT: Duration = Duration::from_secs(5);
 /// the provider for this long after it's first asked about.
 const UNSEEN_GRACE: Duration = Duration::from_secs(20);
 use crate::state::SLOT_MS_ESTIMATE as SLOT_MS;
-/// The longest a wallet account (token, system, Swig) is kept.
-const WALLET_TTL: Duration = Duration::from_secs(60);
+/// The longest a wallet account (token, system, Swig) is kept (sends and events drop it sooner).
+const WALLET_TTL: Duration = Duration::from_secs(300);
 /// After a bot sends a transaction naming an account, it's read from the provider for this long.
 const HOT_FOR: Duration = Duration::from_secs(30);
 
@@ -232,6 +232,10 @@ async fn handle(State(st): State<Shared>, Path(name): Path<String>, body: Bytes)
     if method == "sendTransaction" {
         if let Some(keys) = sent_keys(&params) {
             st.local_memo.sent(&keys);
+            // The gateway's own copies of those wallets (/v1/positions, MCP `positions`).
+            for k in &keys {
+                st.wallet_cache.touch(k);
+            }
         }
     }
     if let Some(result) = answer(&st, &name, method, &params).await {
