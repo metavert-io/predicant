@@ -315,6 +315,10 @@ input[type="range"] { width: 100%; accent-color: var(--p-accent); height: 28px; 
 .badge-art--blank { display: grid; place-items: center; border-radius: 999px; background: radial-gradient(circle at 35% 30%, color-mix(in oklab, var(--p-accent) 40%, var(--p-surface)), var(--p-surface) 70%); border: 1px solid var(--line-strong); color: var(--p-accent); font: 400 40px/1 var(--font-display); }
 .meter { height: 6px; border-radius: 99px; background: color-mix(in oklab, var(--p-ink) 9%, var(--p-bg)); overflow: hidden; }
 .meter > span { display: block; height: 100%; border-radius: inherit; background: var(--p-accent); transition: width 500ms var(--ease-enter); }
+/* The connected wallet's position: an accent edge on its market cards, a strip in the card, a banner on the market page. */
+.card--mine { border-color: color-mix(in oklab, var(--p-accent) 45%, var(--line)); }
+.mine-strip { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 10px 12px; border-radius: var(--r-md); background: color-mix(in oklab, var(--p-accent) 8%, transparent); border: 1px solid color-mix(in oklab, var(--p-accent) 28%, transparent); }
+.mine-banner { border-color: color-mix(in oklab, var(--p-accent) 45%, var(--line)); background: color-mix(in oklab, var(--p-accent) 5%, var(--p-surface)); }
 .gift-btn { overflow: visible; }
 .gift-ring { position: absolute; inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events: none; overflow: visible; }
 .gift-ring rect { fill: none; stroke-width: 2.5; stroke-linecap: round; }

@@ -62,12 +62,30 @@ export function report(name: string) {
 }
 
 /** A fetch for web3.js's Connection that counts each JSON-RPC call (and each 429). */
-export function countingFetch(inner: typeof fetch = fetch): typeof fetch {
+/** Whether an RPC address is on this machine (the gateway's localhost endpoint). */
+export function isLocalUrl(url: string): boolean {
+  return /^[a-z]+:\/\/(127\.0\.0\.1|localhost|\[::1\])([:/]|$)/i.test(url);
+}
+
+/** An RPC address's WebSocket address: https → wss, http → ws. */
+export function wsUrlOf(url: string): string {
+  return url.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+}
+
+/**
+ * fetch() that counts each JSON-RPC call. Calls to the gateway's localhost
+ * endpoint (`local`) are counted as `local:<method>`, which costs nothing here:
+ * the gateway answers them from memory or counts what it passes on.
+ */
+export function countingFetch(inner: typeof fetch = fetch, local = false): typeof fetch {
   return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     try {
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : null;
       const calls = Array.isArray(body) ? body : body ? [body] : [];
-      for (const c of calls) recordCall(typeof (c as { method?: unknown }).method === "string" ? (c as { method: string }).method : "?");
+      for (const c of calls) {
+        const m = typeof (c as { method?: unknown }).method === "string" ? (c as { method: string }).method : "?";
+        recordCall(local ? `local:${m}` : m);
+      }
     } catch {
       recordCall("?");
     }

@@ -9,6 +9,7 @@ import { matches, mergeTrades, newIds, shortList, SHORT_TRADES, TradeFilter, tra
 import type { MarketView, TradeSummary, TradeView } from "../lib/types";
 import { ExplorerLink, Hint } from "./bits";
 import { Modal } from "./Dialog";
+import { pollVisible } from "../lib/visible";
 
 export interface TradeFeed {
   /** Rows matching the filter, newest first. */
@@ -74,7 +75,7 @@ export function useTradeFeed({ market, kind, limit = 50, paused = false, summary
         setState("error");
         setError(e instanceof Error ? e.message : String(e));
       });
-    const t = setInterval(() => {
+    const stopPoll = pollVisible(() => {
       trades({ market, limit: 1 })
         .then((p) => alive && setSummary(p.summary))
         .catch(() => {
@@ -83,7 +84,7 @@ export function useTradeFeed({ market, kind, limit = 50, paused = false, summary
     }, summaryEveryMs);
     return () => {
       alive = false;
-      clearInterval(t);
+      stopPoll();
     };
   }, [trades, market, limit, epoch, summaryEveryMs]);
 
