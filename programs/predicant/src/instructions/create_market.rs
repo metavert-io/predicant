@@ -142,9 +142,11 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
             let f = n - *threshold as usize;
             require!(n >= 3 * f + 1, PredicantError::BadRule);
         }
-        // A balance or supply can be staged around the observation inside one
-        // bundle (move in, observe, move out); retired until a manipulation-
-        // resistant reading (e.g. a checkpoint) exists.
+        // A balance can be staged around the observation inside one bundle
+        // (anyone can move tokens in, observe, move them out): retired for
+        // good. A supply can be staged the same way by whoever controls the
+        // mint: retired until a manipulation-resistant reading exists.
+        // Existing markets of both kinds still observe and settle.
         Rule::TokenSupply { .. } | Rule::TokenBalance { .. } => return err!(PredicantError::TokenStateRetired),
         Rule::Question { .. } => return err!(PredicantError::QuestionsRetired),
         Rule::WebProof { sources, sources_needed, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {

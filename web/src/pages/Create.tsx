@@ -23,7 +23,7 @@ import type { MarketView, RuleKind, RuleView } from "../lib/types";
 import { MAX_FEE_RATE_BPS, MIN_PRICE_CHALLENGE_SLOTS, MIN_WEB_CHALLENGE_SLOTS, webRuleProblem, webRuleView } from "../lib/webproof";
 import { CASH } from "../lib/cash";
 
-/** Kinds a new market can have. Token balance and supply markets are retired (a bundle can stage the value around the reading). */
+/** Kinds a new market can have. Token supply markets are retired for now (a bundle can stage the supply around the reading). */
 type CreateKind = Extract<RuleKind, "pyth_price" | "web_proof">;
 
 const KINDS: Array<[CreateKind, string, string, ReactNode]> = [
@@ -252,7 +252,7 @@ export function CreatePage() {
               ))}
             </div>
             <p className="text-[13px] text-muted">
-              Token balance and supply markets are retired: a single transaction bundle could move the value in, read it and move it out. Existing ones still trade and settle.
+              Token supply markets are retired for now: a single transaction bundle could mint, read and burn around the reading. Existing ones still trade and settle.
             </p>
           </Step>
 

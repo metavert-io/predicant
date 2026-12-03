@@ -99,6 +99,10 @@ const ORDER_STATES = ["pending", "filled", "excluded", "claimed"] as const;
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Decoded = any;
 
+/** Token balance markets are gone: anyone can move tokens into an account around the reading. Existing ones still settle. */
+function retiredBalance(): never {
+  throw new Error("Token balance markets are retired; existing ones still trade and settle.");
+}
 const n = (x: BN | number | bigint | undefined | null): number => (x == null ? 0 : typeof x === "number" ? x : Number(x.toString()));
 const s = (x: BN | bigint): string => x.toString();
 const b64 = (bytes: readonly number[]) => Buffer.from(bytes).toString("base64");
@@ -1177,7 +1181,7 @@ export class ChainSource implements DataSource {
             : r.kind === "token_supply"
               ? { tokenSupply: { mint: new PublicKey(r.mint), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()) } }
               : r.kind === "token_balance"
-                ? { tokenBalance: { account: new PublicKey(r.account), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()) } }
+                ? retiredBalance()
                 : {
                     webProof: {
                       sources: r.sources.map((x) => ({ url: x.url, check: checkTo(x.check) })),

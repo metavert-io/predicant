@@ -76,8 +76,8 @@ mainnet.
 
 These kinds of market stay out of the default list, as far as the chain lets the app tell:
 
-- **Outcomes a participant can control.** A wallet balance or a token supply, which its owner or
-  issuer can move around the reading. A web page that the creator or a trader runs can't be detected
+- **Outcomes a participant can control.** A token supply, which its issuer can move around the
+  reading. A web page that the creator or a trader runs can't be detected
   from the chain: judge the source yourself.
 - **Panels with no room for a faulty witness** (f = 0), a single witness, or a panel where one
   operator or one server runs enough witnesses to settle.
