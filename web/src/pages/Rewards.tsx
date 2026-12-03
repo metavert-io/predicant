@@ -1,4 +1,4 @@
-import { ArrowSquareOut, CheckCircle, Fire, Gift, LockSimple, SealCheck } from "@phosphor-icons/react";
+import { ArrowSquareOut, CheckCircle, Gift, LockSimple, SealCheck } from "@phosphor-icons/react";
 import { useState } from "react";
 import { ErrorNote, Skeleton } from "../components/bits";
 import { useDialog } from "../components/Dialog";
@@ -49,7 +49,7 @@ function Progress({ b }: { b: BadgeItem }) {
   );
 }
 
-function BadgeCard({ b, busy, onMint, onBurn, chainOnly }: { b: BadgeItem; busy: boolean; onMint(): void; onBurn(): void; chainOnly: boolean }) {
+function BadgeCard({ b, busy, onMint, chainOnly }: { b: BadgeItem; busy: boolean; onMint(): void; chainOnly: boolean }) {
   return (
     <li className="card badge-card p-5" data-state={b.state}>
       <div className="mx-auto w-[60%] max-w-[180px]">
@@ -77,9 +77,6 @@ function BadgeCard({ b, busy, onMint, onBurn, chainOnly }: { b: BadgeItem; busy:
             <a className="link inline-flex items-center gap-1 text-[14px]" href={explorerUrl("address", b.mint)} target="_blank" rel="noreferrer">
               Explorer <ArrowSquareOut size={13} aria-hidden />
             </a>
-            <button type="button" className="btn btn--secondary btn--sm ml-auto" disabled={busy} onClick={onBurn}>
-              <Fire size={16} aria-hidden /> Burn
-            </button>
           </>
         )}
         {b.state === "locked" && (
@@ -95,30 +92,21 @@ function BadgeCard({ b, busy, onMint, onBurn, chainOnly }: { b: BadgeItem; busy:
 
 export function RewardsPage() {
   const actor = useActor();
-  const { view, loading, error, reload, mint, burn } = useBadges();
-  const { confirm, toast } = useDialog();
+  const { view, loading, error, reload, mint } = useBadges();
+  const { toast } = useDialog();
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<SendProgress | null>(null);
 
-  const run = async (b: BadgeItem, what: "mint" | "burn") => {
+  const run = async (b: BadgeItem) => {
     const name = displayName(b);
-    if (what === "burn") {
-      const ok = await confirm({
-        title: `Burn your ${name} badge?`,
-        body: "It leaves your wallet for good and can't be minted again. The rent for its token account comes back to you.",
-        confirmLabel: "Burn it",
-        danger: true,
-      });
-      if (!ok) return;
-    }
     setBusy(stem(b.slug, b.tier));
     setProgress(null);
     try {
-      await (what === "mint" ? mint(b, setProgress) : burn(b, setProgress));
-      toast({ title: what === "mint" ? `${name} is in your wallet` : `${name} burned`, tone: "ok" });
+      await mint(b, setProgress);
+      toast({ title: `${name} is in your wallet`, tone: "ok" });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      toast({ title: what === "mint" ? "The badge wasn't minted" : "The badge wasn't burned", body: msg, tone: "error" });
+      toast({ title: "The badge wasn't minted", body: msg, tone: "error" });
       setProgress((p) => (p ? { ...p, phase: "error", error: msg } : null));
     } finally {
       setBusy(null);
@@ -165,7 +153,7 @@ export function RewardsPage() {
 
       {chainOnly && (
         <p className="card mt-8 p-5 text-[15px] text-soft" role="status">
-          {config.gatewayUrl ? "The gateway isn't answering, so" : "This build reads Solana directly, so"} progress and minting aren't available here. Badges you hold still show, and you can burn them.
+          {config.gatewayUrl ? "The gateway isn't answering, so" : "This build reads Solana directly, so"} progress and minting aren't available here. Badges you hold still show.
         </p>
       )}
       {view && !chainOnly && !view.attested_available && (
@@ -201,7 +189,7 @@ export function RewardsPage() {
       {view && (
         <ul className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {items.map((b) => (
-            <BadgeCard key={stem(b.slug, b.tier)} b={b} chainOnly={chainOnly} busy={busy !== null} onMint={() => void run(b, "mint")} onBurn={() => void run(b, "burn")} />
+            <BadgeCard key={stem(b.slug, b.tier)} b={b} chainOnly={chainOnly} busy={busy !== null} onMint={() => void run(b)} />
           ))}
         </ul>
       )}
@@ -235,7 +223,9 @@ export function RewardsPage() {
           The rest are counted by the gateway from your past trades. When you mint one, the gateway signs a short-lived note saying you earned it and which transactions show it, and the
           badge program checks that note. Before your wallet opens, this page checks that the transaction only mints the badge you clicked, to your wallet, paid by you.
         </p>
-        <p className="mt-3">Burning is final: the badge can't be minted again.</p>
+        <p className="mt-3">
+          This page never burns a badge. If you don't want one, burn it in your own wallet; after that it can't be minted again.
+        </p>
       </section>
     </div>
   );

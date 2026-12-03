@@ -2,11 +2,12 @@
  * The connected wallet's badges, shared by the header's gift icon and the
  * Rewards page: read from the gateway (progress, what can be minted) or, with
  * no gateway, from Solana (what is held or burned). Minting checks the
- * gateway's transaction with checkClaimTx before the wallet sees it; burning
- * is built here. Both sign through the same path as every other action.
+ * gateway's transaction with checkClaimTx before the wallet sees it, then signs
+ * through the same path as every other action. There is no burn here on
+ * purpose: a holder who doesn't want a badge burns it in their own wallet.
  */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { BadgeItem, BadgesView, buildClaim, burnTransaction, checkClaimTx, demoBadges, fetchBadges, readBadgesFromChain, stem, tierNumber } from "./badges";
+import { BadgeItem, BadgesView, buildClaim, checkClaimTx, demoBadges, fetchBadges, readBadgesFromChain, stem, tierNumber } from "./badges";
 import { config } from "./config";
 import { useData } from "./data";
 import { SendProgress, signAndSend, TxTiming } from "./send";
@@ -19,8 +20,6 @@ interface BadgesApi {
   reload(): void;
   /** Mint a claimable badge. Throws with a plain sentence when anything is off. */
   mint(b: BadgeItem, onProgress: (p: SendProgress) => void): Promise<TxTiming[]>;
-  /** Burn a held badge and close its account. */
-  burn(b: BadgeItem, onProgress: (p: SendProgress) => void): Promise<TxTiming[]>;
 }
 
 const Ctx = createContext<BadgesApi | null>(null);
@@ -50,7 +49,7 @@ export function BadgesProvider({ children }: { children: ReactNode }) {
   const useGateway = !demo && !!config.gatewayUrl && gateway !== "down" && gateway !== "none";
   const [state, setState] = useState<{ owner: string | null; view: BadgesView | null; error: string | null; loading: boolean }>({ owner: null, view: null, error: null, loading: false });
   const [demoHeld, setDemoHeld] = useState<Set<string>>(() => new Set(["called-it"]));
-  const [demoBurned, setDemoBurned] = useState<Set<string>>(() => new Set());
+  const [demoBurned] = useState<Set<string>>(() => new Set());
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -100,31 +99,10 @@ export function BadgesProvider({ children }: { children: ReactNode }) {
     [owner, actor.signer, demo, chain, reload],
   );
 
-  const burn = useCallback<BadgesApi["burn"]>(
-    async (b, onProgress) => {
-      if (!owner || !actor.signer) throw new Error("Connect a wallet first.");
-      if (demo) {
-        const timings = await simulate(onProgress);
-        const key = stem(b.slug, b.tier);
-        setDemoHeld((s) => {
-          const n = new Set(s);
-          n.delete(key);
-          return n;
-        });
-        setDemoBurned((s) => new Set(s).add(key));
-        return timings;
-      }
-      const timings = await signAndSend(chain.connection, actor.signer, [burnTransaction(owner, b.id, tierNumber(b.tier))], onProgress);
-      reload();
-      return timings;
-    },
-    [owner, actor.signer, demo, chain, reload],
-  );
-
   const value = useMemo<BadgesApi>(() => {
     const mineNow = state.owner === owner && !!owner;
-    return { view: mineNow ? state.view : null, loading: mineNow ? state.loading : !!owner, error: mineNow ? state.error : null, reload, mint, burn };
-  }, [state, owner, reload, mint, burn]);
+    return { view: mineNow ? state.view : null, loading: mineNow ? state.loading : !!owner, error: mineNow ? state.error : null, reload, mint };
+  }, [state, owner, reload, mint]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
