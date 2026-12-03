@@ -59,6 +59,9 @@ export type Decision =
 export const MIN_ORDER = 0.25;
 /** pUSDC kept back for exits and fees. */
 export const CASH_RESERVE = 0.5;
+/** Scouts buy a side priced inside this band (with an estimate), or this narrower one (without). */
+export const SCOUT_BAND: [number, number] = [0.03, 0.97];
+export const SCOUT_BAND_UNKNOWN: [number, number] = [0.05, 0.95];
 
 const priceOf = (side: Side, pYes: number) => (side === "yes" ? pYes : 1 - pYes);
 const other = (s: Side): Side => (s === "yes" ? "no" : "yes");
@@ -125,7 +128,7 @@ export function exitDecision(v: AgentView, m: MarketSnap, h: Holding, q: number)
 export function entryDecision(v: AgentView, m: MarketSnap, q: number, r: Rng): Decision {
   const p = v.persona;
   const known = v.fair !== null;
-  if (!known && p.archetype !== "momentum" && p.archetype !== "casual") return { kind: "pass", reason: "no estimate for this market" };
+  if (!known && p.archetype !== "momentum" && p.archetype !== "casual" && p.archetype !== "scout") return { kind: "pass", reason: "no estimate for this market" };
   const small = known ? 1 : 0.5;
   const buy = (side: Side, want: number, reason: string): Decision => {
     const budget = fitBudget(want * small, v, m);
@@ -153,6 +156,19 @@ export function entryDecision(v: AgentView, m: MarketSnap, q: number, r: Rng): D
       if (ps > 0.92 || ps < 0.04) return { kind: "pass", reason: "price at an extreme" };
       if (known && priceOf(side, q) < ps - 0.05) return { kind: "pass", reason: "estimate disagrees" };
       return buy(side, stakeOf(p, r), `${p.archetype === "momentum" ? "follow" : "fade"} a ${(v.move * 100).toFixed(1)}-point move: ${side.toUpperCase()} at ${pct(ps)}`);
+    }
+    case "scout": {
+      // The side its estimate says is priced at or below fair (one side always is). Without an
+      // estimate the market's own price is the best guess, so either side is fair: then only
+      // away from the extremes, and at half the stake (above).
+      const side: Side = q >= m.priceYes ? "yes" : "no";
+      const ps = priceOf(side, m.priceYes);
+      const qs = priceOf(side, q);
+      const [lo, hi] = known ? SCOUT_BAND : SCOUT_BAND_UNKNOWN;
+      if (ps < lo || ps > hi) return { kind: "pass", reason: `price at an extreme (${side.toUpperCase()} ${pct(ps)})` };
+      // A bigger gap, a somewhat bigger stake (at most double; still small).
+      const want = stakeOf(p, r) * clamp(1 + 10 * (qs - ps), 1, 2);
+      return buy(side, want, `quiet market: ${side.toUpperCase()} at ${pct(ps)}, estimate ${pct(qs)}`);
     }
     case "casual": {
       if (r.next() < 0.35) return { kind: "pass", reason: "not feeling it" };

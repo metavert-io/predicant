@@ -11,7 +11,7 @@ import { MAX_GAP_SECS, MIN_GAP_SECS, nextGap, pickAgent, Schedule } from "./paci
 import { ARCHETYPES, checkPersonas, Persona, PERSONAS } from "./personas";
 import { rngFrom } from "./rng";
 import { AgentView, entryDecision, exitDecision, MarketSnap, opinion } from "./strategy";
-import { mandateDecision, POLICY } from "./wallets";
+import { BATCH_RENT, mandateDecision, POLICY, RENT_EXEMPT_EMPTY, SETUP_RENT, setupCost, SIGNATURE_FEE } from "./wallets";
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 const SEED = "test-seed-not-a-secret-0123456789";
@@ -19,7 +19,7 @@ const SEED = "test-seed-not-a-secret-0123456789";
 // ------------------------------------------------------------------ pacing
 
 describe("pacing", () => {
-  it("ticks every 5-10 s (mean 7.5 s) and picks heavy agents far more often than light ones", () => {
+  it("ticks every 15-30 s (mean 22.5 s) and picks heavy agents far more often than light ones", () => {
     const r = rngFrom("pacing-test");
     const schedules = PERSONAS.map((p) => new Schedule(p, SEED));
     const picks = new Array(PERSONAS.length).fill(0);
@@ -27,7 +27,7 @@ describe("pacing", () => {
     let sum = 0;
     let min = Infinity;
     let max = 0;
-    const n = 60_000; // about 5 days
+    const n = 20_000; // about 5 days
     for (let k = 0; k < n; k++) {
       const g = nextGap(r);
       sum += g;
@@ -40,11 +40,11 @@ describe("pacing", () => {
     }
     expect(min).toBeGreaterThanOrEqual(MIN_GAP_SECS);
     expect(max).toBeLessThanOrEqual(MAX_GAP_SECS);
-    expect(sum / n).toBeGreaterThan(7.45);
-    expect(sum / n).toBeLessThan(7.55);
-    // ~480 ticks an hour in all.
-    expect(3600 / (sum / n)).toBeGreaterThan(470);
-    expect(3600 / (sum / n)).toBeLessThan(490);
+    expect(sum / n).toBeGreaterThan(22.3);
+    expect(sum / n).toBeLessThan(22.7);
+    // ~160 ticks an hour in all: a third of the old 480.
+    expect(3600 / (sum / n)).toBeGreaterThan(155);
+    expect(3600 / (sum / n)).toBeLessThan(165);
     const days = (sum / 86_400);
     const perDay = (filter: (p: Persona) => boolean) => {
       const idx = PERSONAS.map((p, i) => (filter(p) ? i : -1)).filter((i) => i >= 0);
@@ -53,15 +53,16 @@ describe("pacing", () => {
     const heavy = perDay((p) => p.activity === 1);
     const light = perDay((p) => p.activity < 0.1);
     expect(heavy).toBeGreaterThan(5 * light);
-    // Light agents: a few times a day; heavy ones: hundreds.
+    // Light agents: a few times a day; heavy ones: a couple of hundred.
     expect(light).toBeGreaterThan(1);
-    expect(light).toBeLessThan(40);
+    expect(light).toBeLessThan(20);
     expect(heavy).toBeGreaterThan(150);
+    expect(heavy).toBeLessThan(400);
     // Everyone gets picked at some point.
     expect(picks.every((x) => x > 0)).toBe(true);
   });
 
-  it("heavy agents trade every minute or two inside a session", () => {
+  it("heavy agents trade about every minute or two inside a session", () => {
     const r = rngFrom("session-test");
     const schedules = PERSONAS.map((p) => new Schedule(p, SEED));
     const i = PERSONAS.findIndex((p) => p.activity === 1);
@@ -77,8 +78,8 @@ describe("pacing", () => {
       } else pickAgent(r, PERSONAS, schedules, t);
     }
     const minutesBetween = inSession / 60_000 / picked;
-    expect(minutesBetween).toBeGreaterThan(0.3);
-    expect(minutesBetween).toBeLessThan(3);
+    expect(minutesBetween).toBeGreaterThan(0.7);
+    expect(minutesBetween).toBeLessThan(4);
   });
 
   it("sessions are the same on every restart and sit inside the agent's active hours", () => {
@@ -96,14 +97,61 @@ describe("pacing", () => {
   });
 });
 
+// ------------------------------------------------------------------ funding
+
+describe("funding policy", () => {
+  it("an agent key holds three busy days of fees, not weeks", () => {
+    // The busiest agent over a simulated week, counting every pick as an order (an upper bound).
+    const r = rngFrom("funding-test");
+    const schedules = PERSONAS.map((p) => new Schedule(p, SEED));
+    const picks = new Array(PERSONAS.length).fill(0);
+    let t = Date.parse("2026-12-01T00:00:00Z");
+    const start = t;
+    while (t < start + 7 * 86_400_000) {
+      t += nextGap(r) * 1000;
+      picks[pickAgent(r, PERSONAS, schedules, t)]++;
+    }
+    const busiestPerDay = Math.max(...picks) / 7;
+    // Owner chores the key pays for (merges, redeems, renewals, extensions): 20 a day at two signatures is generous.
+    const chores = 20n * 2n * SIGNATURE_FEE;
+    const threeDays = 3n * (BigInt(Math.ceil(busiestPerDay)) * SIGNATURE_FEE + chores);
+    expect(POLICY.agentSolTarget).toBeGreaterThanOrEqual(RENT_EXEMPT_EMPTY + threeDays);
+    // ...with a margin, but not much more: under five such days.
+    expect(POLICY.agentSolTarget).toBeLessThan(RENT_EXEMPT_EMPTY + (5n * threeDays) / 3n);
+    // The floor still leaves the key about a day of fees above its rent exemption.
+    expect(POLICY.agentSolFloor).toBeGreaterThanOrEqual(RENT_EXEMPT_EMPTY + threeDays / 3n);
+  });
+
+  it("a wallet holds one batch's rent, its own rent exemption and a little room", () => {
+    expect(POLICY.walletSolFloor).toBeGreaterThan(BATCH_RENT + RENT_EXEMPT_EMPTY);
+    expect(POLICY.walletSolTarget).toBeGreaterThan(POLICY.walletSolFloor);
+    expect(POLICY.walletSolTarget).toBeLessThan(2n * BATCH_RENT);
+    // Surplus is handed back only well above the target (rent that came back after a top-up).
+    expect(POLICY.walletReturnAbove).toBeLessThan(BATCH_RENT);
+    expect(POLICY.agentReturnAbove).toBeGreaterThan(0n);
+  });
+
+  it("setting up an agent costs under 0.03 SOL (it was about 0.114)", () => {
+    expect(Number(setupCost()) / 1e9).toBeLessThan(0.03);
+    expect(setupCost()).toBe(POLICY.agentSolTarget + POLICY.walletSolTarget + SETUP_RENT);
+    // Thirty-four agents: under a SOL in all.
+    expect(Number(34n * setupCost()) / 1e9).toBeLessThan(1);
+  });
+});
+
 // ------------------------------------------------------------------ personas
 
 describe("personas", () => {
-  it("has thirty agents in the agreed mix", () => {
+  it("has thirty-four agents in the agreed mix, the four scouts last", () => {
     checkPersonas();
-    expect(PERSONAS).toHaveLength(30);
+    expect(PERSONAS).toHaveLength(34);
     const count = (a: string) => PERSONAS.filter((p) => p.archetype === a).length;
-    expect([count("longshot"), count("grinder"), count("value"), count("momentum"), count("contrarian"), count("sports_fan"), count("weather"), count("crypto"), count("casual")]).toEqual([4, 4, 4, 3, 3, 4, 3, 3, 2]);
+    expect([count("longshot"), count("grinder"), count("value"), count("momentum"), count("contrarian"), count("sports_fan"), count("weather"), count("crypto"), count("casual"), count("scout")]).toEqual([4, 4, 4, 3, 3, 4, 3, 3, 2, 4]);
+    // Agent i's keys come from its position: the first thirty keep theirs.
+    expect(PERSONAS.slice(30).every((p) => p.archetype === "scout")).toBe(true);
+    expect(PERSONAS[29].name).toBe("casual-quin");
+    // Scouts in four time zones, so one is usually in a session.
+    expect(new Set(PERSONAS.filter((p) => p.archetype === "scout").map((p) => p.utcOffset)).size).toBe(4);
     for (const p of PERSONAS.filter((x) => x.archetype === "value")) {
       expect(p.edge).toBeGreaterThanOrEqual(0.03);
       expect(p.edge).toBeLessThanOrEqual(0.08);
@@ -365,7 +413,7 @@ describe("keys", () => {
 
   it("prints one address per line, labelled, for the gateway's known-keys file", async () => {
     const lines = await addressLines(SEED, PERSONAS.map((p) => p.name));
-    expect(lines).toHaveLength(1 + 3 * 30);
+    expect(lines).toHaveLength(1 + 3 * 34);
     const keys = lines.map((l) => l.split("#")[0].trim());
     for (const k of keys) expect(() => new PublicKey(k)).not.toThrow();
     expect(new Set(keys).size).toBe(keys.length);

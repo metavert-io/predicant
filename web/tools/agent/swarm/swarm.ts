@@ -1,5 +1,5 @@
 /**
- * The swarm: thirty procedural agents (no language models) trading Predicant
+ * The swarm: thirty-four procedural agents (no language models) trading Predicant
  * devnet markets through the gateway's MCP tools and Swig mandates, paced by
  * one global clock. A devnet test apparatus: it gives the site live activity
  * and exercises the agent toolchain continuously. Never production.
@@ -18,9 +18,10 @@ import type { McpClient } from "./mcp";
 import { placeOrder } from "./orders";
 import { nextGap, pickAgent, Schedule } from "./pacing";
 import type { Persona } from "./personas";
+import { Activity, activityFrom, LOOKBACK_SECS, noteTrade, quietSecs, quietWeight, starving, TradeRow } from "./quiet";
 import { Rng, rngFrom, weightedIndex } from "./rng";
 import { affinity, AgentView, Decision, entryDecision, exitDecision, Holding, MarketSnap, opinion, Side } from "./strategy";
-import { ensureMandate, ensurePusdc, ensureSol, ensureWallet, mandateOf, ownerTidy, POLICY, walletUsdc, WalletCtx } from "./wallets";
+import { ensureMandate, ensurePusdc, ensureSol, ensureWallet, mandateOf, ownerTidy, POLICY, returnExcessSol, setupCost, walletUsdc, WalletCtx } from "./wallets";
 
 export interface TradeRecord {
   at: string;
@@ -82,6 +83,21 @@ const PENDING_MS = 3 * 60_000;
 const SAME_MARKET_COOLDOWN_MS = 90_000;
 /** Agents tried per tick before the tick is let go (when the first ones pass). */
 const TRIES_PER_TICK = 3;
+/** How often the swarm looks for markets that have gone quiet too long, and how many it helps per look. */
+export const RESCUE_EVERY_MS = 5 * 60_000;
+const RESCUES_PER_PASS = 4;
+/** A quiet market no scout could trade sensibly is looked at again after this. */
+const LEFT_ALONE_MS = 30 * 60_000;
+/** Pages of 200 `recent_trades` rows read at most per look. */
+const MAX_TRADE_PAGES = 5;
+/** Agents hand surplus SOL back to the treasury at start and this often. */
+const RETURN_EVERY_MS = 6 * 3_600_000;
+/** SOL the treasury keeps for topping up the agents already running before it sets up a new one. */
+export const TREASURY_RESERVE = 50_000_000n;
+/** At most one new agent is set up this often by the trading loop (staggered, not all at once). */
+const NEW_AGENT_EVERY_MS = 2 * 60_000;
+/** "Waiting for SOL" is logged at most this often. */
+const WAITING_LOG_MS = 30 * 60_000;
 
 const shortTitle = (t: string) => (t.length > 60 ? `${t.slice(0, 57)}...` : t);
 
@@ -95,6 +111,16 @@ export class Swarm {
   private marketCache: { at: number; markets: MarketView[] } | null = null;
   private feedCache: { at: number; feeds: LiveFeed[] } | null = null;
   private history = new Map<string, { t: number; p: number }[]>();
+  private activityCache: { at: number; a: Activity } | null = null;
+  /** The swarm's own latest order per market (ms), counted before the gateway indexes it. */
+  private ownTrades = new Map<string, number>();
+  private leftAlone = new Map<string, number>();
+  /** Why the last agent asked to trade one particular market passed. */
+  private lastPass: string | null = null;
+  private lastNewAgentAt = 0;
+  private waitingLoggedAt = 0;
+  /** Agents whose setup is waiting for the treasury. */
+  private waiting = new Set<string>();
   private stopped = false;
   ticks = 0;
 
@@ -170,10 +196,44 @@ export class Swarm {
     return h[h.length - 1].p - base.p;
   }
 
+  /**
+   * How recently each market traded, from the gateway's `recent_trades` (read
+   * back about three hours, at most once a minute), plus the swarm's own
+   * orders the gateway may not have indexed yet.
+   */
+  async activity(): Promise<Activity> {
+    const t = this.now();
+    if (this.activityCache && t - this.activityCache.at < 60_000) return this.activityCache.a;
+    const nowS = t / 1000;
+    const rows: TradeRow[] = [];
+    let before: string | null = null;
+    let complete = false;
+    for (let page = 0; page < MAX_TRADE_PAGES; page++) {
+      const r: { trades: TradeRow[]; next?: string | null } = await this.opts.mcp.call("recent_trades", before ? { limit: 200, before } : { limit: 200 });
+      rows.push(...r.trades);
+      if (!r.next) {
+        complete = true;
+        break;
+      }
+      before = r.next;
+      const oldest = r.trades.at(-1)?.ts;
+      if (typeof oldest === "number" && oldest < nowS - LOOKBACK_SECS) break;
+    }
+    const a = activityFrom(rows, nowS, complete);
+    for (const [m, at] of this.ownTrades) {
+      if (t - at > LOOKBACK_SECS * 1000) this.ownTrades.delete(m);
+      else if ((a.last.get(m) ?? 0) < at / 1000) noteTrade(a, m, at / 1000, nowS);
+    }
+    this.activityCache = { at: t, a };
+    return a;
+  }
+
+  /** Markets the swarm trades: open for orders, not retired, in its own collateral, and not about to close. */
   tradable(m: MarketView): boolean {
     const nowS = this.now() / 1000;
     const end = m.trading_end ?? m.close_ts - 60;
-    return m.status === "trading" && m.opened !== false && !m.retired && nowS < end - 30;
+    const ours = !m.collateral_mint || m.collateral_mint === this.opts.mint.toBase58();
+    return m.status === "trading" && m.opened !== false && !m.retired && ours && nowS < end - 30;
   }
 
   // ---------------------------------------------------------------- the clock
@@ -197,25 +257,41 @@ export class Swarm {
 
   async run(signal?: AbortSignal): Promise<void> {
     const opts = this.opts;
+    const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
     this.log(`swarm: ${this.agents.length} agents, ${opts.dryRun ? "dry run (nothing is sent)" : "live"}, gateway ${opts.gatewayUrl}`);
+    // First hand back SOL that agents funded under an older, larger policy no longer need,
+    // then set up the scouts (the swarm's quiet-market backstop) before anyone else.
+    await this.returnSurplus().catch((e) => this.log(`returning SOL: ${why(e)}`));
+    await this.setupScouts().catch((e) => this.log(`scouts: ${why(e)}`));
     let lastTreasury = 0;
     let tidyIndex = 0;
     let lastTidy = 0;
     let lastSave = 0;
+    let lastRescue = this.now();
+    let lastReturn = this.now();
     while (!this.stopped && !signal?.aborted) {
       const gap = nextGap(this.rng) * 1000;
       await sleep(gap, signal);
       if (signal?.aborted) break;
-      await this.tick().catch((e) => this.log(`tick: ${e instanceof Error ? e.message : String(e)}`));
+      await this.tick().catch((e) => this.log(`tick: ${why(e)}`));
       const t = this.now();
       if (t - lastTreasury > 10 * 60_000) {
         lastTreasury = t;
-        await this.treasuryCheck().catch((e) => this.log(`treasury: ${e instanceof Error ? e.message : String(e)}`));
+        await this.treasuryCheck().catch((e) => this.log(`treasury: ${why(e)}`));
+      }
+      // Markets that have gone an hour without a trade get a scout.
+      if (t - lastRescue >= RESCUE_EVERY_MS) {
+        lastRescue = t;
+        await this.rescueQuiet().catch((e) => this.log(`quiet markets: ${why(e)}`));
+      }
+      if (t - lastReturn >= RETURN_EVERY_MS) {
+        lastReturn = t;
+        await this.returnSurplus().catch((e) => this.log(`returning SOL: ${why(e)}`));
       }
       // The owners' housekeeping, one agent a minute.
       if (t - lastTidy > 60_000) {
         lastTidy = t;
-        await this.tidy(tidyIndex++ % this.agents.length).catch((e) => this.log(`tidy: ${e instanceof Error ? e.message : String(e)}`));
+        await this.tidy(tidyIndex++ % this.agents.length).catch((e) => this.log(`tidy: ${why(e)}`));
       }
       if (t - lastSave > 60_000) {
         lastSave = t;
@@ -225,21 +301,130 @@ export class Swarm {
     this.saveState();
   }
 
+  /**
+   * Markets that have gone an hour without a trade: send a scout to each (up to
+   * four a look, the quietest first). Scouts in a session go first. A scout
+   * still trades only within its mandate and its own rules (the side its
+   * estimate says is priced at or below fair, a small stake), so a market none
+   * of them can trade sensibly is left alone and looked at again later.
+   */
+  async rescueQuiet(): Promise<TradeRecord[]> {
+    const scouts = this.agents.map((a, i) => (a.persona.archetype === "scout" ? i : -1)).filter((i) => i >= 0);
+    if (!scouts.length) return [];
+    const [markets, seen] = await Promise.all([this.markets(), this.activity()]);
+    const t = this.now();
+    const nowS = t / 1000;
+    const due = starving(markets.filter((m) => this.tradable(m) && (this.leftAlone.get(m.address) ?? 0) <= t), seen, nowS);
+    const done: TradeRecord[] = [];
+    for (const m of due.slice(0, RESCUES_PER_PASS)) {
+      const quiet = Math.round(quietSecs(m, seen, nowS) / 60);
+      const awake = scouts.filter((i) => this.agents[i].schedule.awake(t));
+      const order = [...shuffle(awake, this.rng), ...shuffle(scouts.filter((i) => !awake.includes(i)), this.rng)];
+      const reasons: string[] = [];
+      let rec: TradeRecord | null = null;
+      for (const i of order) {
+        this.lastPass = null;
+        rec = await this.act(i, m).catch((e) => {
+          this.log(`${this.agents[i].persona.name}: ${e instanceof Error ? e.message : String(e)}`);
+          return null;
+        });
+        if (rec) break;
+        reasons.push(`${this.agents[i].persona.name}: ${this.lastPass ?? "could not trade"}`);
+      }
+      if (rec) {
+        this.log(`quiet market: "${shortTitle(m.title)}" had no trade for ${quiet} min; ${rec.agent} stepped in`);
+        done.push(rec);
+      } else {
+        this.leftAlone.set(m.address, t + LEFT_ALONE_MS);
+        this.log(`quiet market: "${shortTitle(m.title)}" has had no trade for ${quiet} min and no scout could trade it sensibly (${reasons.slice(0, 2).join("; ")}); looking again in ${LEFT_ALONE_MS / 60_000} min`);
+      }
+    }
+    return done;
+  }
+
+  /** Every agent hands back SOL above its targets (see returnExcessSol). Reads all balances in one batch first. */
+  async returnSurplus(): Promise<bigint> {
+    const io = this.opts.io;
+    const policy = POLICY;
+    const accts = await io.many(this.agents.flatMap((a) => [a.keys.agent.publicKey, a.keys.wallet]));
+    const ctx = this.walletCtx();
+    let back = 0n;
+    for (let i = 0; i < this.agents.length; i++) {
+      const key = accts[2 * i]?.lamports ?? 0n;
+      const wallet = accts[2 * i + 1]?.lamports ?? 0n;
+      if (key <= policy.agentSolTarget + policy.agentReturnAbove && wallet <= policy.walletSolTarget + policy.walletReturnAbove) continue;
+      const a = this.agents[i];
+      back += await returnExcessSol(ctx, a.keys, a.persona.name).catch((e) => {
+        this.log(`${a.persona.name}: could not hand SOL back: ${e instanceof Error ? e.message : String(e)}`);
+        return 0n;
+      });
+    }
+    if (back > 0n) this.log(`treasury: agents handed back ${(Number(back) / LAMPORTS_PER_SOL).toFixed(4)} SOL in all`);
+    return back;
+  }
+
+  /** Set up the scouts first, as far as the treasury allows. */
+  async setupScouts(): Promise<void> {
+    for (let i = 0; i < this.agents.length; i++) {
+      const a = this.agents[i];
+      if (a.persona.archetype !== "scout") continue;
+      await this.maintain(i, true, true).catch((e) => this.log(`${a.persona.name}: wallet upkeep: ${e instanceof Error ? e.message : String(e)}`));
+    }
+  }
+
+  /**
+   * Whether the treasury can set up a new agent now: it must cover the setup and
+   * keep a reserve for topping up the agents already running. Logs plainly
+   * (at most every half hour) when setup is waiting for SOL.
+   */
+  private async canSetUp(name: string): Promise<boolean> {
+    if (this.opts.dryRun) return true;
+    const has = await this.opts.io.lamports(this.treasury.publicKey);
+    const need = setupCost() + TREASURY_RESERVE;
+    if (has >= need) return true;
+    const t = this.now();
+    this.waiting.add(name);
+    if (t - this.waitingLoggedAt >= WAITING_LOG_MS) {
+      this.waitingLoggedAt = t;
+      const s = (l: bigint) => (Number(l) / LAMPORTS_PER_SOL).toFixed(4);
+      this.log(
+        `setup is waiting for SOL: the treasury ${this.treasury.publicKey.toBase58()} holds ${s(has)} SOL; a new agent needs ${s(setupCost())} SOL, and the treasury keeps ${s(TREASURY_RESERVE)} SOL for the agents already running. ` +
+          `Not set up yet: ${[...this.waiting].join(", ")}. Send devnet SOL to that address (e.g. from https://faucet.solana.com) and they start on their own.`,
+      );
+    }
+    return false;
+  }
+
   stop() {
     this.stopped = true;
   }
 
   // ---------------------------------------------------------------- one agent's turn
 
-  /** Wallet chores for one agent: SOL, mandate, pUSDC (at most every 10 minutes unless forced). */
-  async maintain(i: number, force = false): Promise<void> {
+  /**
+   * Wallet chores for one agent: SOL, mandate, pUSDC (at most every 10 minutes
+   * unless forced). `run` sets up an agent the first time it is picked, so
+   * `setup` is optional; a new agent is set up only when the treasury can
+   * afford it, and the loop sets up at most one new agent every two minutes
+   * (unless `unstaggered`).
+   */
+  async maintain(i: number, force = false, unstaggered = false): Promise<void> {
     const a = this.agents[i];
     const t = this.now();
     if (!force && t - a.maintainedAt < MAINTAIN_EVERY_MS) return;
     a.maintainedAt = t;
     const ctx = this.walletCtx();
     const name = a.persona.name;
-    // `run` sets up an agent the first time it is picked, so `setup` is optional.
+    if (!(await this.opts.io.swig(a.keys.config))) {
+      if (!unstaggered && t - this.lastNewAgentAt < NEW_AGENT_EVERY_MS) {
+        // Someone else was just set up: try again on this agent's next turn.
+        a.maintainedAt = 0;
+        return;
+      }
+      if (!(await this.canSetUp(name))) return;
+      this.lastNewAgentAt = t;
+      this.waiting.delete(name);
+    }
     await ensureSol(ctx, a.keys, name, false);
     await ensureWallet(ctx, a.keys, name);
     await ensureSol(ctx, a.keys, name);
@@ -261,7 +446,8 @@ export class Swarm {
     return fv;
   }
 
-  async act(i: number): Promise<TradeRecord | null> {
+  /** One agent's turn: wallet chores, then maybe an exit or a new position. With `only`, a new position in that market or nothing. */
+  async act(i: number, only?: MarketView): Promise<TradeRecord | null> {
     const a = this.agents[i];
     const p = a.persona;
     // Wallet chores failing (the faucet down, the treasury empty) must not stop trading.
@@ -274,13 +460,13 @@ export class Swarm {
       this.opts.mcp.call<{ usdc: number; positions: { market: string; yes: number; no: number; price_yes: number }[] }>("positions", { owner: a.keys.wallet.toBase58() }),
     ]);
     const live = markets.filter((m) => this.tradable(m));
-    if (!live.length) return null;
+    if (!live.length) return this.passed("no market takes orders");
     const usdc = Number(await walletUsdc(this.opts.io, a.keys, this.opts.mint)) / 1e6;
     const swig = await this.opts.io.swig(a.keys.config);
     const mandate = swig ? mandateOf(swig, a.keys.agent.publicKey, this.opts.mint) : null;
     // A dry run without a wallet yet still decides and asks the gateway to build the order, as if it held 100 pUSDC.
     const assumed = this.opts.dryRun && !mandate?.agent;
-    if (!mandate?.agent && !assumed) return null;
+    if (!mandate?.agent && !assumed) return this.passed(swig ? "no approved mandate yet" : "not set up yet");
     const pendingSpend = a.pending.reduce((s, x) => s + x.spend, 0);
     const cash = assumed ? 100 : Math.max(0, Math.min(usdc, Number(mandate!.remaining) / 1e6) - pendingSpend);
     const byMarket = new Map(pos.positions.map((x) => [x.market, x]));
@@ -298,6 +484,17 @@ export class Swarm {
     const view = (m: MarketView, fair: FairValue | null): AgentView => ({ persona: p, fair, move: this.move(m.address), cash, bankroll, exposure: valueOf(holdingOf(m), m) });
     const snap = (m: MarketView): MarketSnap => ({ address: m.address, title: m.title, category: categorize(m), priceYes: m.price_yes, orderFee: (m.order_fee ?? 10_000) / 1e6 });
 
+    // Sent to one quiet market: only that market, and only a new position by the agent's own rules.
+    if (only) {
+      const m = live.find((x) => x.address === only.address);
+      if (!m) return this.passed("the market no longer takes orders");
+      if (recent(m)) return this.passed("an order of its own there is still clearing");
+      const fair = await this.fairFor(p, m, feeds);
+      const v = view(m, fair);
+      const d = entryDecision(v, snap(m), opinion(v, snap(m), this.opts.seed, this.rng), this.rng);
+      return d.kind === "buy" ? this.execute(a, m, d) : this.passed(d.reason);
+    }
+
     // 1. Positions first: take profit or cut a loss.
     for (const m of live) {
       const h = holdingOf(m);
@@ -309,16 +506,24 @@ export class Swarm {
       if (d) return this.execute(a, m, d);
     }
 
-    // 2. Maybe something new: markets weighted by how much this agent likes their kind.
+    // 2. Maybe something new: markets weighted by how much this agent likes their kind. Scouts
+    // also weigh how quiet each market is: the fewer recent trades, the likelier they go there.
     const candidates = live.filter((m) => !recent(m) && affinity(p, categorize(m)) > 0);
+    const seen = p.archetype === "scout" ? await this.activity().catch(() => null) : null;
+    const weight = (m: MarketView) => affinity(p, categorize(m)) * (seen ? quietWeight(m, seen, t / 1000) : 1);
     for (let tries = 0; tries < 3 && candidates.length; tries++) {
-      const k = weightedIndex(this.rng, candidates.map((m) => affinity(p, categorize(m))));
+      const k = weightedIndex(this.rng, candidates.map(weight));
       const m = candidates.splice(k, 1)[0];
       const fair = await this.fairFor(p, m, feeds);
       const v = view(m, fair);
       const d = entryDecision(v, snap(m), opinion(v, snap(m), this.opts.seed, this.rng), this.rng);
       if (d.kind === "buy") return this.execute(a, m, d);
     }
+    return null;
+  }
+
+  private passed(reason: string): null {
+    this.lastPass = reason;
     return null;
   }
 
@@ -334,6 +539,8 @@ export class Swarm {
       rec = { ...base, spend, shares, signature: r.signature };
       if (!this.opts.dryRun) {
         a.pending.push({ market: m.address, side: d.side, shares, spend, at: this.now() });
+        this.ownTrades.set(m.address, this.now());
+        if (this.activityCache) noteTrade(this.activityCache.a, m.address, this.now() / 1000, this.now() / 1000);
         if (d.kind === "exit") delete a.entries[m.address];
         else {
           const e = a.entries[m.address];
@@ -376,9 +583,11 @@ export class Swarm {
   async treasuryCheck(): Promise<void> {
     const io = this.opts.io;
     const k = this.treasury.publicKey;
-    const bal = Number(await io.lamports(k)) / LAMPORTS_PER_SOL;
-    this.log(`treasury ${k.toBase58()} holds ${bal.toFixed(3)} SOL${bal < 1 ? " (low: send it devnet SOL, e.g. from https://faucet.solana.com)" : ""}`);
-    if (bal < 2 && !this.opts.dryRun) {
+    const lamports = await io.lamports(k);
+    const bal = Number(lamports) / LAMPORTS_PER_SOL;
+    const low = lamports < setupCost() + TREASURY_RESERVE;
+    this.log(`treasury ${k.toBase58()} holds ${bal.toFixed(4)} SOL${low ? " (low: it can't set up another agent; send it devnet SOL, e.g. from https://faucet.solana.com)" : ""}`);
+    if (bal < 1 && !this.opts.dryRun) {
       try {
         const sig = await io.airdrop(k, LAMPORTS_PER_SOL);
         this.log(`treasury: devnet airdrop requested ${sig}`);
@@ -390,19 +599,27 @@ export class Swarm {
 
   // ---------------------------------------------------------------- setup and status
 
-  /** Idempotent: every agent gets SOL, a wallet, a mandate and pUSDC. */
+  /**
+   * Idempotent: every agent gets SOL, a wallet, a mandate and pUSDC, as far as
+   * the treasury allows. Surplus SOL is handed back first; scouts are set up
+   * first, then the busiest agents.
+   */
   async setup(): Promise<void> {
     const ctx = this.walletCtx();
     await this.treasuryCheck();
-    // Each new agent costs the treasury about 0.13 SOL: 0.05 for its key's fees, the wallet's
-    // 0.06 deposit for batch rent (refundable) and the Swig and token accounts' rent.
+    await this.returnSurplus();
+    // Each new agent costs the treasury about 0.025 SOL: its key's fees, the wallet's SOL for
+    // one batch's rent (lent, and paid back when the batch closes) and the Swig and token accounts' rent.
     const configs = await this.opts.io.many(this.agents.map((a) => a.keys.config));
     const missing = configs.filter((c) => !c).length;
     const has = Number(await this.opts.io.lamports(this.treasury.publicKey)) / LAMPORTS_PER_SOL;
-    if (missing) this.log(`setup: ${missing} wallets to create, about ${(missing * 0.13).toFixed(2)} SOL; the treasury ${this.treasury.publicKey.toBase58()} has ${has.toFixed(3)} SOL`);
-    for (let i = 0; i < this.agents.length; i++) {
+    const each = Number(setupCost()) / LAMPORTS_PER_SOL;
+    if (missing) this.log(`setup: ${missing} wallets to create, about ${(missing * each).toFixed(3)} SOL (${each.toFixed(4)} each); the treasury ${this.treasury.publicKey.toBase58()} has ${has.toFixed(4)} SOL`);
+    const order = this.agents.map((_, i) => i).sort((x, y) => priority(this.agents[y].persona) - priority(this.agents[x].persona));
+    for (const i of order) {
       const a = this.agents[i];
       try {
+        if (!configs[i] && !(await this.canSetUp(a.persona.name))) continue;
         await ensureSol(ctx, a.keys, a.persona.name, false);
         await ensureWallet(ctx, a.keys, a.persona.name);
         await ensureSol(ctx, a.keys, a.persona.name, true);
@@ -481,6 +698,18 @@ export class Swarm {
       this.log(`state not saved: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+}
+
+/** Setup order: scouts first, then by activity. */
+const priority = (p: Persona) => (p.archetype === "scout" ? 10 : 0) + p.activity;
+
+function shuffle<T>(xs: T[], r: Rng): T[] {
+  const out = [...xs];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(r.next() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {

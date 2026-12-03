@@ -374,25 +374,38 @@ is the agent's side. A LiteSVM test runs both programs end to end (`web/README.m
 
 ## Devnet test apparatus: the agent swarm
 
-The public devnet deployment runs thirty procedural test agents (`web/tools/agent/swarm`). They
+The public devnet deployment runs thirty-four procedural test agents (`web/tools/agent/swarm`). They
 use no language model. They exist so the devnet site has live activity and so the agent path is
 exercised all the time: every order goes through the same steps an outside AI agent's order does.
 The swarm is test equipment. It runs only on devnet, and it is not part of the protocol.
 
 - **The path.** An agent asks the gateway's MCP server for markets (`find_markets`), prices
-  (`live_prices`) and its holdings (`positions`), and for an unsigned order (`build_order`, owner =
+  (`live_prices`), its holdings (`positions`) and recent trades (`recent_trades`), and for an
+  unsigned order (`build_order`, owner =
   its Swig wallet). The agent tool's own code keeps the `place_order` instruction, wraps it under
   the agent's mandate and signs with the agent key, which pays the fee. The keeper claims fills as
   it does for everyone.
-- **Pacing.** One clock for the whole swarm ticks every 5-10 s (about 480 orders an hour in all).
-  Each tick picks one agent, weighted by its activity level and by whether it is in a session:
-  10-60 minute sessions that start at random inside the agent's local active hours. Busy agents
-  trade every minute or two while in a session; quiet ones a few times a day.
+- **Pacing.** One clock for the whole swarm ticks every 15-30 s (at most about 160 orders an hour
+  in all). Each tick picks one agent, weighted by its activity level and by whether it is in a
+  session: 10-60 minute sessions that start at random inside the agent's local active hours. Busy
+  agents trade every minute or two while in a session; quiet ones a few times a day.
 - **Personas** (`personas.ts`). Longshot hunters, favourite grinders, value traders (Kelly-fraction
   sizing, 3-8 point edges), momentum and contrarian traders, sports fans who overrate their teams,
-  weather watchers, crypto traders and casual traders. Each agent's view of a market is a shared fair
-  value plus its own bias and noise, so agents disagree. Stakes are lognormal, and each market is
-  capped at 15% of the agent's bankroll.
+  weather watchers, crypto traders, casual traders and quiet-market scouts. Each agent's view of a
+  market is a shared fair value plus its own bias and noise, so agents disagree. Stakes are
+  lognormal, and each market is capped at 15% of the agent's bankroll (10% for scouts).
+- **Quiet markets** (`quiet.ts`). Four scouts, in four time zones, look for the markets with the
+  fewest recent trades. They read `recent_trades` (about three hours back) and weight each market
+  by how long it has been quiet and how few trades it had in the last two hours. A scout buys the
+  side its estimate says is priced at or below fair, with a small stake. With no estimate it uses
+  the market's own price, stakes half as much, and stays away from prices past 5% or 95%. Every
+  five minutes the swarm also looks for tradable markets that have gone an hour without a trade
+  and sends a scout to each, up to four at a time. So no market the swarm trades goes much past an
+  hour without a trade (90 minutes at most, checked over a simulated day), as long as the swarm
+  runs and has SOL. A market no scout can trade sensibly, for example one priced at 99% that its
+  estimate agrees with, is left alone, logged, and looked at again half an hour later.
+- **Markets it skips.** Anything not open for orders, retired, in a collateral other than the
+  gateway's pUSDC, or within 30 seconds of its last order time.
 - **Fair values** (`fairvalue.ts`), cached and shared by every agent: price markets use the same
   lognormal model as the CLI's market maker; `api.weather.gov` markets use the NWS hourly forecast
   for the station; `site.api.espn.com` markets use ESPN's odds (moneyline with the vig removed),
@@ -407,8 +420,23 @@ The swarm is test equipment. It runs only on devnet, and it is not part of the p
   agent an agent key, a P-256 owner key standing in for a person's passkey, and its Swig wallet. The
   owner key gives each agent a mandate (150 pUSDC, a SOL allowance for batch rent, a one-week window),
   and replaces it or extends it when the budget, the allowance or the window runs low. Wallets
-  claim pUSDC from the gateway's faucet. The treasury pays for setup and tops agent keys up with SOL;
+  claim pUSDC from the gateway's faucet. The treasury pays for setup and tops agents up with SOL;
   it asks devnet's faucet for SOL when low and logs its address and balance so a person can send more.
+- **Where the SOL goes** (measured in the LiteSVM test). An order costs its agent key one
+  signature, 0.000005 SOL. An owner transaction costs 0.00001 SOL (its P-256 signature counts as a
+  second signature); renewing a mandate takes three. The order that opens a batch also lends the
+  batch's rent, 0.0124 SOL, from the wallet; the keeper pays it back when it closes the batch. So
+  trading costs at most about 0.02 SOL a day for the whole swarm. Setting up an agent costs the
+  treasury 0.027 SOL: 0.008 for its key (three busy days of fees), 0.015 for its wallet (one batch's
+  rent and room), and 0.0044 of rent and fees for its Swig and token accounts. It used to be 0.114.
+- **Funding as the treasury allows.** A new agent is set up only when the treasury can pay for it
+  and still keep 0.05 SOL for topping up the agents already running. Scouts go first; after that
+  the loop sets up at most one new agent every two minutes, as each is first picked. While it
+  waits, the swarm says so in the log every half hour, with the treasury's address and the agents
+  still waiting. At start and every six hours, agents hand back SOL they don't need: a key holding
+  more than 0.012 SOL sends back all but 0.008, and a wallet holding more than 0.025 SOL sends back
+  all but 0.015 (the owner key signs that). Rent lent to open batches isn't in the wallet, so it is
+  never touched.
 - **Counted as ours.** At start the container writes every swarm address (`swarm addresses`) into
   the gateway's known-keys file, so `/v1/stats` reports the swarm's activity under "ours", apart
   from everyone else's.

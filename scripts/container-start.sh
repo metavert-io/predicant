@@ -117,7 +117,7 @@ KEEPER_JSON=
 # use the connection's address, when hosted elsewhere.
 export PREDICANT_CLIENT_IP_HEADER="${PREDICANT_CLIENT_IP_HEADER-fly-client-ip}"
 
-# Devnet test apparatus: thirty procedural agents trading through the gateway's MCP tools
+# Devnet test apparatus: thirty-four procedural agents trading through the gateway's MCP tools
 # and Swig mandates (web/tools/agent/swarm). Only when SWARM_SEED is set and SWARM_ENABLE
 # isn't 0; the swarm itself refuses anything but devnet. Its addresses are added to the
 # known keys so /v1/stats counts it as "ours".
