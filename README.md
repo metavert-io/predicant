@@ -196,6 +196,17 @@ the same answers. The gateway's `contract` tests check that the router, `openapi
 `cargo test --release` there fails until you do. After an intended API change, run
 `UPDATE_SNAPSHOTS=1 cargo test -p predicant-gateway contract` and review the diff.
 
+**End to end.** End-to-end tests (`web/e2e`, Playwright) run Chromium against the demo
+build with the clock frozen, so every run sees the same prices, countdowns and pixels. They
+cover the main flows (markets, trading, portfolio, rewards, faucet, header) and check that
+every page fits a 390 px phone. `cd web && npm run e2e` builds the demo and runs them
+locally. The screenshot comparisons run only on Linux, against baselines in
+`web/e2e/__screenshots__` that match CI's renders. `npm run e2e:docker` runs everything in
+the pinned Playwright image CI uses. After a deliberate design change, run
+`npm run e2e:docker -- --update-snapshots` and review every changed image before
+committing. CI runs these as the `e2e` check and uploads the report and traces when a
+test fails.
+
 **Full stack and load.** `scripts/fullstack/run.sh` runs both programs, the CLI, a
 witness, the keeper and the gateway on a local Surfpool (1.9 or newer, everything on
 127.0.0.1). It trades and settles a price market and a web-proof market, then checks the
