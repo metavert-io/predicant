@@ -234,39 +234,61 @@ fn source_view(k: &Pubkey, s: &WebSource) -> Value {
     })
 }
 
-/// Every registered witness (active or not), by registration.
+/// Every registered witness (active or not), by registration. Served from the
+/// indexer's copy of the registry (refreshed about every 30 s); straight from
+/// RPC only until the first refresh.
 pub async fn witnesses(State(st): State<Shared>) -> R {
-    let mut rows: Vec<(Pubkey, Witness)> = st
-        .rpc
-        .program_accounts(&predicant_sdk::PROGRAM_ID, &[(0, Witness::DISCRIMINATOR.to_vec())])
-        .await?
-        .into_iter()
-        .filter_map(|(k, a)| predicant_sdk::decode_witness(&a.data).map(|w| (k, w)))
-        .collect();
+    let (cached, slot) = {
+        let c = st.cache.read().await;
+        (c.registry_loaded.then(|| c.witnesses.iter().map(|w| (pda::witness(&w.address), w.clone())).collect::<Vec<_>>()), c.slot)
+    };
+    let mut rows: Vec<(Pubkey, Witness)> = match cached {
+        Some(rows) => rows,
+        None => st
+            .rpc
+            .program_accounts(&predicant_sdk::PROGRAM_ID, &[(0, Witness::DISCRIMINATOR.to_vec())])
+            .await?
+            .into_iter()
+            .filter_map(|(k, a)| predicant_sdk::decode_witness(&a.data).map(|w| (k, w)))
+            .collect(),
+    };
     rows.sort_by_key(|(_, w)| w.registered_slot);
-    let slot = st.cache.read().await.slot;
     Ok(Json(json!({"slot": slot, "witnesses": rows.iter().map(|(k, w)| witness_view(k, w)).collect::<Vec<_>>()})))
 }
 
+/// One witness: from the indexed registry, else read from chain (just registered).
 pub async fn get_witness(State(st): State<Shared>, Path(addr): Path<String>) -> R {
     let a = witness::parse_address(&addr).map_err(bad)?;
     let k = pda::witness(&a);
-    let w = st.rpc.account(&k).await?.and_then(|a| predicant_sdk::decode_witness(&a.data)).ok_or_else(|| not_found("no such witness"))?;
-    let slot = st.cache.read().await.slot;
+    let (cached, slot) = {
+        let c = st.cache.read().await;
+        (c.witnesses.iter().find(|w| w.address == a).cloned(), c.slot)
+    };
+    let w = match cached {
+        Some(w) => w,
+        None => st.rpc.account(&k).await?.and_then(|a| predicant_sdk::decode_witness(&a.data)).ok_or_else(|| not_found("no such witness"))?,
+    };
     Ok(Json(json!({"slot": slot, "witness": witness_view(&k, &w)})))
 }
 
-/// Integrity records of every web source seen in evidence, most proofs first.
+/// Integrity records of every web source seen in evidence, most proofs first
+/// (from the indexed registry, like /v1/witnesses).
 pub async fn sources(State(st): State<Shared>) -> R {
-    let mut rows: Vec<(Pubkey, WebSource)> = st
-        .rpc
-        .program_accounts(&predicant_sdk::PROGRAM_ID, &[(0, WebSource::DISCRIMINATOR.to_vec())])
-        .await?
-        .into_iter()
-        .filter_map(|(k, a)| decode_source(&a.data).map(|s| (k, s)))
-        .collect();
+    let (cached, slot) = {
+        let c = st.cache.read().await;
+        (c.registry_loaded.then(|| c.sources.iter().map(|s| (pda::web_source(&s.host), s.clone())).collect::<Vec<_>>()), c.slot)
+    };
+    let mut rows: Vec<(Pubkey, WebSource)> = match cached {
+        Some(rows) => rows,
+        None => st
+            .rpc
+            .program_accounts(&predicant_sdk::PROGRAM_ID, &[(0, WebSource::DISCRIMINATOR.to_vec())])
+            .await?
+            .into_iter()
+            .filter_map(|(k, a)| decode_source(&a.data).map(|s| (k, s)))
+            .collect(),
+    };
     rows.sort_by(|(_, a), (_, b)| b.proofs.cmp(&a.proofs).then_with(|| a.host.cmp(&b.host)));
-    let slot = st.cache.read().await.slot;
     Ok(Json(json!({"slot": slot, "sources": rows.iter().map(|(k, s)| source_view(k, s)).collect::<Vec<_>>()})))
 }
 
@@ -276,8 +298,14 @@ pub async fn get_source(State(st): State<Shared>, Path(host): Path<String>) -> R
         return Err(bad("give a host name, e.g. statsapi.mlb.com"));
     }
     let k = pda::web_source(&host);
-    let s = st.rpc.account(&k).await?.and_then(|a| decode_source(&a.data)).ok_or_else(|| not_found("no record for that host yet"))?;
-    let slot = st.cache.read().await.slot;
+    let (cached, slot) = {
+        let c = st.cache.read().await;
+        (c.sources.iter().find(|s| s.host == host).cloned(), c.slot)
+    };
+    let s = match cached {
+        Some(s) => s,
+        None => st.rpc.account(&k).await?.and_then(|a| decode_source(&a.data)).ok_or_else(|| not_found("no record for that host yet"))?,
+    };
     Ok(Json(json!({"slot": slot, "source": source_view(&k, &s)})))
 }
 
@@ -958,8 +986,15 @@ async fn unopened_price_market(st: &Shared, mk: &Pubkey) -> Result<Market, ApiEr
     Ok(m)
 }
 
-fn http_client() -> reqwest::Client {
-    reqwest::Client::builder().user_agent("predicant-gateway").build().unwrap_or_default()
+/// Witnesses this gateway reaches at an operator-given address rather than
+/// their registered endpoint (`PREDICANT_WITNESS_URLS`, `0xADDRESS=URL,...`;
+/// for witnesses on the same machine).
+fn witness_overrides() -> std::collections::HashMap<String, String> {
+    let raw = std::env::var("PREDICANT_WITNESS_URLS").unwrap_or_default();
+    predicant_sdk::attest::parse_overrides(raw.split(',')).unwrap_or_else(|e| {
+        tracing::warn!("PREDICANT_WITNESS_URLS ignored: {e}");
+        Default::default()
+    })
 }
 
 /// The witnesses' answers, for the response.
@@ -1021,7 +1056,7 @@ pub async fn build_check_volume(st: &Shared, b: PriceStepBody) -> R {
     let mut found = None;
     let mut answers = vec![];
     for src in 0..pm::PRICE_SOURCES {
-        let g = predicant_sdk::attest::gather_price(&st.rpc, &http_client(), &m, predicant_sdk::attest::PriceCheck::Volume, src, &Default::default())
+        let g = predicant_sdk::attest::gather_price(&st.rpc, &m, predicant_sdk::attest::PriceCheck::Volume, src, &witness_overrides())
             .await
             .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
         let now = chain_now(st).await?;
@@ -1083,7 +1118,7 @@ pub async fn build_open_price(st: &Shared, b: PriceStepBody) -> R {
     let mut found = None;
     let mut answers = vec![];
     for src in 0..pm::PRICE_SOURCES {
-        let g = predicant_sdk::attest::gather_price(&st.rpc, &http_client(), &m, predicant_sdk::attest::PriceCheck::Price, src, &Default::default())
+        let g = predicant_sdk::attest::gather_price(&st.rpc, &m, predicant_sdk::attest::PriceCheck::Price, src, &witness_overrides())
             .await
             .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
         answers.push(json!({"source": pm::market_data_url(&mint, src), "readings": readings_json(&g)}));
@@ -1222,26 +1257,30 @@ pub async fn tx_redeem(State(st): State<Shared>, Json(b): Json<RedeemBody>) -> R
     .await
 }
 
-/// pUSDC per faucet claim (6 decimals): 100.
-pub const FAUCET_AMOUNT: u64 = 100_000_000;
-/// One claim per address per hour.
-pub const FAUCET_EVERY_SECS: u64 = 3600;
+use crate::faucet::{Refusal, ATA_RENT_LAMPORTS, FAUCET_AMOUNT, FAUCET_EVERY_SECS, FEE_LAMPORTS};
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// When `owner` may claim next (unix seconds), or None if it may claim now.
-fn faucet_next(last: &std::collections::HashMap<Pubkey, u64>, owner: &Pubkey, now: u64) -> Option<u64> {
-    last.get(owner).map(|t| t + FAUCET_EVERY_SECS).filter(|next| *next > now)
+/// The RPC's genesis hash (read once), checked against devnet's.
+async fn faucet_cluster_ok(st: &Shared) -> Result<(), ApiError> {
+    let genesis = st
+        .faucet_guard
+        .genesis
+        .get_or_try_init(|| async { st.rpc.call("getGenesisHash", json!([])).await.map(|v| v.as_str().unwrap_or("").to_string()) })
+        .await
+        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("can't confirm which cluster this is: {e}")))?;
+    crate::faucet::cluster_allows(&st.cfg.cluster, genesis).map_err(|why| ApiError(StatusCode::FORBIDDEN, why.into()))
 }
 
 /// GET /v1/faucet/{owner}: the faucet's terms and when this address may claim next.
 pub async fn faucet_status(State(st): State<Shared>, Path(owner): Path<String>) -> Result<Json<Value>, ApiError> {
     let owner = key(&owner)?;
-    let enabled = st.faucet.is_some() && st.cfg.collateral_mint.is_some() && st.cfg.cluster != "mainnet";
+    let name_ok = crate::faucet::cluster_allows(&st.cfg.cluster, st.faucet_guard.genesis.get().map(String::as_str).unwrap_or(crate::faucet::DEVNET_GENESIS)).is_ok();
+    let enabled = st.faucet.is_some() && st.cfg.collateral_mint.is_some() && name_ok;
     let now = unix_now();
-    let next = faucet_next(&*st.faucet_last.lock().await, &owner, now);
+    let next = st.faucet_guard.ledger.lock().await.next_for_owner(&owner, now);
     Ok(Json(json!({
         "enabled": enabled,
         "symbol": "pUSDC",
@@ -1258,28 +1297,43 @@ pub struct FaucetBody {
     owner: String,
 }
 
-pub async fn faucet(State(st): State<Shared>, Json(b): Json<FaucetBody>) -> Result<Json<Value>, ApiError> {
-    let owner = key(&b.owner)?;
-    let (Some(kp), Some(mint)) = (&st.faucet, st.cfg.collateral_mint) else {
-        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "this gateway has no faucet".into()));
-    };
-    if st.cfg.cluster == "mainnet" {
-        return Err(ApiError(StatusCode::FORBIDDEN, "no faucet on mainnet".into()));
+fn minutes(secs: u64) -> String {
+    let mins = secs.div_ceil(60).max(1);
+    format!("{mins} minute{}", if mins == 1 { "" } else { "s" })
+}
+
+pub async fn faucet(State(st): State<Shared>, client: crate::limits::Client, Json(b): Json<FaucetBody>) -> Response {
+    match faucet_claim(&st, client, &b).await {
+        Ok(v) => v.into_response(),
+        Err(Ok(e)) => e.into_response(),
+        Err(Err(refused)) => refused,
     }
-    let now = unix_now();
-    let previous = {
-        let mut last = st.faucet_last.lock().await;
-        if let Some(next) = faucet_next(&last, &owner, now) {
-            let mins = (next - now).div_ceil(60);
-            return Err(ApiError(
-                StatusCode::TOO_MANY_REQUESTS,
-                format!("one claim per wallet per hour: this wallet can claim again in {mins} minute{}", if mins == 1 { "" } else { "s" }),
-            ));
-        }
-        last.insert(owner, now)
+}
+
+/// A claim, or an error, or a 429 with Retry-After.
+async fn faucet_claim(st: &Shared, client: crate::limits::Client, b: &FaucetBody) -> Result<Json<Value>, Result<ApiError, Response>> {
+    let owner = key(&b.owner).map_err(Ok)?;
+    let (Some(kp), Some(mint)) = (&st.faucet, st.cfg.collateral_mint) else {
+        return Err(Ok(ApiError(StatusCode::SERVICE_UNAVAILABLE, "this gateway has no faucet".into())));
     };
+    faucet_cluster_ok(st).await.map_err(Ok)?;
+    let now = unix_now();
+    // Reserve the worst case (fee + a new token account) before any RPC call.
+    let reserved = st.faucet_guard.ledger.lock().await.reserve(owner, client, now, FEE_LAMPORTS + ATA_RENT_LAMPORTS, &st.faucet_guard.caps);
+    if let Err(why) = reserved {
+        let (next, msg) = match why {
+            Refusal::Wallet { next } => (next, format!("one claim per wallet per hour: this wallet can claim again in {}", minutes(next.saturating_sub(now)))),
+            Refusal::Client { next } => (next, format!("at most {} claims per hour from one address: try again in {}", st.faucet_guard.caps.per_client, minutes(next.saturating_sub(now)))),
+            Refusal::Hourly { next } => (next, format!("the faucet's hourly allowance is used up: try again in {}", minutes(next.saturating_sub(now)))),
+        };
+        return Err(Err(crate::limits::refuse(StatusCode::TOO_MANY_REQUESTS, std::time::Duration::from_secs(next.saturating_sub(now)), &msg)));
+    }
     let amount = FAUCET_AMOUNT;
     let ata = pda::ata(&owner, &mint, &TOKEN_PROGRAM);
+    // A wallet that already has its token account costs only the fee.
+    if let Ok(Some(_)) = st.rpc.account(&ata).await {
+        st.faucet_guard.ledger.lock().await.settle_cost(&owner, now, FEE_LAMPORTS);
+    }
     let mut data = vec![7u8];
     data.extend_from_slice(&amount.to_le_bytes());
     let ixs = vec![
@@ -1297,13 +1351,12 @@ pub async fn faucet(State(st): State<Shared>, Json(b): Json<FaucetBody>) -> Resu
     let sent = match tx::send(&st.rpc, &ixs, kp, &[], false).await {
         Ok(s) => s,
         Err(e) => {
-            // Nothing was sent, so the hour doesn't start.
-            let mut last = st.faucet_last.lock().await;
-            match previous {
-                Some(t) => last.insert(owner, t),
-                None => last.remove(&owner),
-            };
-            return Err(ApiError(StatusCode::BAD_GATEWAY, e.to_string()));
+            // Refused before it reached the chain: nothing was spent, so the hour doesn't start.
+            // A failed or unconfirmed transaction may have cost its fee and stays counted.
+            if matches!(e, tx::SendError::Rpc(_) | tx::SendError::Sign(_)) {
+                st.faucet_guard.ledger.lock().await.release(&owner, now);
+            }
+            return Err(Ok(ApiError(StatusCode::BAD_GATEWAY, e.to_string())));
         }
     };
     Ok(Json(json!({
@@ -1322,16 +1375,51 @@ mod tests {
     use predicant::state::JsonGuard;
     use predicant_sdk::{Cmp, JsonSelect, JsonTest};
 
-    #[test]
-    fn faucet_allows_one_claim_per_hour() {
-        let a = Pubkey::new_unique();
-        let mut last = std::collections::HashMap::new();
-        assert_eq!(faucet_next(&last, &a, 1_000), None);
-        last.insert(a, 1_000);
-        assert_eq!(faucet_next(&last, &a, 1_000), Some(1_000 + FAUCET_EVERY_SECS));
-        assert_eq!(faucet_next(&last, &a, 1_000 + FAUCET_EVERY_SECS - 1), Some(1_000 + FAUCET_EVERY_SECS));
-        assert_eq!(faucet_next(&last, &a, 1_000 + FAUCET_EVERY_SECS), None);
-        assert_eq!(FAUCET_AMOUNT, 100 * 1_000_000);
+    /// A gateway with a faucet, talking to a fake RPC on 127.0.0.1.
+    async fn faucet_state(rpc: &crate::test_support::MockRpc, cluster: &str) -> Shared {
+        let cfg = crate::state::Config { cluster: cluster.into(), collateral_mint: Some(Pubkey::new_unique()), x402_pay_to: None, x402_price: 0, known: Default::default() };
+        let kp = solana_keypair::Keypair::new();
+        std::sync::Arc::new(crate::state::AppState::new(cfg, predicant_sdk::rpc::Rpc::new(&rpc.url), None, 16, Some(kp), None))
+    }
+
+    async fn claim(st: &Shared, ip: &str) -> Response {
+        let body = FaucetBody { owner: Pubkey::new_unique().to_string() };
+        faucet(State(st.clone()), crate::limits::Client::at(ip), Json(body)).await
+    }
+
+    #[tokio::test]
+    async fn faucet_refuses_fresh_wallets_past_the_per_address_limit_before_spending() {
+        let rpc = crate::test_support::MockRpc::start(&[]).await;
+        let st = faucet_state(&rpc, "devnet").await;
+        for _ in 0..crate::faucet::PER_CLIENT_PER_HOUR {
+            assert_eq!(claim(&st, "203.0.113.30").await.status(), StatusCode::OK);
+        }
+        let r = claim(&st, "203.0.113.30").await;
+        assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(r.headers().contains_key("retry-after"));
+        assert_eq!(rpc.count("sendTransaction"), crate::faucet::PER_CLIENT_PER_HOUR, "the refused claim sent nothing");
+        // Fresh wallets from many addresses stop at the hourly SOL budget (new token accounts cost rent).
+        let per_hour = (crate::faucet::DEFAULT_LAMPORTS_PER_HOUR / (FEE_LAMPORTS + ATA_RENT_LAMPORTS)) as usize;
+        let mut ok = crate::faucet::PER_CLIENT_PER_HOUR;
+        for i in 0..200 {
+            if claim(&st, &format!("10.{}.{}.1", i / 200, i % 200)).await.status() == StatusCode::OK {
+                ok += 1;
+            }
+        }
+        assert_eq!(ok, per_hour);
+        assert_eq!(rpc.count("sendTransaction"), per_hour);
+        assert!(st.faucet_guard.ledger.lock().await.len() <= crate::faucet::DEFAULT_CLAIMS_PER_HOUR);
+    }
+
+    #[tokio::test]
+    async fn faucet_checks_the_genesis_hash_not_just_the_cluster_name() {
+        let rpc = crate::test_support::MockRpc::start(&[("getGenesisHash", json!(crate::faucet::MAINNET_GENESIS))]).await;
+        let st = faucet_state(&rpc, "devnet").await;
+        assert_eq!(claim(&st, "203.0.113.31").await.status(), StatusCode::FORBIDDEN);
+        let rpc = crate::test_support::MockRpc::start(&[]).await;
+        let st = faucet_state(&rpc, "mainnet-beta").await;
+        assert_eq!(claim(&st, "203.0.113.31").await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(rpc.count("sendTransaction"), 0);
     }
 
     #[test]
@@ -1474,5 +1562,43 @@ mod tests {
         let v = witness_view(&Pubkey::new_unique(), &w);
         assert_eq!(v["obligations_until"], 1_796_100_000);
         assert_eq!(v["max_obligation_secs"], 5_184_000);
+    }
+
+    #[tokio::test]
+    async fn serves_witnesses_and_sources_from_the_index_without_rpc() {
+        // The test state's RPC address has nothing listening: any RPC call would fail with 502.
+        let st = crate::state::AppState::for_tests();
+        let w = Witness {
+            address: [9; 20],
+            operator: Pubkey::new_unique(),
+            bump: 255,
+            name: "w9".into(),
+            endpoint: "https://w9.example".into(),
+            stake: 1,
+            registered_slot: 5,
+            unbond_at_slot: 0,
+            slashed: false,
+            attestations: 0,
+            last_attested_slot: 0,
+            obligations_until: 0,
+            max_obligation_secs: 0,
+        };
+        let s = WebSource { host: "statsapi.mlb.com".into(), bump: 255, proofs: 3, sightings: [0; 5], disagreements: 0, retractions: 0, first_seen_slot: 1, last_seen_slot: 2 };
+        {
+            let mut c = st.cache.write().await;
+            c.witnesses = vec![w];
+            c.sources = vec![s];
+            c.registry_loaded = true;
+        }
+        let v = witnesses(State(st.clone())).await.ok().unwrap().0;
+        assert_eq!(v["witnesses"][0]["name"], "w9");
+        assert_eq!(v["witnesses"][0]["account"], pda::witness(&[9; 20]).to_string());
+        let v = sources(State(st.clone())).await.ok().unwrap().0;
+        assert_eq!(v["sources"][0]["host"], "statsapi.mlb.com");
+        assert_eq!(v["sources"][0]["account"], pda::web_source("statsapi.mlb.com").to_string());
+        assert!(get_witness(State(st.clone()), Path(witness::address_hex(&[9; 20]))).await.is_ok());
+        assert!(get_source(State(st.clone()), Path("statsapi.mlb.com".into())).await.is_ok());
+        // Not in the index: only then is the chain asked (and here it can't answer).
+        assert!(get_source(State(st), Path("other.example".into())).await.is_err());
     }
 }

@@ -19,6 +19,7 @@ solana-keypair = "3"
 solana-signer = "3"
 clap = { version = "4", features = ["derive", "env"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal"] }
+futures = "0.3"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

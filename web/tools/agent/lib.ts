@@ -86,12 +86,26 @@ export async function buildOrderLocally(chain: ChainSource, wallet: PublicKey, m
   return { ixs, batchId, quote, market: detail.market };
 }
 
+/** What the agent asked the gateway for; ordersFromUnsigned refuses anything else. */
+export interface OrderExpectation {
+  market: string;
+  side: "yes" | "no";
+  isBuy: boolean;
+  /** For a buy: the most the order's limit may be (the budget, less the placement fee when it's known). */
+  maxLimit?: bigint;
+  /** Exactly this many share units, when the agent asked for a number of shares. */
+  shares?: bigint;
+}
+
 /**
  * The Predicant instructions of an unsigned transaction from the gateway's
  * /v1/tx/order or the MCP build_order tool (built with owner = the Swig wallet).
- * Refuses a transaction whose orders belong to anyone else.
+ * Refuses a transaction whose orders belong to anyone else. With `expect`, it
+ * also refuses anything but exactly one order on that market and side, within
+ * the limit: a gateway is optional and anyone can run one, so the agent signs
+ * only what it asked for.
  */
-export function ordersFromUnsigned(base64: string, wallet: PublicKey): TransactionInstruction[] {
+export function ordersFromUnsigned(base64: string, wallet: PublicKey, expect?: OrderExpectation): TransactionInstruction[] {
   const tx = Transaction.from(Buffer.from(base64.trim(), "base64"));
   const ixs = predicantOnly(tx.instructions);
   if (ixs.length === 0) throw new Error("That transaction has no Predicant instruction.");
@@ -99,7 +113,28 @@ export function ordersFromUnsigned(base64: string, wallet: PublicKey): Transacti
     if (!Buffer.from(ix.data.subarray(0, 8)).equals(Buffer.from(PLACE_ORDER_DISCRIMINATOR))) throw new Error("Only orders can be wrapped for an agent.");
     if (!ix.keys[0].pubkey.equals(wallet)) throw new Error(`That order is for ${ix.keys[0].pubkey.toBase58()}, not the agent's wallet ${wallet.toBase58()}. Build it with owner = the wallet address.`);
   }
+  if (expect) {
+    if (ixs.length !== 1) throw new Error(`The gateway returned ${ixs.length} orders for one request; nothing was signed.`);
+    const o = orderFields(ixs[0]);
+    if (o.market !== expect.market) throw new Error(`The gateway's order is for market ${o.market}, not ${expect.market}; nothing was signed.`);
+    if (o.side !== expect.side) throw new Error(`The gateway's order is for ${o.side.toUpperCase()}, not ${expect.side.toUpperCase()}; nothing was signed.`);
+    if (o.isBuy !== expect.isBuy) throw new Error(`The gateway's order is a ${o.isBuy ? "buy" : "sell"}; nothing was signed.`);
+    if (expect.maxLimit !== undefined && o.limit > expect.maxLimit) throw new Error(`The gateway's order could spend ${o.limit}, more than the ${expect.maxLimit} asked for; nothing was signed.`);
+    if (expect.shares !== undefined && o.shares !== expect.shares) throw new Error(`The gateway's order is for ${o.shares} share units, not ${expect.shares}; nothing was signed.`);
+  }
   return ixs;
+}
+
+/** A place_order's fields: data = disc ‖ batch_id u64 ‖ side u8 ‖ is_buy u8 ‖ shares u64 ‖ limit u64; accounts[1] = market. */
+export function orderFields(ix: TransactionInstruction): { market: string; side: "yes" | "no" | "other"; isBuy: boolean; shares: bigint; limit: bigint } {
+  const d = Buffer.from(ix.data);
+  return {
+    market: ix.keys[1].pubkey.toBase58(),
+    side: d[16] === 1 ? "yes" : d[16] === 2 ? "no" : "other",
+    isBuy: d[17] === 1,
+    shares: d.readBigUInt64LE(18),
+    limit: d.readBigUInt64LE(26),
+  };
 }
 
 /** The limit (most the order can spend) of a place_order instruction: data = disc ‖ batch_id u64 ‖ side u8 ‖ is_buy u8 ‖ shares u64 ‖ limit u64. */

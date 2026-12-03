@@ -43,25 +43,62 @@ impl From<RpcError> for AttestError {
     }
 }
 
-/// Ask the witness at `endpoint` (its base URL) to fetch `url` and apply `check`.
-pub async fn ask(
-    http: &reqwest::Client,
-    endpoint: &str,
-    url: &str,
-    check: &crate::WebCheck,
-) -> Result<Attestation, AttestError> {
-    let resp = http
-        .post(format!("{}/attest", endpoint.trim_end_matches('/')))
-        .json(&json!({"url": url, "check": view::check_json(check)}))
-        .timeout(Duration::from_secs(45))
-        .send()
-        .await
-        .map_err(|e| AttestError::Http(format!("{endpoint}: {e}")))?;
-    let status = resp.status();
-    let v: Value = resp.json().await.map_err(|e| AttestError::Http(format!("{endpoint}: {e}")))?;
-    if !status.is_success() {
-        return Err(AttestError::Bad(format!("{endpoint}: {}", v["error"].as_str().unwrap_or("refused"))));
+/// The most a witness's answer may be. A signed statement is well under 2 KB.
+pub const MAX_ANSWER_BYTES: usize = 64 * 1024;
+/// The most of a witness's error text kept in an error message or log line.
+pub const MAX_ERROR_CHARS: usize = 200;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Long enough for a witness's own fetch (15 s) and its retry by another route.
+const ASK_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// How a witness is reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// The endpoint registered on chain, which anyone can choose: https on
+    /// port 443 to a host name whose addresses are all public, connecting to
+    /// the address that was checked.
+    Registered,
+    /// An address the operator gave (`--witness-url`, say a witness on the
+    /// same machine): http is allowed and the address isn't checked.
+    Operator,
+}
+
+/// Parse operator overrides (`0xADDRESS=URL` each; blanks skipped) into the
+/// map [`gather`] takes: witness address (lower-case hex) to base URL.
+pub fn parse_overrides<'a>(items: impl IntoIterator<Item = &'a str>) -> Result<HashMap<String, String>, String> {
+    let mut out = HashMap::new();
+    for item in items.into_iter().map(str::trim).filter(|s| !s.is_empty()) {
+        let (addr, url) = item.split_once('=').ok_or_else(|| format!("{item}: expected 0xADDRESS=URL"))?;
+        let addr = witness::parse_address(addr.trim())?;
+        out.insert(witness::address_hex(&addr), url.trim().to_string());
     }
+    Ok(out)
+}
+
+/// Ask the witness at `endpoint` (its registered base URL) to fetch `url` and apply `check`.
+pub async fn ask(endpoint: &str, url: &str, check: &crate::WebCheck) -> Result<Attestation, AttestError> {
+    ask_via(Route::Registered, endpoint, url, check).await
+}
+
+/// Ask a witness by the given route. Either way: no redirects, no proxies,
+/// at most [`MAX_ANSWER_BYTES`] read, and connect and total timeouts.
+pub async fn ask_via(route: Route, endpoint: &str, url: &str, check: &crate::WebCheck) -> Result<Attestation, AttestError> {
+    let name = crate::net::clip(endpoint, 120);
+    let target = format!("{}/attest", endpoint.trim_end_matches('/'));
+    let (status, body) = post_capped(route, &target, &json!({"url": url, "check": view::check_json(check)}))
+        .await
+        .map_err(|e| AttestError::Http(format!("{name}: {e}")))?;
+    if !(200..300).contains(&status) {
+        // Whatever a stranger's server says goes into logs and API answers: keep it short.
+        let text = serde_json::from_slice::<Value>(&body)
+            .ok()
+            .and_then(|v| v["error"].as_str().map(str::to_string))
+            .unwrap_or_else(|| String::from_utf8_lossy(&body).into_owned());
+        let text = if text.trim().is_empty() { "refused".to_string() } else { crate::net::clip(text.trim(), MAX_ERROR_CHARS) };
+        return Err(AttestError::Bad(format!("{name}: HTTP {status}: {text}")));
+    }
+    let v: Value = serde_json::from_slice(&body).map_err(|e| AttestError::Http(format!("{name}: not JSON: {e}")))?;
+    let endpoint = name.as_str();
     let s = &v["statement"];
     let hex32 = |x: &Value| -> Option<[u8; 32]> { hex::decode(x.as_str()?).ok()?.try_into().ok() };
     let sig: [u8; 65] = v["signature"]
@@ -87,7 +124,7 @@ pub async fn ask(
     Ok(Attestation {
         address,
         result: statement.result,
-        reason: v["reason"].as_str().unwrap_or_default().to_string(),
+        reason: crate::net::clip(v["reason"].as_str().unwrap_or_default(), MAX_ERROR_CHARS),
         sighting: Sighting {
             fetched_at: statement.fetched_at,
             http_status: statement.http_status,
@@ -96,6 +133,48 @@ pub async fn ask(
             signature: sig,
         },
     })
+}
+
+/// POST `body` to `target` and read at most [`MAX_ANSWER_BYTES`] of the answer.
+async fn post_capped(route: Route, target: &str, body: &Value) -> Result<(u16, Vec<u8>), String> {
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(ASK_TIMEOUT)
+        .user_agent(concat!("predicant-sdk/", env!("CARGO_PKG_VERSION")));
+    let url = match route {
+        Route::Registered => {
+            let (u, host) = crate::net::check_public_url(target).map_err(|e| e.to_string())?;
+            let addrs = crate::net::resolve_public(&host, CONNECT_TIMEOUT).await.map_err(|e| e.to_string())?;
+            builder = builder.https_only(true).resolve(&host, addrs[0]);
+            u
+        }
+        Route::Operator => {
+            let u = reqwest::Url::parse(target).map_err(|e| format!("bad URL: {e}"))?;
+            if !matches!(u.scheme(), "http" | "https") {
+                return Err("only http and https".into());
+            }
+            u
+        }
+    };
+    let client = builder.build().map_err(|e| format!("client: {e}"))?;
+    let mut resp = client.post(url).json(body).send().await.map_err(|e| format!("request: {e}"))?;
+    let status = resp.status();
+    if status.is_redirection() {
+        return Err(format!("answered with a redirect (HTTP {}); a witness must answer itself", status.as_u16()));
+    }
+    if resp.content_length().is_some_and(|n| n > MAX_ANSWER_BYTES as u64) {
+        return Err(format!("answer larger than {MAX_ANSWER_BYTES} bytes"));
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("answer: {e}"))? {
+        if buf.len() + chunk.len() > MAX_ANSWER_BYTES {
+            return Err(format!("answer larger than {MAX_ANSWER_BYTES} bytes"));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok((status.as_u16(), buf))
 }
 
 /// The statement version this client understands.
@@ -171,7 +250,6 @@ fn split<'a>(picked: impl Iterator<Item = &'a Attestation>) -> (Vec<Sighting>, V
 /// `source`.
 pub async fn gather(
     rpc: &Rpc,
-    http: &reqwest::Client,
     m: &Market,
     source: u8,
     overrides: &HashMap<String, String>,
@@ -180,13 +258,12 @@ pub async fn gather(
         return Err(AttestError::Bad("not a web-proof market".into()));
     };
     let src = sources.get(source as usize).ok_or_else(|| AttestError::Bad(format!("the market has no source {source}")))?;
-    gather_from(rpc, http, witnesses, &src.url, &src.check, overrides).await
+    gather_from(rpc, witnesses, &src.url, &src.check, overrides).await
 }
 
 /// Every listed source's readings, indexed like the rule's `sources`.
 pub async fn gather_all(
     rpc: &Rpc,
-    http: &reqwest::Client,
     m: &Market,
     overrides: &HashMap<String, String>,
 ) -> Result<Vec<Gathered>, AttestError> {
@@ -196,7 +273,7 @@ pub async fn gather_all(
     };
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
-        out.push(gather(rpc, http, m, i as u8, overrides).await?);
+        out.push(gather(rpc, m, i as u8, overrides).await?);
     }
     Ok(out)
 }
@@ -213,7 +290,6 @@ pub enum PriceCheck {
 /// Ask a price market's witnesses for the reading the program fixes for it.
 pub async fn gather_price(
     rpc: &Rpc,
-    http: &reqwest::Client,
     m: &Market,
     which: PriceCheck,
     source: u8,
@@ -227,12 +303,11 @@ pub async fn gather_price(
         PriceCheck::Volume => p::volume_check(mint, source),
         PriceCheck::Price => p::price_check(mint, source),
     };
-    gather_from(rpc, http, witnesses, &p::market_data_url(mint, source), &check, overrides).await
+    gather_from(rpc, witnesses, &p::market_data_url(mint, source), &check, overrides).await
 }
 
 async fn gather_from(
     rpc: &Rpc,
-    http: &reqwest::Client,
     witnesses: &[[u8; 20]],
     url: &str,
     check: &crate::WebCheck,
@@ -244,10 +319,11 @@ async fn gather_from(
     let mut out = Gathered::default();
     for (addr, acct) in witnesses.iter().zip(accounts) {
         let hex = witness::address_hex(addr);
-        let endpoint = match overrides.get(&hex) {
-            Some(e) => e.clone(),
+        // An operator's override is trusted config; a registered endpoint is a stranger's.
+        let (route, endpoint) = match overrides.get(&hex) {
+            Some(e) => (Route::Operator, e.clone()),
             None => match acct.and_then(|a| crate::decode_witness(&a.data)) {
-                Some(w) if w.can_attest() => w.endpoint,
+                Some(w) if w.can_attest() => (Route::Registered, w.endpoint),
                 Some(_) => {
                     out.errors.push((hex, "slashed or withdrawn".into()));
                     continue;
@@ -258,7 +334,7 @@ async fn gather_from(
                 }
             },
         };
-        asks.push(async move { (hex, *addr, ask(http, &endpoint, url, check).await) });
+        asks.push(async move { (hex, *addr, ask_via(route, &endpoint, url, check).await) });
     }
     for (hex, addr, r) in futures::future::join_all(asks).await {
         match r {
@@ -364,6 +440,165 @@ mod tests {
             extracted: extracted.into(),
             result,
         }
+    }
+
+    // A plain HTTP server on 127.0.0.1 that records each request's path and
+    // answers it with `answer(path)`; `written` counts the bytes it sent.
+    struct Local {
+        base: String,
+        paths: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        written: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    enum Answer {
+        /// Send these bytes and close.
+        Whole(Vec<u8>),
+        /// Send these headers, then up to 10 MB of body until the client hangs up.
+        Endless(String),
+    }
+
+    const TEN_MB: usize = 10 * 1024 * 1024;
+
+    async fn local(answer: fn(&str) -> Answer) -> Local {
+        use std::sync::atomic::Ordering;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let paths = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let written = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (p, w) = (paths.clone(), written.clone());
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let (p, w) = (p.clone(), w.clone());
+                tokio::spawn(async move {
+                    // Read the request head and its body.
+                    let mut req = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    let head_end = loop {
+                        let n = sock.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        req.extend_from_slice(&buf[..n]);
+                        if let Some(i) = req.windows(4).position(|x| x == b"\r\n\r\n") {
+                            break i + 4;
+                        }
+                    };
+                    let head = String::from_utf8_lossy(&req[..head_end]).to_string();
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                        .unwrap_or(0);
+                    while req.len() < head_end + len {
+                        let n = sock.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        req.extend_from_slice(&buf[..n]);
+                    }
+                    let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                    p.lock().unwrap().push(path.clone());
+                    match answer(&path) {
+                        Answer::Whole(bytes) => {
+                            if sock.write_all(&bytes).await.is_ok() {
+                                w.fetch_add(bytes.len(), Ordering::SeqCst);
+                            }
+                        }
+                        Answer::Endless(headers) => {
+                            if sock.write_all(headers.as_bytes()).await.is_err() {
+                                return;
+                            }
+                            let chunk = vec![b' '; 16 * 1024];
+                            while w.load(Ordering::SeqCst) < TEN_MB {
+                                if sock.write_all(&chunk).await.is_err() {
+                                    return;
+                                }
+                                w.fetch_add(chunk.len(), Ordering::SeqCst);
+                            }
+                        }
+                    }
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        Local { base, paths, written }
+    }
+
+    fn http(status: &str, extra: &str, body: &str) -> Vec<u8> {
+        format!("HTTP/1.1 {status}\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).into_bytes()
+    }
+
+    fn a_check() -> crate::WebCheck {
+        crate::WebCheck::TextContains { text: "a".into(), marker: "a".into(), visible: false, case_insensitive: false }
+    }
+
+    #[tokio::test]
+    async fn witness_redirects_are_not_followed() {
+        let srv = local(|path| {
+            if path.starts_with("/elsewhere") {
+                Answer::Whole(http("200 OK", "content-type: application/json\r\n", "{}"))
+            } else {
+                Answer::Whole(http("307 Temporary Redirect", "location: /elsewhere/attest\r\n", ""))
+            }
+        })
+        .await;
+        let e = ask_via(Route::Operator, &srv.base, "https://example.org/x", &a_check()).await.unwrap_err().to_string();
+        assert!(e.contains("redirect"), "{e}");
+        assert_eq!(*srv.paths.lock().unwrap(), vec!["/attest".to_string()], "the redirect target is never requested");
+    }
+
+    #[tokio::test]
+    async fn witness_answers_over_the_cap_are_refused_without_reading_them() {
+        // A declared length over the cap is refused before the body is read.
+        let declared = local(|_| Answer::Endless(format!("HTTP/1.1 200 OK\r\ncontent-length: {TEN_MB}\r\n\r\n"))).await;
+        let e = ask_via(Route::Operator, &declared.base, "https://example.org/x", &a_check()).await.unwrap_err().to_string();
+        assert!(e.contains("larger than"), "{e}");
+        // No declared length: reading stops at the cap and the connection is dropped.
+        let streamed = local(|_| Answer::Endless("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n".into())).await;
+        let e = ask_via(Route::Operator, &streamed.base, "https://example.org/x", &a_check()).await.unwrap_err().to_string();
+        assert!(e.contains("larger than"), "{e}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for srv in [&declared, &streamed] {
+            let sent = srv.written.load(std::sync::atomic::Ordering::SeqCst);
+            assert!(sent < TEN_MB, "the server could only send {sent} bytes before the client hung up");
+        }
+    }
+
+    #[tokio::test]
+    async fn witness_error_text_is_clipped() {
+        let srv = local(|_| {
+            let body = json!({"error": format!("line one\nline two {}", "x".repeat(50_000))}).to_string();
+            Answer::Whole(http("500 Internal Server Error", "content-type: application/json\r\n", &body))
+        })
+        .await;
+        let e = ask_via(Route::Operator, &srv.base, "https://example.org/x", &a_check()).await.unwrap_err().to_string();
+        assert!(e.contains("HTTP 500: line one line two"), "{e}");
+        assert!(e.chars().count() < 400, "{} characters", e.chars().count());
+        let plain = local(|_| Answer::Whole(http("502 Bad Gateway", "", &"<html>".repeat(5_000)))).await;
+        let e = ask_via(Route::Operator, &plain.base, "https://example.org/x", &a_check()).await.unwrap_err().to_string();
+        assert!(e.chars().count() < 400, "{} characters", e.chars().count());
+    }
+
+    #[tokio::test]
+    async fn registered_endpoints_never_reach_private_addresses() {
+        // A server that would answer, on loopback: the registered route never connects to it.
+        let srv = local(|_| Answer::Whole(http("200 OK", "", "{}"))).await;
+        let port = srv.base.rsplit(':').next().unwrap().to_string();
+        for endpoint in [srv.base.clone(), format!("https://127.0.0.1:{port}"), "https://localhost".into(), format!("https://localhost:{port}")] {
+            let e = ask(&endpoint, "https://example.org/x", &a_check()).await.unwrap_err().to_string();
+            assert!(e.contains("only https") || e.contains("host name") || e.contains("public") || e.contains("port 443"), "{endpoint}: {e}");
+        }
+        assert!(srv.paths.lock().unwrap().is_empty(), "nothing was sent to the private address");
+    }
+
+    #[test]
+    fn operator_overrides_parse_from_a_list() {
+        let a = "0x".to_string() + &"ab".repeat(20);
+        let m = parse_overrides([format!("{a}=http://127.0.0.1:8790/w/1").as_str(), " ", ""]).unwrap();
+        assert_eq!(m.get(&a).map(String::as_str), Some("http://127.0.0.1:8790/w/1"));
+        assert!(parse_overrides(["http://127.0.0.1:8790/w/1"]).is_err(), "no address");
+        assert!(parse_overrides(["0x12=http://x"]).is_err(), "short address");
     }
 
     #[test]

@@ -28,18 +28,19 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, Path, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clap::Parser;
+use futures::future::{BoxFuture, FutureExt, Shared};
 use k256::ecdsa::SigningKey;
 use predicant_sdk::check::{evaluate, MAX_BODY_BYTES};
 use predicant_sdk::{view, web_result, witness, WebCheck, WebStatement};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
 
 #[derive(Parser)]
 #[command(name = "predicant-witness", version, about = "Fetch, check and sign: a Predicant witness")]
@@ -77,7 +78,161 @@ struct App {
     fallback_proxy: Option<String>,
     /// The last fetch time per host (politeness: at most one per second).
     host_last: Mutex<HashMap<String, Arc<Mutex<tokio::time::Instant>>>>,
-    global: Semaphore,
+    limits: Limits,
+    /// Fetches running at once (`limits.active`).
+    slots: Semaphore,
+    /// Of those, the ones callers from elsewhere may hold (`limits.public_active`).
+    public_slots: Semaphore,
+    admission: std::sync::Mutex<Admission>,
+    /// How pages are fetched (the real fetcher, or a stand-in in tests).
+    fetcher: Fetcher,
+}
+
+/// How much the service takes on. Anyone can ask a witness, so it answers
+/// "busy" at once rather than queueing without end.
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    /// Fetches running at once.
+    active: usize,
+    /// Of those, the most that callers from elsewhere may hold; the rest are
+    /// kept for this machine (the keeper).
+    public_active: usize,
+    /// Callers from elsewhere waiting for a slot; past this the answer is 503.
+    queue: usize,
+    /// Requests in flight per caller (an IPv4 address or an IPv6 /64); past this 429.
+    per_caller: usize,
+    /// Different requests (witness and check) in flight for one URL from
+    /// elsewhere; past this 429. The same request is shared, not counted.
+    per_url: usize,
+    /// The longest a caller from elsewhere waits for its turn at a source host
+    /// (one fetch a second per host); past this 503.
+    host_wait: Duration,
+    /// The same for this machine's own requests.
+    local_host_wait: Duration,
+}
+
+impl Limits {
+    fn for_signers(n: usize) -> Self {
+        Limits {
+            active: 16,
+            public_active: 12,
+            queue: 32,
+            per_caller: 8,
+            per_url: (2 * n).max(8),
+            host_wait: Duration::from_secs(10),
+            local_host_wait: Duration::from_secs(40),
+        }
+    }
+}
+
+/// Who is asking. Requests from this machine without a forwarded address are
+/// the operator's own (the keeper); everything the gateway forwards carries
+/// the client's address and counts against it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Caller {
+    Local,
+    Remote(String),
+}
+
+/// The caller of a request that arrived from `peer`. `X-Forwarded-For` is
+/// believed only from this machine (the gateway beside the witness sets it);
+/// from anywhere else the connection's own address counts.
+fn caller_of(peer: SocketAddr, headers: &HeaderMap) -> Caller {
+    if !peer.ip().is_loopback() {
+        return Caller::Remote(caller_key(peer.ip()));
+    }
+    match headers.get("x-forwarded-for") {
+        None => Caller::Local,
+        Some(v) => {
+            // The nearest proxy's entry is the last one.
+            let last = v.to_str().ok().and_then(|s| s.rsplit(',').next()).map(str::trim).unwrap_or("");
+            Caller::Remote(last.parse::<std::net::IpAddr>().map(caller_key).unwrap_or_else(|_| "unknown".into()))
+        }
+    }
+}
+
+/// One key per IPv4 address, and per IPv6 /64 (one customer's usual share).
+fn caller_key(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.to_string(),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let s = v6.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+        },
+    }
+}
+
+/// A request's answer, shared by everyone who asked the same thing meanwhile.
+type Answer = Shared<BoxFuture<'static, (StatusCode, Value)>>;
+
+/// Requests in flight, counted per caller and per URL.
+#[derive(Default)]
+struct Admission {
+    per_caller: HashMap<String, usize>,
+    per_url: HashMap<String, usize>,
+    /// (witness index, digest of URL and check) to the answer being worked on.
+    in_flight: HashMap<(usize, [u8; 32]), Answer>,
+    /// Callers from elsewhere waiting for a slot.
+    waiting: usize,
+}
+
+fn count_down(map: &mut HashMap<String, usize>, key: &str) {
+    if let Some(n) = map.get_mut(key) {
+        *n -= 1;
+        if *n == 0 {
+            map.remove(key);
+        }
+    }
+}
+
+/// Holds a caller's place while its request is in flight.
+struct CallerTicket {
+    app: Arc<App>,
+    who: String,
+}
+
+impl Drop for CallerTicket {
+    fn drop(&mut self) {
+        let mut a = self.app.admission.lock().unwrap_or_else(|e| e.into_inner());
+        count_down(&mut a.per_caller, &self.who);
+    }
+}
+
+/// Clears a request's in-flight entry when its work ends, however it ends.
+struct InFlight {
+    app: Arc<App>,
+    key: (usize, [u8; 32]),
+    url: String,
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let mut a = self.app.admission.lock().unwrap_or_else(|e| e.into_inner());
+        a.in_flight.remove(&self.key);
+        count_down(&mut a.per_url, &self.url);
+    }
+}
+
+/// Counts a caller from elsewhere in the queue while it waits.
+struct Waiting<'a>(&'a App);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let mut a = self.0.admission.lock().unwrap_or_else(|e| e.into_inner());
+        a.waiting = a.waiting.saturating_sub(1);
+    }
+}
+
+/// Fetch a URL, directly or through a proxy.
+type Fetcher = Arc<dyn Fn(String, Option<String>) -> BoxFuture<'static, Result<fetch::Fetched, fetch::FetchError>> + Send + Sync>;
+
+fn real_fetcher() -> Fetcher {
+    Arc::new(|url, proxy| {
+        async move { fetch::fetch(&url, MAX_BODY_BYTES, Duration::from_secs(15), proxy.as_deref()).await }.boxed()
+    })
 }
 
 #[derive(Deserialize)]
@@ -205,46 +360,53 @@ async fn identity(State(app): State<Arc<App>>, Path(i): Path<usize>) -> (StatusC
     })))
 }
 
-async fn attest_first(State(app): State<Arc<App>>, Json(req): Json<AttestReq>) -> (StatusCode, Json<Value>) {
-    attest_with(app, 1, req).await
+async fn attest_first(
+    State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(req): Json<AttestReq>,
+) -> (StatusCode, Json<Value>) {
+    let (status, v) = admit(app, caller_of(peer, &headers), 1, req).await;
+    (status, Json(v))
 }
 
-async fn attest(State(app): State<Arc<App>>, Path(i): Path<usize>, Json(req): Json<AttestReq>) -> (StatusCode, Json<Value>) {
-    attest_with(app, i, req).await
+async fn attest(
+    State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(i): Path<usize>,
+    Json(req): Json<AttestReq>,
+) -> (StatusCode, Json<Value>) {
+    let (status, v) = admit(app, caller_of(peer, &headers), i, req).await;
+    (status, Json(v))
 }
 
-async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode, Json<Value>) {
-    let Some(signer) = index.checked_sub(1).and_then(|i| app.signers.get(i)) else {
-        return err(StatusCode::NOT_FOUND, "no such witness");
-    };
-    let check: WebCheck = match view::check_from_json(&req.check) {
-        Ok(c) => c,
-        Err(e) => return err(StatusCode::BAD_REQUEST, format!("check: {e}")),
-    };
+fn refuse(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Value) {
+    (status, json!({"error": msg.into()}))
+}
+
+/// A request that passed its checks.
+struct Job {
+    index: usize,
+    url: String,
+    check: WebCheck,
+    host: String,
+    /// sha256(url, check): one statement per (url, check, second).
+    digest: [u8; 32],
+}
+
+fn validate(app: &App, index: usize, req: AttestReq) -> Result<Job, (StatusCode, Value)> {
+    if index.checked_sub(1).and_then(|i| app.signers.get(i)).is_none() {
+        return Err(refuse(StatusCode::NOT_FOUND, "no such witness"));
+    }
+    let check: WebCheck = view::check_from_json(&req.check).map_err(|e| refuse(StatusCode::BAD_REQUEST, format!("check: {e}")))?;
     if req.url.len() > 200 {
-        return err(StatusCode::BAD_REQUEST, "url longer than 200 bytes");
+        return Err(refuse(StatusCode::BAD_REQUEST, "url longer than 200 bytes"));
     }
     let host = match fetch::check_url(&req.url) {
         Ok((_, h)) => h,
-        Err(fetch::FetchError::Refused(m) | fetch::FetchError::Failed(m)) => return err(StatusCode::BAD_REQUEST, m),
+        Err(fetch::FetchError::Refused(m) | fetch::FetchError::Failed(m)) => return Err(refuse(StatusCode::BAD_REQUEST, m)),
     };
-    let Ok(_permit) = app.global.acquire().await else {
-        return err(StatusCode::SERVICE_UNAVAILABLE, "shutting down");
-    };
-
-    // Politeness: at most one fetch per second per host.
-    let host_lock = app.host_last.lock().await.entry(host.clone()).or_insert_with(|| {
-        Arc::new(Mutex::new(tokio::time::Instant::now() - Duration::from_secs(1)))
-    }).clone();
-    {
-        let mut last = host_lock.lock().await;
-        let next = *last + Duration::from_secs(1);
-        tokio::time::sleep_until(next).await;
-        *last = tokio::time::Instant::now();
-    }
-
-    // One statement per (url, check, second): serialise per (url, check) and
-    // never reuse a second.
     let digest = {
         let check_bytes = anchor_lang::prelude::borsh::to_vec(&check).unwrap_or_default();
         let mut h = Sha256::new();
@@ -252,17 +414,128 @@ async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode
         h.update(check_bytes);
         <[u8; 32]>::from(h.finalize())
     };
+    Ok(Job { index, url: req.url, check, host, digest })
+}
+
+/// Admit a request or refuse it at once: per-caller and per-URL limits, and
+/// one shared answer for identical requests in flight.
+async fn admit(app: Arc<App>, caller: Caller, index: usize, req: AttestReq) -> (StatusCode, Value) {
+    let job = match validate(&app, index, req) {
+        Ok(j) => j,
+        Err(e) => return e,
+    };
+    let local = caller == Caller::Local;
+    let _ticket = match caller {
+        Caller::Local => None,
+        Caller::Remote(who) => {
+            let mut a = app.admission.lock().unwrap_or_else(|e| e.into_inner());
+            let n = a.per_caller.entry(who.clone()).or_default();
+            if *n >= app.limits.per_caller {
+                return refuse(StatusCode::TOO_MANY_REQUESTS, "too many requests from your address at once; try again shortly");
+            }
+            *n += 1;
+            Some(CallerTicket { app: app.clone(), who })
+        }
+    };
+    let answer = {
+        let mut a = app.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (job.index, job.digest);
+        match a.in_flight.get(&key) {
+            // The same witness is already reading the same URL and check: share it.
+            Some(w) => w.clone(),
+            None => {
+                if !local && a.per_url.get(&job.url).copied().unwrap_or(0) >= app.limits.per_url {
+                    return refuse(StatusCode::TOO_MANY_REQUESTS, "too many different requests for this URL at once; try again shortly");
+                }
+                *a.per_url.entry(job.url.clone()).or_default() += 1;
+                let done = InFlight { app: app.clone(), key, url: job.url.clone() };
+                // Its own task, so it finishes for everyone sharing it even if
+                // the first caller hangs up.
+                let task = tokio::spawn(run(app.clone(), job, local, done));
+                let w: Answer = async move {
+                    task.await.unwrap_or_else(|_| refuse(StatusCode::INTERNAL_SERVER_ERROR, "the request failed"))
+                }
+                .boxed()
+                .shared();
+                a.in_flight.insert(key, w.clone());
+                w
+            }
+        }
+    };
+    answer.await
+}
+
+/// This machine's own request (tests and tools).
+#[cfg(test)]
+async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode, Value) {
+    admit(app, Caller::Local, index, req).await
+}
+
+/// Take a fetch slot: callers from elsewhere also need one of theirs, and
+/// wait only while the queue has room.
+async fn take_slot(app: &App, local: bool) -> Result<(Option<SemaphorePermit<'_>>, SemaphorePermit<'_>), (StatusCode, Value)> {
+    let public = if local { None } else { Some(wait_for(app, &app.public_slots, false).await?) };
+    let all = wait_for(app, &app.slots, local).await?;
+    Ok((public, all))
+}
+
+async fn wait_for<'a>(app: &App, sem: &'a Semaphore, local: bool) -> Result<SemaphorePermit<'a>, (StatusCode, Value)> {
+    if let Ok(p) = sem.try_acquire() {
+        return Ok(p);
+    }
+    let _waiting = if local {
+        None
+    } else {
+        let mut a = app.admission.lock().unwrap_or_else(|e| e.into_inner());
+        if a.waiting >= app.limits.queue {
+            return Err(refuse(StatusCode::SERVICE_UNAVAILABLE, "the witness is busy; try again shortly"));
+        }
+        a.waiting += 1;
+        Some(Waiting(app))
+    };
+    sem.acquire().await.map_err(|_| refuse(StatusCode::SERVICE_UNAVAILABLE, "shutting down"))
+}
+
+async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCode, Value) {
+    let Job { index, url, check, host, digest } = job;
+    let signer = &app.signers[index - 1];
+    let _slots = match take_slot(&app, local).await {
+        Ok(s) => s,
+        Err(e) => return e,
+    };
+
+    // Politeness: at most one fetch per second per host. Take the next turn,
+    // or say busy if it is too far off.
+    let turn = {
+        let entry = app.host_last.lock().await.entry(host.clone()).or_insert_with(|| {
+            Arc::new(Mutex::new(tokio::time::Instant::now() - Duration::from_secs(1)))
+        }).clone();
+        let mut next = entry.lock().await;
+        let now = tokio::time::Instant::now();
+        let turn = (*next + Duration::from_secs(1)).max(now);
+        let most = if local { app.limits.local_host_wait } else { app.limits.host_wait };
+        if turn - now > most {
+            return refuse(StatusCode::SERVICE_UNAVAILABLE, "the source's host is busy; try again shortly");
+        }
+        *next = turn;
+        turn
+    };
+    tokio::time::sleep_until(turn).await;
+
+    // One statement per (url, check, second): serialise per (url, check) and
+    // never reuse a second.
     let slot_lock = signer.last_second.lock().await.entry(digest).or_insert_with(|| Arc::new(Mutex::new(0))).clone();
     let mut last = slot_lock.lock().await;
-    let Some(mut fetched_at) = second_after(*last).await else {
-        return err(StatusCode::SERVICE_UNAVAILABLE, "the clock went backwards; try again shortly");
-    };
-    *last = fetched_at;
+    // Start in a later second than the last one signed for this URL and
+    // check: the answer then finishes in a later second too.
+    if second_after(*last).await.is_none() {
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, "the clock went backwards; try again shortly");
+    }
 
     let attempt = |proxy: Option<String>| {
-        let url = req.url.clone();
+        let fut = (app.fetcher)(url.clone(), proxy);
         async move {
-            match fetch::fetch(&url, MAX_BODY_BYTES, Duration::from_secs(15), proxy.as_deref()).await {
+            match fut.await {
                 Ok(f) => Ok((f.status, f.content_type, f.body, None)),
                 Err(fetch::FetchError::Refused(m)) => Err(m),
                 Err(fetch::FetchError::Failed(m)) => Ok((0u16, None, Vec::new(), Some(m))),
@@ -272,24 +545,28 @@ async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode
     let mut via = "direct";
     let (mut status, mut content_type, mut body, mut failure) = match attempt(None).await {
         Ok(r) => r,
-        Err(m) => return err(StatusCode::BAD_REQUEST, m),
+        Err(m) => return refuse(StatusCode::BAD_REQUEST, m),
     };
+    // The statement is dated when the answer finished arriving, never when
+    // the request started: a source that holds its answer back can't get
+    // later content signed with an earlier time.
+    let mut fetched_at = now_secs();
     // Blocked or unreachable from here: try once more by the fallback route.
-    // Only the attempt that is signed counts, and the retry gets its own
-    // second: wait for the clock to reach it first, so the signed time is
-    // never ahead of when the page was actually fetched.
+    // Only the attempt that is signed counts, dated when it finished.
     if (failure.is_some() || fetch::looks_blocked(status)) && app.fallback_proxy.is_some() {
-        if let Some(t) = second_after(fetched_at).await {
-            if let Ok(r) = attempt(app.fallback_proxy.clone()).await {
-                if r.3.is_none() {
-                    (status, content_type, body, failure) = r;
-                    fetched_at = t;
-                    *last = fetched_at;
-                    via = "fallback";
-                }
+        if let Ok(r) = attempt(app.fallback_proxy.clone()).await {
+            if r.3.is_none() {
+                (status, content_type, body, failure) = r;
+                fetched_at = now_secs();
+                via = "fallback";
             }
         }
     }
+    if fetched_at <= *last {
+        // Only if the wall clock went backwards during the fetch.
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, "the clock went backwards; try again shortly");
+    }
+    *last = fetched_at;
     // Checking a 2 MB page is CPU work: keep it off the async workers.
     let eval_check = check.clone();
     let evaluated = tokio::task::spawn_blocking(move || {
@@ -304,11 +581,11 @@ async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode
     let Ok((outcome, content_sha256)) = evaluated else {
         drop(last);
         tracing::error!(witness = index, host, "check engine failed");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "the check could not be applied");
+        return refuse(StatusCode::INTERNAL_SERVER_ERROR, "the check could not be applied");
     };
     let statement = WebStatement {
         version: 2,
-        url: req.url.clone(),
+        url: url.clone(),
         check: check.clone(),
         fetched_at,
         http_status: status,
@@ -321,7 +598,7 @@ async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode
     tracing::info!(witness = index, host, fetched_at, status, result = outcome.result, "attested");
     (
         StatusCode::OK,
-        Json(json!({
+        json!({
             "address": witness::address_hex(&signer.address),
             "via": via,
             "result": result_name(outcome.result),
@@ -337,7 +614,7 @@ async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode
                 "result": outcome.result,
             },
             "signature": format!("0x{}", hex::encode(signature)),
-        })),
+        }),
     )
 }
 
@@ -384,12 +661,17 @@ async fn main() -> Result<()> {
     let _locks = lock_keys(&dir, &addresses)?;
     // Never sign within the second the previous process might have signed in.
     tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let limits = Limits::for_signers(signers.len());
     let app = Arc::new(App {
         signers,
         name: cli.name,
         fallback_proxy: cli.fallback_proxy.filter(|p| p.starts_with("socks5://")),
         host_last: Mutex::new(HashMap::new()),
-        global: Semaphore::new(16),
+        limits,
+        slots: Semaphore::new(limits.active),
+        public_slots: Semaphore::new(limits.public_active),
+        admission: Default::default(),
+        fetcher: real_fetcher(),
     });
     {
         let app = app.clone();
@@ -410,7 +692,7 @@ async fn main() -> Result<()> {
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(cli.bind).await?;
     tracing::info!(witnesses = ?addresses, bind = %cli.bind, locks = %dir.display(), "witness listening");
-    axum::serve(listener, router).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
     Ok(())
 }
 
@@ -419,6 +701,14 @@ mod tests {
     use super::*;
 
     fn app_with_one_signer() -> App {
+        app_with(slow_page(Duration::ZERO, Arc::default()))
+    }
+
+    fn app_with(fetcher: Fetcher) -> App {
+        app_limited(fetcher, Limits::for_signers(1))
+    }
+
+    fn app_limited(fetcher: Fetcher, limits: Limits) -> App {
         let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
         let address = witness::address_of(key.verifying_key());
         App {
@@ -426,8 +716,228 @@ mod tests {
             name: "t".into(),
             fallback_proxy: None,
             host_last: Mutex::new(HashMap::new()),
-            global: Semaphore::new(1),
+            limits,
+            slots: Semaphore::new(limits.active),
+            public_slots: Semaphore::new(limits.public_active),
+            admission: Default::default(),
+            fetcher,
         }
+    }
+
+    /// A stand-in fetcher: answers "hello" after `delay`, counting calls.
+    fn slow_page(delay: Duration, calls: Arc<std::sync::atomic::AtomicUsize>) -> Fetcher {
+        Arc::new(move |_url, _proxy| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move {
+                tokio::time::sleep(delay).await;
+                Ok(fetch::Fetched { status: 200, content_type: Some("text/plain".into()), body: b"hello".to_vec() })
+            }
+            .boxed()
+        })
+    }
+
+    fn req(url: &str) -> AttestReq {
+        let check = WebCheck::TextContains { text: "hello".into(), marker: "hello".into(), visible: false, case_insensitive: false };
+        AttestReq { url: url.into(), check: view::check_json(&check) }
+    }
+
+    #[tokio::test]
+    async fn fetched_at_is_when_the_answer_finished() {
+        let app = Arc::new(app_with(slow_page(Duration::from_millis(2_100), Arc::default())));
+        let started = now_secs();
+        let (status, v) = attest_with(app.clone(), 1, req("https://slow.example.org/page")).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        let t = v["statement"]["fetched_at"].as_i64().unwrap();
+        assert!(t >= started + 2, "signed {t}, request started {started}: the time must be when the answer arrived");
+        assert!(t <= now_secs(), "never ahead of the clock");
+        // The signature covers that time.
+        let statement = WebStatement {
+            version: 2,
+            url: "https://slow.example.org/page".into(),
+            check: view::check_from_json(&req("x").check).unwrap(),
+            fetched_at: t,
+            http_status: 200,
+            content_sha256: Sha256::digest(b"hello").into(),
+            extracted: v["statement"]["extracted"].as_str().unwrap().into(),
+            result: v["statement"]["result"].as_u64().unwrap() as u8,
+        };
+        let sig: [u8; 65] = hex::decode(v["signature"].as_str().unwrap().trim_start_matches("0x")).unwrap().try_into().unwrap();
+        assert_eq!(witness::recover(&witness::statement_digest(&statement), &sig), Some(app.signers[0].address));
+    }
+
+    #[tokio::test]
+    async fn one_url_and_check_never_share_a_signed_second() {
+        let app = Arc::new(app_with_one_signer());
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let (status, v) = attest_with(app.clone(), 1, req("https://fast.example.org/page")).await;
+            assert_eq!(status, StatusCode::OK, "{v}");
+            seen.push(v["statement"]["fetched_at"].as_i64().unwrap());
+        }
+        assert!(seen.windows(2).all(|w| w[1] > w[0]), "{seen:?}");
+    }
+
+    /// A stand-in page that answers only once `gate` gets permits, counting calls.
+    fn gated_page(gate: Arc<Semaphore>, calls: Arc<std::sync::atomic::AtomicUsize>) -> Fetcher {
+        Arc::new(move |_url, _proxy| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let gate = gate.clone();
+            async move {
+                gate.acquire().await.unwrap().forget();
+                Ok(fetch::Fetched { status: 200, content_type: Some("text/plain".into()), body: b"hello".to_vec() })
+            }
+            .boxed()
+        })
+    }
+
+    fn remote(ip: &str) -> Caller {
+        Caller::Remote(ip.into())
+    }
+
+    fn check_req(url: &str, text: &str) -> AttestReq {
+        let check = WebCheck::TextContains { text: text.into(), marker: text.into(), visible: false, case_insensitive: false };
+        AttestReq { url: url.into(), check: view::check_json(&check) }
+    }
+
+    /// Wait (briefly) until `calls` reaches `n`.
+    async fn until_calls(calls: &std::sync::atomic::AtomicUsize, n: usize) {
+        for _ in 0..200 {
+            if calls.load(std::sync::atomic::Ordering::SeqCst) >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("only {} fetches started, expected {n}", calls.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// An answer that comes back at once (within 300 ms): refused, not queued.
+    async fn answered_at_once(f: impl std::future::Future<Output = (StatusCode, Value)>) -> StatusCode {
+        tokio::time::timeout(Duration::from_millis(300), f).await.expect("answered at once, not queued").0
+    }
+
+    #[tokio::test]
+    async fn one_caller_cannot_take_every_slot() {
+        let (gate, calls) = (Arc::new(Semaphore::new(0)), Arc::<std::sync::atomic::AtomicUsize>::default());
+        let limits = Limits { per_caller: 2, ..Limits::for_signers(1) };
+        let app = Arc::new(app_limited(gated_page(gate.clone(), calls.clone()), limits));
+        let a1 = tokio::spawn(admit(app.clone(), remote("203.0.113.7"), 1, req("https://one.example.org/a")));
+        let a2 = tokio::spawn(admit(app.clone(), remote("203.0.113.7"), 1, req("https://two.example.org/a")));
+        until_calls(&calls, 2).await;
+        let third = answered_at_once(admit(app.clone(), remote("203.0.113.7"), 1, req("https://three.example.org/a"))).await;
+        assert_eq!(third, StatusCode::TOO_MANY_REQUESTS);
+        // Someone else still gets in.
+        let b = tokio::spawn(admit(app.clone(), remote("198.51.100.9"), 1, req("https://four.example.org/a")));
+        until_calls(&calls, 3).await;
+        gate.add_permits(100);
+        for h in [a1, a2, b] {
+            assert_eq!(h.await.unwrap().0, StatusCode::OK);
+        }
+        // Finished requests give their places back.
+        assert_eq!(admit(app.clone(), remote("203.0.113.7"), 1, req("https://three.example.org/a")).await.0, StatusCode::OK);
+        assert!(app.admission.lock().unwrap().per_caller.is_empty());
+    }
+
+    #[tokio::test]
+    async fn identical_requests_share_one_fetch() {
+        let (gate, calls) = (Arc::new(Semaphore::new(0)), Arc::<std::sync::atomic::AtomicUsize>::default());
+        let app = Arc::new(app_with(gated_page(gate.clone(), calls.clone())));
+        let mut hs = vec![];
+        for i in 0..5 {
+            hs.push(tokio::spawn(admit(app.clone(), remote(&format!("203.0.113.{i}")), 1, req("https://same.example.org/a"))));
+        }
+        until_calls(&calls, 1).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        gate.add_permits(100);
+        let mut sigs = std::collections::HashSet::new();
+        for h in hs {
+            let (status, v) = h.await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{v}");
+            sigs.insert(v["signature"].as_str().unwrap().to_string());
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1, "one fetch for all five");
+        assert_eq!(sigs.len(), 1, "one statement, shared");
+        let a = app.admission.lock().unwrap();
+        assert!(a.in_flight.is_empty() && a.per_url.is_empty());
+    }
+
+    #[tokio::test]
+    async fn one_url_has_a_limit_on_different_requests() {
+        let (gate, calls) = (Arc::new(Semaphore::new(0)), Arc::<std::sync::atomic::AtomicUsize>::default());
+        let limits = Limits { per_url: 2, ..Limits::for_signers(1) };
+        let app = Arc::new(app_limited(gated_page(gate.clone(), calls.clone()), limits));
+        let url = "https://busy.example.org/a";
+        let h1 = tokio::spawn(admit(app.clone(), remote("203.0.113.1"), 1, check_req(url, "one")));
+        let h2 = tokio::spawn(admit(app.clone(), remote("203.0.113.2"), 1, check_req(url, "two")));
+        // Requests for one URL and check wait their turn, so only one fetch runs.
+        until_calls(&calls, 1).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let third = answered_at_once(admit(app.clone(), remote("203.0.113.3"), 1, check_req(url, "three"))).await;
+        assert_eq!(third, StatusCode::TOO_MANY_REQUESTS);
+        // This machine's own requests aren't held to it.
+        let local = tokio::spawn(admit(app.clone(), Caller::Local, 1, check_req(url, "four")));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        gate.add_permits(100);
+        for h in [h1, h2, local] {
+            assert_eq!(h.await.unwrap().0, StatusCode::OK);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_full_witness_answers_busy_at_once() {
+        let (gate, calls) = (Arc::new(Semaphore::new(0)), Arc::<std::sync::atomic::AtomicUsize>::default());
+        let limits = Limits { active: 2, public_active: 1, queue: 1, ..Limits::for_signers(1) };
+        let app = Arc::new(app_limited(gated_page(gate.clone(), calls.clone()), limits));
+        let running = tokio::spawn(admit(app.clone(), remote("203.0.113.1"), 1, req("https://a.example.org/a")));
+        until_calls(&calls, 1).await;
+        let queued = tokio::spawn(admit(app.clone(), remote("203.0.113.2"), 1, req("https://b.example.org/a")));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(app.admission.lock().unwrap().waiting, 1);
+        let refused = answered_at_once(admit(app.clone(), remote("203.0.113.3"), 1, req("https://c.example.org/a"))).await;
+        assert_eq!(refused, StatusCode::SERVICE_UNAVAILABLE);
+        // The slot kept for this machine is still free: the keeper gets in.
+        let keeper = tokio::spawn(admit(app.clone(), Caller::Local, 1, req("https://d.example.org/a")));
+        until_calls(&calls, 2).await;
+        gate.add_permits(100);
+        for h in [running, queued, keeper] {
+            assert_eq!(h.await.unwrap().0, StatusCode::OK);
+        }
+        assert_eq!(app.admission.lock().unwrap().waiting, 0);
+    }
+
+    #[tokio::test]
+    async fn a_busy_source_host_answers_busy_instead_of_queueing() {
+        let limits = Limits { host_wait: Duration::from_millis(1_500), ..Limits::for_signers(1) };
+        let app = Arc::new(app_limited(slow_page(Duration::ZERO, Arc::default()), limits));
+        let mut hs = vec![];
+        for i in 0..5 {
+            let url = format!("https://same-host.example.org/page{i}");
+            hs.push(tokio::spawn(admit(app.clone(), remote(&format!("203.0.113.{i}")), 1, req(&url))));
+        }
+        let mut codes = vec![];
+        for h in hs {
+            codes.push(h.await.unwrap().0);
+        }
+        // One a second per host: turns at 0 and 1 s fit in 1.5 s, the rest are told to come back.
+        assert_eq!(codes.iter().filter(|c| **c == StatusCode::OK).count(), 2, "{codes:?}");
+        assert_eq!(codes.iter().filter(|c| **c == StatusCode::SERVICE_UNAVAILABLE).count(), 3, "{codes:?}");
+    }
+
+    #[test]
+    fn forwarded_for_is_believed_only_from_this_machine() {
+        let mut h = HeaderMap::new();
+        let loopback: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let outside: SocketAddr = "198.51.100.4:5000".parse().unwrap();
+        assert_eq!(caller_of(loopback, &h), Caller::Local, "this machine's own request");
+        assert_eq!(caller_of(outside, &h), remote("198.51.100.4"));
+        h.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
+        assert_eq!(caller_of(loopback, &h), remote("203.0.113.9"), "the gateway names its client");
+        assert_eq!(caller_of(outside, &h), remote("198.51.100.4"), "a stranger can't name another address");
+        h.insert("x-forwarded-for", "1.1.1.1, 203.0.113.9".parse().unwrap());
+        assert_eq!(caller_of(loopback, &h), remote("203.0.113.9"), "the nearest proxy's entry counts");
+        h.insert("x-forwarded-for", "unknown".parse().unwrap());
+        assert_eq!(caller_of(loopback, &h), remote("unknown"), "forwarded but unnamed is never local");
+        h.insert("x-forwarded-for", "2001:db8:1:2:aaaa::1".parse().unwrap());
+        assert_eq!(caller_of(loopback, &h), remote("2001:db8:1:2::/64"), "IPv6 counted per /64");
     }
 
     #[tokio::test]

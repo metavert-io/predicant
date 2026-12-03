@@ -20,8 +20,8 @@ const market = {
   no_mint: pda.noMintPda(marketKey).toBase58(),
 } as MarketView;
 
-async function order(owner: PublicKey, limit = 4_000_000n) {
-  const [[ix]] = await chain.instructions({ type: "order", owner: owner.toBase58(), market, batchId: 7, side: "no", action: "buy", shares: 6_000_000n, limit, slippageBps: 100 });
+async function order(owner: PublicKey, limit = 4_000_000n, m: MarketView = market, side: "yes" | "no" = "no", shares = 6_000_000n) {
+  const [[ix]] = await chain.instructions({ type: "order", owner: owner.toBase58(), market: m, batchId: 7, side, action: "buy", shares, limit, slippageBps: 100 });
   return ix;
 }
 
@@ -65,6 +65,39 @@ describe("orders from the gateway or MCP build_order", () => {
     const ix = await order(wallet);
     const notOrder = new TransactionInstruction({ programId: PROGRAM_ID, keys: ix.keys, data: Buffer.alloc(34) });
     expect(() => ordersFromUnsigned(gatewayLike([notOrder], wallet), wallet)).toThrow(/Only orders/);
+  });
+
+  const asked = { market: market.address, side: "no" as const, isBuy: true, maxLimit: 4_000_000n };
+
+  it("accepts the one order it asked for", async () => {
+    expect(ordersFromUnsigned(gatewayLike([await order(wallet)], wallet), wallet, asked)).toHaveLength(1);
+  });
+
+  it("refuses an order on another market", async () => {
+    const otherKey = Keypair.generate().publicKey;
+    const other = { ...market, address: otherKey.toBase58(), yes_mint: pda.yesMintPda(otherKey).toBase58(), no_mint: pda.noMintPda(otherKey).toBase58() };
+    const ix = await order(wallet, 4_000_000n, other);
+    expect(() => ordersFromUnsigned(gatewayLike([ix], wallet), wallet, asked)).toThrow(/not .*nothing was signed/);
+  });
+
+  it("refuses an order on the other side", async () => {
+    const ix = await order(wallet, 4_000_000n, market, "yes");
+    expect(() => ordersFromUnsigned(gatewayLike([ix], wallet), wallet, asked)).toThrow(/is for YES, not NO/);
+  });
+
+  it("refuses an order that could spend more than the budget", async () => {
+    const ix = await order(wallet, 4_000_001n);
+    expect(() => ordersFromUnsigned(gatewayLike([ix], wallet), wallet, asked)).toThrow(/more than the 4000000 asked for/);
+  });
+
+  it("refuses two orders for one request", async () => {
+    const ix = await order(wallet);
+    expect(() => ordersFromUnsigned(gatewayLike([ix, ix], wallet), wallet, asked)).toThrow(/2 orders for one request/);
+  });
+
+  it("refuses a different number of shares when shares were asked for", async () => {
+    const ix = await order(wallet);
+    expect(() => ordersFromUnsigned(gatewayLike([ix], wallet), wallet, { ...asked, shares: 5_000_000n })).toThrow(/not 5000000/);
   });
 
   it("reads the most an order can spend", async () => {

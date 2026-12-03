@@ -150,7 +150,14 @@ async function main() {
           body: JSON.stringify({ owner: m.wallet.toBase58(), market, side, action: "buy", budget: Number(budget), slippage_bps: slippageBps }),
         });
         if (!r.ok) throw new Error(await r.text());
-        inner = ordersFromUnsigned(((await r.json()) as { transaction: string }).transaction, m.wallet);
+        // The placement fee comes out of the budget, so the limit can be at most what's left.
+        const fee = BigInt((await chain.getMarket(market)).market.order_fee ?? 0);
+        inner = ordersFromUnsigned(((await r.json()) as { transaction: string }).transaction, m.wallet, {
+          market,
+          side,
+          isBuy: true,
+          maxLimit: budget > fee ? budget - fee : 0n,
+        });
         via = "gateway";
       } catch (e) {
         if (!json) console.error(`Gateway did not build the order (${e instanceof Error ? e.message.slice(0, 120) : e}); building it from chain instead.`);

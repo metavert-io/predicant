@@ -51,8 +51,10 @@ RUN cd /app/web/cli && rm -f README.md && cp /usr/local/bin/predicant predicant 
  && sha256sum predicant-linux-x86_64.tar.gz > predicant-linux-x86_64.tar.gz.sha256 \
  && ls -l /app/web/cli
 COPY scripts/container-start.sh /app/start.sh
-RUN chmod +x /app/start.sh && useradd -m predicant
-USER predicant
+# One user per part. start.sh runs as root only to hand each part its own keys, then runs
+# every part as its own user with no capabilities, so none can read another's keys.
+RUN chmod +x /app/start.sh \
+ && for u in gateway witness keeper mm swarm; do useradd --create-home --shell /usr/sbin/nologin "$u"; done
 ENV PREDICANT_BIND=0.0.0.0:8080 PREDICANT_WEB_DIR=/app/web
 EXPOSE 8080
 CMD ["/app/start.sh"]

@@ -183,6 +183,61 @@ most f of its n listed witnesses are faulty and the source publishes the
 truth. The creator chooses the witnesses; the market page shows them, their
 operators and f.
 
+## Talking to witnesses
+
+Anyone can register a witness, so its endpoint is a stranger's server. The
+gateway, the CLI and the keeper ask witnesses through one client
+(`attest::ask`) with the same rules the witness service uses for source pages
+(`predicant_sdk::net`):
+
+- https on port 443, to a host name (no IP addresses, no local names);
+- every address the name resolves to must be public, and the connection goes
+  to the address that was checked, so the name can't be re-pointed;
+- no redirects and no proxies;
+- at most 64 KB of answer, a 5 s connect timeout and 45 s in all;
+- a witness's error text is cut to 200 characters before it is logged or
+  passed on.
+
+An operator can point at a witness by another address
+(`--witness-url 0xADDRESS=URL`, or `PREDICANT_WITNESS_URLS`), for example one
+on the same machine. That address is the operator's own setting, so plain http
+is allowed and it isn't checked; the other rules still apply.
+
+## The witness service
+
+`predicant-witness` fetches a page, applies the market's check and signs what
+it saw. It fetches by the rules above (at most 2 MB a page, 15 s, then one
+retry by a fallback route if the page looks blocked).
+
+- **Signed time.** A statement's `fetched_at` is the second the signed answer
+  finished arriving, not when the request started. A source that holds its
+  answer back can't have later content dated earlier, so a slow answer can't
+  become before-close evidence.
+- **One statement per second.** Requests for one URL and check wait their
+  turn, and each starts in a later second than the last statement signed for
+  them, so no two statements share a URL, check and second.
+- **Admission.** Anyone can ask a witness, and a market whose evidence comes
+  too late settles INVALID, so one caller mustn't be able to crowd out the
+  rest. The service answers at once rather than queueing without end:
+  - each caller (an IPv4 address or an IPv6 /64) has at most 8 requests in
+    flight (429 past that);
+  - at most 8 different requests for one URL are in flight (429), and
+    identical requests (same witness, URL and check) share one fetch and one
+    statement;
+  - 16 fetches run at once, of which callers from elsewhere hold at most 12;
+    the rest are kept for the operator's own requests (the keeper). At most 32
+    callers wait for a slot (503 past that);
+  - a source host is fetched at most once a second, and a caller from
+    elsewhere whose turn is more than 10 s away is told to come back (503).
+
+  The gateway forwards `/witness/N/*` with the client's address in
+  `X-Forwarded-For` (from `PREDICANT_CLIENT_IP_HEADER`, `fly-client-ip` in the
+  container, or else the connection's address). The witness believes that
+  header only from its own machine. A request from its own machine without it
+  is the operator's: in the container the keeper reaches the witnesses that
+  way (`PREDICANT_WITNESS_URLS`), so it keeps working while strangers fill the
+  public share.
+
 ## Keepers
 
 Clearing batches, delivering orders, posting readings and evidence,
@@ -196,6 +251,51 @@ challenging, paying witnesses and settling are all permissionless.
 
 Anyone can run a keeper. If nobody does, users can do every step themselves.
 
+Each pass of `predicant keeper` works on eight markets at a time, in two
+rounds. First the on-chain work for every market (clearing, delivering,
+posting Pyth readings, settling), at most 20 s each, which never waits on a
+witness. Then web evidence, at most 45 s a market. A market whose witnesses
+keep running out of time is tried again after 1, 2, 4… minutes (at most 30)
+and goes after the others, so slow or silent witnesses on one market can't
+hold up settlement anywhere else.
+
+The keeper pays every transaction fee, and the rent for any account a step
+creates. Delivering an order creates the owner's token accounts if they're
+missing, and the owner can close them and take that rent. So the keeper
+counts each step's cost (5,000 lamports a signature plus rent for accounts
+that don't exist yet) against what the program pays it for that step (its
+share of the batch's fees and the clearing reward, or the keeper bounty),
+valued in SOL at Pyth's SOL/USD price when the collateral is a dollar
+stablecoin.
+
+- In most markets it does only work that pays for itself. Delivering orders,
+  closing batches and paying witnesses earn the keeper nothing, so it leaves
+  them to the people they're for (anyone can send them). It never pays for
+  someone else's account without a reward that covers it.
+- Sponsored markets (`--sponsor`, or `PREDICANT_KEEPER_SPONSORS`: creators or
+  markets; its own markets always count) get everything done.
+- Every step, sponsored or not, comes out of a budget: at most 0.05 SOL a
+  pass, 1 SOL an hour, and 0.25 SOL an hour of rent for other people's
+  accounts (`--max-sol-per-pass`, `--max-sol-per-hour`,
+  `--max-rent-sol-per-hour`).
+
+### The market-maker bot
+
+`predicant mm` trades price markets toward a fair value from Pyth and a
+lognormal model. Anyone can create a market with fees aimed at it, so it
+trades only where that can't drain it:
+
+- markets created by itself or by keys it is given (`--creator`, or
+  `PREDICANT_MM_CREATORS`), in its own collateral;
+- a placement fee of at most 0.05 and a trading fee of at most 200 bps
+  (`--max-order-fee`, `--max-fee-bps`);
+- a Pyth price at most 60 s old (`--max-price-age-secs`) whose confidence the
+  market would accept;
+- only when fair value beats the price by the edge (default 0.03 a share)
+  after the trading fee and the placement fee;
+- at most 50 held in one market, valued at the market's price
+  (`--max-exposure`).
+
 ## The gateway is optional
 
 `predicant-gateway`:
@@ -206,6 +306,12 @@ Anyone can run a keeper. If nobody does, users can do every step themselves.
   document;
 - builds unsigned transactions.
 
+Its API is public and unauthenticated, so it admits work per client: a token
+bucket per IP address for each kind of route (stricter for routes that reach
+Solana RPC, witnesses or paid services), caps on open WebSocket connections,
+and lists served from the index instead of fresh RPC scans. Requests from its
+own machine, such as the devnet agent swarm, are not limited.
+
 It never holds user keys. Events are accepted only from the Predicant program's
 own invocation frames, so another program in the same transaction can't forge
 history. `predicant-gateway reindex` rebuilds the cache from the chain. The web
@@ -214,7 +320,17 @@ app falls back to reading Solana directly when no gateway answers.
 An operator may sell bulk data (every fill) with **x402 V2** on Solana,
 self-facilitated. The gateway only co-signs a transaction that transfers the
 exact price in USDC from someone else's account to the operator, with a capped
-compute budget.
+compute budget and a memo carrying a nonce the gateway issued for that one
+resource a few minutes earlier. It simulates the payment before sending it and
+records each payment signature, so one payment buys one resource once.
+
+With an Anthropic key, the gateway can also write a plain-language description
+of an open market with liquidity. A market's text and source pages are chosen
+by its creator, so the model gets them as delimited data, a description must
+state the rule's own deciding value and may link only to the market's source
+hosts or a few reference sites, and the app shows it as an AI-written summary
+under the rule, which is what counts. A daily cap per creator keeps one person
+from using up the day's allowance.
 
 ## Agent mandates
 
@@ -245,8 +361,13 @@ and needs to know nothing about it.
   collateral spent exceeds what is left of the budget, if anything but Predicant was called, or if
   the window has ended. Keepers deliver fills and refunds to the funds address as for anyone else.
 - **What the budget counts.** Each order's escrowed limit. Refunds when an order fills for less
-  come back to the wallet but do not refill the budget. Agents can buy only: selling moves outcome
-  tokens, which the role does not allow.
+  come back to the wallet but do not refill the budget.
+- **What the role allows.** It limits the program and the amount, not the instruction. An agent can
+  call any Predicant instruction that spends no more collateral than is left of its budget: orders,
+  complete sets, even creating a market in the wallet's name. It can't sell, because selling moves
+  outcome tokens out of the wallet, which the role refuses, and it can't call any other program. So a
+  budget bounds what an agent can lose, not where it puts the money: an agent misled by text in a
+  market or on a page can still spend its whole budget on a bad market.
 
 The web app's Agents page creates the wallet, funds it, gives and stops budgets; `web/tools/agent`
 is the agent's side. A LiteSVM test runs both programs end to end (`web/README.md`).
@@ -277,7 +398,7 @@ The swarm is test equipment. It runs only on devnet, and it is not part of the p
   for the station; `site.api.espn.com` markets use ESPN's odds (moneyline with the vig removed),
   live win probability during games, the matchup predictor, then team records. Markets with other
   rules are traded only by momentum and casual agents, with small stakes.
-- **Exits.** A mandate lets an agent buy only, because selling moves outcome tokens and Swig refuses
+- **Exits.** A mandate can't sell, because selling moves outcome tokens and Swig refuses
   that (the LiteSVM test checks this). An agent takes profit or cuts a loss by buying the same number
   of shares on the other side: a YES + NO pair always pays 1, so this fixes the result just as a sale
   would. The owner key then turns pairs back into pUSDC and redeems settled markets, as a person

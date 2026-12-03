@@ -11,6 +11,7 @@ pub mod client;
 pub mod events;
 pub mod feeds;
 pub mod ix;
+pub mod net;
 pub mod pda;
 pub mod quote;
 pub mod readings;

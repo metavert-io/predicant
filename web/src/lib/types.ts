@@ -235,7 +235,10 @@ export interface WebSourceView {
 /** GET /v1/markets/{a}/explainer: a neutral AI-written description. It decides nothing. */
 export interface ExplainerView {
   market: string;
-  note: { description: string; sources: Array<{ url: string; title?: string }>; model: string; created_ts: number } | null;
+  /** `ai_written` is always true: the app labels the note as an AI-written summary. */
+  note: { description: string; sources: Array<{ url: string; title?: string }>; model: string; created_ts: number; ai_written?: boolean } | null;
+  /** The label to show above the note. */
+  label?: string;
   stale: boolean;
   generating: boolean;
   available: boolean;

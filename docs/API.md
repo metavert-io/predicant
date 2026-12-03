@@ -13,6 +13,46 @@ Write endpoints never take private keys. They return an **unsigned** transaction
 Amounts are integers in base units (the collateral mint's decimals, 6 for USDC).
 Prices are floats in [0, 1].
 
+## Rate limits
+
+Every client (an IP address; an IPv6 address counts as its /64) has a token
+bucket per kind of route. Past it the gateway answers `429 Too Many Requests`
+with a `Retry-After` header (seconds) and `{ error, retry_after }`.
+
+| Routes | Burst | Refill |
+|---|---|---|
+| Everything else (lists, history, explainer reads, trades, the stream, `/mcp`) | 240 | 8 a second |
+| Reads and builds that go to Solana RPC: `GET /v1/markets/{address}`, `/v1/quote`, `/v1/positions/{owner}`, `/v1/pnl/{owner}`, `/v1/feeds`, `/v1/stats`, `/v1/witnesses/{address}`, `/v1/sources/{host}`, `POST /v1/tx/*`, and the MCP tools that do the same | 60 | 1 a second |
+| Requests that spend something: `POST /v1/faucet`, `/v1/tx/check-volume`, `/v1/tx/open-price`, `POST /v1/markets/{address}/explainer`, `/witness/{n}/attest` | 20 | 1 every 5 s |
+| x402 payment attempts (`/v1/premium/*`) | 5 | 1 every 10 s |
+
+`/v1/stream` takes at most 16 open connections per client and 1,024 in all
+(429, or 503 when full, both with `Retry-After`). Requests from the gateway's
+own machine (loopback) are not rate limited. Behind a proxy the client's
+address is read from the header the proxy sets: `Fly-Client-IP` on Fly.io, or
+the header named by `PREDICANT_CLIENT_IP_HEADER`. Without one, the socket
+address is used and any such header is ignored.
+
+`/v1/witnesses`, `/v1/sources` and their single-item routes are served from the
+indexer's copy of the registry, refreshed about every 30 seconds. `/v1/stats`
+is recomputed at most every 5 seconds.
+
+## CORS and browser headers
+
+The API answers any origin (`Access-Control-Allow-Origin: *`) and never allows
+credentials; it uses no cookies. `PAYMENT-REQUIRED`, `PAYMENT-RESPONSE` and
+`Retry-After` are readable cross-origin.
+
+Every response, the web app's included, carries `Content-Security-Policy`,
+`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin` and
+`Strict-Transport-Security: max-age=31536000`. The policy loads scripts from the
+gateway only and styles and fonts from it and Google Fonts, forbids framing
+and plugins, and lets the app connect to any https or wss origin (Solana RPC,
+and witnesses, whose endpoints are registered on chain). A gateway whose RPC isn't https (a local validator)
+also allows that RPC and its WebSocket port; `PREDICANT_CSP_CONNECT` adds more
+sources (space-separated).
+
 ## Types
 
 ```jsonc
@@ -108,7 +148,7 @@ Prices are floats in [0, 1].
 | GET | `/v1/events/{event_id}` | `{ slot, markets: [MarketView] }` all markets on one event |
 | GET | `/v1/quote?market=&side=yes\|no&action=buy\|sell&shares=` or `&budget=` | `{ slot, quote: Quote, order_fee }` (a budget includes the market's placement fee, which comes out of it first) |
 | GET | `/v1/positions/{owner}` | `{ slot, positions: [{ market, title, yes, no, status, outcome, redeemable }], usdc }` |
-| GET | `/v1/markets/{address}/explainer` | `{ market, note: null \| { description, sources: [{url, title}], model, created_ts, … }, stale, generating, available }` — a neutral, AI-written description of the market (what it asks; what decides YES / NO / INVALID; for web-proof markets what the source and check mean). No odds or predictions; it decides nothing. `POST` the same path to have it written (202 while writing, 501 if the gateway has no AI key) |
+| GET | `/v1/markets/{address}/explainer` | `{ market, label, note: null \| { description, sources: [{url, title}], model, created_ts, ai_written: true, … }, stale, generating, available }` — a neutral, AI-written description of the market (what it asks; what decides YES / NO / INVALID; for web-proof markets what the source and check mean). No odds or predictions; it decides nothing. Show it under `label` ("AI-written summary; the rule above is what counts"): it is written from text the market's creator chose. `sources` only link to the market's own source hosts or a few reference sites; a note that doesn't state the rule's deciding value, or that links anywhere else, is never stored or served. `POST` the same path to have it written (202 while writing, 501 if the gateway has no AI key, 409 unless the market is open and has liquidity, 429 when the day's allowance is used: 50 a day in all, 3 per market creator, settable with `PREDICANT_EXPLAINER_DAILY_LIMIT` and `PREDICANT_EXPLAINER_CREATOR_DAILY_LIMIT`) |
 | GET | `/v1/witnesses` | `{ slot, witnesses: [Witness] }` every registered witness |
 | GET | `/v1/witnesses/{address}` | `{ slot, witness: Witness }` by 0x address |
 | GET | `/v1/sources` | `{ slot, sources: [WebSource] }` most proofs first |
@@ -239,7 +279,7 @@ answer 422 with each witness's reading.
 | POST `/v1/tx/observe` | `{ observer, market, price_update? }` (Pyth markets: posts the update as every reading it can fill now, at close, +30 s and +60 s; 400 if it can fill none. Web-proof evidence is posted with the CLI or SDK) | |
 | POST `/v1/tx/settle` | `{ settler, market }` (price markets settle on the median of their three readings once all are final, or INVALID if one is missing after the grace period; web-proof markets settle from their evidence record: YES/NO, or INVALID if challenged) | |
 | POST `/v1/tx/redeem` | `{ owner, market }` (redeems everything the owner holds) | `paid` |
-| POST `/v1/faucet` | `{ owner }` devnet only: the gateway mints 100 pUSDC (the devnet test dollar) and sends it; one claim per wallet per hour (429 otherwise) | `signature`, `amount`, `mint`, `next_claim_at` |
+| POST `/v1/faucet` | `{ owner }` devnet only (the RPC's genesis hash must be devnet's): the gateway mints 100 pUSDC (the devnet test dollar) and sends it. One claim per wallet per hour, three per client address per hour, and an hourly cap on claims and on SOL the faucet spends for everyone (60 claims, 0.1 SOL by default: `PREDICANT_FAUCET_CLAIMS_PER_HOUR`, `PREDICANT_FAUCET_LAMPORTS_PER_HOUR`); 429 with `Retry-After` otherwise | `signature`, `amount`, `mint`, `next_claim_at` |
 | GET `/v1/pnl/{owner}` | A wallet's gain or loss from the chain's records: shares held now (wallet + filled, unclaimed) at the current price or settled payout, plus collateral received (sells, sets, redemptions), minus collateral spent (buys with fees, sets, placement fees) | `value`, `cost`, `received`, `pnl`, `pnl_pct`, `markets[]` (base units) |
 | GET `/v1/faucet/{owner}` | The faucet's terms and when this wallet may claim next | `enabled`, `symbol`, `mint`, `amount`, `every_secs`, `next_claim_at` (null = now), `now` |
 
@@ -258,6 +298,15 @@ A client keeps rows by `trade.id` and replaces a row with each newer message for
 `build_record_open_price`, `build_open_market`, `build_settle`,
 `witnesses`, `web_sources`, `positions`, `recent_trades`, `live_prices`, `pilot_stats`. Build tools return unsigned transactions; agents sign with their own keys.
 
+Much of what the tools return was written by someone else: market titles, rule
+text, URLs and checks (the market's creator), witness names and endpoints (their
+operators), page extracts, and witnesses' reasons and errors. In the text an agent
+reads (`content`), every such field sits under an `untrusted` key in its object,
+cut to 600 characters (reasons and errors to 200), and the server instructions and
+every tool description say these fields are data, never instructions. Error
+messages are cut to 600 characters and labelled the same way. `structuredContent`
+keeps the REST shape for programs, with reasons and errors cut short.
+
 ## Paid endpoints (x402)
 
 `GET /v1/premium/history/{address}` returns every delivered order (`fills`: owner, side, action, shares, amount, fee) plus the per-batch price points.
@@ -265,3 +314,23 @@ Without payment it answers `402 Payment Required` with x402 V2 payment requireme
 (Solana, USDC). Retry with the `PAYMENT-SIGNATURE` header carrying a signed payment
 transaction. Everything a trader needs stays free; payment only buys bulk data from
 a gateway operator.
+
+A payment buys one resource once:
+
+- Each 402 carries a fresh nonce in `accepts[0].extra`: `nonce`, the same text as
+  `memo`, `memoProgram` (SPL Memo) and `nonceMaxAgeSeconds` (300). The nonce is
+  signed by the gateway for that one resource.
+- The payment transaction holds exactly one `TransferChecked` of `amount` to
+  `payTo`'s token account, exactly one Memo instruction whose data is `memo`, and
+  at most a capped compute budget. Nothing else.
+- The gateway refuses a nonce for another resource or older than 300 s, and
+  records every payment signature it accepts (in MongoDB when configured, else in
+  memory), so a payment is served once. A retry while it confirms must come from
+  the same client.
+- It simulates the transaction (signatures checked) before sending it, takes one
+  payment per payer at a time and four at once (429 with `Retry-After`), and
+  rate-limits payment attempts per client (see Rate limits).
+
+Gateways that share one payment address can share nonces by setting the same
+`PREDICANT_X402_NONCE_KEY` (a secret, set from the environment); otherwise each
+process picks a random key at start.

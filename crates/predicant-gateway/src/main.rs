@@ -5,34 +5,33 @@
 
 mod api;
 mod explainer;
+mod faucet;
+mod headers;
 mod indexer;
 mod integrity;
+mod limits;
 mod mcp;
 mod openapi;
 mod state;
 mod stats;
+mod stream;
+#[cfg(test)]
+mod test_support;
 mod trades;
 mod x402;
 
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::Instant;
 
 use anchor_lang::prelude::Pubkey;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
-use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clap::{Parser, Subcommand};
 use predicant_sdk::rpc::Rpc;
-use tokio::sync::{broadcast, Mutex, RwLock};
-use tower_http::cors::CorsLayer;
 
-use state::{AppState, Cache, Config, Shared};
+use state::{AppState, Config, Shared};
 
 #[derive(Parser)]
 #[command(name = "predicant-gateway", version, about = "Optional, replaceable gateway for the Predicant protocol")]
@@ -82,31 +81,13 @@ enum Cmd {
         /// Serve a built web app from this folder at /.
         #[arg(long, env = "PREDICANT_WEB_DIR")]
         web_dir: Option<PathBuf>,
+        /// Header a trusted proxy puts the client's address in (rate limits are per client).
+        /// Defaults to Fly-Client-IP on Fly.io; otherwise the socket address is used.
+        #[arg(long, env = "PREDICANT_CLIENT_IP_HEADER")]
+        client_ip_header: Option<String>,
     },
     /// Drop the MongoDB cache and rebuild it from the chain.
     Reindex,
-}
-
-async fn stream(ws: WebSocketUpgrade, State(st): State<Shared>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| relay(socket, st.stream.subscribe()))
-}
-
-async fn relay(mut socket: WebSocket, mut rx: broadcast::Receiver<String>) {
-    let hello = serde_json::json!({"type": "hello", "program_id": predicant_sdk::PROGRAM_ID.to_string()}).to_string();
-    if socket.send(Message::Text(hello.into())).await.is_err() {
-        return;
-    }
-    loop {
-        match rx.recv().await {
-            Ok(msg) => {
-                if socket.send(Message::Text(msg.into())).await.is_err() {
-                    return;
-                }
-            }
-            Err(broadcast::error::RecvError::Lagged(_)) => continue,
-            Err(_) => return,
-        }
-    }
 }
 
 async fn openapi_doc() -> Json<serde_json::Value> {
@@ -137,18 +118,8 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.cmd {
         Cmd::Reindex => {
-            let st = Arc::new(AppState {
-                cfg: Config { cluster: cli.cluster, collateral_mint, x402_pay_to: None, x402_price: 0, known },
-                rpc: Rpc::new(&cli.rpc),
-                db: db.clone(),
-                cache: RwLock::new(Cache::default()),
-                stream: broadcast::channel(16).0,
-                faucet: None,
-                faucet_last: Mutex::new(HashMap::new()),
-                started: Instant::now(),
-                x402: None,
-                explainer: Default::default(),
-            });
+            let cfg = Config { cluster: cli.cluster, collateral_mint, x402_pay_to: None, x402_price: 0, known };
+            let st = Arc::new(AppState::new(cfg, Rpc::new(&cli.rpc), db.clone(), 16, None, None));
             if let Some(db) = &db {
                 for c in ["markets", "history", "events"] {
                     db.collection::<mongodb::bson::Document>(c).drop().await?;
@@ -158,22 +129,17 @@ async fn main() -> anyhow::Result<()> {
             let n = indexer::ingest_transactions(&st, true).await?;
             println!("Rebuilt from chain: {} markets, {n} events.", st.cache.read().await.markets.len());
         }
-        Cmd::Serve { bind, faucet_keypair, x402_pay_to, x402_price, x402_fee_payer, web_dir } => {
+        Cmd::Serve { bind, faucet_keypair, x402_pay_to, x402_price, x402_fee_payer, web_dir, client_ip_header } => {
             let faucet = faucet_keypair.map(|p| predicant_sdk::tx::load_keypair(&p)).transpose().map_err(|e| anyhow::anyhow!(e))?;
             let fee_payer = x402_fee_payer.map(|p| predicant_sdk::tx::load_keypair(&p)).transpose().map_err(|e| anyhow::anyhow!(e))?;
             let pay_to = x402_pay_to.as_deref().map(Pubkey::from_str).transpose()?;
-            let st: Shared = Arc::new(AppState {
-                cfg: Config { cluster: cli.cluster, collateral_mint, x402_pay_to: pay_to, x402_price, known },
-                rpc: Rpc::new(&cli.rpc),
-                db,
-                cache: RwLock::new(Cache::default()),
-                stream: broadcast::channel(1024).0,
-                faucet,
-                faucet_last: Mutex::new(HashMap::new()),
-                started: Instant::now(),
-                x402: pay_to.map(|_| x402::X402 { fee_payer, used: Mutex::new(Default::default()) }),
-                explainer: Default::default(),
-            });
+            let cfg = Config { cluster: cli.cluster, collateral_mint, x402_pay_to: pay_to, x402_price, known };
+            let x402 = pay_to.map(|_| x402::X402::new(fee_payer));
+            let mut state = AppState::new(cfg, Rpc::new(&cli.rpc), db, 1024, faucet, x402);
+            // On Fly.io the proxy sets Fly-Client-IP; elsewhere only a configured header is trusted.
+            let ip_header = client_ip_header.or_else(|| std::env::var("FLY_APP_NAME").ok().map(|_| "fly-client-ip".to_string()));
+            state.limits = limits::Limits::new(ip_header.map(|h| axum::http::HeaderName::try_from(h.trim().to_ascii_lowercase())).transpose()?);
+            let st: Shared = Arc::new(state);
             let loaded = indexer::load_from_mongo(&st).await.unwrap_or(0);
             if let Err(e) = indexer::refresh_registry(&st).await {
                 tracing::warn!("initial registry refresh failed: {e:#}");
@@ -219,43 +185,69 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/faucet", post(api::faucet))
                 .route("/v1/faucet/{owner}", get(api::faucet_status))
                 .route("/v1/premium/history/{address}", get(x402::premium_history))
-                .route("/v1/stream", get(stream))
+                .route("/v1/stream", get(stream::stream))
                 .route("/mcp", post(mcp::handle))
                 .route("/openapi.json", get(openapi_doc))
                 .route("/witness/{index}/identity", get(witness_identity))
                 .route("/witness/{index}/attest", post(witness_attest))
-                .layer(CorsLayer::permissive().expose_headers([
-                    axum::http::HeaderName::from_static("payment-required"),
-                    axum::http::HeaderName::from_static("payment-response"),
-                ]))
+                .layer(axum::middleware::from_fn_with_state(st.clone(), limits::admit))
+                .layer(headers::cors())
                 .with_state(st);
             if let Some(dir) = web_dir {
                 let index = dir.join("index.html");
                 app = app.fallback_service(tower_http::services::ServeDir::new(dir).fallback(tower_http::services::ServeFile::new(index)));
             }
+            // Security headers on the web app and the API. A non-https RPC (a local
+            // validator) and PREDICANT_CSP_CONNECT (space-separated) widen connect-src.
+            let mut connect = headers::rpc_connect_sources(&cli.rpc);
+            connect.extend(std::env::var("PREDICANT_CSP_CONNECT").unwrap_or_default().split_whitespace().map(String::from));
+            let app = headers::secure(app, &headers::content_security_policy(&connect));
             let addr: SocketAddr = bind.parse()?;
             tracing::info!("Predicant gateway on http://{addr}");
             let listener = tokio::net::TcpListener::bind(addr).await?;
-            axum::serve(listener, app).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
+            axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
         }
     }
     Ok(())
 }
 
+/// The client's address as the witness should count it: the connection's
+/// own address, or, behind a proxy, the header that proxy sets (named by
+/// `PREDICANT_CLIENT_IP_HEADER`, e.g. `fly-client-ip`; for a list such as
+/// `x-forwarded-for`, its last entry). A configured header that is missing
+/// or unreadable gives "unknown", which the witness counts as one caller.
+fn client_ip(header: Option<&str>, peer: SocketAddr, headers: &axum::http::HeaderMap) -> String {
+    match header.filter(|h| !h.is_empty()) {
+        None => peer.ip().to_string(),
+        Some(h) => headers
+            .get(h)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit(',').next())
+            .and_then(|v| v.trim().parse::<std::net::IpAddr>().ok())
+            .map(|ip| ip.to_string())
+            .unwrap_or_else(|| "unknown".into()),
+    }
+}
+
 /// Forward a witness request to the witness service running beside the
 /// gateway (devnet hosting: several witness keys in one process). Each
-/// witness's registered endpoint is https://<host>/witness/<N>.
-async fn witness_forward(index: u32, path: &str, body: Option<axum::body::Bytes>) -> axum::response::Response {
+/// witness's registered endpoint is https://<host>/witness/<N>. `client` is
+/// the caller's address, passed on so the witness can limit each caller.
+async fn witness_forward(index: u32, path: &str, client: String, body: Option<axum::body::Bytes>) -> axum::response::Response {
     use axum::response::IntoResponse;
     let Ok(upstream) = std::env::var("PREDICANT_WITNESS_UPSTREAM") else {
         return (axum::http::StatusCode::NOT_FOUND, "no witnesses here").into_response();
     };
     let url = format!("{}/w/{index}/{path}", upstream.trim_end_matches('/'));
+    let forwarded_for = client;
     let client = reqwest::Client::new();
+    // The witness counts requests per client, and believes this header only
+    // from this machine.
     let req = match body {
         Some(b) => client.post(url).header("content-type", "application/json").body(b),
         None => client.get(url),
-    };
+    }
+    .header("x-forwarded-for", forwarded_for);
     match req.timeout(std::time::Duration::from_secs(60)).send().await {
         Ok(r) => {
             let status = axum::http::StatusCode::from_u16(r.status().as_u16()).unwrap_or(axum::http::StatusCode::BAD_GATEWAY);
@@ -266,14 +258,47 @@ async fn witness_forward(index: u32, path: &str, body: Option<axum::body::Bytes>
     }
 }
 
-async fn witness_identity(axum::extract::Path(index): axum::extract::Path<u32>) -> axum::response::Response {
-    witness_forward(index, "identity", None).await
+fn forwarded_client(peer: SocketAddr, headers: &axum::http::HeaderMap) -> String {
+    client_ip(std::env::var("PREDICANT_CLIENT_IP_HEADER").ok().as_deref(), peer, headers)
 }
 
-async fn witness_attest(axum::extract::Path(index): axum::extract::Path<u32>, body: axum::body::Bytes) -> axum::response::Response {
+async fn witness_identity(
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(index): axum::extract::Path<u32>,
+) -> axum::response::Response {
+    witness_forward(index, "identity", forwarded_client(peer, &headers), None).await
+}
+
+async fn witness_attest(
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(index): axum::extract::Path<u32>,
+    body: axum::body::Bytes,
+) -> axum::response::Response {
     if body.len() > 16 * 1024 {
         use axum::response::IntoResponse;
         return (axum::http::StatusCode::PAYLOAD_TOO_LARGE, "request too large").into_response();
     }
-    witness_forward(index, "attest", Some(body)).await
+    witness_forward(index, "attest", forwarded_client(peer, &headers), Some(body)).await
+}
+
+#[cfg(test)]
+mod witness_forward_tests {
+    use super::*;
+
+    #[test]
+    fn the_witness_is_told_the_client_address() {
+        let peer: SocketAddr = "198.51.100.4:5000".parse().unwrap();
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("fly-client-ip", "203.0.113.9".parse().unwrap());
+        h.insert("x-forwarded-for", "1.1.1.1, 203.0.113.10".parse().unwrap());
+        assert_eq!(client_ip(None, peer, &h), "198.51.100.4", "no proxy configured: the connection counts, headers don't");
+        assert_eq!(client_ip(Some(""), peer, &h), "198.51.100.4");
+        assert_eq!(client_ip(Some("fly-client-ip"), peer, &h), "203.0.113.9");
+        assert_eq!(client_ip(Some("x-forwarded-for"), peer, &h), "203.0.113.10", "the nearest proxy's entry");
+        assert_eq!(client_ip(Some("cf-connecting-ip"), peer, &h), "unknown", "missing header: one shared caller, never this machine");
+        h.insert("fly-client-ip", "not an address".parse().unwrap());
+        assert_eq!(client_ip(Some("fly-client-ip"), peer, &h), "unknown");
+    }
 }

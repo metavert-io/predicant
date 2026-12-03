@@ -3,13 +3,13 @@ import { useEffect, useMemo, useState } from "react";
 import { MAX_ORDER_SHARES, maxBuyLimit, minShares, quote, sharesForBudget } from "../lib/clearing";
 import { marketTradingEnd } from "../lib/constants";
 import { useSlot } from "../lib/data";
-import { cents, duration, parseAmount, shares as fmtShares, shortAddr, slotsToSeconds, usd } from "../lib/format";
+import { cents, duration, parseAmount, shares as fmtShares, slotsToSeconds, usd } from "../lib/format";
 import { lmsrState, pendingOrders } from "../lib/orderplan";
 import type { BatchView, MarketView } from "../lib/types";
 import { WalletNetworkHint } from "./WalletNetworkHint";
 import { Hint } from "./bits";
 import { Link } from "react-router";
-import { CASH, CASH_MINT, HAS_FAUCET } from "../lib/cash";
+import { CASH, collateralUnit, HAS_FAUCET } from "../lib/cash";
 import { FinalityTimer, useTx } from "./tx";
 import { useClock } from "./WebProof";
 
@@ -26,6 +26,10 @@ interface Placed {
 }
 
 export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: MarketView; batches: BatchView[]; holdings: { yes: number; no: number } | null; usdc: number | null; onPlaced: () => void }) {
+  // Amounts are in the market's collateral. Only the app's own dollar is named and
+  // checked against the wallet; any other token is shown by its address.
+  const { isCash, unit } = collateralUnit(m.collateral_mint);
+  const cash = isCash ? usdc : null;
   const slot = useSlot(400);
   const [side, setSide] = useState<"yes" | "no">("yes");
   const [action, setAction] = useState<"buy" | "sell">("buy");
@@ -67,8 +71,8 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
   const atMost = q ? (action === "buy" ? q.suggestedLimit + orderFee : orderFee) : null;
   const tooMuch =
     action === "sell"
-      ? (amount !== null && Number(amount) > held) || (usdc !== null && Number(orderFee) > usdc)
-      : atMost !== null && usdc !== null && Number(atMost) > usdc;
+      ? (amount !== null && Number(amount) > held) || (cash !== null && Number(orderFee) > cash)
+      : atMost !== null && cash !== null && Number(atMost) > cash;
   // Why the order can't be placed as entered (shown under the amount).
   const blocker = tooBig
     ? `At most ${maxWholeShares.toLocaleString()} shares per order.`
@@ -79,7 +83,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
         : tooMuch
           ? action === "sell" && amount !== null && Number(amount) > held
             ? "That's more than you hold."
-            : `Not enough ${CASH}.`
+            : `Not enough ${unit}.`
           : null;
   const closed = m.status !== "trading" || m.close_ts <= now;
   // Orders stop at the trading end (the program refuses them after it).
@@ -169,7 +173,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
           <div className="seg seg--quiet" role="group" aria-labelledby="size-in">
             <span className="seg__pill" style={{ width: "calc((100% - 6px) / 2)", transform: `translateX(${by === "budget" ? 0 : 100}%)` }} aria-hidden />
             <button type="button" aria-pressed={by === "budget"} onClick={() => setBy("budget")}>
-              {CASH}
+              {unit}
             </button>
             <button type="button" aria-pressed={by === "shares"} onClick={() => setBy("shares")}>
               Shares
@@ -179,7 +183,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
       )}
 
       <div className="field mt-4">
-        <label htmlFor="amount">{effBy === "budget" ? `Spend at most (${CASH})` : `${action === "buy" ? "Buy" : "Sell"} this many ${side.toUpperCase()} shares`}</label>
+        <label htmlFor="amount">{effBy === "budget" ? `Spend at most (${unit})` : `${action === "buy" ? "Buy" : "Sell"} this many ${side.toUpperCase()} shares`}</label>
         <div className="flex items-stretch gap-2">
           <input id="amount" className="input input--num min-w-0 flex-1 text-[20px]" inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} />
           <button
@@ -200,7 +204,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
         )}
         <div className="flex justify-between text-[13px] text-muted">
           <span>
-            {action === "sell" ? `You hold ${fmtShares(held)} ${side.toUpperCase()}` : usdc !== null ? `Wallet: ${usd(usdc)} ${CASH}` : actor.address ? "" : "Connect a wallet to trade"}
+            {action === "sell" ? `You hold ${fmtShares(held)} ${side.toUpperCase()}` : cash !== null ? `Wallet: ${usd(cash)} ${unit}` : actor.address ? (isCash ? "" : `This market pays in ${unit}, not ${CASH}`) : "Connect a wallet to trade"}
           </span>
           {action === "sell" && held > 0 && (
             <button type="button" className="link text-[13px]" onClick={() => setText(String(held / 10 ** m.collateral_decimals))}>
@@ -237,7 +241,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
         </div>
         <div className="flex justify-between">
           <dt className="text-soft">{action === "buy" ? "You pay, all fees included" : "You receive, after fees"}</dt>
-          <dd className="num m-0">{q ? usd(action === "buy" ? q.amount + q.fee + orderFee : q.amount - q.fee - orderFee) : "–"} {CASH}</dd>
+          <dd className="num m-0">{q ? usd(action === "buy" ? q.amount + q.fee + orderFee : q.amount - q.fee - orderFee) : "–"} {unit}</dd>
         </div>
         <div className="flex items-center justify-between">
           <dt className="flex items-center gap-1 text-soft">
@@ -249,7 +253,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
             </Hint>
           </dt>
           <dd className="num m-0">
-            {q ? usd(action === "buy" ? atMost! : q.suggestedLimit > orderFee ? q.suggestedLimit - orderFee : 0n) : "–"} {CASH}
+            {q ? usd(action === "buy" ? atMost! : q.suggestedLimit > orderFee ? q.suggestedLimit - orderFee : 0n) : "–"} {unit}
           </dd>
         </div>
         <div className="flex items-center justify-between">
@@ -273,7 +277,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
           <div className="flex justify-between border-t border-line pt-2">
             <dt className="text-soft">If {side.toUpperCase()} wins you get</dt>
             <dd className="num m-0" style={{ color: side === "yes" ? "var(--yes)" : "var(--no)" }}>
-              {payout.toLocaleString("en-US", { maximumFractionDigits: 2 })} {CASH}
+              {payout.toLocaleString("en-US", { maximumFractionDigits: 2 })} {unit}
             </dd>
           </div>
         )}
@@ -294,22 +298,20 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
 
       {actor.address && tooMuch && !(action === "sell" && amount !== null && Number(amount) > held) && (
         <p className="mt-3 text-[14px] leading-relaxed text-soft">
-          {m.collateral_mint === CASH_MINT ? (
+          {isCash ? (
             <>
-              This market trades in {CASH}, and your wallet has {usd(usdc ?? 0, m.collateral_decimals)}.
+              This market trades in {unit}, and your wallet has {usd(cash ?? 0, m.collateral_decimals)}.
               {HAS_FAUCET && (
                 <>
                   {" "}
                   <Link to="/faucet" className="link">
-                    Get {CASH} on the Faucet page
+                    Get {unit} on the Faucet page
                   </Link>
                   .
                 </>
               )}
             </>
-          ) : (
-            <>This market pays in the token {shortAddr(m.collateral_mint)}, and your wallet has {usd(usdc ?? 0, m.collateral_decimals)} of it.</>
-          )}
+          ) : null}
         </p>
       )}
       {q && action === "buy" && (

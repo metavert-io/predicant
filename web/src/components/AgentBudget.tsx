@@ -1,7 +1,7 @@
 /**
  * "Give an agent a budget": a Swig smart wallet owned by the visitor's passkey,
- * with one role per agent that may only buy on Predicant, only up to a budget,
- * only until a date. The connected Solana wallet pays network fees and can
+ * with one role per agent that may only use Predicant, only up to a budget,
+ * only until a date (any Predicant instruction within the budget; it can't sell). The connected Solana wallet pays network fees and can
  * fund the agent wallet; it gains no control over it. See src/lib/mandate.ts.
  */
 import { ArrowUUpLeft, ClockCountdown, Fingerprint, Prohibit, ShieldCheck } from "@phosphor-icons/react";
@@ -204,7 +204,8 @@ export function AgentBudget() {
   const intro = (
     <p className="text-soft">
       Let an AI agent trade for you without handing it your wallet. You set the limits once with your passkey (Face ID, Touch ID or a security key) and Solana enforces them: the
-      agent can only buy on Predicant markets, only up to the budget, and only until the date you pick. You can stop it any time.
+      agent can only use Predicant, only up to the budget, and only until the date you pick. It can't sell or send your tokens anywhere, but within the budget it
+      decides what to buy, so give it only what you'd be fine losing. You can stop it any time.
     </p>
   );
 

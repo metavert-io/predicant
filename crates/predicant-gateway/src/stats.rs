@@ -558,7 +558,23 @@ pub fn compute(s: &Snapshot) -> Value {
     })
 }
 
+/// /v1/stats walks every indexed event; one answer serves everyone for this long.
+pub const STATS_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub async fn stats(State(st): State<Shared>) -> crate::api::R {
+    // Held while computing, so concurrent callers wait for one computation instead of each running it.
+    let mut memo = st.stats_memo.lock().await;
+    if let Some((at, v)) = memo.as_ref() {
+        if at.elapsed() < STATS_TTL {
+            return Ok(Json(v.clone()));
+        }
+    }
+    let v = compute_now(&st).await;
+    *memo = Some((std::time::Instant::now(), v.clone()));
+    Ok(Json(v))
+}
+
+async fn compute_now(st: &Shared) -> Value {
     let c = st.cache.read().await;
     let snap = Snapshot {
         slot: c.slot,
@@ -571,7 +587,7 @@ pub async fn stats(State(st): State<Shared>) -> crate::api::R {
         sources: &c.sources,
         known: &st.cfg.known,
     };
-    Ok(Json(compute(&snap)))
+    compute(&snap)
 }
 
 fn chrono_now() -> i64 {
@@ -754,5 +770,19 @@ mod tests {
         assert_eq!(v["ours"]["markets"]["created"], 0);
         assert_eq!(v["share_ours"]["markets"], 0.0);
         assert!(v["ours"]["settlement"]["close_to_settle_secs"]["median"].is_null());
+    }
+
+    #[tokio::test]
+    async fn stats_are_computed_once_per_few_seconds_not_per_request() {
+        let st = crate::state::AppState::for_tests();
+        let first = stats(State(st.clone())).await.ok().unwrap().0;
+        // New activity lands in the index; within the TTL callers get the same answer.
+        st.cache.write().await.markets.insert(pk(7), market(pk(8), 1_000));
+        let again = stats(State(st.clone())).await.ok().unwrap().0;
+        assert_eq!(first, again);
+        // Once the answer is older than the TTL it is recomputed.
+        st.stats_memo.lock().await.as_mut().unwrap().0 -= STATS_TTL;
+        let fresh = stats(State(st)).await.ok().unwrap().0;
+        assert_ne!(first, fresh);
     }
 }
