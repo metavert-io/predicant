@@ -14,6 +14,7 @@ import { checkBuilt } from "./txcheck";
 import type {
   FaucetStatus,
   PnlView,
+  WalletBalances,
   EvidenceView,
   ExplainerView,
   FeedView,
@@ -368,6 +369,11 @@ export class GatewaySource implements DataSource {
 
   async pnl(owner: string): Promise<PnlView> {
     return this.get<PnlView>(`/v1/pnl/${owner}`);
+  }
+
+  /** A wallet's SOL (lamports) and pUSDC (base units), read with the gateway's own RPC. */
+  async balances(owner: string): Promise<WalletBalances> {
+    return this.get<WalletBalances>(`/v1/balances/${owner}`);
   }
 
   async trades(q: TradesQuery = {}): Promise<TradesPage> {

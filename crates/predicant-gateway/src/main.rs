@@ -2,6 +2,8 @@
 //!
 //! `serve` runs the indexer and the API on localhost. `reindex` rebuilds the
 //! MongoDB cache from the chain. Without MongoDB it still works, from memory.
+// The OpenAPI document is one large `json!` literal.
+#![recursion_limit = "256"]
 
 mod api;
 mod badges;
@@ -173,6 +175,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/events/{event_id}", get(api::event_markets))
                 .route("/v1/quote", get(api::get_quote))
                 .route("/v1/positions/{owner}", get(api::positions))
+                .route("/v1/balances/{owner}", get(api::balances))
                 .route("/v1/pnl/{owner}", get(api::pnl))
                 .route("/v1/feeds", get(api::feeds_live))
                 .route("/v1/witnesses", get(api::witnesses))

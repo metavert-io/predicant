@@ -430,6 +430,34 @@ pub async fn positions(State(st): State<Shared>, Path(owner): Path<String>) -> R
     Ok(Json(json!({"slot": c.slot, "owner": owner, "positions": out, "unclaimed": unclaimed, "pending": pending, "usdc": usdc})))
 }
 
+/// A wallet's SOL and pUSDC, read with the gateway's own RPC: one `getMultipleAccounts`
+/// for the wallet and its pUSDC account, so browsers needn't poll the public endpoint.
+/// `sol` is lamports and `usdc` pUSDC base units (6 decimals); both are 0 for an
+/// account that doesn't exist yet.
+pub async fn balances(State(st): State<Shared>, Path(owner): Path<String>) -> Result<Json<Value>, ApiError> {
+    let o = key(&owner)?;
+    let mut keys = vec![o];
+    if let Some(mint) = st.cfg.collateral_mint {
+        keys.push(pda::ata(&o, &mint, &TOKEN_PROGRAM));
+    }
+    let slot = st.rpc.slot("confirmed").await.ok();
+    let accs = st.rpc.multiple_accounts(&keys).await?;
+    let (sol, usdc) = wallet_balances(&accs);
+    Ok(Json(json!({"owner": owner, "sol": sol, "usdc": usdc, "mint": st.cfg.collateral_mint.map(|m| m.to_string()), "slot": slot})))
+}
+
+/// Lamports of the first account and the SPL token amount (offset 64) of the second.
+fn wallet_balances(accs: &[Option<predicant_sdk::rpc::AccountData>]) -> (u64, u64) {
+    let sol = accs.first().and_then(Option::as_ref).map(|a| a.lamports).unwrap_or(0);
+    let usdc = accs
+        .get(1)
+        .and_then(Option::as_ref)
+        .and_then(|a| a.data.get(64..72))
+        .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+        .unwrap_or(0);
+    (sol, usdc)
+}
+
 /// A wallet's orders that haven't reached it yet, in the shapes the web app reads:
 /// unclaimed `{market, title, batch_id, order, price}` (filled or left out, not yet
 /// delivered; price is the batch's price for the order's side) and pending
@@ -1422,6 +1450,20 @@ mod tests {
             cleared_by: Pubkey::default(), price_yes_e12: if status == 0 { 0 } else { 570_000_000_000 }, price_no_e12: 0,
             claimed: 0, orders, order_fees: 0, last_order_ts: 0,
         }
+    }
+
+    #[test]
+    fn wallet_balances_read_lamports_and_the_token_amount() {
+        use predicant_sdk::rpc::AccountData;
+        let mut token = vec![0u8; 165];
+        token[64..72].copy_from_slice(&96_500_000u64.to_le_bytes());
+        let wallet = AccountData { lamports: 47_000_000, owner: Pubkey::default(), data: vec![] };
+        let ata = AccountData { lamports: 2_039_280, owner: Pubkey::new_unique(), data: token };
+        assert_eq!(wallet_balances(&[Some(wallet.clone()), Some(ata)]), (47_000_000, 96_500_000));
+        // No pUSDC account yet, or no wallet account at all: zeros, not an error.
+        assert_eq!(wallet_balances(&[Some(wallet), None]), (47_000_000, 0));
+        assert_eq!(wallet_balances(&[None, None]), (0, 0));
+        assert_eq!(wallet_balances(&[None]), (0, 0));
     }
 
     #[test]

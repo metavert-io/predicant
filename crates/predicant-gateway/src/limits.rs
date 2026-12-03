@@ -67,7 +67,7 @@ pub fn classify(method: &Method, path: &str) -> Class {
         ["witness", _, "attest"] => Class::Costly,
         ["witness", _, "identity"] => Class::Heavy,
         ["v1", "tx", _] => Class::Heavy,
-        ["v1", "positions" | "pnl" | "badges", _] => Class::Heavy,
+        ["v1", "positions" | "pnl" | "badges" | "balances", _] => Class::Heavy,
         ["v1", "quote" | "feeds" | "stats"] => Class::Heavy,
         ["v1", "markets", _] => Class::Heavy,
         ["v1", "witnesses" | "sources", _] => Class::Heavy,
@@ -454,6 +454,7 @@ mod tests {
         assert_eq!(classify(&Method::GET, "/v1/witnesses/0xab"), Class::Heavy);
         assert_eq!(classify(&Method::POST, "/v1/tx/order"), Class::Heavy);
         assert_eq!(classify(&Method::GET, "/v1/badges/abc"), Class::Heavy);
+        assert_eq!(classify(&Method::GET, "/v1/balances/abc"), Class::Heavy);
         assert_eq!(classify(&Method::POST, "/v1/tx/claim-badge"), Class::Heavy);
         assert_eq!(classify(&Method::POST, "/v1/tx/tag-market"), Class::Heavy);
         assert_eq!(classify(&Method::GET, "/v1/tags"), Class::General);
