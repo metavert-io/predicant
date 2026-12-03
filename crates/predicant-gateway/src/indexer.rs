@@ -39,9 +39,11 @@ pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
         let bal = a.as_ref().filter(|a| a.data.len() >= 72).map(|a| u64::from_le_bytes(a.data[64..72].try_into().unwrap()));
         vaults.insert(*k, bal.unwrap_or(0));
     }
+    // Witnesses, evidence and sources come from the scan already made, so they
+    // are as fresh as the markets (the API serves evidence from here, not from RPC).
+    let sol_price = if registry { got.get(vault_keys.len()).cloned().flatten().and_then(|a| client::sol_price_from(&a.data)) } else { None };
+    registry_from(state, &snap, sol_price).await;
     if registry {
-        let sol_price = got.get(vault_keys.len()).cloned().flatten().and_then(|a| client::sol_price_from(&a.data));
-        registry_from(state, &snap, sol_price).await;
         let wallets = watched
             .iter()
             .enumerate()
@@ -99,10 +101,23 @@ pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// How far behind the newest ingested slot (about five minutes) a pass still looks for signatures
+/// it hasn't read: RPC nodes can lag a little, or list one slot's signatures
+/// in another order.
+const RESCAN_SLOTS: u64 = 750;
+
 /// Ingest program transactions newer than the last one seen (or all of them when `full`).
 pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<usize> {
-    let until = if full { None } else { state.cache.read().await.last_signature.clone() };
-    // Page backwards from the newest signature until we reach `until` (or the beginning).
+    let (until, seen) = if full {
+        (None, HashMap::new())
+    } else {
+        let c = state.cache.read().await;
+        (c.last_signature.clone(), c.recent_signatures.clone())
+    };
+    // Page backwards from the newest signature until we reach `until`, or a slot
+    // before everything recently read. Stopping only at `until` re-read the
+    // whole program history whenever a node listed it differently.
+    let floor = if full { None } else { seen.values().max().map(|s| s.saturating_sub(RESCAN_SLOTS)) };
     let mut sigs = vec![];
     let mut before: Option<String> = None;
     'outer: loop {
@@ -111,10 +126,12 @@ pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<u
             break;
         }
         for s in &page {
-            if Some(&s.signature) == until.as_ref() {
+            if Some(&s.signature) == until.as_ref() || floor.is_some_and(|f| s.slot < f) {
                 break 'outer;
             }
-            sigs.push(s.clone());
+            if !seen.contains_key(&s.signature) {
+                sigs.push(s.clone());
+            }
         }
         before = page.last().map(|s| s.signature.clone());
         if page.len() < 1000 {
@@ -126,9 +143,9 @@ pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<u
     }
     sigs.reverse();
     let mut n = 0;
-    // Advance the cursor only over transactions actually read, so one the RPC
-    // node can't serve yet is retried on the next pass instead of skipped.
-    let mut cursor = until;
+    // Record only transactions actually read, so one the RPC node can't serve
+    // yet is retried on the next pass instead of skipped.
+    let mut read: Vec<(String, u64)> = vec![];
     for s in sigs {
         if s.err.is_none() {
             let Some(t) = state.rpc.transaction_logs(&s.signature).await? else { break };
@@ -137,10 +154,16 @@ pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<u
                 handle_event(state, &s.signature, i, t.slot, t.block_time, e, !full).await;
             }
         }
-        cursor = Some(s.signature.clone());
+        read.push((s.signature.clone(), s.slot));
     }
     let mut c = state.cache.write().await;
-    c.last_signature = cursor;
+    if let Some((sig, _)) = read.last() {
+        c.last_signature = Some(sig.clone());
+    }
+    c.recent_signatures.extend(read);
+    if let Some(newest) = c.recent_signatures.values().max().copied() {
+        c.recent_signatures.retain(|_, s| *s + RESCAN_SLOTS >= newest);
+    }
     c.indexed_slot = c.slot;
     Ok(n)
 }
@@ -417,5 +440,53 @@ pub async fn run(state: Shared) {
         // every 3 s keeps the site within a few seconds of the chain at about
         // 60k calls a day.
         tokio::time::sleep(Duration::from_millis(3000)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::MockRpc;
+
+    #[tokio::test]
+    async fn an_unreachable_primary_hands_calls_to_the_fallback() {
+        let fallback = MockRpc::start(&[("getProgramAccounts", json!([]))]).await;
+        // Nothing listens on port 9: every call to the primary fails to connect.
+        let rpc = predicant_sdk::rpc::Rpc::new("http://127.0.0.1:9").with_fallback(Some(&fallback.url));
+        assert!(rpc.account(&PROGRAM_ID).await.unwrap().is_none());
+        assert!(rpc.on_fallback());
+        assert_eq!(fallback.count("getAccountInfo"), 1);
+        // The fallback has no getProgramAccountsV2: the scan uses the classic call there.
+        assert!(rpc.program_accounts(&PROGRAM_ID, &[]).await.unwrap().is_empty());
+        assert_eq!((fallback.count("getProgramAccountsV2"), fallback.count("getProgramAccounts")), (1, 1));
+        // Without a fallback, the same failure is the caller's.
+        assert!(predicant_sdk::rpc::Rpc::new("http://127.0.0.1:9").with_fallback(None).account(&PROGRAM_ID).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_node_that_lists_history_differently_costs_one_read_not_a_replay() {
+        // The node doesn't list the last signature read, as a lagging node or a
+        // different order within a slot can do: only the one new signature is read.
+        let sigs = json!([
+            {"signature": "s4", "slot": 1001, "err": null, "blockTime": 4},
+            {"signature": "s3", "slot": 1000, "err": null, "blockTime": 3},
+            {"signature": "s2", "slot": 999, "err": null, "blockTime": 2},
+            {"signature": "s1", "slot": 200, "err": null, "blockTime": 1},
+        ]);
+        let tx = json!({"slot": 1001, "blockTime": 4, "meta": {"err": null, "logMessages": []}});
+        let rpc = MockRpc::start(&[("getSignaturesForAddress", sigs), ("getTransaction", tx)]).await;
+        let cfg = crate::state::Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default() };
+        let st: Shared = std::sync::Arc::new(crate::state::AppState::new(cfg, predicant_sdk::rpc::Rpc::new(&rpc.url), None, 16, None, None));
+        {
+            let mut c = st.cache.write().await;
+            c.last_signature = Some("not-listed".into());
+            c.recent_signatures = [("s3".to_string(), 1000), ("s2".to_string(), 999)].into();
+        }
+        ingest_transactions(&st, false).await.unwrap();
+        // s1 is far older than anything recently read: never paged back to.
+        assert_eq!(rpc.count("getTransaction"), 1);
+        let c = st.cache.read().await;
+        assert_eq!(c.last_signature.as_deref(), Some("s4"));
+        assert!(c.recent_signatures.contains_key("s4") && c.recent_signatures.contains_key("s3"));
     }
 }

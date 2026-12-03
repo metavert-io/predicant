@@ -138,12 +138,11 @@ pub async fn detail(State(st): State<Shared>) -> R {
         }));
     }
     let merged: Vec<Minute> = all.iter().flat_map(|r| r.rpc.iter().cloned()).collect();
-    let (_, credits_24h, _) = health::totals(&merged, day);
     let (_, _, limited_10m) = health::totals(&merged, now - 600);
-    // Project a month from what has been measured (at least ten minutes of it).
-    let measured_from = all.iter().map(|r| r.started_ts).filter(|t| *t > 0).min().unwrap_or(now).max(day);
-    let measured_secs = (now - measured_from).max(600);
-    let projected_month = credits_24h as f64 * (30.0 * 86_400.0) / measured_secs as f64;
+    // Project a month from each process's recent steady rate: its last hour of
+    // whole minutes, leaving out its first five minutes (a gateway replays the
+    // chain's history when it starts, which says nothing about the month).
+    let (projected_month, measured_secs) = project_month(&all, now);
     let plan_credits: Option<u64> = std::env::var("PREDICANT_RPC_PLAN_CREDITS").ok().and_then(|v| v.parse().ok());
     let plan_name = std::env::var("PREDICANT_RPC_PLAN_NAME").ok().filter(|v| !v.is_empty());
     if limited_10m > 0 {
@@ -153,6 +152,23 @@ pub async fn detail(State(st): State<Shared>) -> R {
             text: format!(
                 "The RPC provider refused {limited_10m} call{} in the last 10 minutes (a rate limit or a used-up plan). Keepers can't settle markets while this lasts.",
                 if limited_10m == 1 { "" } else { "s" }
+            ),
+        });
+    }
+    let fallback_10m: u64 = merged
+        .iter()
+        .filter(|m| m.ts >= now - 600)
+        .flat_map(|m| m.calls.iter())
+        .filter(|(method, _)| method.starts_with(health::FALLBACK_PREFIX))
+        .map(|(_, n)| n)
+        .sum();
+    if fallback_10m > 0 {
+        issues.push(Issue {
+            level: "warning",
+            area: "rpc",
+            text: format!(
+                "The main RPC endpoint failed, so {fallback_10m} call{} in the last 10 minutes went to the fallback endpoint.",
+                if fallback_10m == 1 { "" } else { "s" }
             ),
         });
     }
@@ -315,6 +331,37 @@ fn capital(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
+/// Credits a month at each process's steady rate (see `detail`), and the longest
+/// window measured.
+fn project_month(all: &[health::Report], now: i64) -> (f64, i64) {
+    const MONTH: f64 = 30.0 * 86_400.0;
+    let mut total = 0.0;
+    let mut longest = 0;
+    for r in all {
+        // Whole minutes only, up to the process's last report (written each minute).
+        let last = if r.updated_ts > 0 { r.updated_ts.min(now) } else { now };
+        let end = last - last.rem_euclid(60);
+        let warm = if r.started_ts > 0 { r.started_ts + 300 } else { 0 };
+        let from = (end - 3600).max(warm - warm.rem_euclid(60) + 60);
+        let secs = end - from;
+        if secs < 120 {
+            // Just started: everything so far, over at least ten minutes.
+            let (_, c, _) = health::totals(&r.rpc, end - 3600);
+            total += c as f64 * MONTH / (last - r.started_ts).max(600) as f64;
+            continue;
+        }
+        let credits: u64 = r
+            .rpc
+            .iter()
+            .filter(|m| m.ts >= from && m.ts < end)
+            .flat_map(|m| m.calls.iter().map(|(method, n)| n * health::credits(method)))
+            .sum();
+        total += credits as f64 * MONTH / secs as f64;
+        longest = longest.max(secs);
+    }
+    (total, longest.max(600))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,6 +370,24 @@ mod tests {
         let rpc = crate::test_support::MockRpc::start(&[]).await;
         let cfg = crate::state::Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default() };
         std::sync::Arc::new(crate::state::AppState::new(cfg, predicant_sdk::rpc::Rpc::new(&rpc.url), None, 16, None, None))
+    }
+
+    #[test]
+    fn the_projection_leaves_out_the_startup_replay() {
+        let now = 1_800_000_000 - 1_800_000_000 % 60 + 30;
+        let start = now - 2 * 3600;
+        let minute = |ts: i64, n: u64| Minute { ts, calls: [("getTransaction".to_string(), n)].into(), limited: 0 };
+        // A replay of 5,000 calls in the first two minutes, then 10 calls a minute.
+        let mut rpc = vec![minute(start - start % 60, 3_000), minute(start - start % 60 + 60, 2_000)];
+        let mut t = start - start % 60 + 120;
+        while t < now {
+            rpc.push(minute(t, 10));
+            t += 60;
+        }
+        let r = health::Report { name: "gateway".into(), pubkey: None, started_ts: start, updated_ts: now, last_ok_ts: Some(now), last_error_ts: None, last_error: None, rpc };
+        let (month, secs) = project_month(&[r], now);
+        assert_eq!(secs, 3600);
+        assert!((month - 10.0 * 60.0 * 24.0 * 30.0).abs() < 1.0, "{month}");
     }
 
     #[tokio::test]

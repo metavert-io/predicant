@@ -131,8 +131,13 @@ pub fn report(name: &str, pubkey: Option<String>) -> Report {
 
 /// Credits a provider bills for one call of `method`, on Helius's schedule:
 /// classic `getProgramAccounts` costs 10, everything else this code uses 1.
+/// Calls made to the fallback endpoint are counted as `fallback:<method>`.
+pub const FALLBACK_PREFIX: &str = "fallback:";
+
 pub fn credits(method: &str) -> u64 {
-    if method == "getProgramAccounts" {
+    if method.starts_with(FALLBACK_PREFIX) {
+        0 // not the billed plan
+    } else if method == "getProgramAccounts" {
         10
     } else {
         1

@@ -48,10 +48,29 @@ export interface ChainIO {
   airdrop(to: PublicKey, lamports: number): Promise<string>;
 }
 
+/** How long a balance or wallet read is reused within the swarm (see RpcIO.reads). */
+const READ_TTL_MS = 15_000;
+
 export class RpcIO implements ChainIO {
   readonly connection: Connection;
   readonly chain: ChainSource;
   private slotSecs: { at: number; v: number } | null = null;
+  /**
+   * Reads of balances and wallet accounts, kept for READ_TTL_MS and dropped on
+   * every send: one tick asks for the same account several times, and each ask
+   * is a billed RPC call. A send is the swarm's own change, so after one the
+   * next read goes to the chain.
+   */
+  private reads = new Map<string, { at: number; v: Promise<unknown> }>();
+  private memo<T>(key: string, ttlMs: number, read: () => Promise<T>): Promise<T> {
+    const hit = this.reads.get(key);
+    if (hit && Date.now() - hit.at < ttlMs) return hit.v as Promise<T>;
+    const v = read();
+    this.reads.set(key, { at: Date.now(), v });
+    // A failed read is not kept.
+    v.catch(() => this.reads.get(key)?.v === v && this.reads.delete(key));
+    return v;
+  }
   constructor(rpcUrl: string) {
     // Counted for the health page (RPC plans bill per call).
     this.connection = new Connection(rpcUrl, { commitment: "confirmed", fetch: countingFetch() });
@@ -61,20 +80,21 @@ export class RpcIO implements ChainIO {
     return this.connection.getGenesisHash();
   }
   async slot() {
-    return BigInt(await this.connection.getSlot("confirmed"));
+    // Slots tick every ~0.4 s; a second-old slot is fine for mandate windows and order batches.
+    return BigInt(await this.memo("slot", 1_000, () => this.connection.getSlot("confirmed")));
   }
   async slotSeconds() {
     if (!this.slotSecs || Date.now() - this.slotSecs.at > 3_600_000) this.slotSecs = { at: Date.now(), v: await measureSlotSeconds(this.connection) };
     return this.slotSecs.v;
   }
   swig(config: PublicKey) {
-    return fetchNullableSwig(this.connection, config);
+    return this.memo(`swig:${config.toBase58()}`, READ_TTL_MS, () => fetchNullableSwig(this.connection, config));
   }
   async lamports(k: PublicKey) {
-    return BigInt(await this.connection.getBalance(k, "confirmed"));
+    return BigInt(await this.memo(`sol:${k.toBase58()}`, READ_TTL_MS, () => this.connection.getBalance(k, "confirmed")));
   }
   async tokens(account: PublicKey) {
-    const info = await this.connection.getAccountInfo(account, "confirmed");
+    const info = await this.memo(`acct:${account.toBase58()}`, READ_TTL_MS, () => this.connection.getAccountInfo(account, "confirmed"));
     return info && info.data.length >= 72 ? Buffer.from(info.data).readBigUInt64LE(64) : 0n;
   }
   async many(keys: PublicKey[]) {
@@ -86,6 +106,7 @@ export class RpcIO implements ChainIO {
     return out;
   }
   async submit(tx: Transaction, signers: Keypair[], dryRun = false): Promise<SendResult> {
+    if (!dryRun) this.reads.clear();
     const { blockhash, lastValidBlockHeight } = await this.connection.getLatestBlockhash("confirmed");
     tx.recentBlockhash = blockhash;
     tx.lastValidBlockHeight = lastValidBlockHeight;
@@ -101,6 +122,7 @@ export class RpcIO implements ChainIO {
       const signature = await this.connection.sendRawTransaction(tx.serialize(), { preflightCommitment: "confirmed", maxRetries: 5 });
       const res = await this.connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
       if (res.value.err) throw new Error(JSON.stringify(res.value.err));
+      this.reads.clear();
       return { signature, simulated: false };
     } catch (e) {
       const logs = (e as { logs?: string[] }).logs?.join("\n") ?? "";

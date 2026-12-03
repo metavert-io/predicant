@@ -1642,6 +1642,9 @@ async fn main() -> Result<()> {
                 noted_budget: Default::default(),
             };
             predicant_sdk::health::spawn_writer("keeper", Some(kp.pubkey().to_string()));
+            // First status check after 800 ms, then every 400 (not every 40), and a
+            // blockhash reused for 15 s: about 3 calls a transaction instead of 9.
+            predicant_sdk::tx::set_economy(800, 400, 15);
             loop {
                 match keeper_pass(&c, &kp, &state).await {
                     Ok(()) => predicant_sdk::health::pass_ok(),
@@ -1668,6 +1671,9 @@ async fn main() -> Result<()> {
             };
             eprintln!("market maker {} (vol {vol}, edge {edge})", kp.pubkey());
             predicant_sdk::health::spawn_writer("market-maker", Some(kp.pubkey().to_string()));
+            // First status check after 800 ms, then every 400 (not every 40), and a
+            // blockhash reused for 15 s: about 3 calls a transaction instead of 9.
+            predicant_sdk::tx::set_economy(800, 400, 15);
             loop {
                 match mm_pass(&c, &kp, vol, edge, max_spend, &guards).await {
                     Ok(()) => predicant_sdk::health::pass_ok(),
@@ -2360,6 +2366,15 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<()> {
     let ((slot, now), extra) = client::clock_and(&c.rpc, feed.as_slice()).await?;
     // Rewards are paid in collateral and costs in SOL.
     let sol_usd = extra.first().cloned().flatten().and_then(|a| client::sol_price_from(&a.data));
+    // Every program account (price readings among them) and the SOL feed, so
+    // per-market work reads nothing more for them.
+    let mut known: HashMap<Pubkey, predicant_sdk::rpc::AccountData> = snap.accounts.iter().cloned().collect();
+    for (k, a) in feed.iter().zip(&extra) {
+        if let Some(a) = a {
+            known.insert(*k, a.clone());
+        }
+    }
+    let known = &known;
     // Never opened (a price market that never qualified, or one still being
     // opened): nothing to clear, observe, settle or pay.
     let markets: HashMap<Pubkey, Market> = snap.markets.iter().filter(|(_, m)| m.opened).map(|(k, m)| (*k, m.clone())).collect();
@@ -2371,7 +2386,7 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<()> {
     let chain = bots::bounded(keys, bots::KEEPER_CONCURRENCY, bots::CHAIN_DEADLINE, |key| {
         let m = &markets[&key];
         let b = batches.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-        async move { keeper_chain(c, kp, st, &key, m, b, slot, now, sol_usd).await }
+        async move { keeper_chain(c, kp, st, &key, m, b, slot, now, sol_usd, known).await }
     })
     .await;
     for (key, finished) in chain {
@@ -2423,9 +2438,10 @@ async fn keeper_chain(
     slot: u64,
     now: i64,
     sol_usd: Option<f64>,
+    known: &HashMap<Pubkey, predicant_sdk::rpc::AccountData>,
 ) {
     let terms = Terms::of(st, key, m, sol_usd);
-    let actions = match client::keeper_actions(&c.rpc, &kp.pubkey(), key, m, batches, slot, now).await {
+    let actions = match client::keeper_actions(&c.rpc, &kp.pubkey(), key, m, batches, slot, now, Some(known)).await {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{}  reading the market: {e}", &key.to_string()[..8]);
@@ -2465,7 +2481,7 @@ fn erf(x: f64) -> f64 {
 /// One market-maker pass over the price markets it trusts (see `bots::MmGuards`).
 async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64, g: &bots::MmGuards) -> Result<()> {
     // Two RPC calls a pass: one scan for every market and batch, one read for the
-    // clock and the Pyth feeds the markets use.
+    // clock, the Pyth feeds the markets use and our balances in them.
     let snap = client::snapshot(&c.rpc).await?;
     let now_guess = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let markets: Vec<(Pubkey, Market)> = snap
@@ -2481,8 +2497,17 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64, g: 
     let mut feeds: Vec<Pubkey> = markets.iter().filter_map(|(_, m)| client::pyth_account_for(&m.rule)).collect();
     feeds.sort();
     feeds.dedup();
-    let ((slot, now), got) = client::clock_and(&c.rpc, &feeds).await?;
-    let feed_data: HashMap<Pubkey, Vec<u8>> = feeds.iter().copied().zip(got).filter_map(|(k, a)| a.map(|a| (k, a.data))).collect();
+    // Our YES and NO balances in every market ride along in the same read: a
+    // market maker at its exposure cap otherwise read two accounts a market a pass.
+    let mut keys = feeds.clone();
+    for (_, m) in &markets {
+        keys.push(pda::outcome_ata(&kp.pubkey(), &m.yes_mint));
+        keys.push(pda::outcome_ata(&kp.pubkey(), &m.no_mint));
+    }
+    let ((slot, now), got) = client::clock_and(&c.rpc, &keys).await?;
+    let fetched: HashMap<Pubkey, Vec<u8>> = keys.iter().copied().zip(got).filter_map(|(k, a)| a.map(|a| (k, a.data))).collect();
+    let feed_data = &fetched;
+    let held = |ata: Pubkey| fetched.get(&ata).filter(|d| d.len() >= 72).map(|d| u64::from_le_bytes(d[64..72].try_into().unwrap())).unwrap_or(0);
     let batches = &snap.batches;
     for (key, m) in markets {
         if now >= m.close_ts - 5 {
@@ -2559,8 +2584,8 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64, g: 
         if !bots::worth_it(q.shares, fair_side, q.amount, q.fee, m.order_fee, edge) {
             continue;
         }
-        let yes = client::token_balance(&c.rpc, &pda::outcome_ata(&kp.pubkey(), &m.yes_mint)).await?;
-        let no = client::token_balance(&c.rpc, &pda::outcome_ata(&kp.pubkey(), &m.no_mint)).await?;
+        let yes = held(pda::outcome_ata(&kp.pubkey(), &m.yes_mint));
+        let no = held(pda::outcome_ata(&kp.pubkey(), &m.no_mint));
         if !bots::within_exposure(yes, no, market_p, q.suggested_limit + m.order_fee, units(g.max_exposure, m.collateral_decimals)) {
             continue;
         }
