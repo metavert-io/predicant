@@ -17,6 +17,7 @@ import type {
   FaucetClaim,
   FaucetStatus,
   PnlView,
+  TotalsView,
   WalletBalances,
   EvidenceView,
   ExplainerView,
@@ -383,6 +384,10 @@ export class GatewaySource implements DataSource {
 
   async faucet(owner: string): Promise<FaucetClaim> {
     return request<FaucetClaim>(this.base, "/v1/faucet", { method: "POST", body: JSON.stringify({ owner }) }, 30_000);
+  }
+
+  async totals(): Promise<TotalsView> {
+    return this.get<TotalsView>("/v1/totals");
   }
 
   async pnl(owner: string): Promise<PnlView> {

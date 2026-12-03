@@ -21,6 +21,7 @@ import { applyFilter, BuiltTx, DataSource } from "./source";
 import type {
   FaucetClaim,
   FaucetStatus,
+  TotalsView,
   BatchView,
   EvidenceView,
   ExplainerView,
@@ -858,6 +859,18 @@ export class MockSource implements DataSource {
 
   async history(address: string): Promise<HistoryPoint[]> {
     return structuredClone(this.markets.get(address)?.history ?? []);
+  }
+
+  /** The demo's totals: its wallet's open positions plus a made-up crowd, and the vaults. */
+  async totals(): Promise<TotalsView> {
+    const open = [...this.markets.values()].filter((m) => m.view.status !== "settled");
+    const mine = open.filter((m) => {
+      const h = this.balances.get(m.view.address);
+      return !!h && (h.yes > 0 || h.no > 0);
+    }).length;
+    const held = [...this.markets.values()].reduce((a, m) => a + (m.view.vault_balance ?? 0), 0);
+    const heldOpen = open.reduce((a, m) => a + (m.view.vault_balance ?? 0), 0);
+    return { slot: this.currentSlot(), open_positions: mine + open.length * 7, wallets_with_open_positions: 1 + open.length * 4, open_markets: open.length, held_in_markets: held, held_in_open_markets: heldOpen, collateral_mint: null };
   }
 
   async portfolio(owner: string): Promise<PortfolioView> {

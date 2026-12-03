@@ -632,6 +632,19 @@ export interface WalletBalances {
   usdc: number;
 }
 
+/** GET /v1/totals: open positions across every wallet and the money in the markets. */
+export interface TotalsView {
+  slot: number;
+  /** Wallet-and-market pairs holding shares in a market that hasn't settled. */
+  open_positions: number;
+  wallets_with_open_positions: number;
+  open_markets: number;
+  /** Collateral in every market's vault, base units. */
+  held_in_markets: number;
+  held_in_open_markets: number;
+  collateral_mint: string | null;
+}
+
 export interface PnlView {
   value: number;
   cost: number;
