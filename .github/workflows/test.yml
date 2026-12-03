@@ -134,6 +134,7 @@ jobs:
         run: |
           sh -c "$(curl -sSfL "https://release.anza.xyz/v${SOLANA_VERSION}/install")"
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+          mkdir -p tools/agent/fixtures
           for i in 1 2 3; do
             solana program dump -u devnet "$SWIG_PROGRAM" tools/agent/fixtures/swig.so && break
             sleep 10
