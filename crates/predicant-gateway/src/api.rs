@@ -82,6 +82,8 @@ pub async fn health(State(st): State<Shared>) -> R {
         "faucet": st.faucet.is_some(),
         "tags_supported": c.tags_supported,
         "version": env!("CARGO_PKG_VERSION"),
+        // The commit this binary was built from (PREDICANT_COMMIT at build time), so a deploy can check it.
+        "commit": option_env!("PREDICANT_COMMIT").filter(|c| !c.is_empty()),
         "uptime_secs": st.started.elapsed().as_secs(),
     })))
 }
