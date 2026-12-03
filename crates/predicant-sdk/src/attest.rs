@@ -258,7 +258,7 @@ pub async fn gather(
         return Err(AttestError::Bad("not a web-proof market".into()));
     };
     let src = sources.get(source as usize).ok_or_else(|| AttestError::Bad(format!("the market has no source {source}")))?;
-    gather_from(rpc, witnesses, &src.url, &src.check, overrides).await
+    gather_from(rpc, witnesses, &src.url, &src.check, overrides, None).await
 }
 
 /// Every listed source's readings, indexed like the rule's `sources`.
@@ -267,13 +267,23 @@ pub async fn gather_all(
     m: &Market,
     overrides: &HashMap<String, String>,
 ) -> Result<Vec<Gathered>, AttestError> {
-    let n = match &m.rule {
-        Rule::WebProof { sources, .. } => sources.len(),
-        _ => return Err(AttestError::Bad("not a web-proof market".into())),
+    gather_all_known(rpc, m, overrides, None).await
+}
+
+/// [`gather_all`], with the witnesses' registry accounts taken from `known`
+/// (a scan of every program account) instead of read from the chain.
+pub async fn gather_all_known(
+    rpc: &Rpc,
+    m: &Market,
+    overrides: &HashMap<String, String>,
+    known: Option<&HashMap<Pubkey, crate::rpc::AccountData>>,
+) -> Result<Vec<Gathered>, AttestError> {
+    let Rule::WebProof { sources, witnesses, .. } = &m.rule else {
+        return Err(AttestError::Bad("not a web-proof market".into()));
     };
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        out.push(gather(rpc, m, i as u8, overrides).await?);
+    let mut out = Vec::with_capacity(sources.len());
+    for src in sources {
+        out.push(gather_from(rpc, witnesses, &src.url, &src.check, overrides, known).await?);
     }
     Ok(out)
 }
@@ -303,7 +313,7 @@ pub async fn gather_price(
         PriceCheck::Volume => p::volume_check(mint, source),
         PriceCheck::Price => p::price_check(mint, source),
     };
-    gather_from(rpc, witnesses, &p::market_data_url(mint, source), &check, overrides).await
+    gather_from(rpc, witnesses, &p::market_data_url(mint, source), &check, overrides, None).await
 }
 
 async fn gather_from(
@@ -312,9 +322,13 @@ async fn gather_from(
     url: &str,
     check: &crate::WebCheck,
     overrides: &HashMap<String, String>,
+    known: Option<&HashMap<Pubkey, crate::rpc::AccountData>>,
 ) -> Result<Gathered, AttestError> {
     let keys: Vec<Pubkey> = witnesses.iter().map(pda::witness).collect();
-    let accounts = rpc.multiple_accounts(&keys).await?;
+    let accounts = match known {
+        Some(k) => keys.iter().map(|key| k.get(key).cloned()).collect(),
+        None => rpc.multiple_accounts(&keys).await?,
+    };
     let mut asks = Vec::new();
     let mut out = Gathered::default();
     for (addr, acct) in witnesses.iter().zip(accounts) {

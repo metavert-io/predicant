@@ -74,6 +74,8 @@ pub async fn health(State(st): State<Shared>) -> R {
         "program_id": predicant_sdk::PROGRAM_ID.to_string(),
         "rpc_slot": c.slot,
         "indexed_slot": c.indexed_slot,
+        // Changes whenever any program account does (see indexer::accounts_version).
+        "accounts_version": format!("{:016x}", c.accounts_version),
         "markets": c.markets.len(),
         "mongo": st.db.is_some(),
         "collateral_mint": st.cfg.collateral_mint.map(|k| k.to_string()),
