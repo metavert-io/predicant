@@ -2,7 +2,7 @@ import { PriceFacts, PriceOpening } from "../components/PriceMarket";
 import { ArrowLeft, Timer, UsersThree } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { closesLine, ErrorNote, Hint, PriceChart, Skeleton, Stat, StatusBadge, YesNoBar } from "../components/bits";
+import { ClosesLine, ErrorNote, Hint, PriceChart, Skeleton, Stat, StatusBadge, YesNoBar } from "../components/bits";
 import { PanelBoundary } from "../components/Boundary";
 import { JustPlaced, OrderTicket } from "../components/OrderTicket";
 import { PendingList } from "../components/PendingOrders";
@@ -203,7 +203,7 @@ export function MarketPage() {
           <span className="label">{KIND_LABEL[m.rule_kind]} market</span>
           <StatusBadge m={m} />
           <span className="text-[13px] text-muted">
-            {closesLine(m)} · {utcDate(m.trading_end_ts && m.trading_end_ts < m.close_ts && m.trading_end_ts > Date.now() / 1000 ? m.trading_end_ts : m.close_ts)}
+            <ClosesLine m={m} /> · {utcDate(m.trading_end_ts && m.trading_end_ts < m.close_ts && m.trading_end_ts > Date.now() / 1000 ? m.trading_end_ts : m.close_ts)}
           </span>
         </div>
         {m.schedule_text && <p className="mt-2 max-w-[70ch] text-[13px] text-muted">{m.schedule_text}</p>}

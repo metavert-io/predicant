@@ -87,9 +87,8 @@ export function WelcomeDialog({ owner, onClose }: { owner: string; onClose(): vo
     }
   }
 
-  const sent = claim.res ? claimToast(claim.res, amount, offer) : null;
+  const sent = claim.res ? claimToast(claim.res, amount) : null;
   const solSent = (claim.res?.sol_sent ?? 0) > 0;
-  const solNote = claim.res && !solSent ? claim.res.sol_note?.trim() : null;
 
   return (
     <Modal open onClose={onClose} labelledBy={headId} initialFocus={primary} className="max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto p-6 sm:p-7">
@@ -113,7 +112,6 @@ export function WelcomeDialog({ owner, onClose }: { owner: string; onClose(): vo
               <p className="mt-2 flex items-center gap-2 text-[15px]" style={{ color: "var(--yes)" }} data-testid="welcome-sent">
                 <CheckCircle size={18} weight="fill" aria-hidden /> {sent.title.replace(/ sent$/, "")} {solSent ? "are" : "is"} on the way to your wallet.
               </p>
-              {solNote && <p className="mt-1 text-[14px] text-soft">No SOL with it: {solNote}</p>}
             </>
           ) : faucet ? (
             <>

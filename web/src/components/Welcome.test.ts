@@ -63,7 +63,7 @@ describe("the Welcome modal's faucet step", () => {
     expect(document.querySelector("[data-testid='welcome-sent']")?.textContent).toContain("100 pUSDC and 0.03 SOL are on the way");
   });
 
-  it("gives pUSDC only once the SOL is had, shows why no SOL came, and points to Solana's faucet", async () => {
+  it("gives pUSDC only once the SOL is had, says nothing more about SOL, and points to Solana's faucet", async () => {
     status = { ...base, sol: { amount: 30_000_000, available: false, received: true, note: null } };
     claim = { signature: "s", sol_sent: 0, sol_note: "This wallet already got its SOL." };
     await render();
@@ -71,7 +71,8 @@ describe("the Welcome modal's faucet step", () => {
     expect(dialog().textContent).toContain("faucet.solana.com");
     await act(async () => claimButton().click());
     expect(document.querySelector("[data-testid='welcome-sent']")?.textContent).toContain("100 pUSDC is on the way");
-    expect(dialog().textContent).toContain("No SOL with it: This wallet already got its SOL.");
+    expect(dialog().textContent).not.toContain("No SOL with it");
+    expect(dialog().textContent).not.toContain("already got its SOL");
   });
 
   it("works with a gateway that has no SOL drop", async () => {
