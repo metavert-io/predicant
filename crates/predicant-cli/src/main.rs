@@ -74,9 +74,13 @@ enum Cmd {
         action: WalletAction,
     },
     /// List markets.
+    #[command(alias = "list")]
     Markets {
         #[arg(long)]
         status: Option<String>,
+        /// Only markets carrying this tag (case-insensitive).
+        #[arg(long)]
+        tag: Option<String>,
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
@@ -131,6 +135,13 @@ enum Cmd {
     Open { market: String },
     /// Mint or redeem complete YES+NO sets at exactly 1 collateral each.
     Sets { market: String, action: SetsAction, amount: f64 },
+    /// Tag a market you created with 1–3 short words (lowercased; letters,
+    /// digits and single hyphens; up to 24 characters). Once only: tags can't change.
+    Tag {
+        market: String,
+        #[arg(required = true, num_args = 1..)]
+        tags: Vec<String>,
+    },
     /// Post the deciding reading (Pyth or on-chain account) after close.
     Observe {
         market: String,
@@ -385,6 +396,9 @@ struct CreateParams {
     /// Non-refundable fee per order placed, burned: makes filling a batch with junk orders cost something.
     #[arg(long, global = true, default_value_t = 0.01)]
     order_fee: f64,
+    /// Tag the market (repeat, up to 3): sent with the create step, and fixed once set.
+    #[arg(long = "tag", global = true)]
+    tags: Vec<String>,
 }
 
 #[derive(Subcommand)]
@@ -705,6 +719,30 @@ fn trades_human(v: &Value) -> String {
     out
 }
 
+/// Check tags the way the program will, with a message for people.
+fn checked_tags(raw: &[String]) -> Result<Vec<String>> {
+    predicant_sdk::normalize_tags(raw).map_err(|e| {
+        anyhow!(match e {
+            predicant_sdk::TagError::Count => "give 1 to 3 tags",
+            predicant_sdk::TagError::Length => "each tag is 1 to 24 characters",
+            predicant_sdk::TagError::Character => "tags use only letters, digits and hyphens",
+            predicant_sdk::TagError::Hyphen => "a tag can't start or end with a hyphen or have two in a row",
+            predicant_sdk::TagError::Duplicate => "the same tag is given twice (tags are case-insensitive)",
+        })
+    })
+}
+
+/// Whether `ixs` (plus the compute-limit instruction `Ctx::send` adds) fit in one transaction.
+fn fits_one_tx(ixs: &[Instruction], payer: &Pubkey) -> bool {
+    let mut all = vec![ix::compute_limit(1_000_000)];
+    all.extend_from_slice(ixs);
+    tx::wire(&tx::message(&all, payer, Default::default()), &[]).len() <= tx::LEGACY_TX_LIMIT
+}
+
+fn tags_words(tags: &[String]) -> String {
+    tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" ")
+}
+
 pub fn market_json(key: &Pubkey, m: &Market) -> Value {
     let d = m.collateral_decimals;
     json!({
@@ -848,11 +886,17 @@ async fn main() -> Result<()> {
                 json!({"program_id": predicant_sdk::PROGRAM_ID.to_string(), "rpc": cli.rpc, "slot": slot}),
             );
         }
-        Cmd::Markets { status: want, limit } => {
+        Cmd::Markets { status: want, tag, limit } => {
             let ms = client::markets(&c.rpc).await?;
+            let want_tag = tag.as_deref().map(|t| checked_tags(&[t.to_string()]).map(|v| v[0].clone())).transpose()?;
+            // One query for every market's tags; none (an older program) reads as untagged.
+            let all_tags = client::all_market_tags(&c.rpc).await.unwrap_or_default();
+            let no_tags: Vec<String> = vec![];
+            let tags_of = |k: &Pubkey| all_tags.get(k).unwrap_or(&no_tags);
             let rows: Vec<(Pubkey, Market)> = ms
                 .into_iter()
                 .filter(|(_, m)| want.as_deref().map(|w| status_name(m.status) == w).unwrap_or(true))
+                .filter(|(k, _)| want_tag.as_ref().map(|t| tags_of(k).contains(t)).unwrap_or(true))
                 .take(limit)
                 .collect();
             // Warnings: the witness registry and SOL price once for the whole list (vault balances not read).
@@ -864,18 +908,23 @@ async fn main() -> Result<()> {
             c.out(
                 || {
                     if rows.is_empty() {
-                        return "No markets yet.".into();
+                        return match &want_tag {
+                            Some(t) => format!("No markets tagged {t}."),
+                            None => "No markets yet.".into(),
+                        };
                     }
                     rows.iter()
                         .zip(&ws)
                         .map(|((k, m), w)| {
                             let counts = warning_counts(w);
+                            let tags = tags_of(k);
                             format!(
-                                "{:>5.1}%  {:<9} {}\n        {}{}",
+                                "{:>5.1}%  {:<9} {}\n        {}{}{}",
                                 predicant_sdk::price_yes(m) * 100.0,
                                 if m.status == status::SETTLED { outcome_name(m.outcome) } else { status_name(m.status) },
                                 render::market_title(m),
                                 k,
+                                if tags.is_empty() { String::new() } else { format!("  {}", tags_words(tags)) },
                                 if counts.is_empty() { String::new() } else { format!("\n        warnings: {counts}") }
                             )
                         })
@@ -885,6 +934,7 @@ async fn main() -> Result<()> {
                 json!({"markets": rows.iter().zip(&ws).map(|((k, m), w)| {
                     let mut v = market_json(k, m);
                     v["warnings"] = warnings::warnings_json(w);
+                    v["tags"] = json!(tags_of(k));
                     v
                 }).collect::<Vec<_>>()}),
             );
@@ -894,8 +944,10 @@ async fn main() -> Result<()> {
             let (slot, now) = c.clock().await?;
             let open = client::open_batch(&c.rpc, &key, &m, slot).await?;
             let ws = client::market_warnings(&c.rpc, &key, &m).await?;
+            let tags = client::market_tags(&c.rpc, &key).await?;
             let mut v = market_json(&key, &m);
             v["warnings"] = warnings::warnings_json(&ws);
+            v["tags"] = json!(tags);
             v["open_batch"] = open.as_ref().map(|b| json!({"id": b.id, "close_slot": b.close_slot, "orders": b.orders.len()})).unwrap_or(Value::Null);
             v["slot"] = json!(slot);
             c.out(
@@ -911,6 +963,9 @@ async fn main() -> Result<()> {
                         if now >= m.close_ts { "closed".to_string() } else { format!("in {} s", m.close_ts - now) }
                     );
                     s += &price_open_words(&m);
+                    if !tags.is_empty() {
+                        s += &format!("\nTags: {}", tags_words(&tags));
+                    }
                     if let Some(b) = &open {
                         s += &format!("\nBatch {} is open with {} orders; it closes at slot {} (now {}).", b.id, b.orders.len(), b.close_slot, slot);
                     }
@@ -926,6 +981,7 @@ async fn main() -> Result<()> {
             );
         }
         Cmd::Create { kind, p } => {
+            let tags = if p.tags.is_empty() { vec![] } else { checked_tags(&p.tags)? };
             let kp = c.signer()?;
             let (_, now) = c.clock().await?;
             let close_ts = parse_time(&p.at, now)?;
@@ -1043,6 +1099,9 @@ async fn main() -> Result<()> {
             if !c.json && !ws.is_empty() {
                 eprintln!("Warnings for this market ({}):\n{}\nSee docs/MARKET-POLICY.md for what the reference app does with them.", warning_counts(&ws), warning_lines(&ws));
             }
+            if !tags.is_empty() && !client::tags_supported(&c.rpc).await? {
+                bail!("the deployed program doesn't take tags yet; create the market without --tag");
+            }
             let cprog = cmint_owner(&c.rpc, &collateral).await?;
             let (market, ixs) = ix::create_and_open(&kp.pubkey(), &spec, &params, &collateral, &cprog);
             // The two steps go in separate transactions when they don't fit in one.
@@ -1051,9 +1110,23 @@ async fn main() -> Result<()> {
             if price {
                 c.progress(&format!("1/4  Creating the market {market}…"));
             }
-            let s1 = c.send(vec![create], &kp, &[]).await?;
-            let mut steps = vec![json!({"step": "create", "tx": sent_json(&s1)})];
+            // Tags go in the create transaction when they fit, else right after it.
+            let tag_ix = (!tags.is_empty()).then(|| ix::tag_market(&kp.pubkey(), &kp.pubkey(), &market, &tags));
+            let tag_with_create = tag_ix.as_ref().is_some_and(|t| fits_one_tx(&[create.clone(), t.clone()], &kp.pubkey()));
+            let mut first = vec![create];
+            if tag_with_create {
+                first.extend(tag_ix.clone());
+            }
+            let s1 = c.send(first, &kp, &[]).await?;
+            let mut steps = vec![json!({"step": if tag_with_create { "create+tag" } else { "create" }, "tx": sent_json(&s1)})];
             let mut lines = vec![sent_line(&s1)];
+            if let (Some(t), false) = (tag_ix, tag_with_create) {
+                let st = c.send(vec![t], &kp, &[]).await.map_err(|e| {
+                    anyhow!("{e:#}\nThe market {market} was created but not tagged. Tag it with: predicant tag {market} {}", tags.join(" "))
+                })?;
+                lines.push(sent_line(&st));
+                steps.push(json!({"step": "tag", "tx": sent_json(&st)}));
+            }
             if price {
                 // A price market opens only after its witnesses show the token
                 // qualifies and an opening price is recorded.
@@ -1072,8 +1145,16 @@ async fn main() -> Result<()> {
             let m = client::market(&c.rpc, &market).await?.ok_or_else(|| anyhow!("market not found after create"))?;
             let txs: Vec<Value> = steps.iter().filter_map(|s| s.get("tx").cloned()).collect();
             c.out(
-                || format!("Created {}\n  {}\n  worst-case loss {:.2}{}\n{}", render::market_title(&m), market, display(m.subsidy, decimals), price_open_words(&m), lines.join("\n")),
-                json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": render::market_title(&m), "subsidy": display(m.subsidy, decimals), "warnings": warnings::warnings_json(&ws), "tx": txs, "steps": steps, "opening": price_open_json(&m)}),
+                || format!(
+                    "Created {}\n  {}{}\n  worst-case loss {:.2}{}\n{}",
+                    render::market_title(&m),
+                    market,
+                    if tags.is_empty() { String::new() } else { format!("\n  tags {}", tags_words(&tags)) },
+                    display(m.subsidy, decimals),
+                    price_open_words(&m),
+                    lines.join("\n")
+                ),
+                json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": render::market_title(&m), "subsidy": display(m.subsidy, decimals), "warnings": warnings::warnings_json(&ws), "tx": txs, "steps": steps, "opening": price_open_json(&m), "tags": tags}),
             );
         }
         Cmd::Open { market } => {
@@ -1231,6 +1312,26 @@ async fn main() -> Result<()> {
             let s = c.send(ixs, &kp, &[]).await?;
             let m = client::market(&c.rpc, &key).await?.unwrap();
             c.out(|| format!("Settled: {}.\n{}", outcome_name(m.outcome).to_uppercase(), sent_line(&s)), json!({"outcome": outcome_name(m.outcome), "tx": sent_json(&s)}));
+        }
+        Cmd::Tag { market, tags } => {
+            let tags = checked_tags(&tags)?;
+            let kp = c.signer()?;
+            let (key, m) = c.load(&market).await?;
+            if m.creator != kp.pubkey() {
+                bail!("only the market's creator can tag it");
+            }
+            let existing = client::market_tags(&c.rpc, &key).await?;
+            if !existing.is_empty() {
+                bail!("this market is already tagged {} (tags are fixed once set)", tags_words(&existing));
+            }
+            if !client::tags_supported(&c.rpc).await? {
+                bail!("the deployed program doesn't take tags yet");
+            }
+            let s = c.send(vec![ix::tag_market(&kp.pubkey(), &kp.pubkey(), &key, &tags)], &kp, &[]).await?;
+            c.out(
+                || format!("Tagged {} {}.\n{}", render::market_title(&m), tags_words(&tags), sent_line(&s)),
+                json!({"market": key.to_string(), "tags": tags, "tx": sent_json(&s)}),
+            );
         }
         Cmd::Redeem { market } => {
             let kp = c.signer()?;
@@ -2297,6 +2398,26 @@ mod tests {
         assert!(price_test_arg(-8, None, None, None, s("100"), None).is_err(), "fall of 100%");
         assert!(price_test_arg(-8, None, None, s("2.555"), None, None).is_err(), "too many decimals");
         assert!(price_test_arg(-8, s("-5"), None, None, None, None).is_err(), "negative");
+    }
+
+    #[test]
+    fn tags_are_checked_like_the_program() {
+        assert_eq!(checked_tags(&["NBA".into(), "Playoffs".into()]).unwrap(), vec!["nba", "playoffs"]);
+        assert!(checked_tags(&[]).is_err());
+        assert!(checked_tags(&["a b".into()]).unwrap_err().to_string().contains("letters, digits"));
+        assert!(checked_tags(&["nba".into(), "NBA".into()]).unwrap_err().to_string().contains("twice"));
+        assert_eq!(tags_words(&["nba".into(), "playoffs".into()]), "#nba #playoffs");
+    }
+
+    #[test]
+    fn tags_fit_in_a_create_transaction() {
+        let creator = Pubkey::new_unique();
+        let spec = EventSpec { version: 1, rule: Rule::TokenSupply { mint: Pubkey::new_unique(), cmp: Cmp::Gte, threshold: 1 }, close_ts: 2_000_000_000 };
+        let params = MarketParams { b: 100_000_000, initial_price_bps: 5000, fee_bps: 200, batch_slots: 10, challenge_slots: 600, keeper_bounty: 0, max_vault: 0, witness_fee: 0, clear_reward: 0, clear_reserve: 0, order_fee: 10_000 };
+        let (market, ixs) = ix::create_and_open(&creator, &spec, &params, &Pubkey::new_unique(), &TOKEN_PROGRAM);
+        let x = "x".repeat(24);
+        let tag = ix::tag_market(&creator, &creator, &market, &[x.as_str(), "b", "c"]);
+        assert!(fits_one_tx(&[ixs[0].clone(), tag], &creator));
     }
 
     #[test]
