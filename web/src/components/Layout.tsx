@@ -7,6 +7,7 @@ import { shortAddr, signedPct, signedUsd, solAmount as solText, usd } from "../l
 import { useBalances } from "../lib/balances";
 import { CASH, HAS_FAUCET } from "../lib/cash";
 import { useActor } from "../lib/wallet";
+import { closestBadge, displayName } from "../lib/badges";
 import { useBadges } from "../lib/useBadges";
 import { useDialog } from "./Dialog";
 import { DonateButton } from "./Donate";
@@ -170,23 +171,44 @@ function PortfolioStat() {
   );
 }
 
-/** Header: a gift box linking to Rewards, with a count when a badge is ready to mint. */
+/**
+ * Header: a gift box linking to Rewards, with a count when a badge is ready to
+ * mint, and a ring and percentage for the badge closest to unlocking.
+ */
 function RewardsButton() {
   const actor = useActor();
   const { view } = useBadges();
   if (!actor.address) return null;
   const n = view?.claimable ?? 0;
+  const next = closestBadge(view);
+  const pct = next ? Math.floor(next.share * 100) : null;
+  const nextWords = next ? `${pct}% of the way to ${displayName(next.badge)}${next.badge.progress.text ? ` (${next.badge.progress.text})` : ""}` : null;
+  const ready = n > 0 ? `${n} badge${n === 1 ? "" : "s"} ready to mint` : null;
+  const words = [ready, nextWords].filter(Boolean).join(". ");
+  // The ring: a rounded square path around the button, drawn as far as the closest badge's progress.
   return (
     <NavLink
       to="/rewards"
-      className="btn btn--secondary relative h-11 w-11 shrink-0 px-0"
-      aria-label={n > 0 ? `Rewards: ${n} badge${n === 1 ? "" : "s"} ready to mint` : "Rewards"}
-      title={n > 0 ? `${n} badge${n === 1 ? "" : "s"} ready to mint` : "Rewards"}
+      className={`btn btn--secondary gift-btn relative h-11 w-11 shrink-0 px-0 ${next ? "gift-btn--near" : ""}`}
+      aria-label={words ? `Rewards: ${words}` : "Rewards"}
+      title={words || "Rewards"}
+      style={next ? ({ "--gift-p": next.share } as React.CSSProperties) : undefined}
     >
-      <Gift size={20} weight={n > 0 ? "fill" : "regular"} style={n > 0 ? { color: "var(--p-accent)" } : undefined} aria-hidden />
+      {next && (
+        <svg className="gift-ring" viewBox="0 0 48 48" aria-hidden>
+          <rect className="gift-ring__track" x="1.5" y="1.5" width="45" height="45" rx="11" pathLength="100" />
+          <rect className="gift-ring__fill" x="1.5" y="1.5" width="45" height="45" rx="11" pathLength="100" strokeDasharray={`${next.share * 100} 100`} />
+        </svg>
+      )}
+      <Gift size={20} weight={n > 0 ? "fill" : "regular"} style={n > 0 || next ? { color: "var(--p-accent)" } : undefined} aria-hidden />
       {n > 0 && (
         <span className="gift-bubble num" aria-hidden>
           {n > 9 ? "9+" : n}
+        </span>
+      )}
+      {next && (
+        <span className="gift-pct num" aria-hidden>
+          {pct}%
         </span>
       )}
     </NavLink>

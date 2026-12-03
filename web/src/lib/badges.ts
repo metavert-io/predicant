@@ -122,6 +122,40 @@ export function askText(b: { slug: string; tier: Tier | null; description: strin
   return b.slug === "regular" ? `Have ${n} orders filled.` : `Trade $${n.toLocaleString("en-US")} in filled orders.`;
 }
 
+/** How far along a locked badge is, 0–1 (0 without counted progress). */
+export function progressShare(b: Pick<BadgeItem, "state" | "progress">): number {
+  if (b.state !== "locked" || !(b.progress.target > 0)) return 0;
+  return Math.max(0, Math.min(1, b.progress.current / b.progress.target));
+}
+
+/** The locked badge closest to unlocking (some progress made), or null. Ties go to the one with less left to do. */
+export function closestBadge(view: Pick<BadgesView, "badges" | "chainOnly"> | null): { badge: BadgeItem; share: number } | null {
+  if (!view || view.chainOnly) return null;
+  let best: { badge: BadgeItem; share: number } | null = null;
+  for (const b of view.badges) {
+    const share = progressShare(b);
+    if (share <= 0 || share >= 1) continue;
+    const left = b.progress.target - b.progress.current;
+    if (!best || share > best.share || (share === best.share && left < best.badge.progress.target - best.badge.progress.current)) best = { badge: b, share };
+  }
+  return best;
+}
+
+const EARNED_ORDER: Record<BadgeState, number> = { claimable: 0, owned: 1, locked: 2, burned: 3 };
+
+/**
+ * The Rewards page's order: earned (ready to mint, then held), then the locked
+ * ones closest to unlocking, then everything else (no progress yet, burned).
+ * Ties keep catalog order.
+ */
+export function rewardsOrder(badges: readonly BadgeItem[]): BadgeItem[] {
+  const group = (b: BadgeItem) => (b.state === "claimable" || b.state === "owned" ? EARNED_ORDER[b.state] : b.state === "locked" && progressShare(b) > 0 ? 2 : b.state === "locked" ? 3 : 4);
+  return badges
+    .map((b, i) => ({ b, i }))
+    .sort((x, y) => group(x.b) - group(y.b) || progressShare(y.b) - progressShare(x.b) || x.i - y.i)
+    .map((x) => x.b);
+}
+
 export function stem(slug: string, tier: Tier | null): string {
   return tier ? `${slug}-${tier}` : slug;
 }
