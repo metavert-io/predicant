@@ -152,6 +152,61 @@ agent path is always exercised. It runs only on devnet, its addresses are counte
 `/v1/stats`, and `SWARM_ENABLE=0` turns it off
 ([details](docs/ARCHITECTURE.md#devnet-test-apparatus-the-agent-swarm)).
 
+## Testing
+
+`cargo test --workspace` (after `anchor build`) and `cd web && npm test` run the unit,
+LiteSVM and web tests that every pull request must pass. The layers below sit on top.
+
+**The program's math.** Property tests (proptest, in `crates/predicant-sim/tests`) check
+that the LMSR's prices are probabilities summing to 1, that complete sets cost exactly
+their count, that the creator's subsidy covers every outcome, and that every batch
+clearing fills each order at its side's price within its limit, adds up, and never pays
+out more than the curve charges. Pinned tests fail on any change to the order-matching
+search the program runs on chain. A seeded LiteSVM test
+(`crates/predicant-sdk/tests/invariants.rs`) drives random orders, clears, claims,
+settlements and redemptions through the compiled program. After every step it checks
+that the vault covers what it owes, token supplies match holdings, and nobody is paid
+twice. Run them with `cargo test -p predicant-sim` and, after `anchor build`,
+`cargo test -p predicant-sdk --test invariants` (`PROPTEST_CASES=5000`, or
+`PREDICANT_INVARIANT_SEEDS=40 PREDICANT_INVARIANT_STEPS=300`, for longer runs). CI also
+fuzzes the math nightly (`cd fuzz && cargo +nightly fuzz run clearing`, or `lmsr`) and
+runs mutation testing weekly (`cargo mutants -f programs/predicant/src/lmsr.rs -f
+programs/predicant/src/clearing.rs --test-package predicant --test-package predicant-sim`).
+
+**Bots and coverage.** `crates/predicant-cli/tests/bots.rs` runs the real
+`predicant keeper` and `predicant mm` binaries, as separate processes, against the
+compiled program in LiteSVM behind a local JSON-RPC endpoint, moving the chain clock
+between passes. The keeper tests cover clearing when due, delivering only in sponsored
+markets, posting the three Pyth readings and settling, its SOL caps, and backing off
+witnesses that time out. The market-maker tests cover its creator list, its spend limit
+and its exposure cap. Run them with `anchor build && cargo test -p predicant-cli --test bots`.
+The Coverage workflow checks line coverage per Rust crate (`cargo llvm-cov`) and for
+`web/src` (vitest) against `coverage-floor.json`. `node scripts/coverage.mjs` fails if
+anything drops below its floor, and `--raise` moves the floors up as tests are added.
+
+**Shared vectors and the gateway's contract.** `web/src/lib/rust-vectors.json` holds
+answers computed by the Rust code: LMSR, clearing, quotes, PDAs, instruction encodings,
+events and formatting. `wire.test.ts` and `protocol.test.ts` check that the web app gives
+the same answers. The gateway's `contract` tests check that the router, `openapi.rs` and
+`docs/API.md` list the same routes. They also compare read endpoints with
+`crates/predicant-gateway/snapshots/` (type-checked against the web types by
+`contract.test.ts`) and replay a recorded run through the indexer. CI runs both in
+`contracts.yml`. After changing the program, SDK or formatters, regenerate the vectors with
+`cd web/tools/rust-vectors && cargo run --release -q > ../../src/lib/rust-vectors.json`;
+`cargo test --release` there fails until you do. After an intended API change, run
+`UPDATE_SNAPSHOTS=1 cargo test -p predicant-gateway contract` and review the diff.
+
+**Full stack and load.** `scripts/fullstack/run.sh` runs both programs, the CLI, a
+witness, the keeper and the gateway on a local Surfpool (1.9 or newer, everything on
+127.0.0.1). It trades and settles a price market and a web-proof market, then checks the
+gateway's `/v1` answers. A run takes about 4 minutes, and it also runs nightly in
+`.github/workflows/fullstack.yml`. Build first with
+`anchor build && cargo build -p predicant-cli -p predicant-gateway -p predicant-witness`.
+Add `FULLSTACK_AFTER="k6 run scripts/load/gateway.js"` to load-test that local gateway;
+never point k6 at the live site. After a deploy, `scripts/canary.sh [url] [commit]` checks
+health, the commit served, totals, markets and the web bundle, and
+`scripts/credits.sh [url]` projects the month's RPC credits against the plan.
+
 ## Why it belongs on Solana
 
 - **Sub-second finality.** Alpenglow (live on mainnet since 21 October 2026)
