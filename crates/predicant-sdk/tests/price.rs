@@ -216,3 +216,40 @@ fn price_markets_leave_room_for_three_readings() {
     let (_, ixs) = ix::create_and_open(&creator.pubkey(), &s, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
     h.fails_with(&ixs[..1], &creator, &[], "BadRule");
 }
+
+#[test]
+fn only_the_creator_posts_the_opening_checks() {
+    // Otherwise anyone could re-post a fresher volume check or opening price
+    // before the market opens and move the opening price the creator funded.
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let stranger = h.user(10 * USDC);
+    let s = spec(PriceTest::Level { cmp: Cmp::Gte, level: 80 * E8 }, NOW + 3_600);
+    let (market, open) = create_only(&mut h, &creator, &s);
+    let now = h.now();
+    let v = volume(&mut h, &market, &stranger, now - 30, "294010286.63858014", web_result::HOLDS);
+    h.fails_with(&[v], &stranger, &[], "WrongOwner");
+    let v = volume(&mut h, &market, &creator, now - 30, "294010286.63858014", web_result::HOLDS);
+    h.ok(&[v], &creator, &[]);
+    let p = open_price(&mut h, &market, &stranger, 72 * E8, now - 5, "72.12", now - 40);
+    h.fails_with(&[p], &stranger, &[], "WrongOwner");
+    let p = open_price(&mut h, &market, &creator, 72 * E8, now - 5, "72.12", now - 40);
+    h.ok(&[p], &creator, &[]);
+    h.ok(&[open], &creator, &[]);
+}
+
+#[test]
+fn an_unopened_market_takes_no_readings() {
+    // A market that never opened has no opening price; a reading posted after
+    // close must not let it be opened and settled at once.
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let keeper = h.user(0);
+    let close = NOW + 3_600;
+    let s = spec(PriceTest::Level { cmp: Cmp::Gte, level: 80 * E8 }, close);
+    let (market, _open) = create_only(&mut h, &creator, &s);
+    h.set_time(close + 65);
+    let acct = anchor_lang::prelude::Pubkey::new_unique();
+    h.set_pyth(&acct, reading(81 * E8, close + 61, close - 1));
+    h.fails_with(&[ix::observe_pyth(&market, &keeper.pubkey(), &acct, 0)], &keeper, &[], "WrongPhase");
+}
