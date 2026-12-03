@@ -236,10 +236,10 @@ function phase(m: MarketView, e: EvidenceView, slot: number, now: number): { tit
       body: open ? (
         <>
           {e.challenge_sightings.length} listed witnesses signed the opposite{challengedOn} {challengeWhen(r.mode)}. Anyone can settle once the window ends in{" "}
-          <TsCountdown until={now + slotsToSeconds(end - slot)} />; every token then pays 0.50.
+          <TsCountdown until={now + slotsToSeconds(end - slot)} />; it then settles INVALID: {invalidPaysWords(m)}.
         </>
       ) : (
-        `${e.challenge_sightings.length} listed witnesses signed the opposite${challengedOn} ${challengeWhen(r.mode)}. Anyone can settle now; every token pays 0.50.`
+        `${e.challenge_sightings.length} listed witnesses signed the opposite${challengedOn} ${challengeWhen(r.mode)}. Anyone can settle now as INVALID: ${invalidPaysWords(m)}.`
       ),
       cmd: open ? undefined : `predicant settle ${m.address}`,
     };

@@ -52,7 +52,8 @@ export function backingWords(b: MarketBacking): { lead: string; quorum: string |
   const missing = gone > 0 && n > 0 ? `${gone} of the ${b.listed} listed ${gone === 1 ? "is" : "are"} no longer registered` : null;
   let quorum: string | null = null;
   if (n) {
-    const ratio = b.ratio != null ? `, ${ratioWords(b.ratio)}` : "";
+    const of = b.capUsd != null ? `what this market can hold (${dollars(b.capUsd)})` : undefined;
+    const ratio = b.ratio != null ? `, ${ratioWords(b.ratio, of)}` : "";
     quorum =
       b.threshold >= b.listed
         ? `${b.listed === 1 ? "Its one witness" : b.listed === 2 ? "Both" : `All ${b.listed}`} must sign to settle it${ratio ? `; that stake is${ratio.slice(1)}` : ""}.`

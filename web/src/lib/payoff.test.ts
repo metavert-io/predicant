@@ -153,6 +153,14 @@ describe("witness payoff maths", () => {
     expect(ratioWords(0.004)).toBe("≈ under 1% of the money in it now");
     expect(ratioWords(1)).toBe("≈ the money in it now");
     expect(ratioWords(2.54, "what this market can hold")).toBe("≈ 2.5× what this market can hold");
+    // A market opened with a stake cap: the quorum's stake against what it can hold, not what it holds.
+    const capped = marketBacking(
+      market("M", { rule: { witnesses: [A, B, C], threshold: 2 }, vault_balance: 5_000_000_000, stake_cap: { multiple: 20, quorum_stake_lamports: 1_000_000_000, cap: 3_000_000_000, text: null } }),
+      reg,
+      150,
+    )!;
+    expect(capped).toMatchObject({ moneyUsd: 5_000, capUsd: 3_000 });
+    expect(capped.ratio).toBeCloseTo(0.05);
     // Empty market or no price: no ratio. A market in another token: no dollar amount.
     expect(marketBacking(market("M", { vault_balance: 0 }), reg, 150)!.ratio).toBeNull();
     expect(marketBacking(market("M"), reg, null)!.ratio).toBeNull();

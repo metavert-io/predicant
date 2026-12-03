@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SORT, marketSections, outcomeLabel, parseSort, SORTS, sortMarkets } from "./marketlist";
+import { DEFAULT_SORT, isTrading, marketSections, outcomeLabel, parseSort, SORTS, sortMarkets } from "./marketlist";
 import type { MarketView } from "./types";
 
 const NOW = 1_800_000_000;
 
 function mk(address: string, f: Partial<MarketView>): MarketView {
-  return { address, status: "trading", outcome: "none", close_ts: NOW + 3600, created_ts: NOW - 3600, volume: 0, b: 0, trades: 0, ...f } as MarketView;
+  return { address, status: "trading", outcome: "none", close_ts: NOW + 3600, created_ts: NOW - 3600, volume: 0, b: 0, trades: 0, batch_slots: 10, rule: {}, ...f } as MarketView;
 }
 
 const a = mk("A", { close_ts: NOW + 7200, created_ts: NOW - 100, volume: 50, b: 300, trades: 9 });
@@ -64,5 +64,15 @@ describe("market sections", () => {
 
   it("names outcomes", () => {
     expect([s1, s3, s2, a].map(outcomeLabel)).toEqual(["YES", "NO", "INVALID", "–"]);
+  });
+});
+
+describe("still trading", () => {
+  it("stops at the creator's end of trading, not at close", () => {
+    // Close in two hours, trading stops in one: orders stop 15 s and one batch (5 s) before that.
+    const m = mk("T", { close_ts: NOW + 7200, trading_end_ts: NOW + 3600 });
+    expect(isTrading(m, NOW + 3600 - 21)).toBe(true);
+    expect(isTrading(m, NOW + 3600 - 20)).toBe(false);
+    expect(isTrading(mk("U", { close_ts: NOW + 7200 }), NOW + 3600)).toBe(true);
   });
 });

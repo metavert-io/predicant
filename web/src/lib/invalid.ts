@@ -64,6 +64,13 @@ export function invalidPaysWords(m: { invalid?: InvalidTerms }): string {
     : "every token pays half";
 }
 
+/** For a market settled INVALID: what each token pays ("each YES token pays 0.62 and each NO token 0.38"). */
+export function settledInvalidWords(m: { invalid?: InvalidTerms }): string {
+  const y = m.invalid?.yes_pays;
+  if (y == null || m.invalid?.terms === "half") return "every token pays half";
+  return `each YES token pays ${y.toFixed(2)} and each NO token ${(1 - y).toFixed(2)}`;
+}
+
 /** What a settled market pays for these holdings (YES, NO or INVALID). */
 export function redeemable(m: { status: MarketStatus; outcome: Outcome; invalid?: InvalidTerms }, yes: number, no: number): number {
   if (m.status !== "settled") return 0;

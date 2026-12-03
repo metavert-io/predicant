@@ -3,6 +3,7 @@
  * open, and a Settled section, newest first. Pure, so every source (gateway,
  * Solana, demo) gets the same order from the same fields.
  */
+import { marketTradingEnd } from "./constants";
 import type { MarketView } from "./types";
 
 export type SortKey = "closing" | "newest" | "volume" | "depth" | "trades";
@@ -42,9 +43,9 @@ export function sortMarkets(list: MarketView[], key: SortKey): MarketView[] {
   return [...list].sort((a, b) => by(a, b) || tie(a, b));
 }
 
-/** Still taking orders: not settled and not past its close time. */
+/** Still taking orders: not settled and not past its end of trading (close, or earlier when the creator set one). */
 export function isTrading(m: MarketView, now: number): boolean {
-  return m.status !== "settled" && m.close_ts > now;
+  return m.status !== "settled" && marketTradingEnd(m) > now;
 }
 
 export interface MarketSections {

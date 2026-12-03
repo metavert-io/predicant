@@ -275,7 +275,7 @@ function WebSettle({ m, onDone }: { m: MarketView; onDone: () => void }) {
             </>
           )
         ) : e.challenged ? (
-          "The challenge stands: anyone can settle now, and every token pays 0.50."
+          `The challenge stands: anyone can settle now as INVALID: ${invalidPaysWords(m)}.`
         ) : (
           `No challenge arrived. Anyone can settle now: ${e.claim_outcome.toUpperCase()}.`
         )}

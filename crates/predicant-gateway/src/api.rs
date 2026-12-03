@@ -592,7 +592,8 @@ pub async fn pnl(State(st): State<Shared>, Path(owner): Path<String>) -> R {
             match m.outcome {
                 outcome::YES => a.yes as f64,
                 outcome::NO => a.no as f64,
-                _ => ((a.yes + a.no) / 2) as f64,
+                // INVALID: what redeeming pays, at the market's own averaged closing price.
+                _ => predicant::invalid::payout(a.yes.min(u64::MAX as u128) as u64, a.no.min(u64::MAX as u128) as u64, m.invalid_yes_ppm()) as f64,
             }
         } else {
             let p = predicant_sdk::price_yes(m);
