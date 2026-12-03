@@ -14,6 +14,7 @@ import { ChainSource } from "./chain";
 import { config } from "./config";
 import { GatewayError, gatewayHealth, GatewaySource } from "./gateway";
 import { mockSource, MockSource } from "./mock";
+import { hideRetiredKinds } from "./retired";
 import { gatewayRelay, Relay } from "./relay";
 import { SendProgress, setDefaultRelay, Signer, signAndSend, TxTiming } from "./send";
 import type { DataSource, SourceKind } from "./source";
@@ -135,7 +136,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     : gatewaySrc && (preference === "gateway" || (preference === "auto" && gateway === "up"))
       ? "gateway"
       : "chain";
-  const source: DataSource = kind === "mock" ? mock! : kind === "gateway" ? gatewaySrc! : chain;
+  const raw: DataSource = kind === "mock" ? mock! : kind === "gateway" ? gatewaySrc! : chain;
+  const source = useMemo(() => hideRetiredKinds(raw), [raw]);
 
   // Sends made elsewhere (Donate, badges, agent budgets) use the relay too while the gateway is the source.
   useEffect(() => {
