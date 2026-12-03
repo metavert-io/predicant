@@ -41,7 +41,7 @@ pub fn document() -> Value {
             "/v1/markets/{address}/integrity": get("Who trades, concentration and wash-trading flags, from delivered orders", json!([path_param("address")])),
             "/v1/events/{event_id}": get("All markets on one event", json!([path_param("event_id")])),
             "/v1/quote": get("Quote an order with the program's own clearing code", json!([q("market", "string"), q("side", "string"), q("action", "string"), q("shares", "integer"), q("budget", "integer")])),
-            "/v1/positions/{owner}": get("Holdings, unclaimed orders and redeemable winnings", json!([path_param("owner")])),
+            "/v1/positions/{owner}": get("Holdings, pending and undelivered orders, and redeemable winnings", json!([path_param("owner")])),
             "/v1/feeds": get("Live Pyth prices", json!([])),
             "/v1/trades": {"get": {
                 "summary": "Recent trades, newest first: one row per order, placed then filled or refunded",

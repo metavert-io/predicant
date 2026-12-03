@@ -4,7 +4,7 @@ use anchor_lang::prelude::Pubkey;
 use serde_json::{json, Value};
 
 use crate::render;
-use crate::{batch_status, feeds, order_state, outcome_name, side, status_name, Batch, Cmp, Market, Rule};
+use crate::{batch_status, feeds, order_state, outcome_name, side, status_name, Batch, Cmp, Market, Order, Rule};
 
 fn cmp_name(c: Cmp) -> &'static str {
     match c {
@@ -372,17 +372,22 @@ pub fn batch_view(key: &Pubkey, b: &Batch) -> Value {
         "cleared_slot": b.cleared_slot,
         "price_yes": price(b.price_yes_e12),
         "price_no": price(b.price_no_e12),
-        "orders": b.orders.iter().enumerate().map(|(i, o)| json!({
-            "index": i,
-            "owner": o.owner.to_string(),
-            "side": if o.side == side::YES { "yes" } else { "no" },
-            "action": if o.is_buy { "buy" } else { "sell" },
-            "shares": o.shares,
-            "limit": o.limit,
-            "state": order_state_name(o.state),
-            "amount": o.amount,
-            "fee": o.fee,
-        })).collect::<Vec<_>>(),
+        "orders": b.orders.iter().enumerate().map(|(i, o)| order_view(i, o)).collect::<Vec<_>>(),
+    })
+}
+
+/// One order in a batch, as `batch_view` lists it (also used for a wallet's own orders).
+pub fn order_view(index: usize, o: &Order) -> Value {
+    json!({
+        "index": index,
+        "owner": o.owner.to_string(),
+        "side": if o.side == side::YES { "yes" } else { "no" },
+        "action": if o.is_buy { "buy" } else { "sell" },
+        "shares": o.shares,
+        "limit": o.limit,
+        "state": order_state_name(o.state),
+        "amount": o.amount,
+        "fee": o.fee,
     })
 }
 
