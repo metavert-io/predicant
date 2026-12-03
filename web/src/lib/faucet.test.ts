@@ -34,16 +34,13 @@ describe("the faucet's one-time SOL", () => {
     expect(t).toContain("0.000005 SOL");
   });
 
-  it("reports what a claim sent, and why no SOL came", () => {
-    const offered = solOffer(sol(true, false));
-    expect(claimToast({ signature: "s", sol_sent: 30_000_000, sol_note: null }, 100 * U, offered)).toEqual({ title: "100 pUSDC and 0.03 SOL sent", body: "Devnet only. Neither has any value." });
-    expect(claimToast({ signature: "s", sol_sent: 0, sol_note: "The SOL budget is spent for today." }, 100 * U, offered)).toEqual({
-      title: "100 pUSDC sent",
-      body: "No SOL with it: The SOL budget is spent for today.",
-    });
-    expect(claimToast({ signature: "s", sol_sent: 0 }, 100 * U, offered).body).toMatch(/faucet\.solana\.com/);
+  it("reports what a claim sent, and says nothing about SOL that didn't come", () => {
+    expect(claimToast({ signature: "s", sol_sent: 30_000_000, sol_note: null }, 100 * U)).toEqual({ title: "100 pUSDC and 0.03 SOL sent", body: "Devnet only. Neither has any value." });
+    const plain = { title: "100 pUSDC sent", body: "Devnet only. It has no value." };
+    expect(claimToast({ signature: "s", sol_sent: 0, sol_note: "The SOL budget is spent for today." }, 100 * U)).toEqual(plain);
+    expect(claimToast({ signature: "s", sol_sent: 0 }, 100 * U)).toEqual(plain);
     // An older gateway: no SOL fields at all.
-    expect(claimToast({ signature: "s" }, 100 * U, { state: "none" })).toEqual({ title: "100 pUSDC sent", body: "Devnet only. It has no value." });
+    expect(claimToast({ signature: "s" }, 100 * U)).toEqual(plain);
   });
 
   it("the demo source mimics the gateway: SOL with the first claim only", async () => {

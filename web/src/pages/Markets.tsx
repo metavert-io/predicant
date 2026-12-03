@@ -4,7 +4,7 @@ import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { TagChips, tagHref } from "../components/Tags";
 import { normalizeTag } from "../lib/tags";
-import { closesLine, ErrorNote, PriceChart, Skeleton, StatusBadge, YesNoBar } from "../components/bits";
+import { ClosesLine, ErrorNote, PriceChart, Skeleton, StatusBadge, YesNoBar } from "../components/bits";
 import { SeriousBadge, useWarningInputs } from "../components/Warnings";
 import { useData, useLoad } from "../lib/data";
 import { cents, relative, usdCompact, utcDate } from "../lib/format";
@@ -90,7 +90,7 @@ function MarketCard({ m, warnings, tag }: { m: MarketView; warnings: WarningView
           </>
         )}
         <div className="mt-4 flex items-center justify-between text-[13px] text-muted">
-          <span>{closesLine(m)}</span>
+          <ClosesLine m={m} />
           <span className="num">{usdCompact(m.volume)} {CASH} traded</span>
         </div>
       </div>

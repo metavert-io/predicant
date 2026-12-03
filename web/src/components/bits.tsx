@@ -3,7 +3,7 @@ import { ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { explorerUrl } from "../lib/config";
 import { marketTradingEnd } from "../lib/constants";
 import { useSlot } from "../lib/data";
-import { duration, relative, shortAddr, slotsToSeconds } from "../lib/format";
+import { countdown, duration, relative, shortAddr, slotsToSeconds } from "../lib/format";
 import type { HistoryPoint, MarketView } from "../lib/types";
 
 export function StatusBadge({ m }: { m: MarketView }) {
@@ -87,11 +87,37 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
   );
 }
 
-export function closesLine(m: MarketView): string {
-  const now = Date.now() / 1000;
+/** Under an hour to go, the time left counts down in minutes and seconds. */
+const COUNTDOWN_SECS = 3600;
+
+/** The moment the line counts toward: an early end of trading while it's ahead, else the close. */
+function closesAt(m: Pick<MarketView, "trading_end_ts" | "close_ts">, now: number): { at: number; early: boolean } {
+  const early = !!m.trading_end_ts && m.trading_end_ts < m.close_ts && m.trading_end_ts > now;
+  return { at: early ? m.trading_end_ts! : m.close_ts, early };
+}
+
+export function closesLine(m: Pick<MarketView, "trading_end_ts" | "close_ts">, now = Date.now() / 1000): string {
   // A market whose creator stops trading early says so until then.
-  if (m.trading_end_ts && m.trading_end_ts < m.close_ts && m.trading_end_ts > now) return `Trading stops ${relative(m.trading_end_ts, now)}`;
-  return m.close_ts > now ? `Closes ${relative(m.close_ts, now)}` : `Closed ${relative(m.close_ts, now)}`;
+  const { at, early } = closesAt(m, now);
+  const left = at - now;
+  const when = left > 0 && left <= COUNTDOWN_SECS ? `in ${countdown(left)}` : relative(at, now);
+  if (early) return `Trading stops ${when}`;
+  return left > 0 ? `Closes ${when}` : `Closed ${when}`;
+}
+
+/** closesLine, ticking each second during the last hour (and quiet otherwise). */
+export function ClosesLine({ m }: { m: Pick<MarketView, "trading_end_ts" | "close_ts"> }) {
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  const { at } = closesAt(m, now);
+  const left = at - now;
+  const ticking = left > 0 && left <= COUNTDOWN_SECS;
+  useEffect(() => {
+    // Each second in the last hour; otherwise wake when the hour starts (or each minute, for the relative text).
+    const ms = ticking ? 1000 - (Date.now() % 1000) + 5 : Math.max(1000, Math.min(60_000, (left - COUNTDOWN_SECS) * 1000 + 50));
+    const t = setTimeout(() => setNow(Date.now() / 1000), ms);
+    return () => clearTimeout(t);
+  }, [now, ticking, left]);
+  return <span style={ticking ? { fontVariantNumeric: "tabular-nums" } : undefined}>{closesLine(m, now)}</span>;
 }
 
 /**

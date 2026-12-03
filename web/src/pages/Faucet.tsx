@@ -61,7 +61,7 @@ export function FaucetPage() {
     setBusy(true);
     try {
       const res = await faucet(actor.address);
-      toast({ ...claimToast(res, amount, offer), tone: "ok" });
+      toast({ ...claimToast(res, amount), tone: "ok" });
       reload();
     } catch (e) {
       toast({ title: "The faucet didn't send", body: e instanceof Error ? e.message : String(e), tone: "error" });

@@ -46,13 +46,13 @@ export function solCovers(lamports: number): string {
   return `The ${solText(lamports)} SOL covers creating a market and placing orders on devnet: ${SOL_USES}.`;
 }
 
-/** The toast after a claim: what arrived, and why no SOL came when it didn't. */
-export function claimToast(res: FaucetClaim, cashBase: number, offered: SolOffer): { title: string; body: string } {
+/**
+ * The toast after a claim: what arrived. When no SOL came with the cash it says
+ * nothing about SOL (a wallet short of SOL is pointed at the faucet elsewhere).
+ */
+export function claimToast(res: FaucetClaim, cashBase: number): { title: string; body: string } {
   const cash = cashText(cashBase);
   const sent = res.sol_sent ?? 0;
   if (sent > 0) return { title: `${cash} and ${solText(sent)} SOL sent`, body: "Devnet only. Neither has any value." };
-  const note = res.sol_note?.trim();
-  if (note) return { title: `${cash} sent`, body: `No SOL with it: ${note}` };
-  if (offered.state === "available") return { title: `${cash} sent`, body: "No SOL came with it this time. Get devnet SOL at faucet.solana.com." };
   return { title: `${cash} sent`, body: "Devnet only. It has no value." };
 }

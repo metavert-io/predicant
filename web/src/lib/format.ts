@@ -55,6 +55,14 @@ export function localDate(ts: number): string {
   });
 }
 
+/** Under an hour: "12 min 05 s", "45 s" (whole seconds, rounded up so it never reads 0 early). */
+export function countdown(secs: number): string {
+  const t = Math.max(0, Math.ceil(secs));
+  const m = Math.floor(t / 60);
+  const s = t % 60;
+  return m ? `${m} min ${String(s).padStart(2, "0")} s` : `${s} s`;
+}
+
 /** "in 3 days", "in 4 h 10 min", "2 h ago". */
 export function relative(ts: number, now = Date.now() / 1000): string {
   const d = ts - now;
