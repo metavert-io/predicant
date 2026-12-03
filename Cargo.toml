@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "programs/predicant",
+    "programs/predicant-badges",
     "crates/predicant-sdk",
     "crates/predicant-cli",
     "crates/predicant-gateway",

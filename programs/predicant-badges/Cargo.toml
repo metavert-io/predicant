@@ -1,0 +1,45 @@
+[package]
+name = "predicant-badges"
+version = "0.1.0"
+description = "Predicant badges: non-transferable Token-2022 badges earned on Predicant, proven from Predicant's own accounts or by a signed voucher"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "predicant_badges"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+anchor-debug = []
+custom-heap = []
+custom-panic = []
+
+[dependencies]
+anchor-lang = "1.2.2"
+anchor-spl = { version = "1.2.2", features = ["token_2022", "token_2022_extensions", "associated_token"] }
+# Read-only use of Predicant's account types; never invoked, so this program
+# can't touch Predicant's funds or state.
+predicant = { path = "../predicant", features = ["cpi"] }
+solana-sha256-hasher = "3"
+solana-security-txt = "1"
+solana-instructions-sysvar = "3"
+
+[dev-dependencies]
+litesvm = { version = "0.15.0", features = ["precompiles"] }
+predicant-sdk = { path = "../../crates/predicant-sdk" }
+solana-message = "4"
+solana-transaction = "4"
+solana-signer = "3"
+solana-keypair = "3"
+solana-account = "4"
+k256 = { version = "0.13", features = ["ecdsa"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

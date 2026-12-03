@@ -8,9 +8,11 @@ skip-lint = false
 
 [programs.localnet]
 predicant = "9eStGuv98oXBk3oLQv3SAJ5JacNh5ET5NVLAWtWUBhjy"
+predicant_badges = "Cq5reR36nhGtJf1NX2DiUQhszozDLDNsmeoMerP9mdAq"
 
 [programs.devnet]
 predicant = "9eStGuv98oXBk3oLQv3SAJ5JacNh5ET5NVLAWtWUBhjy"
+predicant_badges = "Cq5reR36nhGtJf1NX2DiUQhszozDLDNsmeoMerP9mdAq"
 
 [provider]
 cluster = "devnet"
