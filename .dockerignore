@@ -1,7 +1,9 @@
 target
+**/target
 web/node_modules
 web/dist
 web/dist-swarm
+web/dist-mock
 .git
 .claude
 .agents
