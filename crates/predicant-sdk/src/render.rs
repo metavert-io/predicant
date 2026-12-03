@@ -116,7 +116,8 @@ pub fn title(rule: &Rule, close_ts: i64, collateral_decimals: u8) -> String {
             let _ = collateral_decimals;
             text.clone()
         }
-        Rule::WebProof { sources, .. } => match sources.first() {
+        Rule::WebProof { sources, mode, .. } => match sources.first() {
+            Some(s) if sources.len() == 1 && recognized_headline(s, *mode, &when).is_some() => recognized_headline(s, *mode, &when).unwrap_or_default(),
             Some(s) if sources.len() > 1 => {
                 format!("{} — {} by {} (and {} more source{})", host_of(&s.url), check_short(&s.check), when, sources.len() - 1, if sources.len() > 2 { "s" } else { "" })
             }
@@ -124,6 +125,87 @@ pub fn title(rule: &Rule, close_ts: i64, collateral_decimals: u8) -> String {
             None => format!("Web market by {when}"),
         },
     }
+}
+
+/// A plain-language headline for a source built from one of the app's templates
+/// (ESPN, MLB, NOAA weather, US Treasury debt), or `None`. Only an exact match
+/// counts: the URL, mode and every part of the check must be what the template
+/// makes, so the headline can't describe a check the market doesn't run. The web
+/// app's `recognize` (web/src/lib/webproof.ts) does the same.
+pub fn recognized_headline(src: &crate::SourceSpec, mode: crate::WebMode, when: &str) -> Option<String> {
+    use crate::{JsonGuard, JsonSelect, JsonTest, WebCheck, WebMode};
+    let WebCheck::Json { guard, select, test } = &src.check else { return None };
+    let (path, query) = src.url.strip_prefix("https://")?.split_once('/').map(|(host, rest)| (host, rest)).map(|(host, rest)| {
+        let (p, q) = rest.split_once('?').unwrap_or((rest, ""));
+        (format!("{host}/{p}"), q.to_string())
+    })?;
+    let equals_true = matches!(test, JsonTest::Equals { value } if value == "true");
+    let find = |array: &str, key: &str, field: &str| match select {
+        JsonSelect::Find { array: a, key: k, key_value, field: f } if a == array && k == key && f == field => Some(key_value.clone()),
+        _ => None,
+    };
+
+    // ESPN: https://site.api.espn.com/apis/site/v2/sports/{sport}/{league}/summary?event={id}
+    if let Some(rest) = path.strip_prefix("site.api.espn.com/apis/site/v2/sports/") {
+        let parts: Vec<&str> = rest.split('/').collect();
+        let event = query.strip_prefix("event=")?;
+        let comps = "/header/competitions/0";
+        let team: String = serde_json::from_str(&find(&format!("{comps}/competitors"), "/team/abbreviation", "/winner")?).ok()?;
+        let guard_ok = guard.as_ref() == Some(&JsonGuard { select: JsonSelect::Pointer { pointer: format!("{comps}/status/type/completed") }, value: "true".into() });
+        let shape_ok = parts.len() == 3 && parts[2] == "summary" && !event.is_empty() && !event.contains('&');
+        if shape_ok && guard_ok && equals_true && mode == WebMode::FinalResult && !team.is_empty() && team == team.to_uppercase() {
+            return Some(format!("Will {team} win ESPN {} game {event}?", parts[1].to_uppercase()));
+        }
+        return None;
+    }
+    // MLB: https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk={pk}
+    if path == "statsapi.mlb.com/api/v1/schedule" {
+        let pk = query.strip_prefix("sportId=1&gamePk=")?;
+        let games = "/dates/0/games";
+        let at = |field: &str| JsonSelect::Find { array: games.into(), key: "/gamePk".into(), key_value: pk.into(), field: field.into() };
+        let guard_ok = guard.as_ref() == Some(&JsonGuard { select: at("/status/abstractGameState"), value: "\"Final\"".into() });
+        for side in ["home", "away"] {
+            if *select == at(&format!("/teams/{side}/isWinner")) && guard_ok && equals_true && mode == WebMode::FinalResult && !pk.is_empty() {
+                return Some(format!("Will the {side} team win MLB game {pk}?"));
+            }
+        }
+        return None;
+    }
+    // NOAA: https://api.weather.gov/stations/{STATION}/observations/latest
+    if let Some(station) = path.strip_prefix("api.weather.gov/stations/").and_then(|r| r.strip_suffix("/observations/latest")) {
+        let JsonTest::Number { cmp, value, decimals: 1, allow_string: false } = test else { return None };
+        let select_ok = *select == JsonSelect::Pointer { pointer: "/properties/temperature/value".into() };
+        if query.is_empty() && guard.is_none() && select_ok && mode == WebMode::BeforeDeadline && !station.is_empty() && !station.contains('/') && station == station.to_uppercase() {
+            return Some(format!("Will weather station {station} report a temperature {} {} °C before {when}?", cmp_words(*cmp), fmt_scaled(*value as i128, -1)));
+        }
+        return None;
+    }
+    // US Treasury: .../debt_to_penny?filter=record_date:eq:{YYYY-MM-DD}
+    if path == "api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny" {
+        let date = query.strip_prefix("filter=record_date:eq:")?;
+        let JsonTest::Number { cmp, value, decimals: 2, allow_string: true } = test else { return None };
+        let date_ok = date.len() == 10 && date.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
+        let guard_ok = guard.as_ref() == Some(&JsonGuard { select: JsonSelect::Pointer { pointer: "/data/0/record_date".into() }, value: format!("\"{date}\"") });
+        let select_ok = *select == JsonSelect::Pointer { pointer: "/data/0/tot_pub_debt_out_amt".into() };
+        if date_ok && guard_ok && select_ok && mode == WebMode::FinalResult {
+            return Some(format!("Will US total public debt on {date} be {} ${}?", cmp_words(*cmp), thousands(value / 100)));
+        }
+        return None;
+    }
+    None
+}
+
+/// 1234567 → "1,234,567".
+fn thousands(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
 }
 
 pub fn host_of(url: &str) -> String {
@@ -336,6 +418,68 @@ pub fn rule_kind(rule: &Rule) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn espn(team: &str, completed_pointer: &str) -> crate::SourceSpec {
+        use crate::{JsonGuard, JsonSelect, JsonTest, WebCheck};
+        crate::SourceSpec {
+            url: "https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=401873096".into(),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: completed_pointer.into() }, value: "true".into() }),
+                select: JsonSelect::Find {
+                    array: "/header/competitions/0/competitors".into(),
+                    key: "/team/abbreviation".into(),
+                    key_value: format!("\"{team}\""),
+                    field: "/winner".into(),
+                },
+                test: JsonTest::Equals { value: "true".into() },
+            },
+        }
+    }
+
+    #[test]
+    fn template_markets_get_plain_headlines_and_near_misses_do_not() {
+        use crate::{JsonGuard, JsonSelect, JsonTest, WebCheck, WebMode};
+        let when = "2026-12-04 01:15:00 UTC";
+        let ok = espn("LAR", "/header/competitions/0/status/type/completed");
+        assert_eq!(recognized_headline(&ok, WebMode::FinalResult, when).as_deref(), Some("Will LAR win ESPN NFL game 401873096?"));
+        // A different guard, or the wrong mode, is not the template: no headline that might misdescribe it.
+        assert_eq!(recognized_headline(&espn("LAR", "/header/competitions/0/status/type/state"), WebMode::FinalResult, when), None);
+        assert_eq!(recognized_headline(&ok, WebMode::BeforeDeadline, when), None);
+
+        let noaa = crate::SourceSpec {
+            url: "https://api.weather.gov/stations/KBOS/observations/latest".into(),
+            check: WebCheck::Json {
+                guard: None,
+                select: JsonSelect::Pointer { pointer: "/properties/temperature/value".into() },
+                test: JsonTest::Number { cmp: Cmp::Gte, value: 150, decimals: 1, allow_string: false },
+            },
+        };
+        assert_eq!(
+            recognized_headline(&noaa, WebMode::BeforeDeadline, when).as_deref(),
+            Some("Will weather station KBOS report a temperature at or above 15.0 °C before 2026-12-04 01:15:00 UTC?")
+        );
+
+        let at = |field: &str| JsonSelect::Find { array: "/dates/0/games".into(), key: "/gamePk".into(), key_value: "776001".into(), field: field.into() };
+        let mlb = crate::SourceSpec {
+            url: "https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk=776001".into(),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: at("/status/abstractGameState"), value: "\"Final\"".into() }),
+                select: at("/teams/away/isWinner"),
+                test: JsonTest::Equals { value: "true".into() },
+            },
+        };
+        assert_eq!(recognized_headline(&mlb, WebMode::FinalResult, when).as_deref(), Some("Will the away team win MLB game 776001?"));
+
+        let debt = crate::SourceSpec {
+            url: "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?filter=record_date:eq:2026-12-01".into(),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/data/0/record_date".into() }, value: "\"2026-12-01\"".into() }),
+                select: JsonSelect::Pointer { pointer: "/data/0/tot_pub_debt_out_amt".into() },
+                test: JsonTest::Number { cmp: Cmp::Gt, value: 3_800_000_000_000_000, decimals: 2, allow_string: true },
+            },
+        };
+        assert_eq!(recognized_headline(&debt, WebMode::FinalResult, when).as_deref(), Some("Will US total public debt on 2026-12-01 be above $38,000,000,000,000?"));
+    }
 
     #[test]
     fn formats_prices() {

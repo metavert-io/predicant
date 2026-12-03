@@ -147,6 +147,8 @@ pub struct AppState {
     pub faucet: Option<Keypair>,
     /// The faucet's claims in the last hour, its caps and the cluster check.
     pub faucet_guard: crate::faucet::Guard,
+    /// A new wallet's one-time SOL with its first faucet claim.
+    pub sol_drops: crate::sol_drop::Drops,
     pub started: Instant,
     pub x402: Option<crate::x402::X402>,
     pub explainer: crate::explainer::Explainer,
@@ -168,6 +170,7 @@ impl AppState {
             stream: broadcast::channel(stream_capacity).0,
             faucet,
             faucet_guard: crate::faucet::Guard::from_env(),
+            sol_drops: crate::sol_drop::Drops::from_env(),
             started: Instant::now(),
             x402,
             explainer: Default::default(),

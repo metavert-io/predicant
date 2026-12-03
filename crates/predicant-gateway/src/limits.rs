@@ -62,7 +62,11 @@ pub fn classify(method: &Method, path: &str) -> Class {
     match seg.as_slice() {
         ["v1", "premium", ..] => Class::Payment,
         ["v1", "faucet"] if post => Class::Costly,
+        // Reads the wallet's and the faucet's balances for the SOL drop.
+        ["v1", "faucet", _] => Class::Heavy,
         ["v1", "tx", "check-volume" | "open-price"] => Class::Costly,
+        // Status polls follow every send (processed, confirmed, finalized): cheap reads.
+        ["v1", "tx", "status"] => Class::General,
         ["v1", "markets", _, "explainer"] if post => Class::Costly,
         ["witness", _, "attest"] => Class::Costly,
         ["witness", _, "identity"] => Class::Heavy,
@@ -460,7 +464,7 @@ mod tests {
         assert_eq!(classify(&Method::GET, "/v1/tags"), Class::General);
         assert_eq!(classify(&Method::POST, "/v1/tx/check-volume"), Class::Costly);
         assert_eq!(classify(&Method::POST, "/v1/faucet"), Class::Costly);
-        assert_eq!(classify(&Method::GET, "/v1/faucet/abc"), Class::General);
+        assert_eq!(classify(&Method::GET, "/v1/faucet/abc"), Class::Heavy);
         assert_eq!(classify(&Method::POST, "/witness/1/attest"), Class::Costly);
         assert_eq!(classify(&Method::GET, "/v1/premium/history/abc"), Class::Payment);
         assert_eq!(classify(&Method::POST, "/mcp"), Class::General);
