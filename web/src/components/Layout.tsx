@@ -1,4 +1,4 @@
-import { Drop, List, SignOut, TrendDown, TrendUp, Wallet, X } from "@phosphor-icons/react";
+import { Drop, Gift, List, SignOut, TrendDown, TrendUp, Wallet, X } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { config, explorerUrl } from "../lib/config";
@@ -7,6 +7,7 @@ import { shortAddr, signedPct, signedUsd, solAmount as solText, usd } from "../l
 import { useBalances } from "../lib/balances";
 import { CASH, HAS_FAUCET } from "../lib/cash";
 import { useActor } from "../lib/wallet";
+import { useBadges } from "../lib/useBadges";
 import { useDialog } from "./Dialog";
 import { SourceSwitch } from "./SourceSwitch";
 import { WelcomeModal } from "./Welcome";
@@ -114,6 +115,29 @@ function PortfolioStat() {
   );
 }
 
+/** Header: a gift box linking to Rewards, with a count when a badge is ready to mint. */
+function RewardsButton() {
+  const actor = useActor();
+  const { view } = useBadges();
+  if (!actor.address) return null;
+  const n = view?.claimable ?? 0;
+  return (
+    <NavLink
+      to="/rewards"
+      className="btn btn--secondary relative h-11 w-11 px-0"
+      aria-label={n > 0 ? `Rewards: ${n} badge${n === 1 ? "" : "s"} ready to mint` : "Rewards"}
+      title={n > 0 ? `${n} badge${n === 1 ? "" : "s"} ready to mint` : "Rewards"}
+    >
+      <Gift size={20} weight={n > 0 ? "fill" : "regular"} style={n > 0 ? { color: "var(--p-accent)" } : undefined} aria-hidden />
+      {n > 0 && (
+        <span className="gift-bubble num" aria-hidden>
+          {n > 9 ? "9+" : n}
+        </span>
+      )}
+    </NavLink>
+  );
+}
+
 /** On every page but the faucet's: a wallet with no SOL or no pUSDC is pointed at the faucet. */
 function EmptyWalletBanner() {
   const actor = useActor();
@@ -206,6 +230,7 @@ export function Layout() {
               <SourceSwitch compact />
             </div>
             <PortfolioStat />
+            <RewardsButton />
             <div className="hidden flex-col items-end gap-1.5 sm:flex">
               <WalletButton compact />
               <BalancesLine />

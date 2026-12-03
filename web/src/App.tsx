@@ -4,6 +4,7 @@ import { Layout } from "./components/Layout";
 import { BalancesProvider } from "./lib/balances";
 import { DataProvider } from "./lib/data";
 import { isStaleBuildError, reloadForNewBuild } from "./lib/stale";
+import { BadgesProvider } from "./lib/useBadges";
 import { WalletProviders } from "./lib/wallet";
 import { AgentsPage } from "./pages/Agents";
 import { CreatePage } from "./pages/Create";
@@ -15,6 +16,7 @@ import { LivePage } from "./pages/Live";
 import { PilotPage } from "./pages/Pilot";
 import { PolicyPage } from "./pages/Policy";
 import { PortfolioPage } from "./pages/Portfolio";
+import { RewardsPage } from "./pages/Rewards";
 import { SourcesPage, WitnessesPage } from "./pages/Witnesses";
 import { WhitepaperPage } from "./pages/Whitepaper";
 
@@ -66,6 +68,7 @@ const router = createHashRouter([
       { path: "/live", element: <LivePage /> },
       { path: "/create", element: <CreatePage /> },
       { path: "/portfolio", element: <PortfolioPage /> },
+      { path: "/rewards", element: <RewardsPage /> },
       { path: "/witnesses", element: <WitnessesPage /> },
       { path: "/sources", element: <SourcesPage /> },
       { path: "/agents", element: <AgentsPage /> },
@@ -85,7 +88,9 @@ export function App() {
       <DialogProvider>
         <DataProvider>
           <BalancesProvider>
-            <RouterProvider router={router} />
+            <BadgesProvider>
+              <RouterProvider router={router} />
+            </BadgesProvider>
           </BalancesProvider>
         </DataProvider>
       </DialogProvider>

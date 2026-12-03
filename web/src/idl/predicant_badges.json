@@ -1,0 +1,530 @@
+{
+  "address": "Cq5reR36nhGtJf1NX2DiUQhszozDLDNsmeoMerP9mdAq",
+  "metadata": {
+    "name": "predicant_badges",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Predicant badges: non-transferable Token-2022 badges earned on Predicant, proven from Predicant's own accounts or by a signed voucher",
+    "repository": "https://github.com/metavert-io/predicant"
+  },
+  "instructions": [
+    {
+      "name": "claim_attested",
+      "docs": [
+        "Claim a badge with a voucher from the attester. The instruction just",
+        "before this one must be the ed25519 precompile verifying the attester's",
+        "signature over `voucher::message(..)` for exactly these arguments.",
+        "`remaining_accounts[0]` is the config account (`client::config()`)."
+      ],
+      "discriminator": [
+        226,
+        214,
+        56,
+        100,
+        135,
+        135,
+        237,
+        0
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "docs": [
+            "The wallet the badge is for. Signs and pays (fee and rent)."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "receipt",
+          "writable": true
+        },
+        {
+          "name": "mint",
+          "docs": [
+            "with other contents: `create_account` fails if it does)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "token_account",
+          "docs": [
+            "against the derived address, created here)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "badge",
+          "type": "u8"
+        },
+        {
+          "name": "tier",
+          "type": "u8"
+        },
+        {
+          "name": "evidence",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "expiry",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "claim_onchain",
+      "docs": [
+        "Claim a badge proven by Predicant's own accounts (`remaining_accounts`):",
+        "- Called It: [market, token account holding the winning side];",
+        "- Market Maker: [market];",
+        "- Witness: [witness]."
+      ],
+      "discriminator": [
+        158,
+        226,
+        79,
+        34,
+        225,
+        10,
+        7,
+        224
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "docs": [
+            "The wallet the badge is for. Signs and pays (fee and rent)."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "receipt",
+          "writable": true
+        },
+        {
+          "name": "mint",
+          "docs": [
+            "with other contents: `create_account` fails if it does)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "token_account",
+          "docs": [
+            "against the derived address, created here)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "badge",
+          "type": "u8"
+        },
+        {
+          "name": "tier",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "init_config",
+      "docs": [
+        "Set the attester key. Only the program's upgrade authority, and only once",
+        "(the config account can't be created twice)."
+      ],
+      "discriminator": [
+        23,
+        235,
+        115,
+        232,
+        168,
+        96,
+        1,
+        231
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program",
+          "address": "Cq5reR36nhGtJf1NX2DiUQhszozDLDNsmeoMerP9mdAq"
+        },
+        {
+          "name": "program_data"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "attester",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "set_attester",
+      "docs": [
+        "Replace the attester key (e.g. after a compromise). Only the program's",
+        "upgrade authority, which could replace the program anyway; once the",
+        "program is made immutable nobody can. `Pubkey::default()` turns attested",
+        "badges off."
+      ],
+      "discriminator": [
+        56,
+        199,
+        234,
+        175,
+        198,
+        241,
+        83,
+        29
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program",
+          "address": "Cq5reR36nhGtJf1NX2DiUQhszozDLDNsmeoMerP9mdAq"
+        },
+        {
+          "name": "program_data"
+        }
+      ],
+      "args": [
+        {
+          "name": "attester",
+          "type": "pubkey"
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Config",
+      "discriminator": [
+        155,
+        12,
+        170,
+        224,
+        30,
+        250,
+        204,
+        130
+      ]
+    },
+    {
+      "name": "Receipt",
+      "discriminator": [
+        39,
+        154,
+        73,
+        106,
+        80,
+        102,
+        145,
+        153
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "BadgeClaimed",
+      "discriminator": [
+        11,
+        176,
+        119,
+        121,
+        7,
+        255,
+        229,
+        74
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "UnknownBadge",
+      "msg": "No such badge, or the wrong tier for it"
+    },
+    {
+      "code": 6001,
+      "name": "WrongProofKind",
+      "msg": "This badge is proven the other way (on-chain or attested)"
+    },
+    {
+      "code": 6002,
+      "name": "NotPredicant",
+      "msg": "A proof account isn't owned by the Predicant program"
+    },
+    {
+      "code": 6003,
+      "name": "BadProofAccount",
+      "msg": "A proof account isn't the Predicant account the badge needs"
+    },
+    {
+      "code": 6004,
+      "name": "MissingProof",
+      "msg": "Proof accounts are missing"
+    },
+    {
+      "code": 6005,
+      "name": "NotSettled",
+      "msg": "The market hasn't settled YES or NO"
+    },
+    {
+      "code": 6006,
+      "name": "NoWinningTokens",
+      "msg": "This wallet doesn't hold at least one winning token of that market"
+    },
+    {
+      "code": 6007,
+      "name": "NotCreator",
+      "msg": "This wallet didn't create that market"
+    },
+    {
+      "code": 6008,
+      "name": "NotActiveWitness",
+      "msg": "This wallet doesn't operate that witness, or the witness is slashed, unbonding or unstaked"
+    },
+    {
+      "code": 6009,
+      "name": "MissingVoucherSignature",
+      "msg": "The instruction before the claim must be the ed25519 check of the voucher"
+    },
+    {
+      "code": 6010,
+      "name": "WrongAttester",
+      "msg": "The voucher wasn't signed by the attester"
+    },
+    {
+      "code": 6011,
+      "name": "VoucherMismatch",
+      "msg": "The voucher doesn't match this claim (badge, tier, wallet, evidence or expiry)"
+    },
+    {
+      "code": 6012,
+      "name": "VoucherExpired",
+      "msg": "The voucher has expired, or is valid for too long"
+    },
+    {
+      "code": 6013,
+      "name": "NoAttester",
+      "msg": "Attested badges are off: no attester is set"
+    },
+    {
+      "code": 6014,
+      "name": "NotAlone",
+      "msg": "A claim may share its transaction only with compute-budget and ed25519 instructions"
+    },
+    {
+      "code": 6015,
+      "name": "WrongTokenAccount",
+      "msg": "The token account must be the wallet's associated token account for the badge"
+    }
+  ],
+  "types": [
+    {
+      "name": "BadgeClaimed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "badge",
+            "type": "u8"
+          },
+          {
+            "name": "tier",
+            "type": "u8"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "proof",
+            "type": "u8"
+          },
+          {
+            "name": "evidence",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Config",
+      "docs": [
+        "The attester whose vouchers mint attested badges. Set once by the",
+        "program's upgrade authority, who alone can replace it (no other powers)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "attester",
+            "type": "pubkey"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Receipt",
+      "docs": [
+        "One per (badge, tier, wallet): this badge was minted, so it never is again."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "badge",
+            "type": "u8"
+          },
+          {
+            "name": "tier",
+            "type": "u8"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "proof",
+            "docs": [
+              "0 on-chain proof, 1 attested."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "evidence",
+            "docs": [
+              "Attested: the voucher's evidence hash. On-chain: the first proof account."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "slot",
+            "type": "u64"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -186,7 +186,7 @@ cd web/tools/rust-vectors && cargo run --release -q > ../../src/lib/rust-vectors
 PREDICANT_WRITE_VECTORS=1 cargo test -p predicant-sdk --lib warnings
 ```
 
-After changing the program, run `anchor build` and copy `target/idl/predicant.json` and
+After changing the program, run `anchor build` and copy `target/idl/predicant.json` (and `predicant_badges.json`, for the Rewards page) and
 `target/types/predicant.ts` into `src/idl/`.
 
 ## Design
