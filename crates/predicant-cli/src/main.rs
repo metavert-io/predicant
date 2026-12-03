@@ -1478,7 +1478,7 @@ async fn main() -> Result<()> {
             } else if matches!(m.rule, Rule::PythPrice { .. }) {
                 client::price_settle_ixs(&c.rpc, &k, &m, &me)
                     .await?
-                    .ok_or_else(|| anyhow!("not yet: a price market settles once all three readings (close, +30 s, +60 s) are posted and final, or INVALID if one is still missing {} s after its window", predicant::instructions::resolve::INVALID_GRACE_SECS))?
+                    .ok_or_else(|| anyhow!("not yet: a price market settles once all three readings (close, +30 s, +60 s) are posted and final, or INVALID if one is still missing {} after its window", predicant_sdk::render::duration_words(predicant::instructions::resolve::INVALID_GRACE_SECS)))?
             } else {
                 let owner = if m.has_observation { m.obs_by } else { me };
                 vec![ix::create_ata_idempotent(&me, &owner, &k.collateral_mint, &k.collateral_program), ix::settle(&k, &me, &owner)]

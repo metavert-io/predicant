@@ -194,7 +194,7 @@ fn no_reading_in_time_settles_invalid_at_the_averaged_price() {
     let m = h.market(&k.market);
     let spot = predicant::invalid::spot_ppm(&m.lmsr());
     let expected = predicant::invalid::advance(m.price_avg_ppm, spot, m.trading_end() - m.price_avg_ts);
-    h.set_time(close + 120 + 601);
+    h.set_time(close + 120 + predicant::instructions::resolve::INVALID_GRACE_SECS + 1);
     h.ok(&[ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
     let m = h.market(&k.market);
     assert_eq!(m.outcome, outcome::INVALID);
@@ -232,7 +232,7 @@ fn trade_then_void(h: &mut H, legacy: bool) -> (MarketKeys, Keypair, Keypair, Ke
     h.ok(&[ix::place_order(&k, &bob.pubkey(), 0, side::NO, true, 20 * USDC, 15 * USDC)], &bob, &[]);
     h.warp(5);
     assert!(clear_and_claim(h, &k, &keeper, 0).is_empty());
-    h.set_time(close + 120 + 601);
+    h.set_time(close + 120 + predicant::instructions::resolve::INVALID_GRACE_SECS + 1);
     let usdc = h.usdc;
     h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
     assert_eq!(h.market(&k.market).outcome, outcome::INVALID);
@@ -313,7 +313,7 @@ fn trading_stops_at_the_creators_trading_end() {
     // The reading is still at close: no reading in time settles INVALID only
     // after close's window and grace, and the INVALID average stopped at the
     // end of trading.
-    h.set_time(close + 120 + 601);
+    h.set_time(close + 120 + predicant::instructions::resolve::INVALID_GRACE_SECS + 1);
     let usdc = h.usdc;
     h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
     let m = h.market(&k.market);
@@ -410,11 +410,34 @@ fn a_missing_reading_settles_invalid_after_the_grace_period() {
     h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &first, 0)], &keeper, &[]);
     let usdc = h.usdc;
     let settle = [ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle_price(&k, &keeper.pubkey(), &keeper.pubkey())];
-    h.set_time(close + 120 + 600);
+    let grace = predicant::instructions::resolve::INVALID_GRACE_SECS;
+    h.set_time(close + 120 + grace);
     h.fails_with(&settle, &keeper, &[], "NothingToSettle");
-    h.set_time(close + 120 + 601);
+    h.set_time(close + 120 + grace + 1);
     h.ok(&settle, &keeper, &[]);
     assert_eq!(h.market(&k.market).outcome, outcome::INVALID);
+}
+
+#[test]
+fn readings_posted_hours_late_after_an_outage_still_settle_the_market() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let keeper = h.user(0);
+    let close = NOW + 600;
+    let k = create(&mut h, &creator, &price_spec(close, 80), &params());
+    // Nobody could post during the window (say the RPC was down); twenty hours later
+    // a keeper posts the three canonical updates published back then.
+    h.set_time(close + 20 * 3600);
+    for i in 0..3u8 {
+        let at = close + i as i64 * predicant_sdk::PRICE_SPACING_SECS;
+        let acct = Keypair::new().pubkey();
+        h.set_pyth(&acct, PriceReading { prev_publish_time: at - 1, ..reading((79 + i as i64) * 100_000_000, at + 1) });
+        h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &acct, i)], &keeper, &[]);
+    }
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle_price(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
+    // The median (80) is at the line: YES, not INVALID.
+    assert_eq!(h.market(&k.market).outcome, outcome::YES);
 }
 
 #[test]

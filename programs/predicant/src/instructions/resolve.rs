@@ -15,7 +15,12 @@ use crate::util;
 
 /// After a price market's reading window closes, readings published inside it
 /// can still be posted for this long before the market may settle INVALID.
-pub const INVALID_GRACE_SECS: i64 = 600;
+/// A day, so an outage (an RPC provider, a keeper host) doesn't decide the
+/// market: a late poster has no choice of price, because each reading is the
+/// feed's first update after its anchor (a later update opens a challenge
+/// window in which the earlier one replaces it). The cost is that a market
+/// whose readings can never arrive waits a day to settle INVALID.
+pub const INVALID_GRACE_SECS: i64 = 86_400;
 
 // ---------------------------------------------------------------- observe_pyth
 

@@ -292,7 +292,7 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
              first update published at or after close, {gap1} seconds after and {gap2} seconds after. Each must be \
              verified on-chain by the Pyth receiver program, published no later than {delay} seconds after close, and \
              have a confidence interval no wider than {conf:.2}% of the price. Anyone may post a reading; if all three \
-             haven't been posted {grace} minutes after that window, the market settles INVALID: nobody wins, each YES \
+             haven't been posted {grace} after that window, the market settles INVALID: nobody wins, each YES \
              token redeems for the market's own YES price averaged over the hours before trading ended, and each NO \
              token for the rest. Before it opened, {k} of its {n} listed witnesses \
              showed that the token (Solana mint {mint}) traded at least ${min} in the previous day and that its price \
@@ -302,7 +302,7 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             delay = max_delay_secs,
             gap1 = crate::PRICE_SPACING_SECS,
             gap2 = 2 * crate::PRICE_SPACING_SECS,
-            grace = predicant::instructions::resolve::INVALID_GRACE_SECS / 60,
+            grace = crate::render::duration_words(predicant::instructions::resolve::INVALID_GRACE_SECS),
             conf = *max_conf_bps as f64 / 100.0,
             k = threshold,
             n = witnesses.len(),
@@ -587,7 +587,7 @@ mod tests {
         let text = rule_text(&rule, 1_800_000_000);
         assert!(text.contains("judged by the median of three Pyth readings"), "{text}");
         assert!(text.contains("30 seconds after and 60 seconds after"), "{text}");
-        assert!(text.contains("10 minutes after that window"), "{text}");
+        assert!(text.contains("24 hours after that window"), "{text}");
         assert!(!text.contains("earliest wins"), "{text}");
     }
 }
@@ -604,4 +604,11 @@ pub fn fmt_duration(secs: i64) -> String {
     } else {
         plural(secs, "second")
     }
+}
+
+/// "24 hours", "90 minutes", "45 seconds": a whole number of the largest unit
+/// that fits (the rule text's wording; `web/src/lib/render.ts` matches it).
+pub fn duration_words(secs: i64) -> String {
+    let (n, unit) = if secs % 3600 == 0 { (secs / 3600, "hour") } else if secs % 60 == 0 { (secs / 60, "minute") } else { (secs, "second") };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }

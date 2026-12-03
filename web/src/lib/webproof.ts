@@ -205,6 +205,9 @@ export function webTitle(r: WebRuleFields, closeTs: number): string {
   const when = fmtTimeUtc(closeTs);
   const s = sources[0];
   if (!s) return `Web market by ${when}`;
+  // render::title: a source built exactly from a template gets its plain question.
+  const known = sources.length === 1 ? recognize({ url: s.url, check: s.check, mode: r.mode }) : null;
+  if (known) return known.headline(when);
   if (sources.length > 1) return `${hostOf(s.url)} — ${checkShort(s.check)} by ${when} (and ${sources.length - 1} more source${sources.length > 2 ? "s" : ""})`;
   return `${hostOf(s.url)} — ${checkShort(s.check)} by ${when}`;
 }
