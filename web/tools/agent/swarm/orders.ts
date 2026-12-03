@@ -45,7 +45,13 @@ export async function placeOrder(io: ChainIO, mcp: McpClient, k: AgentKeys, mint
   else if (req.budget !== undefined) args.budget = Number(req.budget);
   else throw new Error("an order needs a budget or shares");
   const built = await mcp.call<BuiltOrder>("build_order", args);
-  const inner = ordersFromUnsigned(built.transaction, k.wallet);
+  const inner = ordersFromUnsigned(built.transaction, k.wallet, {
+    market: req.market,
+    side: req.side,
+    isBuy: true,
+    maxLimit: req.budget,
+    shares: req.shares,
+  });
   // The mandate counts the order's limit and its placement fee.
   const maxSpend = BigInt(built.max_spend ?? built.limit + built.order_fee);
   const q = built.quote;
