@@ -24,7 +24,6 @@ import {
   badgeReceipt,
   badgeTokenAccount,
   BADGES_PROGRAM,
-  burnInstructions,
   CATALOG,
   checkClaimTx,
   CLAIM_ATTESTED,
@@ -188,17 +187,6 @@ describe("checkClaimTx", () => {
   it("refuses an honest claim when the person clicked a different badge", () => {
     expect(() => checkClaimTx(wire(honestOnchain()), OWNER.toBase58(), 2, 0)).toThrow(/different badge/);
     expect(() => checkClaimTx(wire(honestOnchain()), OTHER.toBase58(), 1, 0)).toThrow(/fee payer/);
-  });
-});
-
-describe("burn", () => {
-  it("burns one token and closes the wallet's own badge account to the wallet", () => {
-    const [burn, close] = burnInstructions(OWNER.toBase58(), 5, 2);
-    expect(burn.programId.equals(TOKEN_2022_PROGRAM)).toBe(true);
-    expect(Array.from(burn.data)).toEqual([8, 1, 0, 0, 0, 0, 0, 0, 0]);
-    expect(burn.keys.map((k) => k.pubkey.toBase58())).toEqual(["Gyh2576A71o5q8JKgCHumPQhf7s5zXBXnaBFLn8amTjp", "2SED1yTHpyUrp7GRwNmFAkyHzXnacWzoSVen5QML8uP1", OWNER.toBase58()]);
-    expect(Array.from(close.data)).toEqual([9]);
-    expect(close.keys.map((k) => k.pubkey.toBase58())).toEqual(["Gyh2576A71o5q8JKgCHumPQhf7s5zXBXnaBFLn8amTjp", OWNER.toBase58(), OWNER.toBase58()]);
   });
 });
 

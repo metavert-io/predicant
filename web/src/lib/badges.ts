@@ -3,11 +3,11 @@
  * program (programs/predicant-badges). The gateway counts progress and builds
  * claim transactions (GET /v1/badges/{owner}, POST /v1/tx/claim-badge); this
  * file reads them, checks every claim transaction before the wallet signs it
- * (checkClaimTx, the same rules as predicant_badges::txcheck), and builds the
- * burn transaction locally. Without a gateway, owned and burned badges are
+ * (checkClaimTx, the same rules as predicant_badges::txcheck). The app never
+ * burns a badge: holders do that in their own wallet. Without a gateway, owned and burned badges are
  * still read straight from the chain.
  */
-import { Connection, PublicKey, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
+import { Connection, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
 import { Buffer } from "buffer";
 import { ATA_PROGRAM, TOKEN_2022_PROGRAM } from "./constants";
 
@@ -305,42 +305,3 @@ export function checkClaimTx(base64: string, owner: string, badge: number, tier:
 }
 
 const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
-
-// ---------------------------------------------------------------------------
-// Burning
-
-/** Burn the badge (Token-2022 burn of 1) and close its account; the rent goes back to the wallet. */
-export function burnInstructions(owner: string, badge: number, tier: number): TransactionInstruction[] {
-  const o = new PublicKey(owner);
-  const mint = badgeMint(badge, tier, o);
-  const account = badgeTokenAccount(badge, tier, o);
-  const burnData = Buffer.alloc(9);
-  burnData[0] = 8;
-  burnData.writeBigUInt64LE(1n, 1);
-  return [
-    new TransactionInstruction({
-      programId: TOKEN_2022_PROGRAM,
-      keys: [
-        { pubkey: account, isSigner: false, isWritable: true },
-        { pubkey: mint, isSigner: false, isWritable: true },
-        { pubkey: o, isSigner: true, isWritable: false },
-      ],
-      data: burnData,
-    }),
-    new TransactionInstruction({
-      programId: TOKEN_2022_PROGRAM,
-      keys: [
-        { pubkey: account, isSigner: false, isWritable: true },
-        { pubkey: o, isSigner: false, isWritable: true },
-        { pubkey: o, isSigner: true, isWritable: false },
-      ],
-      data: Buffer.from([9]),
-    }),
-  ];
-}
-
-export function burnTransaction(owner: string, badge: number, tier: number): Transaction {
-  const tx = new Transaction().add(...burnInstructions(owner, badge, tier));
-  tx.feePayer = new PublicKey(owner);
-  return tx;
-}
