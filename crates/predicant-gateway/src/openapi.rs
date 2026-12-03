@@ -56,7 +56,7 @@ fn add_tags(d: &mut Value) {
 fn base() -> Value {
     let s = json!({"type": "string"});
     let i = json!({"type": "integer"});
-    json!({
+    let mut doc = json!({
         "openapi": "3.1.0",
         "info": {
             "title": "Predicant Gateway",
@@ -166,7 +166,24 @@ fn base() -> Value {
             "transaction": {"type": "string"},
             "message": {"type": "string", "description": "What the transaction does, in words"}
         }}}}
-    })
+    });
+    badge_paths(&mut doc);
+    doc
+}
+
+/// Badges (predicant-badges): progress and claim transactions.
+fn badge_paths(doc: &mut Value) {
+    let s = json!({"type": "string"});
+    let paths = &mut doc["paths"];
+    paths["/v1/badges/{owner}"] = get(
+        "A wallet's badges: each with what it asks for, progress, and state locked | claimable | owned | burned; evidence (transaction signatures) for earned attested badges",
+        json!([path_param("owner")]),
+    );
+    paths["/v1/tx/claim-badge"] = post(
+        "Mint one earned badge (non-transferable Token-2022). The owner signs and pays; attested badges carry the gateway's voucher in an ed25519 instruction valid for 10 minutes",
+        &["owner", "badge"],
+        json!({"owner": s, "badge": {"type": "string", "description": "Slug (regular, called-it, ...) or id"}, "tier": {"enum": ["bronze", "silver", "gold"]}}),
+    );
 }
 
 #[cfg(test)]

@@ -45,7 +45,7 @@ struct Cli {
     /// or comma-separated in PREDICANT_WITNESS_URLS). Use it for a witness on the same machine.
     #[arg(long = "witness-url", env = "PREDICANT_WITNESS_URLS", value_delimiter = ',', global = true)]
     witness_urls: Vec<String>,
-    /// A Predicant gateway (only `stats`, `trades` and `faucet claim` use one; everything else reads the chain).
+    /// A Predicant gateway (only `stats`, `trades`, `badges` and `faucet claim` use one; everything else reads the chain).
     #[arg(long, env = "PREDICANT_GATEWAY", default_value = "https://predicant.metavert.io", global = true)]
     gateway: String,
     #[command(subcommand)]
@@ -250,6 +250,38 @@ enum Cmd {
         /// Older than this trade id (the `next` of a previous page).
         #[arg(long)]
         before: Option<String>,
+    },
+    /// Badges (from a gateway, GET /v1/badges): what each asks for, your progress,
+    /// which you can mint and which you hold. `claim` mints one; `burn` gives one up.
+    Badges {
+        #[command(subcommand)]
+        action: Option<BadgeAction>,
+        /// Whose badges (default: your wallet).
+        #[arg(long)]
+        owner: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum BadgeAction {
+    /// Mint a badge you've earned. The gateway builds the transaction; it is checked
+    /// (only the expected instructions, your badge, your wallet paying) before you sign.
+    Claim {
+        /// e.g. regular, called-it, long-shot
+        badge: String,
+        /// bronze, silver or gold (regular and high-roller only)
+        #[arg(long)]
+        tier: Option<String>,
+    },
+    /// Burn a badge you hold and close its account (its rent comes back to you).
+    /// Final: the same badge can't be minted again.
+    Burn {
+        badge: String,
+        #[arg(long)]
+        tier: Option<String>,
+        /// Confirm: burning can't be undone.
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -571,6 +603,124 @@ impl Ctx {
     }
 }
 
+/// `predicant badges [claim|burn]`.
+async fn badges_cmd(c: &Ctx, gateway: &str, action: Option<BadgeAction>, owner: Option<String>) -> Result<()> {
+    use predicant_badges::catalog;
+    let gw = gateway.trim_end_matches('/');
+    let resolve = |badge: &str, tier: Option<&str>| -> Result<(&'static catalog::Badge, u8)> {
+        let b = catalog::by_slug(badge).ok_or_else(|| anyhow!("no badge called {badge} (see `predicant badges`)"))?;
+        let t = match tier {
+            Some(t) => catalog::tier_by_name(t).ok_or_else(|| anyhow!("no tier called {t}: bronze, silver or gold"))?,
+            None => catalog::NONE,
+        };
+        if !catalog::tier_ok(b, t) {
+            if b.tiered {
+                bail!("{} needs --tier bronze, silver or gold", b.name);
+            }
+            bail!("{} has no tiers", b.name);
+        }
+        Ok((b, t))
+    };
+    match action {
+        None => {
+            let owner = match owner {
+                Some(o) => parse_pubkey(&o).map_err(|e| anyhow!(e))?,
+                None => c.signer().context("no wallet yet: run `predicant wallet new` (or pass --owner)")?.pubkey(),
+            };
+            let url = format!("{gw}/v1/badges/{owner}");
+            let v = gateway_json(c.http.get(&url), &url).await?;
+            c.out(|| badges_human(&v), v.clone());
+        }
+        Some(BadgeAction::Claim { badge, tier }) => {
+            let kp = c.signer()?;
+            let (b, t) = resolve(&badge, tier.as_deref())?;
+            let url = format!("{gw}/v1/tx/claim-badge");
+            let body = json!({"owner": kp.pubkey().to_string(), "badge": b.slug, "tier": catalog::tier_name(t).filter(|n| *n != "none")});
+            let v = gateway_json(c.http.post(&url).json(&body), &url).await?;
+            let b64 = v["transaction"].as_str().ok_or_else(|| anyhow!("the gateway sent no transaction"))?;
+            use base64::Engine;
+            let wire = base64::engine::general_purpose::STANDARD.decode(b64).context("the gateway's transaction isn't base64")?;
+            let d = predicant_badges::txcheck::check_claim(&wire, &kp.pubkey(), b.id, t).map_err(|e| anyhow!("refusing to sign: {e}"))?;
+            let sig = kp.sign_message(&d.message);
+            let mut signed = vec![1u8];
+            signed.extend_from_slice(sig.as_ref());
+            signed.extend_from_slice(&d.message);
+            c.progress(&format!("Minting {} ...", catalog::display_name(b, t)));
+            let signature = send_signed(c, &signed).await?;
+            let mint = predicant_badges::client::mint(b.id, t, &kp.pubkey());
+            c.out(
+                || format!("Minted {}.\nmint      {mint}\nsignature {signature}", catalog::display_name(b, t)),
+                json!({"signature": signature, "mint": mint.to_string(), "badge": b.slug, "tier": catalog::tier_name(t), "evidence": v.get("evidence")}),
+            );
+        }
+        Some(BadgeAction::Burn { badge, tier, yes }) => {
+            let kp = c.signer()?;
+            let (b, t) = resolve(&badge, tier.as_deref())?;
+            if !yes {
+                bail!("burning {} can't be undone and it can't be minted again; add --yes to go ahead", catalog::display_name(b, t));
+            }
+            let sent = c.send(predicant_badges::client::burn_and_close(&kp.pubkey(), b.id, t), &kp, &[]).await?;
+            c.out(
+                || format!("Burned {} and closed its account.\nsignature {}", catalog::display_name(b, t), sent.signature),
+                json!({"signature": sent.signature, "badge": b.slug, "tier": catalog::tier_name(t), "burned": true}),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A gateway request's JSON body, or its error in words.
+async fn gateway_json(req: reqwest::RequestBuilder, url: &str) -> Result<Value> {
+    let resp = req.timeout(Duration::from_secs(60)).send().await.with_context(|| format!("no gateway at {url} (set --gateway or PREDICANT_GATEWAY)"))?;
+    let status = resp.status();
+    let body = resp.text().await?;
+    let v: Value = serde_json::from_str(&body).with_context(|| format!("{url} answered {status} with something that isn't JSON"))?;
+    if !status.is_success() {
+        bail!("{}", v["error"].as_str().unwrap_or(status.as_str()));
+    }
+    Ok(v)
+}
+
+/// Send signed wire bytes and wait until confirmed.
+async fn send_signed(c: &Ctx, wire: &[u8]) -> Result<String> {
+    let signature = c.rpc.send_transaction(wire).await.map_err(|e| anyhow!("{e}"))?;
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(40) {
+        if let Ok(st) = c.rpc.signature_statuses(std::slice::from_ref(&signature)).await {
+            if let Some(Some(s)) = st.first() {
+                if let Some(e) = &s.err {
+                    bail!("the transaction failed: {e}");
+                }
+                if matches!(s.confirmation_status.as_deref(), Some("confirmed") | Some("finalized")) {
+                    return Ok(signature);
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    bail!("not confirmed in time; it may still land (signature {signature})")
+}
+
+fn badges_human(v: &Value) -> String {
+    let mut out = format!("{} claimable, {} held\n", v["claimable"], v["owned"]);
+    for b in v["badges"].as_array().into_iter().flatten() {
+        let name = match b["tier"].as_str() {
+            Some(t) => format!("{} ({t})", b["name"].as_str().unwrap_or("?")),
+            None => b["name"].as_str().unwrap_or("?").to_string(),
+        };
+        out.push_str(&format!(
+            "{name:<22} {:<9} {:<24} {}\n",
+            b["state"].as_str().unwrap_or("?"),
+            b["progress"]["text"].as_str().unwrap_or(""),
+            b["description"].as_str().unwrap_or("")
+        ));
+    }
+    if v["attested_available"] == false {
+        out.push_str("\nThis gateway can't vouch for badges right now: only Called It, Market Maker and Witness can be minted.\n");
+    }
+    out
+}
+
 fn units(x: f64, decimals: u8) -> u64 {
     (x * 10f64.powi(decimals as i32)).round() as u64
 }
@@ -871,6 +1021,7 @@ async fn main() -> Result<()> {
             }
             c.out(|| trades_human(&v), v.clone());
         }
+        Cmd::Badges { action, owner } => badges_cmd(&c, &cli.gateway, action, owner).await?,
         Cmd::Info => {
             let slot = c.rpc.slot("confirmed").await?;
             c.out(
@@ -2351,6 +2502,22 @@ mod tests {
 
     fn s(x: &str) -> Option<String> {
         Some(x.to_string())
+    }
+
+    #[test]
+    fn badges_as_lines() {
+        let v = json!({
+            "claimable": 1, "owned": 0, "attested_available": false,
+            "badges": [
+                {"name": "Regular", "tier": "bronze", "state": "locked", "progress": {"text": "7 / 10 orders"}, "description": "Have 10, 50 or 250 orders filled."},
+                {"name": "Market Maker", "tier": null, "state": "claimable", "progress": {"text": "1 / 1 markets"}, "description": "Create a market."}
+            ]
+        });
+        let s = badges_human(&v);
+        assert!(s.starts_with("1 claimable, 0 held"));
+        assert!(s.contains("Regular (bronze)") && s.contains("7 / 10 orders"));
+        assert!(s.contains("Market Maker") && s.contains("claimable"));
+        assert!(s.contains("can't vouch"));
     }
 
     #[test]

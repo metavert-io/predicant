@@ -19,7 +19,9 @@ SW="${SWARM_SEED:-}"
 KEEPER_JSON="${KEEPER_KEYPAIR:-}"
 MM_JSON="${MM_KEYPAIR:-}"
 FAUCET_JSON="${FAUCET_KEYPAIR:-}"
-unset PREDICANT_WITNESS_KEYS PREDICANT_WITNESS_KEY SWARM_SEED KEEPER_KEYPAIR MM_KEYPAIR FAUCET_KEYPAIR
+ATTESTER_JSON="${PREDICANT_BADGE_ATTESTER_KEYPAIR:-}"
+unset PREDICANT_WITNESS_KEYS PREDICANT_WITNESS_KEY SWARM_SEED KEEPER_KEYPAIR MM_KEYPAIR FAUCET_KEYPAIR \
+  PREDICANT_BADGE_ATTESTER_KEYPAIR
 
 # A private folder per user, readable by that user only.
 home_of() { # home_of <user>: a fresh private folder owned by <user>
@@ -64,11 +66,15 @@ if [ -n "$MM_JSON" ] && [ "${RUN_MM:-1}" = "1" ]; then
 fi
 MM_JSON=
 
-# The gateway's own folder: the faucet key and the known-keys list.
+# The gateway's own folder: the faucet and badge attester keys and the known-keys list.
 GD="$(home_of gateway)"
 FAUCET="$(write_key gateway "$GD" faucet "$FAUCET_JSON")"
 FAUCET_JSON=
 if [ -n "$FAUCET" ]; then export PREDICANT_FAUCET_KEYPAIR="$FAUCET"; fi
+# The badge attester key (it signs badge vouchers): the gateway's only.
+ATTESTER="$(write_key gateway "$GD" badge-attester "$ATTESTER_JSON")"
+ATTESTER_JSON=
+if [ -n "$ATTESTER" ]; then export PREDICANT_BADGE_ATTESTER_KEYPAIR="$ATTESTER"; fi
 
 # Witnesses (devnet: several keys in one process; production would run separate witnesses
 # on separate servers and operators). Listens on localhost only; the gateway forwards

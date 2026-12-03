@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 predicant-sdk = { path = "../predicant-sdk" }
 predicant = { path = "../../programs/predicant", features = ["no-entrypoint"] }
+predicant-badges = { path = "../../programs/predicant-badges", features = ["no-entrypoint"] }
 anchor-lang = "1.2.2"
 solana-keypair = "3"
 solana-signer = "3"

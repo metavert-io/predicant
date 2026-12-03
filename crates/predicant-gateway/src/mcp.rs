@@ -64,6 +64,12 @@ fn tools() -> Value {
             "market": {"type": "string", "description": "Market address (default: all markets)"},
             "limit": {"type": "integer", "default": 25, "description": "1-200"},
             "before": {"type": "string", "description": "Cursor: the next value of the previous page"}}}},
+        {"name": "badges", "description": "A wallet's Predicant badges: every badge with what it asks for, progress (e.g. 7 / 10 orders), and state locked, claimable, owned or burned. Badges are non-transferable Token-2022 tokens from the predicant-badges program; Called It, Market Maker and Witness are proven by Predicant's accounts, the rest by a voucher this gateway signs from indexed events (evidence lists the transaction signatures).",
+         "inputSchema": {"type": "object", "required": ["owner"], "properties": {"owner": {"type": "string"}}}},
+        {"name": "build_claim_badge", "description": "Unsigned transaction that mints one earned badge to the owner (who signs and pays the fee and a little rent). Attested badges carry the gateway's voucher in an ed25519 instruction, valid for 10 minutes. Check it contains only ComputeBudget, ed25519 and predicant-badges instructions before signing.",
+         "inputSchema": {"type": "object", "required": ["owner", "badge"], "properties": {
+            "owner": {"type": "string"}, "badge": {"type": "string", "description": "Badge slug, e.g. regular, called-it"},
+            "tier": {"type": "string", "enum": ["bronze", "silver", "gold"], "description": "Tiered badges only (regular, high-roller)"}}}},
         {"name": "live_prices", "description": "Live Pyth prices for the feeds markets can settle on.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "pilot_stats", "description": "Pilot metrics from indexed chain activity: market lifecycles (created, settled YES/NO/INVALID, INVALID rate), time from close to settlement and to first payout, challenges and disputes, batch fills and refunds by reason, execution cost against the price before each batch, witness readings (FETCH_FAILED share, latency) and source success rates. Every figure is split into 'ours' (the gateway's known demo, bot and operator keys) and 'others', so test activity isn't reported as organic.",
@@ -106,6 +112,8 @@ async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
         },
         "positions" => api::positions(State(st.clone()), axum::extract::Path(s(a, "owner").ok_or("owner is required")?)).await,
         "live_prices" => api::feeds_live(State(st.clone())).await,
+        "badges" => crate::badges::get(State(st.clone()), axum::extract::Path(s(a, "owner").ok_or("owner is required")?)).await,
+        "build_claim_badge" => crate::badges::build_claim(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
         "recent_trades" => {
             let q = crate::trades::TradesQ { limit: Some(u(a, "limit").unwrap_or(25) as usize), before: s(a, "before"), market: s(a, "market") };
             crate::trades::list(State(st.clone()), Query(q)).await

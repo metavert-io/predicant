@@ -154,7 +154,7 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
         // Keep every event in memory for /v1/stats (the chain replay at start rebuilds it).
         let mut c = state.cache.write().await;
         if c.event_keys.insert((sig.to_string(), index)) {
-            c.events.push(crate::state::Indexed { slot, ts, event: e.clone() });
+            c.events.push(crate::state::Indexed { slot, ts, event: e.clone(), signature: sig.to_string() });
         }
     }
     let (market, msg) = match &e {

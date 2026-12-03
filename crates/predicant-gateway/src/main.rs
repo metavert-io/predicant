@@ -4,6 +4,7 @@
 //! MongoDB cache from the chain. Without MongoDB it still works, from memory.
 
 mod api;
+mod badges;
 mod explainer;
 mod faucet;
 mod headers;
@@ -141,6 +142,10 @@ async fn main() -> anyhow::Result<()> {
             let ip_header = client_ip_header.or_else(|| std::env::var("FLY_APP_NAME").ok().map(|_| "fly-client-ip".to_string()));
             state.limits = limits::Limits::new(ip_header.map(|h| axum::http::HeaderName::try_from(h.trim().to_ascii_lowercase())).transpose()?);
             let st: Shared = Arc::new(state);
+            match badges::init_attester_from_env()? {
+                Some(pk) => tracing::info!("badge attester {pk}"),
+                None => tracing::info!("no badge attester key: attested badges can't be claimed through this gateway"),
+            }
             let loaded = indexer::load_from_mongo(&st).await.unwrap_or(0);
             if let Err(e) = indexer::refresh_registry(&st).await {
                 tracing::warn!("initial registry refresh failed: {e:#}");
@@ -176,6 +181,8 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/sources/{host}", get(api::get_source))
                 .route("/v1/stats", get(stats::stats))
                 .route("/v1/trades", get(trades::list))
+                .route("/v1/badges/{owner}", get(badges::get))
+                .route("/v1/tx/claim-badge", post(badges::tx_claim))
                 .route("/v1/tx/create-market", post(api::tx_create))
                 .route("/v1/tx/tag-market", post(tags::tx_tag_market))
                 .route("/v1/tags", get(tags::list_tags))

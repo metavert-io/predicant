@@ -32,6 +32,8 @@ use anchor_spl::token_2022_extensions::spl_token_metadata_interface::state::Toke
 use anchor_spl::token_interface;
 
 pub mod catalog;
+#[cfg(not(target_os = "solana"))]
+pub mod txcheck;
 pub mod voucher;
 
 declare_id!("Cq5reR36nhGtJf1NX2DiUQhszozDLDNsmeoMerP9mdAq");

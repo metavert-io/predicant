@@ -170,6 +170,11 @@ impl TradeBook {
         self.rows.len()
     }
 
+    /// Every row, oldest first.
+    pub fn rows(&self) -> &[Trade] {
+        &self.rows
+    }
+
     pub fn get(&self, id: &str) -> Option<&Trade> {
         let k = self.keys.get(id)?;
         self.pos(*k).map(|i| &self.rows[i])

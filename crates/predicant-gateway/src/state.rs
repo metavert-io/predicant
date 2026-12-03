@@ -93,6 +93,8 @@ pub struct Indexed {
     pub slot: u64,
     pub ts: Option<i64>,
     pub event: Event,
+    /// The transaction it came from (badge evidence cites it).
+    pub signature: String,
 }
 
 impl Cache {
