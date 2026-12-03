@@ -632,6 +632,113 @@ export interface WalletBalances {
   usdc: number;
 }
 
+/** One thing that happened to a wallet in one market (GET /v1/history, `markets[].fills`). */
+export interface HistoryFill {
+  kind: "buy" | "sell" | "refund" | "placed" | "sets_in" | "sets_out" | "redeem";
+  action?: "buy" | "sell";
+  side?: "yes" | "no";
+  shares?: number;
+  /** Price per share paid or received (fills only). */
+  price?: number | null;
+  /** Collateral moved, base units. */
+  amount?: number | null;
+  fee?: number | null;
+  placement_fee?: number;
+  batch_id?: number;
+  /** Redemptions: the shares turned in. */
+  yes?: number;
+  no?: number;
+  ts: number | null;
+  slot: number;
+  signature: string;
+}
+
+export type HistoryResult = "won" | "lost" | "even" | "open";
+
+/** One market a wallet traded, with its result (GET /v1/history). Money in base units. */
+export interface HistoryMarket {
+  market: string;
+  title: string;
+  status: string;
+  outcome: "yes" | "no" | "invalid" | null;
+  settled_ts: number | null;
+  close_ts: number;
+  first_ts: number | null;
+  last_ts: number | null;
+  result: HistoryResult;
+  /** Which side this wallet bought: "none" when it only used complete sets. */
+  side: "yes" | "no" | "both" | "none";
+  held: { yes: number; no: number };
+  bought: { yes: number; no: number };
+  /** Average price paid per share, fees included. */
+  avg_price: { yes: number | null; no: number | null };
+  orders: number;
+  fees: number;
+  cost: number;
+  received: number;
+  value: number;
+  pnl: number;
+  pnl_pct: number | null;
+  fills: HistoryFill[];
+}
+
+export interface CalibrationBucket {
+  from: number;
+  to: number;
+  orders: number;
+  won_orders: number;
+  shares: number;
+  won_shares: number;
+  avg_price: number | null;
+  won_rate: number | null;
+}
+
+export interface IncomeTotal {
+  amount: number;
+  count: number;
+}
+
+export interface IncomeItem {
+  kind: "settle_bounty" | "keeper_reward" | "witness_pay" | "slash_reward";
+  market: string | null;
+  amount: number;
+  unit: "collateral" | "lamports";
+  ts: number | null;
+  slot: number;
+  signature: string;
+}
+
+/** GET /v1/history/{owner}: how a wallet has done, from the gateway's records. */
+export interface WalletHistoryView {
+  slot: number;
+  now: number;
+  owner: string;
+  summary: { value: number; cost: number; received: number; pnl: number; pnl_pct: number | null; realized: number; open_pnl: number; fees: number };
+  record: {
+    markets: number;
+    settled: number;
+    won: number;
+    lost: number;
+    even: number;
+    win_rate: number | null;
+    avg_settled_pnl: number | null;
+    best: { market: string; title: string | null; pnl: number } | null;
+    worst: { market: string; title: string | null; pnl: number } | null;
+  };
+  /** Realized gain by the UTC day markets settled (`day` = that midnight, unix seconds). */
+  daily: Array<{ day: number; pnl: number; cumulative: number }>;
+  calibration: { buckets: CalibrationBucket[]; shares: number; won_rate: number | null; avg_price: number | null };
+  income: {
+    settle_bounties: IncomeTotal;
+    keeper_rewards: IncomeTotal;
+    witness_pay: IncomeTotal;
+    slash_rewards_lamports: IncomeTotal;
+    creator: { markets: number; subsidy: number; fees_earned: number };
+    items: IncomeItem[];
+  };
+  markets: HistoryMarket[];
+}
+
 /** GET /v1/totals: open positions across every wallet and the money in the markets. */
 export interface TotalsView {
   slot: number;

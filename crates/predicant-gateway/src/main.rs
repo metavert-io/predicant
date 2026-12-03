@@ -11,6 +11,7 @@ mod explainer;
 mod faucet;
 mod health;
 mod headers;
+mod history;
 mod indexer;
 mod ledger;
 mod integrity;
@@ -188,6 +189,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/balances/{owner}", get(api::balances))
                 .route("/v1/pnl/{owner}", get(api::pnl))
                 .route("/v1/totals", get(ledger::totals))
+                .route("/v1/history/{owner}", get(history::get))
                 .route("/v1/feeds", get(api::feeds_live))
                 .route("/v1/witnesses", get(api::witnesses))
                 .route("/v1/witnesses/{address}", get(api::get_witness))

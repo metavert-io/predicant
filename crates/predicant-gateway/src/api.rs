@@ -602,17 +602,8 @@ pub async fn pnl(State(st): State<Shared>, Path(owner): Path<String>) -> R {
         if a.yes == 0 && a.no == 0 && a.cost == 0 && a.received == 0 {
             continue;
         }
-        let v = if m.status == status::SETTLED {
-            match m.outcome {
-                outcome::YES => a.yes as f64,
-                outcome::NO => a.no as f64,
-                // INVALID: what redeeming pays, at the market's own averaged closing price.
-                _ => predicant::invalid::payout(a.yes.min(u64::MAX as u128) as u64, a.no.min(u64::MAX as u128) as u64, m.invalid_yes_ppm()) as f64,
-            }
-        } else {
-            let p = predicant_sdk::price_yes(m);
-            a.yes as f64 * p + a.no as f64 * (1.0 - p)
-        };
+        // INVALID pays at the market's own averaged closing price.
+        let v = crate::history::worth(m, a.yes.min(u64::MAX as u128) as u64, a.no.min(u64::MAX as u128) as u64);
         value += v;
         cost += a.cost;
         received += a.received;
