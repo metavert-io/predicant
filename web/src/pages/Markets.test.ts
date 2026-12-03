@@ -1,0 +1,48 @@
+// @vitest-environment happy-dom
+// The home page in demo mode: the protocol totals, cards grouped by stage, and
+// the search and kind filters.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { button, click, closePage, main, openPage, setValue, waitFor } from "../test/app";
+
+const group = (id: string) => main().querySelector(`[data-testid='group-${id}']`);
+const cards = (id: string) => [...(group(id)?.querySelectorAll("article") ?? [])];
+
+beforeAll(() => openPage("/", (t) => t.includes("Closed, awaiting the result")));
+afterAll(closePage);
+
+describe("the markets page", () => {
+  it("shows open markets, open positions and the money in the markets, not admin keys or all-time trades", () => {
+    const tiles = [...main().querySelectorAll("dt")].map((d) => d.textContent?.trim());
+    expect(tiles).toEqual(["Open markets", "Open positions", "In the markets"]);
+    const values = [...main().querySelectorAll("dd")].map((d) => d.textContent?.trim() ?? "");
+    expect(values[0]).toMatch(/^\d+$/);
+    expect(values[1]).toMatch(/^\d+$/);
+    expect(values[2]).toMatch(/^\$[\d,.]+[KM]?$/);
+    expect(main().textContent).not.toMatch(/Admin keys|Traded, all time/i);
+  });
+
+  it("groups the cards: trading, then closed and awaiting the result", () => {
+    expect(cards("trading").length).toBeGreaterThan(0);
+    expect(cards("awaiting").length).toBeGreaterThan(0);
+    for (const c of cards("trading")) expect(c.textContent).toMatch(/Closes in|Trading stops in/);
+    for (const c of cards("awaiting")) expect(c.textContent).toMatch(/Closed .* ago/);
+  });
+
+  it("narrows the list by search, and back", async () => {
+    const before = cards("trading").length;
+    await setValue(main().querySelector<HTMLInputElement>("input[placeholder='Search']"), "BOS");
+    await waitFor(() => cards("trading").length === 1);
+    expect(cards("trading")[0].textContent).toContain("Will BOS win");
+    await setValue(main().querySelector<HTMLInputElement>("input[placeholder='Search']"), "");
+    await waitFor(() => cards("trading").length === before);
+  });
+
+  it("filters by kind", async () => {
+    await click(button("Web proof", main()));
+    await waitFor(() => cards("trading").every((c) => c.textContent?.includes("Web proof")));
+    expect(cards("trading").length).toBeGreaterThan(0);
+    await click(button("Price", main()));
+    await waitFor(() => cards("trading").every((c) => /^Price/.test(c.textContent ?? "")));
+    await click(button("All kinds", main()));
+  });
+});
