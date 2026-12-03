@@ -25,7 +25,56 @@ fn q(name: &str, ty: &str) -> Value {
 pub fn document() -> Value {
     let mut d = base();
     add_tags(&mut d);
+    add_witnesses(&mut d);
     d
+}
+
+/// The Witness schema with its payoff, and the two witness routes' responses
+/// (kept apart from `base` for the same reason as `add_tags`).
+fn add_witnesses(d: &mut Value) {
+    let s = json!({"type": "string"});
+    let i = json!({"type": "integer"});
+    let ts = json!({"type": ["integer", "null"], "description": "Unix seconds (block time); null when unknown"});
+    let amounts = json!({"type": "array", "description": "One row per collateral mint, largest first", "items": {"type": "object", "properties": {
+        "mint": {"type": ["string", "null"], "description": "Collateral mint (null when the paying market is no longer on chain)"},
+        "decimals": i, "amount": {"type": "integer", "description": "Base units"}
+    }}});
+    let witness = json!({"type": "object", "properties": {
+        "address": {"type": "string", "description": "0x address (secp256k1 key the witness signs with)"},
+        "account": s, "operator": s, "name": s, "endpoint": s,
+        "stake": {"type": "integer", "description": "Lamports staked"},
+        "registered_slot": i, "unbond_at_slot": {"type": "integer", "description": "0 unless unbonding: the stake unlocks at this slot (and not before obligations_until)"},
+        "slashed": {"type": "boolean"}, "attestations": i, "last_attested_slot": i,
+        "obligations_until": {"type": "integer", "description": "Unix seconds: the latest moment a market listing it may still need it"},
+        "max_obligation_secs": i, "active": {"type": "boolean"},
+        "payoff": {"type": "object", "description": "From indexed WitnessPaid and WitnessRegistered events and cached markets (rebuilt from chain)", "properties": {
+            "earned": amounts.clone(),
+            "paid_readings": {"type": "integer", "description": "WitnessPaid events (one per market at most)"},
+            "paid_by_result": {"type": "object", "properties": {"holds": i, "does_not_hold": i, "malformed": i, "fetch_failed": i}},
+            "markets_paid": i,
+            "first_paid_ts": ts.clone(), "last_paid_ts": ts.clone(),
+            "backing": {"type": "object", "description": "Markets not yet settled whose rule lists this witness", "properties": {
+                "markets": i, "web_markets": i, "price_markets": i,
+                "addresses": {"type": "array", "items": s},
+                "at_stake": {"description": "Collateral in the web markets among them (a price market's witnesses only check volume and the opening price; Pyth decides it)", "allOf": [amounts]}
+            }},
+            "registered_ts": ts
+        }}
+    }});
+    d["components"]["schemas"]["Witness"] = witness;
+    let top = |item: &str, schema: Value| {
+        json!({"type": "object", "properties": {
+            "slot": {"type": "integer"},
+            "sol_usd": {"type": ["number", "null"], "description": "SOL/USD from Pyth's sponsored account, as the gateway last read it (null if never)"},
+            "indexed_slot": {"type": "integer", "description": "Slot of the last completed event-ingest pass (0: payoffs not built yet)"},
+            item: schema
+        }})
+    };
+    let resp = |schema: Value| json!({"200": {"description": "OK", "content": {"application/json": {"schema": schema}}}});
+    let r = json!({"$ref": "#/components/schemas/Witness"});
+    d["paths"]["/v1/witnesses"]["get"]["summary"] = json!("Registered web witnesses with what each has earned and what it backs now");
+    d["paths"]["/v1/witnesses"]["get"]["responses"] = resp(top("witnesses", json!({"type": "array", "items": r.clone()})));
+    d["paths"]["/v1/witnesses/{address}"]["get"]["responses"] = resp(top("witness", r));
 }
 
 /// Market tags: the tag filter, GET /v1/tags, tags on create-market and
@@ -199,5 +248,17 @@ mod tests {
         assert!(d["paths"]["/v1/tx/tag-market"]["post"].is_object());
         assert!(d["paths"]["/v1/markets"]["get"]["parameters"].as_array().unwrap().iter().any(|p| p["name"] == "tag"));
         assert!(d["paths"]["/v1/tx/create-market"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]["tags"].is_object());
+    }
+
+    #[test]
+    fn documents_witness_payoffs() {
+        let d = super::document();
+        let w = &d["components"]["schemas"]["Witness"]["properties"];
+        for k in ["earned", "paid_readings", "markets_paid", "first_paid_ts", "last_paid_ts", "backing", "registered_ts"] {
+            assert!(w["payoff"]["properties"][k].is_object(), "payoff.{k}");
+        }
+        let list = &d["paths"]["/v1/witnesses"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["properties"];
+        assert!(list["sol_usd"].is_object() && list["witnesses"]["items"]["$ref"].is_string());
+        assert!(d["paths"]["/v1/witnesses/{address}"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["properties"]["witness"].is_object());
     }
 }

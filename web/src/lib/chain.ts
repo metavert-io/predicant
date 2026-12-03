@@ -82,11 +82,14 @@ import type {
   StreamMessage,
   WebResultName,
   WebSourceView,
+  WitnessBoardView,
   WitnessPaymentView,
   WitnessView,
 } from "./types";
 import { addressHex, DEFAULT_MAX_OBLIGATION_SECS, WEB_RESULT_NAMES, webRuleView } from "./webproof";
 import { CASH } from "./cash";
+import { payoffsFromAccounts } from "./payoff";
+import { solPriceFrom } from "./warnings";
 
 const STATUS_NAMES: MarketStatus[] = ["trading", "observed", "proposed", "voting", "settled"];
 const OUTCOME_NAMES: Outcome[] = ["none", "yes", "no", "invalid"];
@@ -786,6 +789,63 @@ export class ChainSource implements DataSource {
       filters: [{ memcmp: { offset: 0, bytes: b64(DISCRIMINATORS.witness), encoding: "base64" } }],
     });
     return accounts.map((a) => this.decodeWitness(a.pubkey, a.account.data)).sort((x, y) => x.registered_slot - y.registered_slot);
+  }
+
+  /**
+   * The Witnesses page straight from Solana: the registry, every market (opened
+   * or not), and the witness-pay receipts of web markets for earnings (one fee
+   * per receipt). Without an event index there are no payment times or results;
+   * if the receipts can't be read, earnings are unknown rather than zero.
+   */
+  async witnessBoard(): Promise<WitnessBoardView> {
+    const [witnesses, ctx, feeds] = await Promise.all([
+      this.witnesses(),
+      this.connection.getProgramAccounts(PROGRAM_ID, {
+        withContext: true,
+        filters: [{ memcmp: { offset: 0, bytes: b64(DISCRIMINATORS.market), encoding: "base64" } }],
+      }),
+      this.feeds().catch(() => null),
+    ]);
+    const markets = await this.decodeMany(ctx.value as never, ctx.context.slot);
+    let paid: Map<string, Set<string>> | null = null;
+    try {
+      paid = await this.paidReceipts(markets);
+    } catch {
+      paid = null;
+    }
+    const payoffs = payoffsFromAccounts(witnesses, markets, paid);
+    return {
+      slot: ctx.context.slot,
+      sol_usd: solPriceFrom(feeds),
+      earnings: paid ? "receipts" : "none",
+      witnesses: witnesses.map((w) => ({ ...w, payoff: payoffs.get(w.address.toLowerCase()) })),
+    };
+  }
+
+  /** Receipts beyond this many are not read (earnings then show as unknown). */
+  static readonly MAX_RECEIPTS = 2000;
+
+  /** Market → listed 0x addresses whose witness-pay receipt exists (web markets that fund a fee). */
+  private async paidReceipts(markets: MarketView[]): Promise<Map<string, Set<string>>> {
+    const pairs: Array<[string, string]> = [];
+    for (const m of markets) {
+      if (m.rule_kind !== "web_proof" || !(m.witness_fee ?? 0)) continue;
+      for (const w of (m.rule.witnesses as string[] | undefined) ?? []) pairs.push([m.address, w]);
+    }
+    if (pairs.length > ChainSource.MAX_RECEIPTS) throw new Error("too many receipts to read");
+    const keys = pairs.map(([m, w]) => pda.witnessPayReceiptPda(new PublicKey(m), w));
+    const out = new Map<string, Set<string>>();
+    for (let i = 0; i < keys.length; i += 100) {
+      const infos = await this.connection.getMultipleAccountsInfo(keys.slice(i, i + 100));
+      infos.forEach((info, j) => {
+        if (!info) return;
+        const [m, w] = pairs[i + j];
+        let set = out.get(m);
+        if (!set) out.set(m, (set = new Set()));
+        set.add(w.toLowerCase());
+      });
+    }
+    return out;
   }
 
   decodeSource(account: PublicKey, data: Buffer): WebSourceView {

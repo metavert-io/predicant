@@ -17,6 +17,7 @@ import type {
   PortfolioView,
   StreamMessage,
   WebSourceView,
+  WitnessBoardView,
   WitnessPaymentView,
   WitnessView,
 } from "./types";
@@ -51,6 +52,8 @@ export interface DataSource {
   witnessPayments(market: MarketView): Promise<WitnessPaymentView[]>;
   /** Every registered witness. */
   witnesses(): Promise<WitnessView[]>;
+  /** Every registered witness with its payoff (earned, backing now) and SOL/USD, for the Witnesses page. */
+  witnessBoard(): Promise<WitnessBoardView>;
   /** Every web source seen in evidence, most proofs first. */
   sources(): Promise<WebSourceView[]>;
   /** The gateway's neutral AI description of a market (null where there is no gateway). */

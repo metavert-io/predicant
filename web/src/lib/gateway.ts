@@ -10,6 +10,7 @@ import type { ChainSource } from "./chain";
 import { fmtScaled } from "./format";
 import { normalizePortfolio, ordersInBatches } from "./portfolio";
 import { headline } from "./render";
+import { solPriceFrom } from "./warnings";
 import { BuiltTx, DataSource } from "./source";
 import { checkBuilt } from "./txcheck";
 import type {
@@ -31,6 +32,7 @@ import type {
   TradesPage,
   TradesQuery,
   WebSourceView,
+  WitnessBoardView,
   WitnessPaymentView,
   WitnessView,
 } from "./types";
@@ -345,6 +347,17 @@ export class GatewaySource implements DataSource {
 
   async witnesses(): Promise<WitnessView[]> {
     return (await this.get<{ witnesses: WitnessView[] }>("/v1/witnesses")).witnesses;
+  }
+
+  /**
+   * /v1/witnesses carries each witness's payoff from the gateway's event index and
+   * the SOL price it read. A gateway from before payoffs: read the chain instead.
+   */
+  async witnessBoard(): Promise<WitnessBoardView> {
+    const r = await this.get<{ slot: number; sol_usd?: number | null; witnesses: WitnessView[] }>("/v1/witnesses");
+    if (r.witnesses.some((w) => !w.payoff)) return this.chain.witnessBoard();
+    const sol = r.sol_usd ?? solPriceFrom(await this.feeds().catch(() => null));
+    return { slot: r.slot, sol_usd: sol, earnings: "events", witnesses: r.witnesses };
   }
 
   async sources(): Promise<WebSourceView[]> {

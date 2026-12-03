@@ -10,6 +10,7 @@ import { agreementLine, challengeWhen, evidenceBySource, evidenceComplete, fmtDu
 import { ExplorerLink, Hint, SlotCountdown } from "./bits";
 import { FinalityTimer, useTx } from "./tx";
 import { CliCommand, TsCountdown, WitnessLink } from "./WebProof";
+import { MarketBackingLine, PriceWitnessNote } from "./WitnessPayoff";
 import { CASH } from "../lib/cash";
 
 const OUT_COLOR: Record<string, string> = { yes: "var(--yes)", no: "var(--no)", invalid: "var(--p-accent)", none: "var(--p-muted)" };
@@ -70,6 +71,9 @@ function WebRows({ m }: { m: MarketView }) {
             <WitnessLink key={w} address={w} witnesses={witnesses.data} />
           ))}
         </span>
+        <span className="mt-3 block">
+          <MarketBackingLine m={m} />
+        </span>
       </Row>
       <Row k="If it's challenged">
         {r.mode === "before_deadline" && "A YES claim can't be challenged: its readings already show the check held before close, and nothing seen later undoes that. Against a NO claim, d"}
@@ -107,6 +111,11 @@ export function HowItSettles({ m }: { m: MarketView }) {
             {testOf(m.rule).type === "move" && m.open_price_display ? ` (the opening price was $${m.open_price_display})` : ""}. A reading that isn't provably the first
             after its time can be replaced by an earlier one for {duration(challengeSecs)}. Readings with a confidence band wider than{" "}
             {(Number(m.rule.max_conf_bps) / 100).toFixed(2)}% are refused.
+          </Row>
+        )}
+        {m.rule_kind === "pyth_price" && ((m.rule.witnesses as string[] | undefined) ?? []).length > 0 && (
+          <Row k="Witnesses">
+            <PriceWitnessNote m={m} />
           </Row>
         )}
         {(m.rule_kind === "token_balance" || m.rule_kind === "token_supply") && (

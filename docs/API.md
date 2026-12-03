@@ -34,7 +34,10 @@ the header named by `PREDICANT_CLIENT_IP_HEADER`. Without one, the socket
 address is used and any such header is ignored.
 
 `/v1/witnesses`, `/v1/sources` and their single-item routes are served from the
-indexer's copy of the registry, refreshed about every 30 seconds. `/v1/stats`
+indexer's copy of the registry, refreshed about every 30 seconds. A witness's
+`payoff` is computed on each request from indexed `WitnessPaid` and
+`WitnessRegistered` events and the cached markets and vault balances, so like
+everything else in the cache it rebuilds from the chain. `/v1/stats`
 is recomputed at most every 5 seconds.
 
 ## CORS and browser headers
@@ -119,7 +122,19 @@ sources (space-separated).
 // Witness
 { "address": "0x…", "account": "base58", "operator": "base58", "name": "…", "endpoint": "https://…", "stake": 1000000000,
   "registered_slot": 1, "unbond_at_slot": 0, "slashed": false, "attestations": 3, "last_attested_slot": 9,
-  "obligations_until": 1796100000, "max_obligation_secs": 5184000, "active": true }
+  "obligations_until": 1796100000, "max_obligation_secs": 5184000, "active": true,
+  "payoff": {
+    "earned": [{ "mint": "base58" | null, "decimals": 6, "amount": 1250000 }],   // fees received, per collateral mint, largest first
+    "paid_readings": 5,                     // WitnessPaid events (a market pays each listed witness at most once)
+    "paid_by_result": { "holds": 3, "does_not_hold": 1, "malformed": 0, "fetch_failed": 1 },
+    "markets_paid": 5,
+    "first_paid_ts": 1795000000 | null, "last_paid_ts": 1796000000 | null,   // block times
+    "backing": {                            // markets not yet settled whose rule lists it
+      "markets": 3, "web_markets": 2, "price_markets": 1, "addresses": ["base58"],
+      "at_stake": [{ "mint": "base58", "decimals": 6, "amount": 84000000 }]   // collateral in the web markets' vaults (price markets' witnesses only check before opening)
+    },
+    "registered_ts": 1790000000 | null      // block time of its WitnessRegistered event
+  } }
 
 // WebSource (one per host)
 { "host": "statsapi.mlb.com", "account": "base58", "proofs": 4,
@@ -153,8 +168,8 @@ sources (space-separated).
 | GET | `/v1/positions/{owner}` | `{ slot, positions: [{ market, title, yes, no, status, outcome, redeemable, price_yes }], unclaimed: [{ market, title, batch_id, order, price }], pending: [{ market, title, batch_id, close_slot, order }], usdc }`. `unclaimed`: filled or left-out orders not yet delivered to the wallet (`price` is the batch's price for the order's side). `pending`: orders in a batch that hasn't cleared; a pending buy holds `order.limit` in escrow, a pending sell holds `order.shares`. `order` has the same shape as a batch's orders. |
 | GET | `/v1/balances/{owner}` | `{ owner, sol, usdc, mint, slot }`: the wallet's SOL in lamports and pUSDC in base units (6 decimals), read with the gateway's RPC in one call; 0 for an account that doesn't exist yet. The web app reads balances here so it doesn't poll the public RPC. |
 | GET | `/v1/markets/{address}/explainer` | `{ market, label, note: null \| { description, sources: [{url, title}], model, created_ts, ai_written: true, … }, stale, generating, available }` — a neutral, AI-written description of the market (what it asks; what decides YES / NO / INVALID; for web-proof markets what the source and check mean). No odds or predictions; it decides nothing. Show it under `label` ("AI-written summary; the rule above is what counts"): it is written from text the market's creator chose. `sources` only link to the market's own source hosts or a few reference sites; a note that doesn't state the rule's deciding value, or that links anywhere else, is never stored or served. `POST` the same path to have it written (202 while writing, 501 if the gateway has no AI key, 409 unless the market is open and has liquidity, 429 when the day's allowance is used: 50 a day in all, 3 per market creator, settable with `PREDICANT_EXPLAINER_DAILY_LIMIT` and `PREDICANT_EXPLAINER_CREATOR_DAILY_LIMIT`) |
-| GET | `/v1/witnesses` | `{ slot, witnesses: [Witness] }` every registered witness |
-| GET | `/v1/witnesses/{address}` | `{ slot, witness: Witness }` by 0x address |
+| GET | `/v1/witnesses` | `{ slot, sol_usd, indexed_slot, witnesses: [Witness] }` every registered witness, each with its `payoff` (what it has earned and what it backs now). `sol_usd`: SOL/USD from Pyth's sponsored account as the gateway last read it (null if never), to value stakes in dollars. `indexed_slot`: the last completed event-ingest pass (0 while the gateway is still reading history, when payoffs are incomplete) |
+| GET | `/v1/witnesses/{address}` | `{ slot, sol_usd, indexed_slot, witness: Witness }` by 0x address |
 | GET | `/v1/sources` | `{ slot, sources: [WebSource] }` most proofs first |
 | GET | `/v1/sources/{host}` | `{ slot, source: WebSource }` |
 | GET | `/v1/stats` | Pilot metrics (below), split into `ours` and `others` |
