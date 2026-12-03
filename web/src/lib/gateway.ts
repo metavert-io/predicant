@@ -273,6 +273,9 @@ export class GatewaySource implements DataSource {
         return this.tx(a, "settle", { settler: a.settler, market: a.market.address });
       case "redeem":
         return this.tx(a, "redeem", { owner: a.owner, market: a.market.address });
+      case "redeem_many":
+        // The gateway builds one market at a time; this one is built here (no reads needed).
+        return this.chain.build(a);
       case "create": {
         const r = a.spec.rule;
         const rule =

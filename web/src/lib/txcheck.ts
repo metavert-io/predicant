@@ -41,6 +41,8 @@ const ALLOWED: Record<Action["type"], { names: string[]; max: number }> = {
   observe: { names: ["observe_pyth", "observe_account", "observe_web"], max: 3 },
   settle: { names: ["settle"], max: 1 },
   redeem: { names: ["redeem"], max: 1 },
+  /** Its max is the number of markets asked for (checkBuilt). */
+  redeem_many: { names: ["redeem"], max: 0 },
   create: { names: ["create_market", "open_market"], max: 2 },
   check_volume: { names: ["check_volume"], max: 2 },
   open_price: { names: ["record_open_price"], max: 2 },
@@ -53,6 +55,7 @@ export function signerOf(a: Action): string {
     case "order":
     case "sets":
     case "redeem":
+    case "redeem_many":
       return a.owner;
     case "claim":
       return a.payer;
@@ -70,7 +73,7 @@ export function signerOf(a: Action): string {
 }
 
 function marketOf(a: Action): string | null {
-  return a.type === "create" ? null : a.market.address;
+  return a.type === "create" || a.type === "redeem_many" ? null : a.market.address;
 }
 
 interface Decoded {
@@ -131,9 +134,11 @@ function checkPredicant(a: Action, d: Decoded, signer: string) {
       return;
     }
     case "redeem": {
-      if (a.type !== "redeem") break;
+      if (a.type !== "redeem" && a.type !== "redeem_many") break;
       if (d.accounts.get("owner") !== a.owner) throw new UnexpectedTransaction("a redemption for someone else");
-      if (big(d.data.yes) > a.yes || big(d.data.no) > a.no) throw new UnexpectedTransaction("more tokens than you hold");
+      const it = a.type === "redeem" ? a : a.items.find((x) => x.market.address === d.accounts.get("market"));
+      if (!it) throw new UnexpectedTransaction("a different market");
+      if (big(d.data.yes) > it.yes || big(d.data.no) > it.no) throw new UnexpectedTransaction("more tokens than you hold");
       return;
     }
     case "claim_order": {
@@ -211,7 +216,7 @@ export function checkBuilt(a: Action, txs: Transaction[]): void {
       } else if (program.equals(PROGRAM_ID)) {
         const d = decodePredicant(ix);
         if (!allowed.names.includes(d.name)) throw new UnexpectedTransaction(`an unexpected ${d.name}`);
-        if (++count > allowed.max) throw new UnexpectedTransaction("more instructions than asked for");
+        if (++count > (a.type === "redeem_many" ? a.items.length : allowed.max)) throw new UnexpectedTransaction("more instructions than asked for");
         checkPredicant(a, d, signer);
       } else {
         throw new UnexpectedTransaction(`a call to another program (${shortKey(program)})`);

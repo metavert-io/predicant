@@ -515,3 +515,26 @@ describe("events read from transaction logs", () => {
     expect(predicantEventData(logs)).toEqual(["aW5uZXI="]);
   });
 });
+
+describe("redeeming several settled markets at once", () => {
+  const owner = Keypair.generate().publicKey;
+  const view = (k: PublicKey) => ({ address: k.toBase58(), collateral_mint: collateral.toBase58(), collateral_program: TOKEN_PROGRAM.toBase58(), yes_mint: pda.yesMintPda(k).toBase58(), no_mint: pda.noMintPda(k).toBase58() }) as MarketView;
+  const items = [0, 1, 2, 3].map((i) => ({ market: view(Keypair.generate().publicKey), yes: BigInt((i + 1) * 1_000_000), no: i === 2 ? 5_000_000n : 0n }));
+
+  it("puts three redemptions in a transaction, each with the cash account first, and every transaction fits", async () => {
+    const groups = await chain.instructions({ type: "redeem_many", owner: owner.toBase58(), items });
+    expect(groups.map((g) => g.length)).toEqual([4, 2]);
+    for (const g of groups) {
+      expect(g[0].programId.equals(PROGRAM_ID)).toBe(false);
+      const tx = new Transaction({ feePayer: owner, blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 });
+      tx.add(...g);
+      // One signature plus the message must fit Solana's 1,232-byte packet.
+      expect(1 + 64 + tx.serializeMessage().length).toBeLessThanOrEqual(1232);
+    }
+    // Each redemption names its own market and its own amounts.
+    const decoded = groups.flatMap((g) => g.slice(1)).map((ix) => (chain.program.coder.instruction as unknown as { decode(d: Buffer): { data: { yes: BN; no: BN } } }).decode(ix.data).data);
+    expect(decoded.map((d) => d.yes.toNumber())).toEqual([1_000_000, 2_000_000, 3_000_000, 4_000_000]);
+    expect(decoded[2].no.toNumber()).toBe(5_000_000);
+    expect(groups[0][1].keys[1].pubkey.toBase58()).toBe(items[0].market.address);
+  });
+});

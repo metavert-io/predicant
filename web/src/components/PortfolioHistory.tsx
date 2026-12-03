@@ -4,7 +4,7 @@
  * income. All from GET /v1/history/{owner} (the gateway's records).
  */
 import { ArrowSquareOut, CaretDown, CaretRight, CaretUp, CaretUpDown, DownloadSimple } from "@phosphor-icons/react";
-import { Fragment, ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, ReactNode, useEffect, useId, useMemo, useRef, useState, createContext, useContext } from "react";
 import { Link } from "react-router";
 import { explorerUrl } from "../lib/config";
 import { useData } from "../lib/data";
@@ -367,6 +367,7 @@ function whenText(r: HistoryMarket): string {
 }
 
 export function HistorySection({ h }: { h: WalletHistoryView }) {
+  const fresh = useContext(FreshContext);
   const [filter, setFilter] = useState<HistoryFilter>("all");
   const [sort, setSort] = useState<Sort<HistKey>>({ key: "when", dir: "desc" });
   const [open, setOpen] = useState<string | null>(null);
@@ -459,9 +460,12 @@ export function HistorySection({ h }: { h: WalletHistoryView }) {
           return (
             <li key={r.market} className="card p-4">
               <div className="flex items-start justify-between gap-3">
-                <Link className="link min-w-0 text-[15px]" to={`/m/${r.market}`}>
-                  {r.title}
-                </Link>
+                <span className="min-w-0">
+                  <Link className="link text-[15px]" to={`/m/${r.market}`}>
+                    {r.title}
+                  </Link>
+                  {fresh.has(r.market) && <span className="new-pill" data-testid="new-result">New</span>}
+                </span>
                 <span className="num shrink-0 text-right text-[15px]" style={{ color: pnlColor(r.pnl) }}>
                   {signedUsd(r.pnl)}
                   {r.pnl_pct !== null && <span className="block text-[12px]">{signedPct(r.pnl_pct)}</span>}
@@ -534,6 +538,7 @@ export function HistorySection({ h }: { h: WalletHistoryView }) {
                       <Link className="link" to={`/m/${r.market}`}>
                         {r.title}
                       </Link>
+                      {fresh.has(r.market) && <span className="new-pill" data-testid="new-result">New</span>}
                     </td>
                     <td className="num px-3 py-3.5 text-[14px]">{sideText(r)}</td>
                     <td className="num px-3 py-3.5 text-right">{usd(r.cost)}</td>
@@ -666,7 +671,10 @@ export function IncomeSection({ h }: { h: WalletHistoryView }) {
 }
 
 /** Everything below the positions table, or a note when there's no gateway. */
-export function PortfolioHistory({ owner, bump }: { owner: string; bump: number }) {
+/** Results this visit is the first to show (the Portfolio badge counted them), marked "New". */
+const FreshContext = createContext<ReadonlySet<string>>(new Set());
+
+export function PortfolioHistory({ owner, bump, fresh }: { owner: string; bump: number; fresh?: ReadonlySet<string> }) {
   const { data, error } = useWalletHistory(owner, bump);
   if (data === null)
     return (
@@ -683,11 +691,11 @@ export function PortfolioHistory({ owner, bump }: { owner: string; bump: number 
       <Skeleton className="mt-12 h-[320px]" />
     );
   return (
-    <>
+    <FreshContext.Provider value={fresh ?? new Set()}>
       <RecordSection h={data} />
       <HistorySection h={data} />
       {data.markets.length > 0 && <CalibrationSection h={data} />}
       <IncomeSection h={data} />
-    </>
+    </FreshContext.Provider>
   );
 }

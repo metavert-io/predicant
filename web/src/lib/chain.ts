@@ -22,6 +22,7 @@ import {
 import idlJson from "../idl/predicant.json";
 import type { Predicant } from "../idl/predicant";
 import type { Action, CreateParams } from "./actions";
+import { REDEEM_PER_TX } from "./actions";
 import { config } from "./config";
 import {
   DISCRIMINATORS,
@@ -996,7 +997,7 @@ export class ChainSource implements DataSource {
   async build(action: Action): Promise<BuiltTx> {
     const groups = await this.instructions(action);
     const feePayer = new PublicKey(
-      action.type === "order" || action.type === "sets" || action.type === "redeem"
+      action.type === "order" || action.type === "sets" || action.type === "redeem" || action.type === "redeem_many"
         ? action.owner
         : action.type === "claim"
           ? action.payer
@@ -1196,26 +1197,41 @@ export class ChainSource implements DataSource {
           .instruction();
         return [[ensureAta(settler, bountyOwner, k.collateralMint, k.collateralProgram), ix]];
       }
-      case "redeem": {
-        const k = marketKeys(a.market);
+      case "redeem":
+      case "redeem_many": {
         const owner = new PublicKey(a.owner);
-        const ix = await methods
-          .redeem(new BN(a.yes.toString()), new BN(a.no.toString()))
-          .accountsStrict({
-            owner,
-            market: k.market,
-            collateralMint: k.collateralMint,
-            yesMint: k.yesMint,
-            noMint: k.noMint,
-            vault: pda.vaultPda(k.market),
-            ownerCollateral: k.collateralAta(owner),
-            ownerYes: a.yes > 0n ? pda.outcomeAta(owner, k.yesMint) : null,
-            ownerNo: a.no > 0n ? pda.outcomeAta(owner, k.noMint) : null,
-            collateralProgram: k.collateralProgram,
-            outcomeProgram: TOKEN_2022_PROGRAM,
-          })
-          .instruction();
-        return [[ensureAta(owner, owner, k.collateralMint, k.collateralProgram), ix]];
+        const redeemIx = (it: { market: MarketView; yes: bigint; no: bigint }) => {
+          const k = marketKeys(it.market);
+          return methods
+            .redeem(new BN(it.yes.toString()), new BN(it.no.toString()))
+            .accountsStrict({
+              owner,
+              market: k.market,
+              collateralMint: k.collateralMint,
+              yesMint: k.yesMint,
+              noMint: k.noMint,
+              vault: pda.vaultPda(k.market),
+              ownerCollateral: k.collateralAta(owner),
+              ownerYes: it.yes > 0n ? pda.outcomeAta(owner, k.yesMint) : null,
+              ownerNo: it.no > 0n ? pda.outcomeAta(owner, k.noMint) : null,
+              collateralProgram: k.collateralProgram,
+              outcomeProgram: TOKEN_2022_PROGRAM,
+            })
+            .instruction();
+        };
+        const items = a.type === "redeem" ? [a] : a.items;
+        const groups: TransactionInstruction[][] = [];
+        for (let i = 0; i < items.length; i += REDEEM_PER_TX) {
+          const chunk = items.slice(i, i + REDEEM_PER_TX);
+          // The cash account for every market's payout (idempotent; markets on one cash token share it).
+          const atas = new Map<string, TransactionInstruction>();
+          for (const it of chunk) {
+            const k = marketKeys(it.market);
+            atas.set(k.collateralMint.toBase58(), ensureAta(owner, owner, k.collateralMint, k.collateralProgram));
+          }
+          groups.push([...atas.values(), ...(await Promise.all(chunk.map(redeemIx)))]);
+        }
+        return groups;
       }
       case "create": {
         const creator = new PublicKey(a.creator);

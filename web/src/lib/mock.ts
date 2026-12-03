@@ -876,11 +876,11 @@ export class MockSource implements DataSource {
     const fill = (side: "yes" | "no", shares: number, price: number, ts: number, i: number): HistoryFill => ({
       kind: "buy", action: "buy", side, shares, price, amount: Math.round(shares * price), fee: Math.round(shares * price * 0.01), placement_fee: 1_000, batch_id: 100 + i, ts, slot: SLOT0 + i, signature: `demo-${i}`,
     });
-    const make = (i: number, o: { market: string; title: string; status: string; outcome: "yes" | "no" | "invalid" | null; side: "yes" | "no"; shares: number; price: number; ts: number; settled_ts: number | null; close_ts: number; heldNow: boolean; priceNow?: number }): HistoryMarket => {
+    const make = (i: number, o: { market: string; title: string; status: string; outcome: "yes" | "no" | "invalid" | null; side: "yes" | "no"; shares: number; price: number; ts: number; settled_ts: number | null; close_ts: number; heldNow: boolean; priceNow?: number; /** What the held shares pay once settled (INVALID pays both sides something), when known. */ payoutNow?: number }): HistoryMarket => {
       const f = fill(o.side, o.shares, o.price, o.ts, i);
       const cost = (f.amount ?? 0) + (f.fee ?? 0) + 1_000;
       const won = o.outcome === o.side;
-      const payout = o.outcome === null ? 0 : won ? o.shares : 0;
+      const payout = o.outcome === null ? 0 : o.payoutNow ?? (won ? o.shares : 0);
       const fills: HistoryFill[] = [f];
       let received = 0;
       let value = 0;
@@ -909,7 +909,7 @@ export class MockSource implements DataSource {
         const side = h.yes ? "yes" : "no";
         const shares = h.yes || h.no;
         const settled = v.status === "settled";
-        rows.push(make(i++, { market: v.address, title: v.title, status: v.status, outcome: settled ? (v.outcome as "yes" | "no" | "invalid") : null, side, shares, price: side === "yes" ? 0.42 : 0.47, ts: now - (3 + i) * day, settled_ts: settled ? v.close_ts + 300 : null, close_ts: v.close_ts, heldNow: true, priceNow: v.price_yes }));
+        rows.push(make(i++, { market: v.address, title: v.title, status: v.status, outcome: settled ? (v.outcome as "yes" | "no" | "invalid") : null, side, shares, price: side === "yes" ? 0.42 : 0.47, ts: now - (3 + i) * day, settled_ts: settled ? v.close_ts + 300 : null, close_ts: v.close_ts, heldNow: true, priceNow: v.price_yes, payoutNow: settled ? redeemableAmount(v, h.yes, h.no) : undefined }));
       }
       for (const m of this.markets.values()) {
         const v = m.view;
@@ -1083,6 +1083,11 @@ export class MockSource implements DataSource {
       return { extra: { market: [...this.markets.keys()][0] } };
     }
     if (a.type === "check_volume" || a.type === "open_price" || a.type === "open") return {};
+    if (a.type === "redeem_many") {
+      let paid = 0;
+      for (const it of a.items) paid += Number(this.execute({ type: "redeem", owner: a.owner, market: it.market, yes: it.yes, no: it.no }).extra?.paid ?? 0);
+      return { extra: { paid } };
+    }
     const m = this.markets.get(a.market.address);
     if (!m) throw new Error("Unknown demo market.");
     const v = m.view;

@@ -12,6 +12,8 @@ import { useBadges } from "../lib/useBadges";
 import { useDialog } from "./Dialog";
 import { DonateButton } from "./Donate";
 import { PROTOCOL, ProtocolMenu } from "./ProtocolMenu";
+import { usePortfolioUpdates } from "./MyPosition";
+import type { PortfolioUpdates } from "../lib/mypositions";
 import { SourceSwitch } from "./SourceSwitch";
 import { WelcomeModal } from "./Welcome";
 import { scrollToSection } from "../lib/scroll";
@@ -45,11 +47,46 @@ const EXT = { target: "_blank", rel: "noopener noreferrer" } as const;
 
 /** A nav label; Live carries a small pulsing dot. */
 function NavLabel({ to, label }: { to: string; label: string }) {
+  if (to === "/portfolio")
+    return (
+      <>
+        {label}
+        <PortfolioBadge />
+      </>
+    );
   if (to !== "/live") return <>{label}</>;
   return (
     <>
       <span className="live-dot live-dot--sm mr-1.5 inline-block align-middle" aria-hidden />
       {label}
+    </>
+  );
+}
+
+/** "2 to redeem (170.00 pUSDC) · 1 new result", or null when there's nothing. */
+function updatesWords(u: PortfolioUpdates | null): string | null {
+  if (!u || u.count === 0) return null;
+  const parts = [];
+  if (u.redeem.length) parts.push(`${u.redeem.length} to redeem (${usd(u.redeemTotal)} ${CASH})`);
+  if (u.results.length) parts.push(`${u.results.length} new result${u.results.length === 1 ? "" : "s"}`);
+  return parts.join(" · ");
+}
+
+/**
+ * The Portfolio link's count: settled markets with something to redeem (gold,
+ * until redeemed) plus new results that pay nothing (grey, until the Portfolio
+ * page is opened).
+ */
+function PortfolioBadge() {
+  const { updates } = usePortfolioUpdates();
+  const words = updatesWords(updates);
+  if (!updates || !words) return null;
+  return (
+    <>
+      <span className="sr-only">, {words}</span>
+      <span className={`nav-badge num ${updates.redeem.length ? "nav-badge--money" : ""}`} title={words} aria-hidden data-testid="portfolio-badge">
+        {updates.count > 9 ? "9+" : updates.count}
+      </span>
     </>
   );
 }
@@ -81,6 +118,8 @@ function useFit(nav: React.RefObject<HTMLElement | null>, count: number, gapPx: 
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    // An item that changes width (a count appearing on a link) measures again too.
+    for (const item of Array.from(el.children)) ro.observe(item);
     void document.fonts?.ready.then(measure);
     return () => ro.disconnect();
   }, [nav, count, gapPx]);
@@ -275,6 +314,9 @@ export function Layout() {
   const items = NAV.length + 1;
   const fit = useFit(navRef, items, 24);
   const allFit = fit >= items;
+  // Updates on Portfolio while its link is in the menu: a dot on the menu button.
+  const { updates } = usePortfolioUpdates();
+  const portfolioHidden = NAV.findIndex(([to]) => to === "/portfolio") >= fit;
   useEffect(() => {
     if (allFit) setMenu(false);
   }, [allFit]);
@@ -348,13 +390,14 @@ export function Layout() {
             <button
               ref={toggle}
               type="button"
-              className={`btn btn--secondary h-11 w-11 shrink-0 px-0 ${allFit ? "hidden" : ""}`}
-              aria-label={menu ? "Close menu" : "Open menu"}
+              className={`btn btn--secondary relative h-11 w-11 shrink-0 px-0 ${allFit ? "hidden" : ""}`}
+              aria-label={menu ? "Close menu" : portfolioHidden && updatesWords(updates) ? `Open menu (Portfolio: ${updatesWords(updates)})` : "Open menu"}
               aria-expanded={menu}
               aria-controls="menu-sheet"
               onClick={() => setMenu((m) => !m)}
             >
               {menu ? <X size={20} aria-hidden /> : <List size={20} aria-hidden />}
+              {!menu && portfolioHidden && updates && updates.count > 0 && <span className={`menu-dot ${updates.redeem.length ? "menu-dot--money" : ""}`} aria-hidden data-testid="menu-dot" />}
             </button>
           </div>
         </div>

@@ -1,9 +1,11 @@
 import { Drop, Wallet } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { pnlColor, PortfolioHistory, SortTh } from "../components/PortfolioHistory";
 import { ErrorNote, Skeleton, Stat } from "../components/bits";
 import { useTx } from "../components/tx";
+import { usePortfolioUpdates } from "../components/MyPosition";
+import { REDEEM_PER_TX } from "../lib/actions";
 import { marketTradingEnd } from "../lib/constants";
 import { useLoad } from "../lib/data";
 import { cents, shares, signedPct, signedUsd, usd, utcDate } from "../lib/format";
@@ -21,6 +23,19 @@ export function PortfolioPage() {
   const { run, busy } = useTx();
   const [sort, setSort] = useState<Sort<PosKey>>({ key: "settles", dir: "asc" });
   const [bump, setBump] = useState(0);
+  // Opening the portfolio marks new results that pay nothing as seen (the badge drops them);
+  // they stay marked "New" for this visit. One that settles while the page is open is seen here too.
+  const { updates, refresh: refreshMine, markResultsSeen } = usePortfolioUpdates();
+  const [fresh, setFresh] = useState<{ owner: string; set: Set<string> } | null>(null);
+  useEffect(() => {
+    const owner = actor.address;
+    if (!owner || !updates) return;
+    if (fresh?.owner === owner && updates.results.length === 0) return;
+    const seenNow = markResultsSeen();
+    setFresh((prev) => ({ owner, set: new Set([...(prev?.owner === owner ? prev.set : []), ...seenNow]) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actor.address, updates, markResultsSeen]);
+  const freshSet = fresh?.owner === actor.address ? fresh.set : new Set<string>();
 
   if (!actor.address) {
     return (
@@ -79,7 +94,12 @@ export function PortfolioPage() {
     portfolio.reload();
     markets.reload();
     setBump((b) => b + 1);
+    refreshMine();
   };
+  // Every settled position that pays something, redeemable in one go (REDEEM_PER_TX to a transaction).
+  const redeemables = settled.filter((p) => p.redeemable > 0 && byAddr.has(p.market));
+  const redeemAllTotal = redeemables.reduce((a, p) => a + p.redeemable, 0);
+  const redeemAllTxs = Math.ceil(redeemables.length / REDEEM_PER_TX);
 
   return (
     <div className="wrap pb-8 pt-10">
@@ -178,9 +198,29 @@ export function PortfolioPage() {
           )}
 
           <section className="mt-10" aria-labelledby="positions">
-            <h2 id="positions" className="text-[28px]">
-              Positions
-            </h2>
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <h2 id="positions" className="text-[28px]">
+                Positions
+              </h2>
+              {redeemables.length >= 2 && (
+                <button
+                  type="button"
+                  className="btn btn--primary max-sm:w-full"
+                  disabled={busy}
+                  title={redeemAllTxs > 1 ? `${redeemables.length} markets in ${redeemAllTxs} transactions, signed together` : `${redeemables.length} markets in one transaction`}
+                  data-testid="redeem-all"
+                  onClick={async () => {
+                    const r = await run(
+                      { type: "redeem_many", owner: actor.address!, items: redeemables.map((p) => ({ market: byAddr.get(p.market)!, yes: BigInt(p.yes), no: BigInt(p.no) })) },
+                      { success: `Redeemed ${usd(redeemAllTotal)} ${CASH} from ${redeemables.length} markets` },
+                    );
+                    if (r) reload();
+                  }}
+                >
+                  Redeem all · {usd(redeemAllTotal)} {CASH}
+                </button>
+              )}
+            </div>
             {positions.length === 0 ? (
               <div className="card mt-4 p-6">
                 <p className="text-soft">No positions yet. Pick a market and buy YES or NO; your shares land here when the batch clears.</p>
@@ -247,6 +287,7 @@ export function PortfolioPage() {
                             <Link className="link" to={`/m/${p.market}`}>
                               {m ? headline(m) : p.title}
                             </Link>
+                            {freshSet.has(p.market) && <span className="new-pill" data-testid="new-result">New</span>}
                             <p className="mt-0.5 text-[13px] text-muted">
                               {p.status === "settled" ? `Settled ${p.outcome.toUpperCase()}` : m ? `YES at ${cents(m.price_yes)}` : ""}
                             </p>
@@ -293,7 +334,7 @@ export function PortfolioPage() {
             )}
           </section>
 
-          <PortfolioHistory owner={actor.address} bump={bump} />
+          <PortfolioHistory owner={actor.address} bump={bump} fresh={freshSet} />
         </>
       )}
     </div>

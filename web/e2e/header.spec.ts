@@ -15,7 +15,12 @@ async function shown(page: import("@playwright/test").Page): Promise<string[]> {
           const s = getComputedStyle(e);
           return r.width > 0 && s.visibility !== "hidden" && s.display !== "none";
         })
-        .map((e) => e.textContent?.trim() ?? ""),
+        // The item's label alone: a count badge (and its screen-reader words) aren't part of it.
+        .map((e) => {
+          const c = e.cloneNode(true) as HTMLElement;
+          c.querySelectorAll(".sr-only, .nav-badge").forEach((x) => x.remove());
+          return c.textContent?.trim() ?? "";
+        }),
     );
 }
 
