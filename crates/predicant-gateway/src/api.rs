@@ -199,7 +199,16 @@ pub async fn get_market(State(st): State<Shared>, Path(addr): Path<String>) -> R
     if mv["rule_kind"] == "pyth_price" {
         let m = st.cache.read().await.markets.get(&k).cloned();
         if let Some(m) = m {
-            mv["price_readings"] = client::price_readings(&st.rpc, &k).await?.map(|rd| view::price_readings_view(&m, &rd)).unwrap_or(Value::Null);
+            // A program account, so in the indexer's last read (absent there: not created yet).
+            let held = {
+                let c = st.cache.read().await;
+                c.read_at.is_some().then(|| c.program_accounts.get(&pda::price_readings(&k)).and_then(|a| predicant_sdk::decode_price_readings(&a.data)))
+            };
+            let readings = match held {
+                Some(r) => r,
+                None => client::price_readings(&st.rpc, &k).await?,
+            };
+            mv["price_readings"] = readings.map(|rd| view::price_readings_view(&m, &rd)).unwrap_or(Value::Null);
         }
     }
     let c = st.cache.read().await;
@@ -395,6 +404,27 @@ fn budget_after_order_fee(budget: u64, m: &Market) -> Result<u64, ApiError> {
     }
 }
 
+/// A market, the slot and its open batch, for a quote or an order: from the
+/// indexer's memory while the transaction feed vouches that everything landed so
+/// far is reflected there, else from RPC.
+async fn market_now(st: &Shared, k: &Pubkey) -> Result<(Market, u64, Option<predicant_sdk::Batch>), ApiError> {
+    if st.feed.is_live() && st.feed.wait_fresh(std::time::Duration::from_secs(5)).await {
+        let c = st.cache.read().await;
+        if let (Some(m), true) = (c.markets.get(k), c.read_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(60))) {
+            let slot = c.slot_now();
+            let live = m.open_batch_live && slot < m.open_batch_close_slot && m.next_batch_id > 0;
+            let open = if live { c.batches.get(k).and_then(|v| v.iter().find(|(_, b)| b.id == m.next_batch_id - 1).map(|(_, b)| b.clone())) } else { None };
+            if open.is_some() || !live {
+                return Ok((m.clone(), slot, open));
+            }
+        }
+    }
+    let m = fresh_market(st, k).await?;
+    let slot = st.rpc.slot("confirmed").await?;
+    let open = client::open_batch(&st.rpc, k, &m, slot).await?;
+    Ok((m, slot, open))
+}
+
 async fn fresh_market(st: &Shared, k: &Pubkey) -> Result<Market, ApiError> {
     // Writes use fresh chain state, not the cache.
     client::market(&st.rpc, k).await?.ok_or_else(|| not_found("no such market"))
@@ -402,9 +432,7 @@ async fn fresh_market(st: &Shared, k: &Pubkey) -> Result<Market, ApiError> {
 
 pub async fn get_quote(State(st): State<Shared>, Query(q): Query<QuoteQ>) -> R {
     let k = key(&q.market)?;
-    let m = fresh_market(&st, &k).await?;
-    let slot = st.rpc.slot("confirmed").await?;
-    let open = client::open_batch(&st.rpc, &k, &m, slot).await?;
+    let (m, slot, open) = market_now(&st, &k).await?;
     let sd = side_code(&q.side)?;
     let sell = is_sell(q.action.as_deref())?;
     let quote = match (q.shares, q.budget) {
@@ -425,12 +453,7 @@ pub async fn positions(State(st): State<Shared>, Path(owner): Path<String>) -> R
         keys.push(pda::outcome_ata(&o, &m.yes_mint));
         keys.push(pda::outcome_ata(&o, &m.no_mint));
     }
-    let mut bals = vec![];
-    for chunk in keys.chunks(100) {
-        for a in st.rpc.multiple_accounts(chunk).await? {
-            bals.push(a.filter(|a| a.data.len() >= 72).map(|a| u64::from_le_bytes(a.data[64..72].try_into().unwrap())).unwrap_or(0));
-        }
-    }
+    let bals: Vec<u64> = st.wallet_cache.accounts(&st.rpc, &o, &keys).await?.into_iter().map(|a| token_amount(a.as_ref())).collect();
     let mut out = vec![];
     for (i, (k, m)) in markets.iter().enumerate() {
         let (yes, no) = (bals[2 * i], bals[2 * i + 1]);
@@ -452,11 +475,13 @@ pub async fn positions(State(st): State<Shared>, Path(owner): Path<String>) -> R
     // (unclaimed), and still waiting in an open batch (pending).
     let c = st.cache.read().await;
     let (unclaimed, pending) = own_orders(&c, &o);
+    let slot = c.slot;
+    drop(c);
     let usdc = match st.cfg.collateral_mint {
-        Some(mint) => client::token_balance(&st.rpc, &pda::ata(&o, &mint, &TOKEN_PROGRAM)).await.unwrap_or(0),
+        Some(mint) => st.wallet_cache.accounts(&st.rpc, &o, &[pda::ata(&o, &mint, &TOKEN_PROGRAM)]).await.map(|a| token_amount(a[0].as_ref())).unwrap_or(0),
         None => 0,
     };
-    Ok(Json(json!({"slot": c.slot, "owner": owner, "positions": out, "unclaimed": unclaimed, "pending": pending, "usdc": usdc})))
+    Ok(Json(json!({"slot": slot, "owner": owner, "positions": out, "unclaimed": unclaimed, "pending": pending, "usdc": usdc})))
 }
 
 /// A wallet's SOL and pUSDC, read with the gateway's own RPC: one `getMultipleAccounts`
@@ -469,10 +494,16 @@ pub async fn balances(State(st): State<Shared>, Path(owner): Path<String>) -> Re
     if let Some(mint) = st.cfg.collateral_mint {
         keys.push(pda::ata(&o, &mint, &TOKEN_PROGRAM));
     }
-    let slot = st.rpc.slot("confirmed").await.ok();
-    let accs = st.rpc.multiple_accounts(&keys).await?;
+    // The indexer's slot and the wallet cache: no RPC call unless the wallet did something.
+    let slot = Some(st.cache.read().await.slot).filter(|s| *s > 0);
+    let accs = st.wallet_cache.accounts(&st.rpc, &o, &keys).await?;
     let (sol, usdc) = wallet_balances(&accs);
     Ok(Json(json!({"owner": owner, "sol": sol, "usdc": usdc, "mint": st.cfg.collateral_mint.map(|m| m.to_string()), "slot": slot})))
+}
+
+/// An SPL token account's amount (offset 64); 0 when there's no account.
+fn token_amount(a: Option<&predicant_sdk::rpc::AccountData>) -> u64 {
+    a.filter(|a| a.data.len() >= 72).map(|a| u64::from_le_bytes(a.data[64..72].try_into().unwrap())).unwrap_or(0)
 }
 
 /// Lamports of the first account and the SPL token amount (offset 64) of the second.
@@ -532,12 +563,7 @@ pub async fn pnl(State(st): State<Shared>, Path(owner): Path<String>) -> R {
         keys.push(pda::outcome_ata(&o, &m.yes_mint));
         keys.push(pda::outcome_ata(&o, &m.no_mint));
     }
-    let mut bals = vec![];
-    for chunk in keys.chunks(100) {
-        for a in st.rpc.multiple_accounts(chunk).await? {
-            bals.push(a.filter(|a| a.data.len() >= 72).map(|a| u64::from_le_bytes(a.data[64..72].try_into().unwrap())).unwrap_or(0));
-        }
-    }
+    let bals: Vec<u64> = st.wallet_cache.accounts(&st.rpc, &o, &keys).await?.into_iter().map(|a| token_amount(a.as_ref())).collect();
     #[derive(Default)]
     struct Acc {
         yes: u128,
@@ -953,11 +979,9 @@ pub struct OrderBody {
 pub async fn build_order(st: &Shared, b: OrderBody) -> R {
     let owner = key(&b.owner)?;
     let mk = key(&b.market)?;
-    let m = fresh_market(st, &mk).await?;
+    let (m, slot, open) = market_now(st, &mk).await?;
     let sd = side_code(&b.side)?;
     let sell = is_sell(b.action.as_deref())?;
-    let slot = st.rpc.slot("confirmed").await?;
-    let open = client::open_batch(&st.rpc, &mk, &m, slot).await?;
     let slip = b.slippage_bps.unwrap_or(300);
     let q = match (b.shares, b.budget) {
         (Some(s), _) => quote::quote(&m, open.as_ref(), sd, !sell, s, slip),
@@ -1485,6 +1509,8 @@ async fn faucet_claim(st: &Shared, client: crate::limits::Client, b: &FaucetBody
     if sol_sent > 0 {
         crate::sol_drop::sent(st, &owner, &sent.signature).await;
     }
+    // The faucet doesn't go through the program, so the feed won't name this wallet.
+    st.wallet_cache.touch(&owner);
     Ok(Json(json!({
         "signature": sent.signature,
         "amount": amount,

@@ -7,7 +7,7 @@ import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { fetchNullableSwig, Swig } from "@swig-wallet/classic";
 import { ChainSource } from "../../../src/lib/chain";
 import { measureSlotSeconds, swigRefusal } from "../../../src/lib/mandate";
-import { countingFetch } from "./health";
+import { countingFetch, isLocalUrl } from "./health";
 
 /** Devnet's genesis hash: the swarm refuses to run anywhere else. */
 export const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
@@ -71,9 +71,10 @@ export class RpcIO implements ChainIO {
     v.catch(() => this.reads.get(key)?.v === v && this.reads.delete(key));
     return v;
   }
-  constructor(rpcUrl: string) {
+  /** `wsUrl`: where confirmations subscribe (needed when `rpcUrl` is the gateway's localhost endpoint, which has no WebSocket). */
+  constructor(rpcUrl: string, wsUrl?: string) {
     // Counted for the health page (RPC plans bill per call).
-    this.connection = new Connection(rpcUrl, { commitment: "confirmed", fetch: countingFetch() });
+    this.connection = new Connection(rpcUrl, { commitment: "confirmed", fetch: countingFetch(fetch, isLocalUrl(rpcUrl)), wsEndpoint: wsUrl });
     this.chain = new ChainSource(this.connection);
   }
   genesisHash() {

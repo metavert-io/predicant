@@ -65,13 +65,25 @@ forever() { # restart a part if it exits
   while true; do ( "$@" ) || true; sleep 5; done
 }
 
+# The gateway answers the bots' RPC reads from its own memory on localhost and passes the
+# rest on to PREDICANT_RPC, counting each part's calls (crates/predicant-gateway/src/
+# local_rpc.rs). bot_rpc <name> prints a part's RPC address; with PREDICANT_LOCAL_RPC=off the
+# bots use PREDICANT_RPC directly. Their fallback stays PREDICANT_RPC_FALLBACK, for when the
+# gateway is restarting.
+LOCAL_RPC="${PREDICANT_LOCAL_RPC:-127.0.0.1:8898}"
+export PREDICANT_LOCAL_RPC="$LOCAL_RPC"
+bot_rpc() {
+  if [ "$LOCAL_RPC" = off ] || [ -z "$LOCAL_RPC" ]; then echo "$PREDICANT_RPC"; else echo "http://$LOCAL_RPC/rpc/$1"; fi
+}
+
 # Market maker: its own user and key. PREDICANT_MM_CREATORS (optional) names the market
 # creators it quotes for.
 if [ -n "$MM_JSON" ] && [ "${RUN_MM:-1}" = "1" ]; then
   MD="$(home_of mm)"
   MM="$(write_key mm "$MD" mm "$MM_JSON")"
-  forever as mm PREDICANT_RPC PREDICANT_RPC_FALLBACK PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_MM_CREATORS PREDICANT_HEALTH_DIR -- \
-    predicant --keypair "$MM" mm --interval-ms "${MM_INTERVAL_MS:-30000}" &
+  ( PREDICANT_RPC="$(bot_rpc mm)"
+    forever as mm PREDICANT_RPC PREDICANT_RPC_FALLBACK PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_MM_CREATORS PREDICANT_HEALTH_DIR -- \
+      predicant --keypair "$MM" mm --interval-ms "${MM_INTERVAL_MS:-30000}" ) &
 fi
 MM_JSON=
 
@@ -126,8 +138,9 @@ if [ -n "$KEEPER_JSON" ]; then
   # (no RPC calls); it starts before the gateway and works on a timer until then.
   KEEPER_GW="${PREDICANT_BIND:-127.0.0.1:4881}"
   PREDICANT_GATEWAY="${PREDICANT_GATEWAY:-http://127.0.0.1:${KEEPER_GW##*:}}"
-  forever as keeper PREDICANT_RPC PREDICANT_RPC_FALLBACK PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_KEEPER_SPONSORS PREDICANT_HEALTH_DIR -- \
-    predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-3000}" &
+  ( PREDICANT_RPC="$(bot_rpc keeper)"
+    forever as keeper PREDICANT_RPC PREDICANT_RPC_FALLBACK PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_KEEPER_SPONSORS PREDICANT_HEALTH_DIR -- \
+      predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-3000}" ) &
 fi
 KEEPER_JSON=
 
@@ -154,7 +167,10 @@ if [ -n "$SW" ] && [ "${SWARM_ENABLE:-1}" != "0" ]; then
     SWARM_SEED="$SW"
     SWARM_GATEWAY_URL="${SWARM_GATEWAY_URL:-http://127.0.0.1:$GW_PORT}"
     SWARM_STATE_FILE="${SWARM_STATE_FILE:-$SD/swarm-state.json}"
-    forever as swarm SWARM_SEED SWARM_GATEWAY_URL SWARM_STATE_FILE SWARM_RPC_URL SWARM_ENABLE PREDICANT_RPC PREDICANT_HEALTH_DIR -- \
+    # Reads and sends through the gateway's localhost endpoint; its WebSocket (for
+    # confirmations) stays on PREDICANT_RPC, which the swarm derives SWARM_WS_URL from.
+    SWARM_RPC_URL="${SWARM_RPC_URL:-$(bot_rpc swarm)}"
+    forever as swarm SWARM_SEED SWARM_GATEWAY_URL SWARM_STATE_FILE SWARM_RPC_URL SWARM_WS_URL SWARM_ENABLE PREDICANT_RPC PREDICANT_HEALTH_DIR -- \
       node --no-deprecation /app/swarm.cjs run &
     unset SWARM_SEED
   else

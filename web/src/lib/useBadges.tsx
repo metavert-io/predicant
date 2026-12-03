@@ -12,6 +12,7 @@ import { config } from "./config";
 import { useData } from "./data";
 import { SendProgress, signAndSend, TxTiming } from "./send";
 import { useActor } from "./wallet";
+import { pollVisible } from "./visible";
 
 interface BadgesApi {
   view: BadgesView | null;
@@ -70,8 +71,8 @@ export function BadgesProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!owner) return;
     void load();
-    const t = setInterval(() => void load(), EVERY_MS);
-    return () => clearInterval(t);
+    const stopPoll = pollVisible(() => void load(), EVERY_MS);
+    return () => stopPoll();
   }, [owner, load]);
 
   const reload = useCallback(() => {

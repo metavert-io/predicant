@@ -14,6 +14,7 @@ import { Swig } from "@swig-wallet/classic";
 import BN from "bn.js";
 import { FailedTransactionMetadata, LiteSVM } from "litesvm";
 import { existsSync } from "node:fs";
+import { requireBuilt } from "./require-built";
 import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { ChainSource } from "../../src/lib/chain";
@@ -27,7 +28,7 @@ const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 export const PREDICANT_SO = process.env.PREDICANT_SO ?? here("../../../target/deploy/predicant.so");
 export const SWIG_SO = process.env.SWIG_SO ?? here("./fixtures/swig.so");
 /** Both programs are on disk; tests that need them are skipped otherwise. */
-export const programsReady = existsSync(PREDICANT_SO) && existsSync(SWIG_SO);
+export const programsReady = requireBuilt(existsSync(PREDICANT_SO) && existsSync(SWIG_SO), `${PREDICANT_SO} or ${SWIG_SO}`);
 
 export const USDC = 1_000_000n;
 
