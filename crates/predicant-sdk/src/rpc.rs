@@ -111,6 +111,23 @@ fn unix_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// Whether `url` is on this machine (the gateway's localhost endpoint).
+pub fn is_local(url: &str) -> bool {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    rest.starts_with("127.0.0.1") || rest.starts_with("localhost") || rest.starts_with("[::1]")
+}
+
+/// An RPC URL's WebSocket address: https → wss, http → ws, the rest unchanged.
+pub fn ws_url_of(url: &str) -> String {
+    if let Some(r) = url.strip_prefix("https://") {
+        format!("wss://{r}")
+    } else if let Some(r) = url.strip_prefix("http://") {
+        format!("ws://{r}")
+    } else {
+        url.to_string()
+    }
+}
+
 /// Errors that mean "this endpoint can't serve us now", not "this request is wrong".
 fn endpoint_failed(e: &RpcError) -> bool {
     matches!(e, RpcError::Transport(_) | RpcError::RateLimited { .. })
@@ -209,9 +226,45 @@ impl Rpc {
         Ok((status, bytes.to_vec()))
     }
 
+    /// Passes a raw JSON-RPC body on to the primary endpoint for another process
+    /// (the gateway's localhost endpoint), counting each call as `<label>><method>`.
+    /// Returns the upstream status and body unchanged.
+    pub async fn forward_as(&self, label: &str, body: &[u8]) -> Result<(u16, Vec<u8>), RpcError> {
+        let methods: Vec<String> = match serde_json::from_slice::<Value>(body) {
+            Ok(Value::Array(a)) => a.iter().map(|c| c.get("method").and_then(|m| m.as_str()).unwrap_or("?").to_string()).collect(),
+            Ok(v) => vec![v.get("method").and_then(|m| m.as_str()).unwrap_or("?").to_string()],
+            Err(_) => vec!["?".into()],
+        };
+        for m in &methods {
+            crate::health::record_call(&format!("{label}{}{m}", crate::health::FORWARD_SEP));
+        }
+        let resp = self
+            .http
+            .post(&self.url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_vec())
+            .send()
+            .await
+            .map_err(|e| RpcError::Transport(e.without_url().to_string()))?;
+        let status = resp.status().as_u16();
+        if status == 429 {
+            crate::health::record_limited();
+        }
+        let bytes = resp.bytes().await.map_err(|e| RpcError::Transport(e.without_url().to_string()))?;
+        Ok((status, bytes.to_vec()))
+    }
+
+    /// The primary endpoint's WebSocket address (https → wss, http → ws).
+    pub fn ws_url(&self) -> String {
+        ws_url_of(&self.url)
+    }
+
     async fn call_once(&self, url: &str, body: &Value) -> Result<Value, RpcError> {
         let method = body.get("method").and_then(|m| m.as_str()).unwrap_or("?");
-        if url == self.url {
+        if is_local(url) {
+            // The gateway's localhost endpoint: it counts what it passes on.
+            crate::health::record_call(&format!("{}{method}", crate::health::LOCAL_PREFIX));
+        } else if url == self.url {
             crate::health::record_call(method);
         } else {
             // Counted apart: the fallback isn't the plan being billed.
