@@ -6,16 +6,16 @@
 import { config } from "./config";
 import { feedById } from "./constants";
 import { fmtScaled, shortAddr } from "./format";
-import type { CmpName, MarketView, RuleKind, RuleView } from "./types";
+import type { CmpName, MarketView, RuleKind, RuleView, SourceView, WebRuleView } from "./types";
+import { bpsPercent, INVALID_GRACE_SECS, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceTestSymbol, priceTestWords, PRICE_SPACING_SECS, pythRule, testOf } from "./price";
+import { CMP_SYMBOL, CMP_WORDS, checkShort, fmtTimeUtc, hostOf, recognize, ruleSources, sourcesNeeded, webRuleSymbolic, webRuleText, webTitle } from "./webproof";
 
-export const CMP_SYMBOL: Record<CmpName, string> = { gte: "≥", gt: ">", lte: "≤", lt: "<" };
-export const CMP_WORDS: Record<CmpName, string> = { gte: "at or above", gt: "above", lte: "at or below", lt: "below" };
-const CMP_HOLD: Record<CmpName, string> = { gte: "at least", gt: "more than", lte: "at most", lt: "less than" };
+export { CMP_SYMBOL, CMP_WORDS, fmtTimeUtc };
+const CMP_HOLD: Record<CmpName, string> = { gte: "at least", gt: "more than", lte: "at most", lt: "less than", eq: "exactly", ne: "anything but" };
 
-export function fmtTimeUtc(ts: number): string {
-  const d = new Date(ts * 1000);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} UTC`;
+/** The web-proof fields of a rule view (the caller has checked rule_kind). */
+export function webRule(rule: RuleView): WebRuleView {
+  return rule as unknown as WebRuleView;
 }
 
 function shortWhen(ts: number): string {
@@ -39,9 +39,7 @@ export function tokenAmount(rule: RuleView, value: number): string {
   return `${(value / 10 ** dec).toLocaleString("en-US", { maximumFractionDigits: dec })}${sym}`;
 }
 
-function priceDisplay(rule: RuleView): string {
-  return rule.threshold_display ? String(rule.threshold_display) : fmtScaled(Number(rule.threshold ?? 0), Number(rule.expo ?? 0));
-}
+const expoOf = (rule: RuleView) => Number(rule.expo ?? 0);
 
 /** One-line title in the gateway's format, e.g. "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC". */
 export function title(kind: RuleKind, rule: RuleView, closeTs: number): string {
@@ -49,11 +47,13 @@ export function title(kind: RuleKind, rule: RuleView, closeTs: number): string {
   const cmp = (rule.cmp ?? "gte") as CmpName;
   switch (kind) {
     case "pyth_price":
-      return `${feedName(rule)} ${CMP_SYMBOL[cmp]} ${priceDisplay(rule)} at ${when}`;
+      return `${feedName(rule)} ${priceTestSymbol(testOf(rule), expoOf(rule))} at ${when}`;
     case "token_supply":
       return `Supply of ${String(rule.mint).slice(0, 8)}… ${CMP_SYMBOL[cmp]} ${rule.threshold} at ${when}`;
     case "token_balance":
       return `Balance of ${String(rule.account).slice(0, 8)}… ${CMP_SYMBOL[cmp]} ${rule.threshold} at ${when}`;
+    case "web_proof":
+      return webTitle(webRule(rule), closeTs);
     case "question":
       return String(rule.text ?? "");
   }
@@ -64,20 +64,71 @@ export function ruleText(kind: RuleKind, rule: RuleView, closeTs: number): strin
   const when = fmtTimeUtc(closeTs);
   const cmp = (rule.cmp ?? "gte") as CmpName;
   switch (kind) {
-    case "pyth_price":
+    case "pyth_price": {
+      const p = pythRule(rule);
       return (
-        `YES if the ${feedName(rule)} price is ${CMP_WORDS[cmp]} ${priceDisplay(rule)} in the first Pyth reading published at or after ${when}. ` +
-        `The reading must be verified on-chain by the Pyth receiver program, published no later than ${rule.max_delay_secs} seconds ` +
-        `after close, and have a confidence interval no wider than ${(Number(rule.max_conf_bps) / 100).toFixed(2)}% of the price. If several readings are ` +
-        `posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles ` +
-        `INVALID and every YES and NO token redeems for half.`
+        `YES if the ${feedName(rule)} price is ${priceTestWords(testOf(rule), expoOf(rule))} at ${when}, judged by the median of three Pyth readings: the feed's ` +
+        `first update published at or after close, ${PRICE_SPACING_SECS} seconds after and ${2 * PRICE_SPACING_SECS} seconds after. Each must be ` +
+        `verified on-chain by the Pyth receiver program, published no later than ${rule.max_delay_secs} seconds after close, and ` +
+        `have a confidence interval no wider than ${bpsPercent(Number(rule.max_conf_bps))}% of the price. Anyone may post a reading; if all three ` +
+        `haven't been posted ${INVALID_GRACE_SECS / 60} minutes after that window, the market settles INVALID and every YES and NO ` +
+        `token redeems for half. Before it opened, ${p.threshold} of its ${(p.witnesses ?? []).length} listed witnesses ` +
+        `showed that the token (Solana mint ${p.mint}) traded at least $${MIN_DAILY_VOLUME_USD} in the previous day and that its price ` +
+        `agreed with the feed to within ${MAX_PRICE_GAP_BPS / 100}%; the opening price is the verified Pyth reading recorded then.`
       );
+    }
     case "token_supply":
       return `YES if the total supply of SPL mint ${rule.mint} is ${CMP_WORDS[cmp]} ${rule.threshold} (base units) when it is first read on-chain at or after ${when}. Anyone can post the reading; the first one is final.`;
     case "token_balance":
       return `YES if SPL token account ${rule.account} holds ${CMP_WORDS[cmp]} ${rule.threshold} (base units) when it is first read on-chain at or after ${when}. Anyone can post the reading; the first one is final.`;
+    case "web_proof":
+      return webRuleText(webRule(rule), closeTs);
     case "question":
-      return `"${rule.text}" Source named by the creator: ${rule.source}. After ${when}, anyone may propose an outcome with a bond of ${rule.proposal_bond} base units. Anyone may dispute by doubling the bond; after two disputes the outcome goes to a staked commit–reveal vote in which INVALID is also a choice.`;
+      return `"${rule.text}" This kind of market (decided by votes) is retired. Nobody decides it: after ${when} it settles INVALID and every YES and NO token redeems for half.`;
+  }
+}
+
+/** The rule as a deterministic listing of exactly what code checks (same text as view::rule_symbolic). */
+export function ruleSymbolic(kind: RuleKind, rule: RuleView, closeTs: number, createdTs: number): string {
+  const close = fmtTimeUtc(closeTs);
+  const cmp = (rule.cmp ?? "gte") as CmpName;
+  switch (kind) {
+    case "pyth_price": {
+      const feed = rule.feed_id ? feedById(String(rule.feed_id))?.symbol ?? String(rule.feed_id) : "";
+      const p = pythRule(rule);
+      return [
+        "rule        pyth_price",
+        `feed        ${feed}`,
+        `mint        ${p.mint}`,
+        `open        ${p.threshold} of ${(p.witnesses ?? []).length} witnesses: 24h volume >= $${MIN_DAILY_VOLUME_USD} and price within ${bpsPercent(MAX_PRICE_GAP_BPS)}% of`,
+        "            a verified Pyth reading (<= 60s old), recorded as the opening price",
+        `reading     first PriceUpdateV2 with publish_time >= ${close}`,
+        `            and publish_time <= close + ${rule.max_delay_secs}s, verified by the Pyth receiver`,
+        `            conf <= ${bpsPercent(Number(rule.max_conf_bps))}% of price; earliest valid reading replaces later ones`,
+        `YES  iff    price ${priceTestSymbol(testOf(rule), expoOf(rule))}`,
+        `INVALID     if no valid reading is posted by close + ${rule.max_delay_secs}s + 600s`,
+      ].join("\n");
+    }
+    case "token_supply":
+      return [
+        "rule        token_supply",
+        `mint        ${rule.mint}`,
+        `reading     supply at the first observation at or after ${close}`,
+        "            (observation must be alone in its transaction; closed mint reads 0)",
+        `YES  iff    supply ${CMP_SYMBOL[cmp]} ${rule.threshold}`,
+      ].join("\n");
+    case "token_balance":
+      return [
+        "rule        token_balance",
+        `account     ${rule.account}`,
+        `reading     amount at the first observation at or after ${close}`,
+        "            (observation must be alone in its transaction; closed account reads 0)",
+        `YES  iff    amount ${CMP_SYMBOL[cmp]} ${rule.threshold}`,
+      ].join("\n");
+    case "web_proof":
+      return webRuleSymbolic(webRule(rule), closeTs, createdTs);
+    case "question":
+      return `rule        retired_question\nresult      INVALID after ${close} (every token pays 0.5)`;
   }
 }
 
@@ -90,7 +141,11 @@ export function headline(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts">)
     case "pyth_price": {
       const name = feedName(r);
       const usd = name.endsWith("/USD") ? "$" : "";
-      return `Will ${name} be ${CMP_WORDS[cmp]} ${usd}${priceDisplay(r)} on ${when}?`;
+      const t = testOf(r);
+      const e = expoOf(r);
+      if (t.type === "level") return `Will ${name} be ${CMP_WORDS[t.cmp]} ${usd}${fmtScaled(BigInt(t.level), e)} on ${when}?`;
+      if (t.type === "move") return `Will ${name} be at least ${bpsPercent(t.bps)}% ${t.bps > 0 ? "above" : "below"} its opening price on ${when}?`;
+      return `Will ${name} be at least ${usd}${fmtScaled(BigInt(t.low), e)} and below ${usd}${fmtScaled(BigInt(t.high), e)} on ${when}?`;
     }
     case "token_balance": {
       const who = `token account ${shortAddr(String(r.account))}`;
@@ -99,6 +154,18 @@ export function headline(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts">)
     case "token_supply": {
       const who = `token ${shortAddr(String(r.mint))}`;
       return `Will the supply of ${who} be ${CMP_HOLD[cmp]} ${tokenAmount(r, Number(r.threshold))} on ${when}?`;
+    }
+    case "web_proof": {
+      // The headline names the first listed source; the market page lists every one.
+      const w = webRule(r);
+      const first = ruleSources(w)[0];
+      if (!first) return `Web market closing ${when}`;
+      const known = recognize({ url: first.url, check: first.check, mode: w.mode });
+      if (known) return known.headline(when);
+      if (first.check.type === "text_contains") {
+        return w.mode === "before_deadline" ? `Will ${hostOf(first.url)} show “${first.check.text}” before ${when}?` : `Does ${hostOf(first.url)} show “${first.check.text}” in its final record?`;
+      }
+      return `${hostOf(first.url)}: ${checkShort(first.check)}${w.mode === "before_deadline" ? ` before ${when}` : ""}?`;
     }
     case "question": {
       const t = String(r.text ?? "").trim();
@@ -111,23 +178,56 @@ export const KIND_LABEL: Record<RuleKind, string> = {
   pyth_price: "Price",
   token_balance: "Wallet balance",
   token_supply: "Token supply",
-  question: "Question",
+  web_proof: "Web proof",
+  question: "Retired question",
 };
 
 export function isCollateral(mint: string): boolean {
   return !!config.collateralMint && config.collateralMint === mint;
 }
 
-/** Who and what decides the market, in a sentence. */
+/** Every source a web market reads (empty for other kinds). */
+export function sourcesOf(m: Pick<MarketView, "rule_kind" | "rule">): SourceView[] {
+  return m.rule_kind === "web_proof" ? ruleSources(webRule(m.rule)) : [];
+}
+
+/** The sources in a few words for a card: "statsapi.mlb.com + site.api.espn.com (all agree)". */
+export function sourcesLabel(m: Pick<MarketView, "rule_kind" | "rule">): string {
+  const list = sourcesOf(m);
+  if (list.length <= 1) return list[0]?.host ?? "";
+  const need = sourcesNeeded(webRule(m.rule));
+  const hosts = [...new Set(list.map((x) => x.host))].join(" + ");
+  return `${hosts} (${need === list.length ? "all agree" : need === 1 ? "any one" : `${need} of ${list.length}`})`;
+}
+
+/** What the outcome follows from, in a sentence. */
 export function sourceLine(m: MarketView): string {
   switch (m.rule_kind) {
-    case "pyth_price":
-      return `The ${feedName(m.rule)} price from Pyth, verified on Solana by the Pyth receiver program.`;
+    case "pyth_price": {
+      const p = pythRule(m.rule);
+      const n = (p.witnesses ?? []).length;
+      return `The ${feedName(m.rule)} price from Pyth, verified on Solana by the Pyth receiver program. Before it opened, ${p.threshold} of ${n} listed witnesses showed the token trades at least $50M a day and that its price agreed with Pyth.`;
+    }
     case "token_balance":
-      return "The token account's balance, read straight from Solana at or after close.";
+      return "The token account's balance, read straight from Solana at or after close. (Balance markets are retired: no new ones can be created.)";
     case "token_supply":
-      return "The token's total supply, read straight from Solana at or after close.";
+      return "The token's total supply, read straight from Solana at or after close. (Supply markets are retired: no new ones can be created.)";
+    case "web_proof": {
+      const w = webRule(m.rule);
+      const sources = ruleSources(w);
+      const need = sourcesNeeded(w);
+      const hosts = sources.map((x) => x.host).join(sources.length === 2 ? " and " : ", ");
+      const agree =
+        sources.length === 1
+          ? ""
+          : need === sources.length
+            ? `, on each of the ${sources.length} sources`
+            : need === 1
+              ? `, on any one of the ${sources.length} sources`
+              : `, on ${need} of the ${sources.length} sources`;
+      return `The signed readings of ${hosts} by the ${w.witnesses.length} witnesses listed when the market was created: ${w.threshold} must agree${agree}. The program checks every signature; no one adjudicates.`;
+    }
     case "question":
-      return `People with money at stake. The creator named ${m.rule.source ? `“${m.rule.source}”` : "no source"} as the place to check.`;
+      return "No reading: question markets decided by votes are retired. This one settles INVALID after close, and every token pays half.";
   }
 }

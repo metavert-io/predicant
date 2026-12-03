@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 486" width="720" height="486" role="img" aria-label="A market's life, from creation to redemption">
+<title>A market's life, from creation to redemption</title>
+<defs>
+<marker id="a-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#8f8a84"/></marker>
+<marker id="a-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#c9a45a"/></marker>
+<marker id="a-y" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#63c792"/></marker>
+<marker id="a-n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#ec8a76"/></marker>
+<marker id="a-s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#cdc9c4"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="719" height="485" rx="14" fill="#181512" stroke="#3a3530"/>
+<text x="24" y="40" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="600" fill="#ffffff" text-anchor="start">A market's life</text>
+<line x1="50" y1="82" x2="50" y2="432" stroke="#57514a" stroke-width="2"/>
+<circle cx="50" cy="82" r="8" fill="#181512" stroke="#cdc9c4" stroke-width="2"/>
+<text x="74" y="87" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Create</text>
+<text x="250" y="87" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">The creator funds the subsidy; the most it can lose is fixed now.</text>
+<circle cx="50" cy="132" r="8" fill="#181512" stroke="#c9a45a" stroke-width="2" stroke-dasharray="3 3"/>
+<text x="74" y="137" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Opening checks</text>
+<text x="250" y="137" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">Price markets only: a listed feed, $50M a day, a plausible opening price.</text>
+<circle cx="50" cy="182" r="8" fill="#181512" stroke="#cdc9c4" stroke-width="2"/>
+<text x="74" y="187" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Trading</text>
+<text x="250" y="187" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">Orders collect in batches and clear at one price every few seconds.</text>
+<circle cx="50" cy="232" r="8" fill="#181512" stroke="#cdc9c4" stroke-width="2"/>
+<text x="74" y="237" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Close</text>
+<text x="250" y="237" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">Orders stop just before; the rule's moment arrives.</text>
+<circle cx="50" cy="282" r="8" fill="#c9a45a" stroke="#c9a45a" stroke-width="2"/>
+<text x="74" y="287" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Evidence</text>
+<text x="250" y="287" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">The median of three Pyth readings, or n − f witness readings per source.</text>
+<circle cx="50" cy="332" r="8" fill="#c9a45a" stroke="#c9a45a" stroke-width="2"/>
+<text x="74" y="337" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Challenge window</text>
+<text x="250" y="337" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">f + 1 opposite readings around the claim void it.</text>
+<circle cx="50" cy="382" r="8" fill="#181512" stroke="#cdc9c4" stroke-width="2"/>
+<text x="74" y="387" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Settle</text>
+<rect x="250" y="370" width="44.18" height="26" rx="13.0" fill="#63c792" fill-opacity="0.16" stroke="#63c792" stroke-width="1.2"/>
+<text x="272.09" y="386" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#63c792" text-anchor="middle">YES</text>
+<rect x="306.18" y="370" width="36.120000000000005" height="26" rx="13.0" fill="#ec8a76" fill-opacity="0.16" stroke="#ec8a76" stroke-width="1.2"/>
+<text x="324.24" y="386" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#ec8a76" text-anchor="middle">NO</text>
+<rect x="354.3" y="370" width="76.42" height="26" rx="13.0" fill="#c9a45a" fill-opacity="0.16" stroke="#c9a45a" stroke-width="1.2"/>
+<text x="392.51" y="386" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#c9a45a" text-anchor="middle">INVALID</text>
+<text x="446.72" y="387" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#8f8a84" text-anchor="start">by the rule, from the evidence alone</text>
+<circle cx="50" cy="432" r="8" fill="#181512" stroke="#cdc9c4" stroke-width="2"/>
+<text x="74" y="437" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Redeem</text>
+<text x="250" y="437" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">Winning shares pay 1; after INVALID every share pays 0.5.</text>
+<text x="250" y="468" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#8f8a84" text-anchor="start" font-style="italic">Dashed: only some markets have this step.</text>
+</svg>

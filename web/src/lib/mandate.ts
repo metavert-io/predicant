@@ -227,8 +227,8 @@ interface OwnerSig {
 }
 
 /** Add a mandate role (owner approves once). The agent's key is approved next, with approveAgentIxs. */
-export async function addMandateIxs(swig: Swig, args: OwnerSig & { ownerPublicKey: Uint8Array; mint: PublicKey; budget: bigint; maxDurationSlots: bigint }) {
-  return getAddAuthorityInstructions(swig, OWNER_ROLE_ID, createSecp256r1SessionAuthorityInfo(args.ownerPublicKey, args.maxDurationSlots), mandateActions({ mint: args.mint, budget: args.budget }), {
+export async function addMandateIxs(swig: Swig, args: OwnerSig & { ownerPublicKey: Uint8Array; mint: PublicKey; budget: bigint; maxDurationSlots: bigint; solAllowance?: bigint }) {
+  return getAddAuthorityInstructions(swig, OWNER_ROLE_ID, createSecp256r1SessionAuthorityInfo(args.ownerPublicKey, args.maxDurationSlots), mandateActions({ mint: args.mint, budget: args.budget, solAllowance: args.solAllowance }), {
     payer: args.payer,
     signingFn: args.signingFn,
     currentSlot: args.currentSlot,

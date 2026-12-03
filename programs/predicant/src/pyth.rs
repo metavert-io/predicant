@@ -17,6 +17,8 @@ pub struct PriceReading {
     pub conf: u64,
     pub expo: i32,
     pub publish_time: i64,
+    /// Publish time of the feed's previous update.
+    pub prev_publish_time: i64,
 }
 
 pub fn read_price_update(info: &AccountInfo) -> Result<PriceReading> {
@@ -34,7 +36,7 @@ pub fn parse_price_update(data: &[u8]) -> Result<PriceReading> {
         1 => o += 1,
         _ => return err!(PredicantError::BadPriceUpdate),
     }
-    require!(data.len() >= o + 32 + 8 + 8 + 4 + 8, PredicantError::BadPriceUpdate);
+    require!(data.len() >= o + 32 + 8 + 8 + 4 + 8 + 8, PredicantError::BadPriceUpdate);
     let mut feed_id = [0u8; 32];
     feed_id.copy_from_slice(&data[o..o + 32]);
     o += 32;
@@ -45,7 +47,9 @@ pub fn parse_price_update(data: &[u8]) -> Result<PriceReading> {
     let expo = i32::from_le_bytes(data[o..o + 4].try_into().unwrap());
     o += 4;
     let publish_time = i64::from_le_bytes(data[o..o + 8].try_into().unwrap());
-    Ok(PriceReading { feed_id, price, conf, expo, publish_time })
+    o += 8;
+    let prev_publish_time = i64::from_le_bytes(data[o..o + 8].try_into().unwrap());
+    Ok(PriceReading { feed_id, price, conf, expo, publish_time, prev_publish_time })
 }
 
 /// Build a PriceUpdateV2 account body (for tests and local simulation).
@@ -59,7 +63,7 @@ pub fn encode_price_update(write_authority: &Pubkey, r: &PriceReading, posted_sl
     v.extend_from_slice(&r.conf.to_le_bytes());
     v.extend_from_slice(&r.expo.to_le_bytes());
     v.extend_from_slice(&r.publish_time.to_le_bytes());
-    v.extend_from_slice(&(r.publish_time - 1).to_le_bytes()); // prev_publish_time
+    v.extend_from_slice(&r.prev_publish_time.to_le_bytes());
     v.extend_from_slice(&r.price.to_le_bytes()); // ema_price
     v.extend_from_slice(&r.conf.to_le_bytes()); // ema_conf
     v.extend_from_slice(&posted_slot.to_le_bytes());

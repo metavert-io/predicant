@@ -1,0 +1,6 @@
+{
+ "properties": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/MFL/105,51/forecast/hourly",
+  "gridId": "MFL"
+ }
+}

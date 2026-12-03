@@ -1,0 +1,1535 @@
+{
+  "codes": [
+    "retired_question",
+    "controllable_outcome",
+    "single_witness",
+    "no_fault_tolerance",
+    "one_controller_decides",
+    "one_controller_can_void",
+    "creator_runs_witness",
+    "witness_slashed",
+    "witness_unregistered",
+    "small_witness_stake",
+    "single_source",
+    "any_one_source",
+    "text_check",
+    "short_match_text",
+    "before_deadline",
+    "no_observe_after",
+    "short_challenge_window",
+    "short_grace",
+    "unknown_feed",
+    "wide_confidence",
+    "late_reading_allowed",
+    "volume_check_no_tolerance",
+    "price_single_moment",
+    "high_fee",
+    "collateral_not_stablecoin",
+    "thin_liquidity"
+  ],
+  "vectors": [
+    {
+      "expected": [],
+      "market": {
+        "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "b": 100000000,
+        "batch_slots": 10,
+        "challenge_slots": 3000,
+        "clear_budget": 0,
+        "clear_reward": 0,
+        "close_ts": 1799000000,
+        "collateral_decimals": 6,
+        "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+        "collateral_program": "11111111111111111111111111111111",
+        "created_ts": 1798900000,
+        "creator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+        "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "fee_bps": 200,
+        "initial_price_bps": 5000,
+        "keeper_bounty": 0,
+        "max_vault": null,
+        "next_batch_id": 0,
+        "next_to_clear": 0,
+        "no_mint": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+        "obs_first_fetched": 0,
+        "observation": null,
+        "open_batch": null,
+        "opened": true,
+        "order_fee": 0,
+        "outcome": "none",
+        "price_yes": 0.5,
+        "q_no": "0",
+        "q_yes": "0",
+        "retired": false,
+        "rule": {
+          "challenge_threshold": 2,
+          "check": {
+            "guard": {
+              "equals": "\"Final\"",
+              "select": {
+                "pointer": "/status",
+                "type": "pointer"
+              }
+            },
+            "select": {
+              "pointer": "/winner",
+              "type": "pointer"
+            },
+            "test": {
+              "type": "equals",
+              "value": "\"BOS\""
+            },
+            "type": "json"
+          },
+          "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+          "fault_tolerance": 1,
+          "grace_secs": 86400,
+          "host": "statsapi.example.org",
+          "kind": "web_proof",
+          "max_age_secs": 300,
+          "mode": "final_result",
+          "observe_after": 1799000500,
+          "sources": [
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "statsapi.example.org",
+              "url": "https://statsapi.example.org/game/1"
+            },
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "scores.example.net",
+              "url": "https://scores.example.net/game/1"
+            }
+          ],
+          "sources_needed": 2,
+          "threshold": 3,
+          "url": "https://statsapi.example.org/game/1",
+          "witnesses": [
+            "0x0101010101010101010101010101010101010101",
+            "0x0202020202020202020202020202020202020202",
+            "0x0303030303030303030303030303030303030303",
+            "0x0404040404040404040404040404040404040404"
+          ]
+        },
+        "rule_kind": "web_proof",
+        "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-03 18:21:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-03 18:21:40 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
+        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
+        "slot": 1,
+        "status": "trading",
+        "subsidy": 69314718,
+        "title": "statsapi.example.org — /winner = \"BOS\" by 2027-01-03 18:13:20 UTC (and 1 more source)",
+        "trades": 0,
+        "trading_end": 1798999980,
+        "vault_balance": 50000000,
+        "volume": 0,
+        "witness_budget": 0,
+        "witness_fee": 0,
+        "yes_mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY"
+      },
+      "name": "good web market",
+      "sol_price": 150.0,
+      "witnesses": [
+        {
+          "active": true,
+          "address": "0x0101010101010101010101010101010101010101",
+          "endpoint": "https://w1.example.net/witness/1",
+          "name": "w1",
+          "operator": "2RJD1KnDRGEkvuFfAGrJ7PD28LRE9LRDjZznDywagzmr",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        },
+        {
+          "active": true,
+          "address": "0x0202020202020202020202020202020202020202",
+          "endpoint": "https://w2.example.net/witness/2",
+          "name": "w2",
+          "operator": "2VDW9dFE1ZXz4zWAbaBDQFynNVdRpQ73HyfSHMzBSL6Z",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        },
+        {
+          "active": true,
+          "address": "0x0303030303030303030303030303030303030303",
+          "endpoint": "https://w3.example.net/witness/3",
+          "name": "w3",
+          "operator": "2Z8oHviEbrqDD5kg2sW8h8kYceqdVTnrrPL6Lk2nBfRG",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        },
+        {
+          "active": true,
+          "address": "0x0404040404040404040404040404040404040404",
+          "endpoint": "https://w4.example.net/witness/4",
+          "name": "w4",
+          "operator": "2d46SEBFCA8SMB1BUAq3z1XJrp3qAXUgQnzkQ85Nvzjy",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        }
+      ]
+    },
+    {
+      "expected": [
+        {
+          "code": "one_controller_decides",
+          "severity": "serious",
+          "text": "4 of the 4 witnesses share one operator or one server, enough to settle this market on their own."
+        },
+        {
+          "code": "witness_slashed",
+          "severity": "serious",
+          "text": "A listed witness was caught signing contradictory readings. Those readings no longer count, which leaves fewer witnesses to settle the market."
+        },
+        {
+          "code": "creator_runs_witness",
+          "severity": "caution",
+          "text": "The market's creator runs 1 of its 4 witnesses. A creator who also trades has a reason to sign a convenient result."
+        }
+      ],
+      "market": {
+        "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "b": 100000000,
+        "batch_slots": 10,
+        "challenge_slots": 3000,
+        "clear_budget": 0,
+        "clear_reward": 0,
+        "close_ts": 1799000000,
+        "collateral_decimals": 6,
+        "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+        "collateral_program": "11111111111111111111111111111111",
+        "created_ts": 1798900000,
+        "creator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+        "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "fee_bps": 200,
+        "initial_price_bps": 5000,
+        "keeper_bounty": 0,
+        "max_vault": null,
+        "next_batch_id": 0,
+        "next_to_clear": 0,
+        "no_mint": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+        "obs_first_fetched": 0,
+        "observation": null,
+        "open_batch": null,
+        "opened": true,
+        "order_fee": 0,
+        "outcome": "none",
+        "price_yes": 0.5,
+        "q_no": "0",
+        "q_yes": "0",
+        "retired": false,
+        "rule": {
+          "challenge_threshold": 2,
+          "check": {
+            "guard": {
+              "equals": "\"Final\"",
+              "select": {
+                "pointer": "/status",
+                "type": "pointer"
+              }
+            },
+            "select": {
+              "pointer": "/winner",
+              "type": "pointer"
+            },
+            "test": {
+              "type": "equals",
+              "value": "\"BOS\""
+            },
+            "type": "json"
+          },
+          "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+          "fault_tolerance": 1,
+          "grace_secs": 86400,
+          "host": "statsapi.example.org",
+          "kind": "web_proof",
+          "max_age_secs": 300,
+          "mode": "final_result",
+          "observe_after": 1799000500,
+          "sources": [
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "statsapi.example.org",
+              "url": "https://statsapi.example.org/game/1"
+            },
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "scores.example.net",
+              "url": "https://scores.example.net/game/1"
+            }
+          ],
+          "sources_needed": 2,
+          "threshold": 3,
+          "url": "https://statsapi.example.org/game/1",
+          "witnesses": [
+            "0x0101010101010101010101010101010101010101",
+            "0x0202020202020202020202020202020202020202",
+            "0x0303030303030303030303030303030303030303",
+            "0x0404040404040404040404040404040404040404"
+          ]
+        },
+        "rule_kind": "web_proof",
+        "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-03 18:21:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-03 18:21:40 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
+        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
+        "slot": 1,
+        "status": "trading",
+        "subsidy": 69314718,
+        "title": "statsapi.example.org — /winner = \"BOS\" by 2027-01-03 18:13:20 UTC (and 1 more source)",
+        "trades": 0,
+        "trading_end": 1798999980,
+        "vault_balance": 900000000,
+        "volume": 0,
+        "witness_budget": 0,
+        "witness_fee": 0,
+        "yes_mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY"
+      },
+      "name": "devnet-style shared operator",
+      "sol_price": 150.0,
+      "witnesses": [
+        {
+          "active": true,
+          "address": "0x0101010101010101010101010101010101010101",
+          "endpoint": "https://witness.example.net/witness/1",
+          "name": "w1",
+          "operator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        },
+        {
+          "active": true,
+          "address": "0x0202020202020202020202020202020202020202",
+          "endpoint": "https://witness.example.net/witness/2",
+          "name": "w2",
+          "operator": "3hkpj3dQevt4ad1JSx3ke1sWmMR3wYToMKfFLCnxtKuH",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        },
+        {
+          "active": false,
+          "address": "0x0303030303030303030303030303030303030303",
+          "endpoint": "https://witness.example.net/witness/3",
+          "name": "w3",
+          "operator": "3hkpj3dQevt4ad1JSx3ke1sWmMR3wYToMKfFLCnxtKuH",
+          "slashed": true,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        },
+        {
+          "active": true,
+          "address": "0x0404040404040404040404040404040404040404",
+          "endpoint": "https://witness.example.net/witness/4",
+          "name": "w4",
+          "operator": "3hkpj3dQevt4ad1JSx3ke1sWmMR3wYToMKfFLCnxtKuH",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        }
+      ]
+    },
+    {
+      "expected": [
+        {
+          "code": "one_controller_can_void",
+          "severity": "caution",
+          "text": "2 of the 4 witnesses share one operator or one server. That is enough to void the market (every token then pays half) or stall it, though not to choose the outcome."
+        },
+        {
+          "code": "witness_unregistered",
+          "severity": "caution",
+          "text": "A listed witness is no longer registered, so fewer witnesses can sign for this market."
+        },
+        {
+          "code": "small_witness_stake",
+          "severity": "caution",
+          "text": "The witnesses needed to settle this market have staked less than the market holds. Stake is only lost for signing contradictory readings, so treat it as a small deterrent, not insurance."
+        }
+      ],
+      "market": {
+        "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "b": 100000000,
+        "batch_slots": 10,
+        "challenge_slots": 3000,
+        "clear_budget": 0,
+        "clear_reward": 0,
+        "close_ts": 1799000000,
+        "collateral_decimals": 6,
+        "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+        "collateral_program": "11111111111111111111111111111111",
+        "created_ts": 1798900000,
+        "creator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+        "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "fee_bps": 200,
+        "initial_price_bps": 5000,
+        "keeper_bounty": 0,
+        "max_vault": null,
+        "next_batch_id": 0,
+        "next_to_clear": 0,
+        "no_mint": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+        "obs_first_fetched": 0,
+        "observation": null,
+        "open_batch": null,
+        "opened": true,
+        "order_fee": 0,
+        "outcome": "none",
+        "price_yes": 0.5,
+        "q_no": "0",
+        "q_yes": "0",
+        "retired": false,
+        "rule": {
+          "challenge_threshold": 2,
+          "check": {
+            "guard": {
+              "equals": "\"Final\"",
+              "select": {
+                "pointer": "/status",
+                "type": "pointer"
+              }
+            },
+            "select": {
+              "pointer": "/winner",
+              "type": "pointer"
+            },
+            "test": {
+              "type": "equals",
+              "value": "\"BOS\""
+            },
+            "type": "json"
+          },
+          "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+          "fault_tolerance": 1,
+          "grace_secs": 86400,
+          "host": "statsapi.example.org",
+          "kind": "web_proof",
+          "max_age_secs": 300,
+          "mode": "final_result",
+          "observe_after": 1799000500,
+          "sources": [
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "statsapi.example.org",
+              "url": "https://statsapi.example.org/game/1"
+            },
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "scores.example.net",
+              "url": "https://scores.example.net/game/1"
+            }
+          ],
+          "sources_needed": 2,
+          "threshold": 3,
+          "url": "https://statsapi.example.org/game/1",
+          "witnesses": [
+            "0x0101010101010101010101010101010101010101",
+            "0x0202020202020202020202020202020202020202",
+            "0x0303030303030303030303030303030303030303",
+            "0x0404040404040404040404040404040404040404"
+          ]
+        },
+        "rule_kind": "web_proof",
+        "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-03 18:21:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-03 18:21:40 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
+        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
+        "slot": 1,
+        "status": "trading",
+        "subsidy": 69314718,
+        "title": "statsapi.example.org — /winner = \"BOS\" by 2027-01-03 18:13:20 UTC (and 1 more source)",
+        "trades": 0,
+        "trading_end": 1798999980,
+        "vault_balance": 10000000000,
+        "volume": 0,
+        "witness_budget": 0,
+        "witness_fee": 0,
+        "yes_mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY"
+      },
+      "name": "two on one server, one unregistered",
+      "sol_price": 80.5,
+      "witnesses": [
+        {
+          "active": true,
+          "address": "0x0101010101010101010101010101010101010101",
+          "endpoint": "https://w1.example.net/witness/1",
+          "name": "w1",
+          "operator": "2RJD1KnDRGEkvuFfAGrJ7PD28LRE9LRDjZznDywagzmr",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        },
+        {
+          "active": true,
+          "address": "0x0202020202020202020202020202020202020202",
+          "endpoint": "https://W1.example.net:443/witness/2",
+          "name": "w2",
+          "operator": "2VDW9dFE1ZXz4zWAbaBDQFynNVdRpQ73HyfSHMzBSL6Z",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        },
+        {
+          "active": true,
+          "address": "0x0303030303030303030303030303030303030303",
+          "endpoint": "https://w3.example.net/witness/3",
+          "name": "w3",
+          "operator": "2Z8oHviEbrqDD5kg2sW8h8kYceqdVTnrrPL6Lk2nBfRG",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        }
+      ]
+    },
+    {
+      "expected": [
+        {
+          "code": "no_fault_tolerance",
+          "severity": "serious",
+          "text": "All 3 listed witnesses have to sign, so there is no room for a faulty one: any single witness can stall the market or void it (every token then pays half)."
+        },
+        {
+          "code": "text_check",
+          "severity": "caution",
+          "text": "It is decided by looking for words on a web page. Wording and layout change more often than data feeds, so a real result can be missed or misread."
+        },
+        {
+          "code": "short_match_text",
+          "severity": "caution",
+          "text": "The text it looks for (\"W\") is very short, so it could appear on the page by accident."
+        },
+        {
+          "code": "before_deadline",
+          "severity": "caution",
+          "text": "It settles YES if the page shows the result at any moment before close, even briefly. A page that is edited, wrong for a while or changed back can still settle it YES, and a YES claim can't be challenged."
+        },
+        {
+          "code": "short_challenge_window",
+          "severity": "caution",
+          "text": "After evidence is posted there are only about 2 minutes to contradict it, so witnesses who disagree have to act fast."
+        },
+        {
+          "code": "short_grace",
+          "severity": "info",
+          "text": "If the page can't be read for 30 minutes after close, the market settles INVALID and every token pays half."
+        }
+      ],
+      "market": {
+        "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "b": 100000000,
+        "batch_slots": 10,
+        "challenge_slots": 600,
+        "clear_budget": 0,
+        "clear_reward": 0,
+        "close_ts": 1799000000,
+        "collateral_decimals": 6,
+        "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+        "collateral_program": "11111111111111111111111111111111",
+        "created_ts": 1798900000,
+        "creator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+        "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "fee_bps": 200,
+        "initial_price_bps": 5000,
+        "keeper_bounty": 0,
+        "max_vault": null,
+        "next_batch_id": 0,
+        "next_to_clear": 0,
+        "no_mint": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+        "obs_first_fetched": 0,
+        "observation": null,
+        "open_batch": null,
+        "opened": true,
+        "order_fee": 0,
+        "outcome": "none",
+        "price_yes": 0.5,
+        "q_no": "0",
+        "q_yes": "0",
+        "retired": false,
+        "rule": {
+          "challenge_threshold": 1,
+          "check": {
+            "case_insensitive": true,
+            "marker": "Box score",
+            "text": "W",
+            "type": "text_contains",
+            "visible": true
+          },
+          "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count",
+          "fault_tolerance": 0,
+          "grace_secs": 1800,
+          "host": "statsapi.example.org",
+          "kind": "web_proof",
+          "max_age_secs": 300,
+          "mode": "before_deadline",
+          "observe_after": 0,
+          "sources": [
+            {
+              "check": {
+                "case_insensitive": true,
+                "marker": "Box score",
+                "text": "W",
+                "type": "text_contains",
+                "visible": true
+              },
+              "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count",
+              "host": "statsapi.example.org",
+              "url": "https://statsapi.example.org/game/1"
+            },
+            {
+              "check": {
+                "case_insensitive": true,
+                "marker": "Box score",
+                "text": "W",
+                "type": "text_contains",
+                "visible": true
+              },
+              "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count",
+              "host": "scores.example.net",
+              "url": "https://scores.example.net/game/1"
+            }
+          ],
+          "sources_needed": 2,
+          "threshold": 3,
+          "url": "https://statsapi.example.org/game/1",
+          "witnesses": [
+            "0x0101010101010101010101010101010101010101",
+            "0x0202020202020202020202020202020202020202",
+            "0x0303030303030303030303030303030303030303"
+          ]
+        },
+        "rule_kind": "web_proof",
+        "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and lowercase(visible_text(body)) contains \"Box score\"\ncheck       lowercase(visible_text(body)) contains \"W\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and lowercase(visible_text(body)) contains \"Box score\"\ncheck       lowercase(visible_text(body)) contains \"W\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 3, tolerates f = 0 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\nfreshness   posted_at - fetched_at <= 300s\nmode        before_deadline\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings), fetched in [2027-01-02 14:26:40 UTC, 2027-01-03 18:13:20 UTC)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings), fetched >= 2027-01-03 18:13:20 UTC,\n            posted in [close + 300s, close + 1800s]\nchallenge   against YES: none (its readings show the check held at that moment)\n            against NO:  >= 1 (f + 1) witnesses sign check == true on any listed source,\n            fetched in [2027-01-02 14:26:40 UTC, 2027-01-03 18:13:20 UTC), during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 1800s",
+        "rule_text": "YES if 3 of these 3 registered witnesses sign that, before 2027-01-03 18:13:20 UTC, fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count; (2) https://scores.example.net/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count. NO if 3 sign that it did not, on each of these 2 sources, fetched after 2027-01-03 18:13:20 UTC and posted within 30 minutes of it. Readings must be posted within 300 seconds of being fetched. Every listed witness must sign, so the market trusts all 3 of them; any one dissenting reading voids it. A YES claim can't be challenged: its readings already show the check held at that moment, and a later or different reading can't undo that. Against a NO claim, 1 listed witnesses who saw the check hold on any listed source before 2027-01-03 18:13:20 UTC settle the market INVALID during the challenge window; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303.",
+        "slot": 1,
+        "status": "trading",
+        "subsidy": 69314718,
+        "title": "statsapi.example.org — page shows \"W\" by 2027-01-03 18:13:20 UTC (and 1 more source)",
+        "trades": 0,
+        "trading_end": 1798999980,
+        "vault_balance": 0,
+        "volume": 0,
+        "witness_budget": 0,
+        "witness_fee": 0,
+        "yes_mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY"
+      },
+      "name": "fragile text, before deadline, no records",
+      "sol_price": null,
+      "witnesses": null
+    },
+    {
+      "expected": [
+        {
+          "code": "single_witness",
+          "severity": "serious",
+          "text": "One witness decides this market alone. If it is wrong, offline or dishonest, nothing can stop it."
+        },
+        {
+          "code": "text_check",
+          "severity": "caution",
+          "text": "It is decided by looking for words on a web page. Wording and layout change more often than data feeds, so a real result can be missed or misread."
+        },
+        {
+          "code": "no_observe_after",
+          "severity": "caution",
+          "text": "Readings count from the moment the market opened, so it relies on \"FINAL\" appearing on the page only once the result is final."
+        },
+        {
+          "code": "short_challenge_window",
+          "severity": "caution",
+          "text": "After evidence is posted there is less than a minute to contradict it, so witnesses who disagree have to act fast."
+        }
+      ],
+      "market": {
+        "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "b": 100000000,
+        "batch_slots": 10,
+        "challenge_slots": 150,
+        "clear_budget": 0,
+        "clear_reward": 0,
+        "close_ts": 1799000000,
+        "collateral_decimals": 6,
+        "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+        "collateral_program": "11111111111111111111111111111111",
+        "created_ts": 1798900000,
+        "creator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+        "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "fee_bps": 200,
+        "initial_price_bps": 5000,
+        "keeper_bounty": 0,
+        "max_vault": null,
+        "next_batch_id": 0,
+        "next_to_clear": 0,
+        "no_mint": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+        "obs_first_fetched": 0,
+        "observation": null,
+        "open_batch": null,
+        "opened": true,
+        "order_fee": 0,
+        "outcome": "none",
+        "price_yes": 0.5,
+        "q_no": "0",
+        "q_yes": "0",
+        "retired": false,
+        "rule": {
+          "challenge_threshold": 1,
+          "check": {
+            "case_insensitive": false,
+            "marker": "FINAL",
+            "text": "Final score",
+            "type": "text_contains",
+            "visible": true
+          },
+          "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count",
+          "fault_tolerance": 0,
+          "grace_secs": 86400,
+          "host": "statsapi.example.org",
+          "kind": "web_proof",
+          "max_age_secs": 300,
+          "mode": "final_result",
+          "observe_after": 0,
+          "sources": [
+            {
+              "check": {
+                "case_insensitive": false,
+                "marker": "FINAL",
+                "text": "Final score",
+                "type": "text_contains",
+                "visible": true
+              },
+              "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count",
+              "host": "statsapi.example.org",
+              "url": "https://statsapi.example.org/game/1"
+            },
+            {
+              "check": {
+                "case_insensitive": false,
+                "marker": "FINAL",
+                "text": "Final score",
+                "type": "text_contains",
+                "visible": true
+              },
+              "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count",
+              "host": "scores.example.net",
+              "url": "https://scores.example.net/game/1"
+            }
+          ],
+          "sources_needed": 2,
+          "threshold": 1,
+          "url": "https://statsapi.example.org/game/1",
+          "witnesses": [
+            "0x0101010101010101010101010101010101010101"
+          ]
+        },
+        "rule_kind": "web_proof",
+        "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and nfc(visible_text(body)) contains \"FINAL\"\ncheck       nfc(visible_text(body)) contains \"Final score\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and nfc(visible_text(body)) contains \"FINAL\"\ncheck       nfc(visible_text(body)) contains \"Final score\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 1, tolerates f = 0 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 1 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 1 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-02 14:26:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 1 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-02 14:26:40 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
+        "rule_text": "This market reads a final record. YES if 1 of these 1 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count; (2) https://scores.example.net/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count; NO if 1 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings must be posted within 300 seconds of being fetched. Every listed witness must sign, so the market trusts all 1 of them; any one dissenting reading voids it. During the challenge window, 1 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101.",
+        "slot": 1,
+        "status": "trading",
+        "subsidy": 69314718,
+        "title": "statsapi.example.org — page shows \"Final score\" by 2027-01-03 18:13:20 UTC (and 1 more source)",
+        "trades": 0,
+        "trading_end": 1798999980,
+        "vault_balance": null,
+        "volume": 0,
+        "witness_budget": 0,
+        "witness_fee": 0,
+        "yes_mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY"
+      },
+      "name": "final text without a start time",
+      "sol_price": null,
+      "witnesses": [
+        {
+          "active": true,
+          "address": "0x0101010101010101010101010101010101010101",
+          "endpoint": "https://w1.example.net/witness/1",
+          "name": "w1",
+          "operator": "2RJD1KnDRGEkvuFfAGrJ7PD28LRE9LRDjZznDywagzmr",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        }
+      ]
+    },
+    {
+      "expected": [
+        {
+          "code": "short_challenge_window",
+          "severity": "caution",
+          "text": "After evidence is posted there is less than a minute to contradict it, so witnesses who disagree have to act fast."
+        },
+        {
+          "code": "no_observe_after",
+          "severity": "info",
+          "text": "Readings count from the moment the market opened; it relies on the page's own \"final\" flag to tell a finished result from an unfinished one."
+        }
+      ],
+      "market": {
+        "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "b": 100000000,
+        "batch_slots": 10,
+        "challenge_slots": 100,
+        "clear_budget": 0,
+        "clear_reward": 0,
+        "close_ts": 1799000000,
+        "collateral_decimals": 6,
+        "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+        "collateral_program": "11111111111111111111111111111111",
+        "created_ts": 1798900000,
+        "creator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+        "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "fee_bps": 200,
+        "initial_price_bps": 5000,
+        "keeper_bounty": 0,
+        "max_vault": null,
+        "next_batch_id": 0,
+        "next_to_clear": 0,
+        "no_mint": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+        "obs_first_fetched": 0,
+        "observation": null,
+        "open_batch": null,
+        "opened": true,
+        "order_fee": 0,
+        "outcome": "none",
+        "price_yes": 0.5,
+        "q_no": "0",
+        "q_yes": "0",
+        "retired": false,
+        "rule": {
+          "challenge_threshold": 2,
+          "check": {
+            "guard": {
+              "equals": "\"Final\"",
+              "select": {
+                "pointer": "/status",
+                "type": "pointer"
+              }
+            },
+            "select": {
+              "pointer": "/winner",
+              "type": "pointer"
+            },
+            "test": {
+              "type": "equals",
+              "value": "\"BOS\""
+            },
+            "type": "json"
+          },
+          "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+          "fault_tolerance": 1,
+          "grace_secs": 86400,
+          "host": "statsapi.example.org",
+          "kind": "web_proof",
+          "max_age_secs": 300,
+          "mode": "final_result",
+          "observe_after": 0,
+          "sources": [
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "statsapi.example.org",
+              "url": "https://statsapi.example.org/game/1"
+            },
+            {
+              "check": {
+                "guard": {
+                  "equals": "\"Final\"",
+                  "select": {
+                    "pointer": "/status",
+                    "type": "pointer"
+                  }
+                },
+                "select": {
+                  "pointer": "/winner",
+                  "type": "pointer"
+                },
+                "test": {
+                  "type": "equals",
+                  "value": "\"BOS\""
+                },
+                "type": "json"
+              },
+              "check_text": "the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\")",
+              "host": "scores.example.net",
+              "url": "https://scores.example.net/game/1"
+            }
+          ],
+          "sources_needed": 2,
+          "threshold": 3,
+          "url": "https://statsapi.example.org/game/1",
+          "witnesses": [
+            "0x0101010101010101010101010101010101010101",
+            "0x0202020202020202020202020202020202020202",
+            "0x0303030303030303030303030303030303030303",
+            "0x0404040404040404040404040404040404040404"
+          ]
+        },
+        "rule_kind": "web_proof",
+        "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-02 14:26:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-02 14:26:40 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
+        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
+        "slot": 1,
+        "status": "trading",
+        "subsidy": 69314718,
+        "title": "statsapi.example.org — /winner = \"BOS\" by 2027-01-03 18:13:20 UTC (and 1 more source)",
+        "trades": 0,
+        "trading_end": 1798999980,
+        "vault_balance": 0,
+        "volume": 0,
+        "witness_budget": 0,
+        "witness_fee": 0,
+        "yes_mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY"
+      },
+      "name": "json from creation, sub-minute window",
+      "sol_price": 150.0,
+      "witnesses": [
+        {
+          "active": true,
+          "address": "0x0101010101010101010101010101010101010101",
+          "endpoint": "https://w1.example.net/witness/1",
+          "name": "w1",
+          "operator": "2RJD1KnDRGEkvuFfAGrJ7PD28LRE9LRDjZznDywagzmr",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        },
+        {
+          "active": true,
+          "address": "0x0202020202020202020202020202020202020202",
+          "endpoint": "https://w2.example.net/witness/2",
+          "name": "w2",
+          "operator": "2VDW9dFE1ZXz4zWAbaBDQFynNVdRpQ73HyfSHMzBSL6Z",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        },
+        {
+          "active": true,
+          "address": "0x0303030303030303030303030303030303030303",
+          "endpoint": "https://w3.example.net/witness/3",
+          "name": "w3",
+          "operator": "2Z8oHviEbrqDD5kg2sW8h8kYceqdVTnrrPL6Lk2nBfRG",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        },
+        {
+          "active": true,
+          "address": "0x0404040404040404040404040404040404040404",
+          "endpoint": "https://w4.example.net/witness/4",
+          "name": "w4",
+          "operator": "2d46SEBFCA8SMB1BUAq3z1XJrp3qAXUgQnzkQ85Nvzjy",
+          "slashed": false,
+          "stake": 5000000000,
+          "unbond_at_slot": 0
+        }
+      ]
+    },
+    {
+      "expected": [
+        {
+          "code": "wide_confidence",
+          "severity": "caution",
+          "text": "It accepts a price reading whose uncertainty is as wide as 2.50% of the price, so a fuzzy reading can decide a close call."
+        },
+        {
+          "code": "late_reading_allowed",
+          "severity": "caution",
+          "text": "The deciding price can be one published up to 1 hour after close, not the price at the close itself."
+        },
+        {
+          "code": "price_single_moment",
+          "severity": "info",
+          "text": "It is decided by one price reading at close. Heavy trading in the underlying asset around that moment can move it."
+        },
+        {
+          "code": "high_fee",
+          "severity": "info",
+          "text": "Trading fees in this market are on the high side."
+        },
+        {
+          "code": "thin_liquidity",
+          "severity": "info",
+          "text": "Liquidity is thin, so even small orders move the price a lot."
+        }
+      ],
+      "market": {
+        "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "b": 5000000,
+        "batch_slots": 10,
+        "challenge_slots": 150,
+        "clear_budget": 0,
+        "clear_reward": 0,
+        "close_ts": 1799000000,
+        "collateral_decimals": 6,
+        "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+        "collateral_program": "11111111111111111111111111111111",
+        "created_ts": 1798900000,
+        "creator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+        "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "fee_bps": 600,
+        "initial_price_bps": 5000,
+        "keeper_bounty": 0,
+        "max_vault": null,
+        "next_batch_id": 0,
+        "next_to_clear": 0,
+        "no_mint": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+        "obs_first_fetched": 0,
+        "observation": null,
+        "open_batch": null,
+        "opened": true,
+        "order_fee": 0,
+        "outcome": "none",
+        "price_yes": 0.5,
+        "q_no": "0",
+        "q_yes": "0",
+        "retired": false,
+        "rule": {
+          "expo": -8,
+          "fault_tolerance": 1,
+          "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+          "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+          "feed_symbol": "SOL/USD",
+          "kind": "pyth_price",
+          "max_conf_bps": 250,
+          "max_delay_secs": 3600,
+          "max_price_gap_bps": 200,
+          "min_daily_volume_usd": 50000000,
+          "mint": "So11111111111111111111111111111111111111112",
+          "test": {
+            "cmp": "gte",
+            "level": "8000000000",
+            "level_display": "80.00",
+            "type": "level"
+          },
+          "test_text": "at or above 80.00",
+          "threshold": 3,
+          "volume_sources": [
+            "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+            "https://api.geckoterminal.com/api/v2/networks/solana/tokens/So11111111111111111111111111111111111111112"
+          ],
+          "witnesses": [
+            "0x0101010101010101010101010101010101010101",
+            "0x0202020202020202020202020202020202020202",
+            "0x0303030303030303030303030303030303030303",
+            "0x0404040404040404040404040404040404040404"
+          ]
+        },
+        "rule_kind": "pyth_price",
+        "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        So11111111111111111111111111111111111111112\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2027-01-03 18:13:20 UTC\n            and publish_time <= close + 3600s, verified by the Pyth receiver\n            conf <= 2.50% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 80.00\nINVALID     if no valid reading is posted by close + 3600s + 600s",
+        "rule_text": "YES if the SOL/USD price is at or above 80.00 at 2027-01-03 18:13:20 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 3600 seconds after close, and have a confidence interval no wider than 2.50% of the price. Anyone may post a reading; if all three haven't been posted 10 minutes after that window, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+        "slot": 1,
+        "status": "trading",
+        "subsidy": 69314718,
+        "title": "SOL/USD ≥ 80.00 at 2027-01-03 18:13:20 UTC",
+        "trades": 0,
+        "trading_end": 1798999980,
+        "vault_balance": 1000000,
+        "volume": 0,
+        "witness_budget": 0,
+        "witness_fee": 0,
+        "yes_mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY"
+      },
+      "name": "loose price market",
+      "sol_price": null,
+      "witnesses": null
+    },
+    {
+      "expected": [
+        {
+          "code": "unknown_feed",
+          "severity": "caution",
+          "text": "It uses a price feed this app doesn't recognise. Check what it tracks and how widely that asset trades before relying on it."
+        },
+        {
+          "code": "price_single_moment",
+          "severity": "info",
+          "text": "It is decided by one price reading at close. Heavy trading in the underlying asset around that moment can move it."
+        }
+      ],
+      "market": {
+        "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "b": 100000000,
+        "batch_slots": 10,
+        "challenge_slots": 150,
+        "clear_budget": 0,
+        "clear_reward": 0,
+        "close_ts": 1799000000,
+        "collateral_decimals": 6,
+        "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+        "collateral_program": "11111111111111111111111111111111",
+        "created_ts": 1798900000,
+        "creator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+        "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "fee_bps": 200,
+        "initial_price_bps": 5000,
+        "keeper_bounty": 0,
+        "max_vault": null,
+        "next_batch_id": 0,
+        "next_to_clear": 0,
+        "no_mint": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+        "obs_first_fetched": 0,
+        "observation": null,
+        "open_batch": null,
+        "opened": true,
+        "order_fee": 0,
+        "outcome": "none",
+        "price_yes": 0.5,
+        "q_no": "0",
+        "q_yes": "0",
+        "retired": false,
+        "rule": {
+          "expo": -8,
+          "fault_tolerance": 1,
+          "feed_account": null,
+          "feed_id": "abababababababababababababababababababababababababababababababab",
+          "feed_symbol": null,
+          "kind": "pyth_price",
+          "max_conf_bps": 100,
+          "max_delay_secs": 60,
+          "max_price_gap_bps": 200,
+          "min_daily_volume_usd": 50000000,
+          "mint": "So11111111111111111111111111111111111111112",
+          "test": {
+            "cmp": "gte",
+            "level": "8000000000",
+            "level_display": "80.00",
+            "type": "level"
+          },
+          "test_text": "at or above 80.00",
+          "threshold": 3,
+          "volume_sources": [
+            "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+            "https://api.geckoterminal.com/api/v2/networks/solana/tokens/So11111111111111111111111111111111111111112"
+          ],
+          "witnesses": [
+            "0x0101010101010101010101010101010101010101",
+            "0x0202020202020202020202020202020202020202",
+            "0x0303030303030303030303030303030303030303",
+            "0x0404040404040404040404040404040404040404"
+          ]
+        },
+        "rule_kind": "pyth_price",
+        "rule_symbolic": "rule        pyth_price\nfeed        abababababababababababababababababababababababababababababababab\nmint        So11111111111111111111111111111111111111112\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2027-01-03 18:13:20 UTC\n            and publish_time <= close + 60s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 80.00\nINVALID     if no valid reading is posted by close + 60s + 600s",
+        "rule_text": "YES if the Pyth feed abababababab… price is at or above 80.00 at 2027-01-03 18:13:20 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 60 seconds after close, and have a confidence interval no wider than 1.00% of the price. Anyone may post a reading; if all three haven't been posted 10 minutes after that window, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+        "slot": 1,
+        "status": "trading",
+        "subsidy": 69314718,
+        "title": "Pyth feed abababababab… ≥ 80.00 at 2027-01-03 18:13:20 UTC",
+        "trades": 0,
+        "trading_end": 1798999980,
+        "vault_balance": null,
+        "volume": 0,
+        "witness_budget": 0,
+        "witness_fee": 0,
+        "yes_mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY"
+      },
+      "name": "unknown feed",
+      "sol_price": null,
+      "witnesses": null
+    },
+    {
+      "expected": [
+        {
+          "code": "price_single_moment",
+          "severity": "info",
+          "text": "It is decided by one price reading at close. Heavy trading in the underlying asset around that moment can move it."
+        }
+      ],
+      "market": {
+        "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "b": 100000000,
+        "batch_slots": 10,
+        "challenge_slots": 150,
+        "clear_budget": 0,
+        "clear_reward": 0,
+        "close_ts": 1799000000,
+        "collateral_decimals": 6,
+        "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+        "collateral_program": "11111111111111111111111111111111",
+        "created_ts": 1798900000,
+        "creator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+        "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "fee_bps": 200,
+        "initial_price_bps": 5000,
+        "keeper_bounty": 0,
+        "max_vault": null,
+        "next_batch_id": 0,
+        "next_to_clear": 0,
+        "no_mint": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+        "obs_first_fetched": 0,
+        "observation": null,
+        "open_batch": null,
+        "opened": true,
+        "order_fee": 0,
+        "outcome": "none",
+        "price_yes": 0.5,
+        "q_no": "0",
+        "q_yes": "0",
+        "retired": false,
+        "rule": {
+          "expo": -8,
+          "fault_tolerance": 1,
+          "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+          "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+          "feed_symbol": "SOL/USD",
+          "kind": "pyth_price",
+          "max_conf_bps": 50,
+          "max_delay_secs": 120,
+          "max_price_gap_bps": 200,
+          "min_daily_volume_usd": 50000000,
+          "mint": "So11111111111111111111111111111111111111112",
+          "test": {
+            "cmp": "gte",
+            "level": "8000000000",
+            "level_display": "80.00",
+            "type": "level"
+          },
+          "test_text": "at or above 80.00",
+          "threshold": 3,
+          "volume_sources": [
+            "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+            "https://api.geckoterminal.com/api/v2/networks/solana/tokens/So11111111111111111111111111111111111111112"
+          ],
+          "witnesses": [
+            "0x0101010101010101010101010101010101010101",
+            "0x0202020202020202020202020202020202020202",
+            "0x0303030303030303030303030303030303030303",
+            "0x0404040404040404040404040404040404040404"
+          ]
+        },
+        "rule_kind": "pyth_price",
+        "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        So11111111111111111111111111111111111111112\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2027-01-03 18:13:20 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 0.50% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 80.00\nINVALID     if no valid reading is posted by close + 120s + 600s",
+        "rule_text": "YES if the SOL/USD price is at or above 80.00 at 2027-01-03 18:13:20 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 0.50% of the price. Anyone may post a reading; if all three haven't been posted 10 minutes after that window, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+        "slot": 1,
+        "status": "trading",
+        "subsidy": 69314718,
+        "title": "SOL/USD ≥ 80.00 at 2027-01-03 18:13:20 UTC",
+        "trades": 0,
+        "trading_end": 1798999980,
+        "vault_balance": null,
+        "volume": 0,
+        "witness_budget": 0,
+        "witness_fee": 0,
+        "yes_mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY"
+      },
+      "name": "plain price market",
+      "sol_price": null,
+      "witnesses": null
+    },
+    {
+      "expected": [
+        {
+          "code": "controllable_outcome",
+          "severity": "serious",
+          "text": "Whoever owns the watched account can move tokens in or out just before the reading, so they can choose the outcome."
+        }
+      ],
+      "market": {
+        "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "b": 100000000,
+        "batch_slots": 10,
+        "challenge_slots": 150,
+        "clear_budget": 0,
+        "clear_reward": 0,
+        "close_ts": 1799000000,
+        "collateral_decimals": 6,
+        "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+        "collateral_program": "11111111111111111111111111111111",
+        "created_ts": 1798900000,
+        "creator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+        "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "fee_bps": 200,
+        "initial_price_bps": 5000,
+        "keeper_bounty": 0,
+        "max_vault": null,
+        "next_batch_id": 0,
+        "next_to_clear": 0,
+        "no_mint": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+        "obs_first_fetched": 0,
+        "observation": null,
+        "open_batch": null,
+        "opened": true,
+        "order_fee": 0,
+        "outcome": "none",
+        "price_yes": 0.5,
+        "q_no": "0",
+        "q_yes": "0",
+        "retired": false,
+        "rule": {
+          "account": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+          "cmp": "gte",
+          "kind": "token_balance",
+          "threshold": 1
+        },
+        "rule_kind": "token_balance",
+        "rule_symbolic": "rule        token_balance\naccount     CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8\nreading     amount at the first observation at or after 2027-01-03 18:13:20 UTC\n            (observation must be alone in its transaction; closed account reads 0)\nYES  iff    amount ≥ 1",
+        "rule_text": "YES if SPL token account CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8 holds at or above 1 (base units) when it is first read on-chain at or after 2027-01-03 18:13:20 UTC. Anyone can post the reading; the first one is final.",
+        "slot": 1,
+        "status": "trading",
+        "subsidy": 69314718,
+        "title": "Balance of CktRuQ2m… ≥ 1 at 2027-01-03 18:13:20 UTC",
+        "trades": 0,
+        "trading_end": 1798999980,
+        "vault_balance": null,
+        "volume": 0,
+        "witness_budget": 0,
+        "witness_fee": 0,
+        "yes_mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY"
+      },
+      "name": "token balance",
+      "sol_price": null,
+      "witnesses": null
+    },
+    {
+      "expected": [
+        {
+          "code": "controllable_outcome",
+          "severity": "serious",
+          "text": "Whoever controls this token can mint or burn it just before the reading, so they can choose the outcome."
+        }
+      ],
+      "market": {
+        "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "b": 100000000,
+        "batch_slots": 10,
+        "challenge_slots": 150,
+        "clear_budget": 0,
+        "clear_reward": 0,
+        "close_ts": 1799000000,
+        "collateral_decimals": 6,
+        "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+        "collateral_program": "11111111111111111111111111111111",
+        "created_ts": 1798900000,
+        "creator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+        "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "fee_bps": 200,
+        "initial_price_bps": 5000,
+        "keeper_bounty": 0,
+        "max_vault": null,
+        "next_batch_id": 0,
+        "next_to_clear": 0,
+        "no_mint": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+        "obs_first_fetched": 0,
+        "observation": null,
+        "open_batch": null,
+        "opened": true,
+        "order_fee": 0,
+        "outcome": "none",
+        "price_yes": 0.5,
+        "q_no": "0",
+        "q_yes": "0",
+        "retired": false,
+        "rule": {
+          "cmp": "gt",
+          "kind": "token_supply",
+          "mint": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+          "threshold": 1
+        },
+        "rule_kind": "token_supply",
+        "rule_symbolic": "rule        token_supply\nmint        CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8\nreading     supply at the first observation at or after 2027-01-03 18:13:20 UTC\n            (observation must be alone in its transaction; closed mint reads 0)\nYES  iff    supply > 1",
+        "rule_text": "YES if the total supply of SPL mint CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8 is above 1 (base units) when it is first read on-chain at or after 2027-01-03 18:13:20 UTC. Anyone can post the reading; the first one is final.",
+        "slot": 1,
+        "status": "trading",
+        "subsidy": 69314718,
+        "title": "Supply of CktRuQ2m… > 1 at 2027-01-03 18:13:20 UTC",
+        "trades": 0,
+        "trading_end": 1798999980,
+        "vault_balance": null,
+        "volume": 0,
+        "witness_budget": 0,
+        "witness_fee": 0,
+        "yes_mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY"
+      },
+      "name": "token supply",
+      "sol_price": null,
+      "witnesses": null
+    },
+    {
+      "expected": [
+        {
+          "code": "retired_question",
+          "severity": "serious",
+          "text": "This kind of market is retired. Nothing decides it: after it closes it settles INVALID and every token pays half."
+        }
+      ],
+      "market": {
+        "address": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi",
+        "b": 100000000,
+        "batch_slots": 10,
+        "challenge_slots": 150,
+        "clear_budget": 0,
+        "clear_reward": 0,
+        "close_ts": 1799000000,
+        "collateral_decimals": 6,
+        "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+        "collateral_program": "11111111111111111111111111111111",
+        "created_ts": 1798900000,
+        "creator": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+        "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "fee_bps": 200,
+        "initial_price_bps": 5000,
+        "keeper_bounty": 0,
+        "max_vault": null,
+        "next_batch_id": 0,
+        "next_to_clear": 0,
+        "no_mint": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+        "obs_first_fetched": 0,
+        "observation": null,
+        "open_batch": null,
+        "opened": true,
+        "order_fee": 0,
+        "outcome": "none",
+        "price_yes": 0.5,
+        "q_no": "0",
+        "q_yes": "0",
+        "retired": true,
+        "rule": {
+          "kind": "question",
+          "proposal_bond": 0,
+          "retired": true,
+          "source": "",
+          "text": "Will it rain?"
+        },
+        "rule_kind": "question",
+        "rule_symbolic": "rule        retired_question\nresult      INVALID after 2027-01-03 18:13:20 UTC (every token pays 0.5)",
+        "rule_text": "\"Will it rain?\" This kind of market (decided by votes) is retired. Nobody decides it: after 2027-01-03 18:13:20 UTC it settles INVALID and every YES and NO token redeems for half.",
+        "slot": 1,
+        "status": "trading",
+        "subsidy": 69314718,
+        "title": "Will it rain?",
+        "trades": 0,
+        "trading_end": 1798999980,
+        "vault_balance": null,
+        "volume": 0,
+        "witness_budget": 0,
+        "witness_fee": 0,
+        "yes_mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY"
+      },
+      "name": "retired question",
+      "sol_price": null,
+      "witnesses": null
+    }
+  ]
+}

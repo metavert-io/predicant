@@ -14,14 +14,7 @@ fn sol_feed() -> [u8; 32] {
 fn price_spec(close_ts: i64, threshold_usd: i64) -> EventSpec {
     EventSpec {
         version: 1,
-        rule: Rule::PythPrice {
-            feed_id: sol_feed(),
-            cmp: Cmp::Gte,
-            threshold: threshold_usd * 100_000_000,
-            expo: -8,
-            max_conf_bps: 100,
-            max_delay_secs: 60,
-        },
+        rule: sol_price_rule(predicant_sdk::PriceTest::Level { cmp: Cmp::Gte, level: threshold_usd * 100_000_000 }),
         close_ts,
     }
 }
@@ -32,22 +25,22 @@ fn params() -> MarketParams {
         initial_price_bps: 5000,
         fee_bps: 100,
         batch_slots: 5,
-        challenge_slots: 20,
+        challenge_slots: predicant::instructions::create_market::MIN_PRICE_CHALLENGE_SLOTS,
         keeper_bounty: 2 * USDC,
         max_vault: 0,
+        witness_fee: 0,
+        clear_reward: 0,
+        clear_reserve: 0,
+        order_fee: USDC / 100,
     }
 }
 
 fn reading(price_usd_e8: i64, publish_time: i64) -> PriceReading {
-    PriceReading { feed_id: sol_feed(), price: price_usd_e8, conf: 1_000_000, expo: -8, publish_time }
+    PriceReading { feed_id: sol_feed(), price: price_usd_e8, conf: 1_000_000, expo: -8, publish_time, prev_publish_time: publish_time - 1 }
 }
 
 fn create(h: &mut H, creator: &Keypair, spec: &EventSpec, p: &MarketParams) -> MarketKeys {
-    let usdc = h.usdc;
-    let (market, ixs) = ix::create_and_open(&creator.pubkey(), spec, p, &usdc, &predicant_sdk::TOKEN_PROGRAM);
-    h.ok(&ixs, creator, &[]);
-    let m = h.market(&market);
-    MarketKeys::from_market(market, &m)
+    h.open_market(creator, spec, p, 72 * 100_000_000)
 }
 
 /// Clear the batch (the program decides what fills), then push every claim.
@@ -98,11 +91,11 @@ fn price_market_full_lifecycle() {
     assert!(b.price_yes_e12 > 500_000_000_000 && b.price_yes_e12 < 1_000_000_000_000);
     assert_eq!(h.token_balance(&pda::outcome_ata(&alice.pubkey(), &k.yes_mint)), 50 * USDC);
     assert_eq!(h.token_balance(&pda::outcome_ata(&bob.pubkey(), &k.no_mint)), 20 * USDC);
-    assert_eq!(h.usdc_of(&carol.pubkey()), 500 * USDC, "Carol is refunded in full");
+    assert_eq!(h.usdc_of(&carol.pubkey()), 500 * USDC - USDC / 100, "Carol is refunded all but the placement fee");
     assert!(h.usdc_of(&keeper.pubkey()) > 0, "keeper earns a share of fees");
     let alice_paid = 500 * USDC - h.usdc_of(&alice.pubkey());
     let b0 = h.batch(&k.market, 0);
-    assert_eq!(alice_paid, b0.orders[0].amount + b0.orders[0].fee);
+    assert_eq!(alice_paid, b0.orders[0].amount + b0.orders[0].fee + USDC / 100, "fill, trading fee and placement fee");
 
     // Complete sets never move the price.
     let p_before = predicant_sdk::price_yes(&h.market(&k.market));
@@ -121,29 +114,48 @@ fn price_market_full_lifecycle() {
     h.set_time(close);
     h.fails_with(&[ix::place_order(&k, &bob.pubkey(), 2, side::NO, true, USDC, USDC)], &bob, &[], "TradingClosed");
 
-    // Observations: one published before close is refused; a late one is accepted,
-    // then replaced by an earlier one during the challenge window.
+    // Readings: at close, +30 s and +60 s, each the feed's first update at or
+    // after its time. One published before close is refused; a late one is
+    // accepted, then replaced by an earlier one during its challenge window.
     let feed_acct = Keypair::new().pubkey();
     let early_acct = Keypair::new().pubkey();
     h.set_pyth(&feed_acct, reading(79 * 100_000_000, close - 1));
-    h.fails_with(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &feed_acct)], &keeper, &[], "PublishedBeforeClose");
+    h.fails_with(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &feed_acct, 0)], &keeper, &[], "PublishedBeforeClose");
+    h.fails_with(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &feed_acct, 3)], &keeper, &[], "BadReadingSlot");
     h.set_time(close + 30);
     h.set_pyth(&feed_acct, reading(79 * 100_000_000, close + 20));
-    h.ok(&[ix::observe_pyth(&k.market, &bob.pubkey(), &feed_acct)], &bob, &[]);
+    h.ok(&[ix::observe_pyth(&k.market, &bob.pubkey(), &feed_acct, 0)], &bob, &[]);
     h.set_pyth(&early_acct, reading(81 * 100_000_000, close + 2));
-    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &early_acct)], &keeper, &[]);
-    h.fails_with(&[ix::observe_pyth(&k.market, &bob.pubkey(), &feed_acct)], &bob, &[], "NotEarlier");
-    let m = h.market(&k.market);
-    assert_eq!(m.obs_publish_time, close + 2);
-    assert_eq!(m.status, status::OBSERVED);
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &early_acct, 0)], &keeper, &[]);
+    h.fails_with(&[ix::observe_pyth(&k.market, &bob.pubkey(), &feed_acct, 0)], &bob, &[], "NotEarlier");
+    // An update from before +30 s can't stand for the second reading, and the
+    // third reading time hasn't come yet.
+    h.fails_with(&[ix::observe_pyth(&k.market, &bob.pubkey(), &feed_acct, 1)], &bob, &[], "PublishedBeforeClose");
+    h.fails_with(&[ix::observe_pyth(&k.market, &bob.pubkey(), &feed_acct, 2)], &bob, &[], "NotClosed");
+    assert_eq!(h.market(&k.market).status, status::OBSERVED);
 
-    h.fails_with(&[ix::settle(&k, &alice.pubkey(), &keeper.pubkey())], &alice, &[], "ChallengeWindowOpen");
-    h.warp(20);
+    // A spike at +60 s alone doesn't decide: the median of 81, 83 and 60 is 81.
+    h.set_time(close + 70);
+    let second = Keypair::new().pubkey();
+    let third = Keypair::new().pubkey();
+    h.set_pyth(&second, reading(83 * 100_000_000, close + 31));
+    h.set_pyth(&third, reading(60 * 100_000_000, close + 61));
+    h.ok(&[ix::observe_pyth(&k.market, &bob.pubkey(), &second, 1), ix::observe_pyth(&k.market, &bob.pubkey(), &third, 2)], &bob, &[]);
+    let m = h.market(&k.market);
+    assert_eq!(m.obs_value, 81 * 100_000_000, "the market shows the median");
+    assert_eq!(m.obs_publish_time, close + 2);
+
+    h.fails_with(&[ix::settle_price(&k, &alice.pubkey(), &keeper.pubkey())], &alice, &[], "ChallengeWindowOpen");
+    // Leaving the readings out can't skip them.
+    h.fails_with(&[ix::settle(&k, &alice.pubkey(), &keeper.pubkey())], &alice, &[], "WrongPhase");
+    h.warp(predicant::instructions::create_market::MIN_PRICE_CHALLENGE_SLOTS as u64);
+    // The bounty goes to whoever posted the median reading.
+    h.fails_with(&[ix::settle_price(&k, &alice.pubkey(), &bob.pubkey())], &alice, &[], "WrongOwner");
     let keeper_before = h.usdc_of(&keeper.pubkey());
-    h.ok(&[ix::settle(&k, &alice.pubkey(), &keeper.pubkey())], &alice, &[]);
+    h.ok(&[ix::settle_price(&k, &alice.pubkey(), &keeper.pubkey())], &alice, &[]);
     let m = h.market(&k.market);
     assert_eq!(m.status, status::SETTLED);
-    assert_eq!(m.outcome, outcome::YES, "81 ≥ 80");
+    assert_eq!(m.outcome, outcome::YES, "median 81 ≥ 80");
     assert_eq!(h.usdc_of(&keeper.pubkey()) - keeper_before, 2 * USDC, "bounty goes to the deciding observer");
 
     // Redeem: YES pays 1, NO pays 0.
@@ -177,9 +189,9 @@ fn no_reading_in_time_settles_invalid_and_pays_half() {
     h.set_time(close + 30);
     h.fails_with(&[ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[], "NothingToSettle");
     // Past the reading window but inside the grace period: still too early for INVALID.
-    h.set_time(close + 61);
+    h.set_time(close + 121);
     h.fails_with(&[ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[], "NothingToSettle");
-    h.set_time(close + 60 + 601);
+    h.set_time(close + 120 + 601);
     h.ok(&[ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
     assert_eq!(h.market(&k.market).outcome, outcome::INVALID);
     let a0 = h.usdc_of(&alice.pubkey());
@@ -188,28 +200,83 @@ fn no_reading_in_time_settles_invalid_and_pays_half() {
 }
 
 #[test]
-fn token_balance_market_settles_from_chain_state() {
+fn token_state_markets_are_retired() {
+    // A balance or supply can be staged around the reading inside one bundle.
     let mut h = H::new();
     let creator = h.user(1_000 * USDC);
-    let funder = h.user(300 * USDC);
-    let keeper = h.user(0);
-    // "Will this funding account hold at least 250 USDC at close?"
     let target = pda::ata(&creator.pubkey(), &h.usdc, &predicant_sdk::TOKEN_PROGRAM);
-    let close = NOW + 600;
-    let spec = EventSpec {
-        version: 1,
-        rule: Rule::TokenBalance { account: target, cmp: Cmp::Gte, threshold: 250 * USDC },
-        close_ts: close,
-    };
-    let k = create(&mut h, &creator, &spec, &params());
-    h.set_time(close);
-    h.fails_with(&[ix::observe_account(&k.market, &keeper.pubkey(), &funder.pubkey())], &keeper, &[], "WrongObservedAccount");
-    h.ok(&[ix::observe_account(&k.market, &keeper.pubkey(), &target)], &keeper, &[]);
+    let spec = EventSpec { version: 1, rule: Rule::TokenBalance { account: target, cmp: Cmp::Gte, threshold: 250 * USDC }, close_ts: NOW + 600 };
     let usdc = h.usdc;
-    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM),
-        ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
-    let m = h.market(&k.market);
-    assert_eq!(m.outcome, outcome::YES, "creator still holds > 250 USDC");
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.fails_with(&ixs, &creator, &[], "TokenStateRetired");
+}
+
+#[test]
+fn the_first_reading_after_close_is_final_at_once() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let keeper = h.user(0);
+    let close = NOW + 600;
+    let k = create(&mut h, &creator, &price_spec(close, 80), &params());
+    h.set_time(close + 5);
+    // Its previous update was before close: no earlier valid reading can exist.
+    let first = Keypair::new().pubkey();
+    h.set_pyth(&first, PriceReading { prev_publish_time: close - 1, ..reading(81 * 100_000_000, close + 1) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &first, 0)], &keeper, &[]);
+    // Two of three readings: not yet.
+    h.set_time(close + 35);
+    let second = Keypair::new().pubkey();
+    h.set_pyth(&second, PriceReading { prev_publish_time: close + 29, ..reading(82 * 100_000_000, close + 31) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &second, 1)], &keeper, &[]);
+    let usdc = h.usdc;
+    let settle = [ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle_price(&k, &keeper.pubkey(), &keeper.pubkey())];
+    h.fails_with(&settle, &keeper, &[], "NothingToSettle");
+    h.set_time(close + 65);
+    let third = Keypair::new().pubkey();
+    h.set_pyth(&third, PriceReading { prev_publish_time: close + 59, ..reading(80 * 100_000_000, close + 61) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &third, 2)], &keeper, &[]);
+    // All three canonical: final at once, no challenge window.
+    h.ok(&settle, &keeper, &[]);
+    assert_eq!(h.market(&k.market).outcome, outcome::YES);
+}
+
+#[test]
+fn a_missing_reading_settles_invalid_after_the_grace_period() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let keeper = h.user(0);
+    let close = NOW + 600;
+    let k = create(&mut h, &creator, &price_spec(close, 80), &params());
+    h.set_time(close + 5);
+    let first = Keypair::new().pubkey();
+    h.set_pyth(&first, PriceReading { prev_publish_time: close - 1, ..reading(81 * 100_000_000, close + 1) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &first, 0)], &keeper, &[]);
+    let usdc = h.usdc;
+    let settle = [ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle_price(&k, &keeper.pubkey(), &keeper.pubkey())];
+    h.set_time(close + 120 + 600);
+    h.fails_with(&settle, &keeper, &[], "NothingToSettle");
+    h.set_time(close + 120 + 601);
+    h.ok(&settle, &keeper, &[]);
+    assert_eq!(h.market(&k.market).outcome, outcome::INVALID);
+}
+
+#[test]
+fn replacing_a_reading_does_not_restart_the_window() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let keeper = h.user(0);
+    let close = NOW + 600;
+    let k = create(&mut h, &creator, &price_spec(close, 80), &params());
+    h.set_time(close + 50);
+    let late = Keypair::new().pubkey();
+    h.set_pyth(&late, reading(79 * 100_000_000, close + 40));
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &late, 0)], &keeper, &[]);
+    let end = h.market(&k.market).challenge_end_slot;
+    h.warp(10);
+    let earlier = Keypair::new().pubkey();
+    h.set_pyth(&earlier, reading(81 * 100_000_000, close + 20));
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &earlier, 0)], &keeper, &[]);
+    assert_eq!(h.market(&k.market).challenge_end_slot, end, "no endless delay by stepping back a second at a time");
 }
 
 #[test]
@@ -240,46 +307,6 @@ fn opening_price_sets_subsidy() {
     assert!((price - 0.2).abs() < 1e-6);
     // b·ln(1/0.2) ≈ 160.94 USDC
     assert!(m.subsidy >= 160_943_791 && m.subsidy <= 160_943_795, "subsidy {}", m.subsidy);
-}
-
-#[test]
-fn observation_of_chain_state_must_be_alone_and_closed_accounts_read_zero() {
-    let mut h = H::new();
-    let creator = h.user(1_000 * USDC);
-    let keeper = h.user(0);
-    let saver = h.user(0); // an empty account that will be closed before close
-    let target = pda::ata(&saver.pubkey(), &h.usdc, &predicant_sdk::TOKEN_PROGRAM);
-    let close = NOW + 600;
-    let spec = EventSpec { version: 1, rule: Rule::TokenBalance { account: target, cmp: Cmp::Gte, threshold: 1 }, close_ts: close };
-    let k = create(&mut h, &creator, &spec, &params());
-    // Close the (empty) token account: CloseAccount = 9 [account, destination, owner].
-    let close_ix = anchor_lang::solana_program::instruction::Instruction {
-        program_id: predicant_sdk::TOKEN_PROGRAM,
-        accounts: vec![
-            anchor_lang::prelude::AccountMeta::new(target, false),
-            anchor_lang::prelude::AccountMeta::new(saver.pubkey(), false),
-            anchor_lang::prelude::AccountMeta::new_readonly(saver.pubkey(), true),
-        ],
-        data: vec![9],
-    };
-    h.ok(&[close_ix], &saver, &[]);
-    h.set_time(close);
-    // Bundling the observation with any other instruction is refused.
-    let transfer = anchor_lang::solana_program::instruction::Instruction {
-        program_id: anchor_lang::solana_program::system_program::ID,
-        accounts: vec![
-            anchor_lang::prelude::AccountMeta::new(keeper.pubkey(), true),
-            anchor_lang::prelude::AccountMeta::new(creator.pubkey(), false),
-        ],
-        data: { let mut d = vec![2u8, 0, 0, 0]; d.extend_from_slice(&1u64.to_le_bytes()); d },
-    };
-    h.fails_with(&[transfer, ix::observe_account(&k.market, &keeper.pubkey(), &target)], &keeper, &[], "ObservationNotAlone");
-    h.ok(&[ix::observe_account(&k.market, &keeper.pubkey(), &target)], &keeper, &[]);
-    let m = h.market(&k.market);
-    assert_eq!(m.obs_value, 0, "a closed account reads as zero");
-    let usdc = h.usdc;
-    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
-    assert_eq!(h.market(&k.market).outcome, outcome::NO);
 }
 
 #[test]
@@ -337,4 +364,154 @@ fn worst_case_batch_fits_the_compute_budget() {
     assert!(meta.compute_units_consumed < 1_400_000);
     let b = h.batch(&k.market, 0);
     assert!(b.orders.iter().all(|o| o.state == order_state::EXCLUDED));
+}
+
+#[test]
+fn dust_orders_are_refused_and_a_stale_batch_refunds_everyone() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let alice = h.user(500 * USDC);
+    let keeper = h.user(0);
+    let k = create(&mut h, &creator, &price_spec(NOW + 3_600, 80), &params());
+    // Less than one whole share can't take one of the batch's 32 places.
+    h.fails_with(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, USDC - 1, USDC)], &alice, &[], "ZeroAmount");
+    h.ok(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, 50 * USDC, 40 * USDC)], &alice, &[]);
+    // Nobody cleared it for five minutes (say the search kept running out of
+    // compute): anyone can then clear it with every order refunded.
+    h.warp(5 + 1_500 + 1);
+    let left_out = clear_and_claim(&mut h, &k, &keeper, 0);
+    assert_eq!(left_out, vec![0]);
+    assert_eq!(h.usdc_of(&alice.pubkey()), 500 * USDC - USDC / 100, "refunded all but the placement fee");
+    assert_eq!(h.market(&k.market).next_to_clear, 1, "the market moves on");
+}
+
+#[test]
+fn placement_fees_and_clearing_rewards() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let alice = h.user(500 * USDC);
+    let keeper = h.user(0);
+    let p = MarketParams { order_fee: USDC / 100, clear_reward: USDC / 100, clear_reserve: USDC / 100, ..params() };
+    let k = create(&mut h, &creator, &price_spec(NOW + 3_600, 80), &p);
+    let supply_before = h.supply(&h.usdc.clone());
+    // A buy whose limit could never be met still pays the placement fee.
+    h.ok(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, 10 * USDC, USDC)], &alice, &[]);
+    assert_eq!(h.usdc_of(&alice.pubkey()), 500 * USDC - USDC - USDC / 100);
+    h.warp(6);
+    clear_and_claim(&mut h, &k, &keeper, 0);
+    assert_eq!(h.usdc_of(&alice.pubkey()), 500 * USDC - USDC / 100, "the limit is refunded, the placement fee isn't");
+    assert_eq!(h.usdc_of(&keeper.pubkey()), 0, "no reward for a batch that filled nothing");
+    assert_eq!(h.token_balance(&pda::fee_vault(&k.market)), 0, "the placement fee isn't paid to anyone");
+    assert_eq!(h.supply(&h.usdc.clone()), supply_before - USDC / 100, "it is burned");
+    // A batch with a fill pays the clearing reward from the reserve, once.
+    h.ok(&[ix::place_order(&k, &alice.pubkey(), 1, side::YES, true, 10 * USDC, 7 * USDC)], &alice, &[]);
+    h.warp(6);
+    clear_and_claim(&mut h, &k, &keeper, 1);
+    assert!(h.usdc_of(&keeper.pubkey()) >= USDC / 100);
+    assert_eq!(h.market(&k.market).clear_budget, 0);
+}
+
+#[test]
+fn a_clearing_reward_above_the_placement_fee_is_refused() {
+    // Otherwise a keeper could place one tiny order per batch, clear it and drain the reserve.
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let p = MarketParams { order_fee: USDC / 100, clear_reward: USDC / 10, clear_reserve: USDC, ..params() };
+    let usdc = h.usdc;
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &price_spec(NOW + 3_600, 80), &p, &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.fails_with(&ixs, &creator, &[], "BadRule");
+}
+
+#[test]
+fn buy_limits_are_capped_and_orders_stop_before_close() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let alice = h.user(500 * USDC);
+    let close = NOW + 3_600;
+    let k = create(&mut h, &creator, &price_spec(close, 80), &params());
+    // No share can cost more than 1 plus the highest fee, so a bigger limit is refused.
+    h.fails_with(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, 10 * USDC, 11 * USDC)], &alice, &[], "BadLimit");
+    h.set_time(close - 10);
+    h.fails_with(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, 10 * USDC, 6 * USDC)], &alice, &[], "TradingClosed");
+}
+
+#[test]
+fn the_canonical_reading_replaces_a_same_second_one() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let keeper = h.user(0);
+    let close = NOW + 600;
+    let k = create(&mut h, &creator, &price_spec(close, 80), &params());
+    h.set_time(close + 5);
+    // Two updates published in the same second: the later one goes first.
+    let later = Keypair::new().pubkey();
+    h.set_pyth(&later, PriceReading { prev_publish_time: close + 1, ..reading(79 * 100_000_000, close + 1) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &later, 0)], &keeper, &[]);
+    let first_slot = h.market(&k.market).obs_slot;
+    h.warp(5);
+    let canonical = Keypair::new().pubkey();
+    h.set_pyth(&canonical, PriceReading { prev_publish_time: close - 1, ..reading(81 * 100_000_000, close + 1) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &canonical, 0)], &keeper, &[]);
+    let m = h.market(&k.market);
+    assert_eq!(m.obs_slot, first_slot, "a replacement doesn't move the line for refunds");
+    h.set_time(close + 65);
+    let (second, third) = (Keypair::new().pubkey(), Keypair::new().pubkey());
+    h.set_pyth(&second, PriceReading { prev_publish_time: close + 29, ..reading(82 * 100_000_000, close + 31) });
+    h.set_pyth(&third, PriceReading { prev_publish_time: close + 59, ..reading(80 * 100_000_000, close + 61) });
+    h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &second, 1), ix::observe_pyth(&k.market, &keeper.pubkey(), &third, 2)], &keeper, &[]);
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle_price(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
+    assert_eq!(h.market(&k.market).outcome, outcome::YES, "settled on the canonical update, at once");
+}
+
+#[test]
+fn budget_quotes_give_limits_the_program_accepts() {
+    // A near-certain side with slippage headroom: the full budget would be more
+    // than the shares could ever cost, which the program refuses (BadLimit).
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let alice = h.user(500 * USDC);
+    let p = MarketParams { initial_price_bps: 9900, order_fee: USDC / 100, clear_reward: 0, clear_reserve: 0, ..params() };
+    let k = create(&mut h, &creator, &price_spec(NOW + 3_600, 80), &p);
+    let m = h.market(&k.market);
+    let budget = 10 * USDC;
+    let q = predicant_sdk::quote::shares_for_budget(&m, None, side::YES, budget - m.order_fee, 300).unwrap();
+    assert!(q.suggested_limit < budget - m.order_fee, "capped below the budget");
+    assert_eq!(q.suggested_limit, predicant_sdk::quote::max_buy_limit(q.shares));
+    h.ok(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, q.shares, q.suggested_limit)], &alice, &[]);
+    assert!(500 * USDC - h.usdc_of(&alice.pubkey()) <= budget, "limit plus placement fee stay within the budget");
+    // A budget that can't buy one whole share gets no quote (the program would refuse the order).
+    assert!(predicant_sdk::quote::shares_for_budget(&m, None, side::YES, USDC / 2, 0).is_none());
+    // With a placement fee, a sell passes the collateral account and pays the fee from it.
+    let keeper = h.user(0);
+    h.warp(6);
+    clear_and_claim(&mut h, &k, &keeper, 0);
+    let before = h.usdc_of(&alice.pubkey());
+    h.ok(&[ix::place_order(&k, &alice.pubkey(), 1, side::YES, false, USDC, 1)], &alice, &[]);
+    assert_eq!(h.usdc_of(&alice.pubkey()), before - USDC / 100);
+}
+
+#[test]
+fn the_largest_orders_still_clear_within_compute() {
+    // Orders at the size cap, alternating sides, limits stepping 1%: the
+    // costliest evaluations the program can be asked to do.
+    let mut h = H::new();
+    let creator = h.user(1_000_000 * USDC);
+    let keeper = h.user(0);
+    let p = MarketParams { b: 2_000 * USDC, ..params() };
+    let k = create(&mut h, &creator, &price_spec(NOW + 3_600, 80), &p);
+    let max = predicant::clearing::MAX_ORDER_SHARES;
+    let u = h.user(2_000 * USDC);
+    h.fails_with(&[ix::place_order(&k, &u.pubkey(), 0, side::YES, true, max + 1, USDC)], &u, &[], "OrderTooLarge");
+    for i in 0..32u64 {
+        let u = h.user(2_000 * USDC);
+        let side = if i % 2 == 0 { side::YES } else { side::NO };
+        let shares = max - 1_000 * i;
+        let limit = (shares / 100 * (40 + i)).min(shares + shares / 50 + 1);
+        h.ok(&[ix::place_order(&k, &u.pubkey(), 0, side, true, shares, limit)], &u, &[]);
+    }
+    h.warp(5);
+    let meta = h.ok(&[ix::clear_batch(&k, &keeper.pubkey(), 0)], &keeper, &[]);
+    println!("largest orders: {} compute units", meta.compute_units_consumed);
+    assert!(meta.compute_units_consumed < 1_300_000);
 }

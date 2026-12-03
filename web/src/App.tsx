@@ -1,13 +1,22 @@
-import { createHashRouter, Link, RouterProvider } from "react-router";
+import { createHashRouter, Link, RouterProvider, useRouteError } from "react-router";
 import { DialogProvider } from "./components/Dialog";
 import { Layout } from "./components/Layout";
+import { BalancesProvider } from "./lib/balances";
 import { DataProvider } from "./lib/data";
+import { isStaleBuildError, reloadForNewBuild } from "./lib/stale";
 import { WalletProviders } from "./lib/wallet";
 import { AgentsPage } from "./pages/Agents";
 import { CreatePage } from "./pages/Create";
+import { DisclaimerPage } from "./pages/Disclaimer";
+import { FaucetPage } from "./pages/Faucet";
 import { MarketPage } from "./pages/Market";
 import { MarketsPage } from "./pages/Markets";
+import { LivePage } from "./pages/Live";
+import { PilotPage } from "./pages/Pilot";
+import { PolicyPage } from "./pages/Policy";
 import { PortfolioPage } from "./pages/Portfolio";
+import { SourcesPage, WitnessesPage } from "./pages/Witnesses";
+import { WhitepaperPage } from "./pages/Whitepaper";
 
 function NotFound() {
   return (
@@ -21,16 +30,50 @@ function NotFound() {
   );
 }
 
+function RouteError() {
+  const err = useRouteError();
+  const stale = isStaleBuildError(err);
+  const reloading = stale && reloadForNewBuild();
+  if (reloading) return <div className="wrap py-20 text-soft">Loading the latest version…</div>;
+  return (
+    <div className="wrap py-20">
+      <h1 className="text-[40px]">{stale ? "This page was updated" : "Something went wrong on this page"}</h1>
+      <p className="mt-3 max-w-[60ch] text-soft">
+        {stale
+          ? "A new version of Predicant went live while this tab was open. Reload to get it."
+          : `${err instanceof Error ? err.message : "An unexpected error."} Reloading usually fixes it; nothing on-chain was affected.`}
+      </p>
+      <div className="mt-6 flex gap-3">
+        <button type="button" className="btn btn--primary" onClick={() => window.location.reload()}>
+          Reload
+        </button>
+        <a href="#/" className="btn btn--secondary">
+          Markets
+        </a>
+      </div>
+    </div>
+  );
+}
+
 // Hash routes, so the static build works from any host or IPFS gateway without rewrites.
 const router = createHashRouter([
   {
     element: <Layout />,
+    errorElement: <RouteError />,
     children: [
       { path: "/", element: <MarketsPage /> },
       { path: "/m/:address", element: <MarketPage /> },
+      { path: "/live", element: <LivePage /> },
       { path: "/create", element: <CreatePage /> },
       { path: "/portfolio", element: <PortfolioPage /> },
+      { path: "/witnesses", element: <WitnessesPage /> },
+      { path: "/sources", element: <SourcesPage /> },
       { path: "/agents", element: <AgentsPage /> },
+      { path: "/policy", element: <PolicyPage /> },
+      { path: "/pilot", element: <PilotPage /> },
+      { path: "/whitepaper", element: <WhitepaperPage /> },
+      { path: "/disclaimer", element: <DisclaimerPage /> },
+      { path: "/faucet", element: <FaucetPage /> },
       { path: "*", element: <NotFound /> },
     ],
   },
@@ -41,7 +84,9 @@ export function App() {
     <WalletProviders>
       <DialogProvider>
         <DataProvider>
-          <RouterProvider router={router} />
+          <BalancesProvider>
+            <RouterProvider router={router} />
+          </BalancesProvider>
         </DataProvider>
       </DialogProvider>
     </WalletProviders>

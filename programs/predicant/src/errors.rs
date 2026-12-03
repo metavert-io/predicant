@@ -4,15 +4,15 @@ use anchor_lang::prelude::*;
 pub enum PredicantError {
     #[msg("The event spec does not hash to this market's event id")]
     EventIdMismatch,
-    #[msg("Close time must be at least 60 seconds in the future and within 5 years")]
+    #[msg("Close time must leave at least a minute of trading and be within 5 years")]
     BadCloseTime,
     #[msg("Liquidity parameter b is too small")]
     LiquidityTooSmall,
     #[msg("Opening price must be between 100 and 9900 basis points")]
     BadOpeningPrice,
-    #[msg("Fee must be at most 200 basis points")]
+    #[msg("Fee must be at most 700 basis points")]
     FeeTooHigh,
-    #[msg("Batch length must be between 1 and 150 slots")]
+    #[msg("Batch length must be between 5 and 150 slots")]
     BadBatchLength,
     #[msg("Rule parameters are invalid")]
     BadRule,
@@ -98,4 +98,46 @@ pub enum PredicantError {
     ObservationNotAlone,
     #[msg("Collateral must be a classic SPL token mint")]
     UnsupportedCollateral,
+    #[msg("A witness signature is malformed or does not verify")]
+    BadSignature,
+    #[msg("This witness is not registered, is unbonding, or was slashed")]
+    WitnessInactive,
+    #[msg("The statement does not match the market's rule")]
+    StatementMismatch,
+    #[msg("The statement's check did not hold")]
+    CheckDidNotHold,
+    #[msg("The statement was fetched outside the allowed window")]
+    StatementTooOld,
+    #[msg("Not enough distinct listed witnesses signed")]
+    NotEnoughWitnesses,
+    #[msg("The two statements do not contradict each other")]
+    NoEquivocation,
+    #[msg("The stake is still locked")]
+    StakeLocked,
+    #[msg("Questions decided by votes are retired; use a web-proof market")]
+    QuestionsRetired,
+    #[msg("a listed witness doesn't take obligations that far ahead")]
+    WitnessHorizon,
+    #[msg("order fee is below the minimum")]
+    OrderFeeTooLow,
+    #[msg("token supply and balance markets are retired: a bundle can stage the value around the reading")]
+    TokenStateRetired,
+    #[msg("a buy limit can't exceed what the shares could cost")]
+    BadLimit,
+    #[msg("an order can be at most 1,000,000,000 base units of shares; split bigger trades")]
+    OrderTooLarge,
+    #[msg("collateral with more than 6 decimals isn't supported")]
+    TooManyDecimals,
+    #[msg("a price market opens only after witnesses show the token's daily volume meets the minimum, recently")]
+    VolumeNotChecked,
+    #[msg("the token's witnessed price doesn't agree with the Pyth feed")]
+    PriceMismatch,
+    #[msg("a price market opens only with a fresh verified opening price")]
+    OpenPriceMissing,
+    #[msg("price markets list only feeds whose token the program knows; this feed isn't paired with that mint")]
+    FeedNotForMint,
+    #[msg("no such reading time: price markets take readings at close, +30 s and +60 s")]
+    BadReadingSlot,
+    #[msg("a before-deadline YES can't be challenged: its readings already show the condition held at that moment")]
+    NotChallengeable,
 }

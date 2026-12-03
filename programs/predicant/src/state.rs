@@ -1,5 +1,41 @@
 use anchor_lang::prelude::*;
 
+/// One public source a web market reads: where, and what is checked there.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub struct SourceSpec {
+    #[max_len(200)]
+    pub url: String,
+    pub check: WebCheck,
+}
+
+/// What a price market asks about the closing price.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub enum PriceTest {
+    /// `price <cmp> level`.
+    Level { cmp: Cmp, level: i64 },
+    /// The price moved from the market's opening price by at least `bps`
+    /// (basis points; +500 = up 5% or more, −500 = down 5% or more).
+    Move { bps: i32 },
+    /// `low ≤ price < high`.
+    Range { low: i64, high: i64 },
+}
+
+impl PriceTest {
+    /// Whether a closing price `price` satisfies the test, given the opening price.
+    pub fn holds(&self, price: i128, open: i128) -> bool {
+        match *self {
+            PriceTest::Level { cmp, level } => cmp.holds(price, level as i128),
+            PriceTest::Move { bps } => {
+                // price ≥ open·(1 + bps/10⁴) going up; ≤ going down (exact, no division).
+                let lhs = price * 10_000;
+                let rhs = open * (10_000 + bps as i128);
+                if bps > 0 { lhs >= rhs } else { lhs <= rhs }
+            }
+            PriceTest::Range { low, high } => price >= low as i128 && price < high as i128,
+        }
+    }
+}
+
 /// Comparison used by every machine-checkable rule: `observed <cmp> threshold`.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
 pub enum Cmp {
@@ -7,6 +43,8 @@ pub enum Cmp {
     Gt,
     Lte,
     Lt,
+    Eq,
+    Ne,
 }
 
 impl Cmp {
@@ -16,6 +54,8 @@ impl Cmp {
             Cmp::Gt => observed > threshold,
             Cmp::Lte => observed <= threshold,
             Cmp::Lt => observed < threshold,
+            Cmp::Eq => observed == threshold,
+            Cmp::Ne => observed != threshold,
         }
     }
 }
@@ -24,26 +64,35 @@ impl Cmp {
 /// part of its event id, so it can never change after anyone has traded.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
 pub enum Rule {
-    /// YES if the Pyth price (verified by the Pyth receiver program) at the first
-    /// update published at or after close satisfies `price <cmp> threshold`.
-    /// `threshold` is in the feed's own exponent. Readings whose confidence
-    /// interval is wider than `max_conf_bps` of the price are refused. If no
-    /// acceptable reading is published within `max_delay_secs` after close, the
-    /// market settles INVALID and every token redeems for half.
+    /// A price market on a token that trades on Solana (`mint`), priced by a
+    /// Pyth feed (verified by the Pyth receiver program). Decided by the first
+    /// update published at or after close (`test`). Readings whose confidence
+    /// interval is wider than `max_conf_bps` of the price are refused; with no
+    /// acceptable reading within `max_delay_secs` after close the market
+    /// settles INVALID and every token redeems for half.
+    ///
+    /// Before it opens, the listed witnesses (n ≥ 3f + 1; `threshold` = n − f
+    /// readings) must show that the mint trades at least
+    /// `price::MIN_DAILY_VOLUME_USD` a day and that its price agrees with the
+    /// feed (`price::check_volume`, `price::record_open_price`). Prices are in
+    /// the feed's exponent.
     PythPrice {
         feed_id: [u8; 32],
-        cmp: Cmp,
-        threshold: i64,
         expo: i32,
+        mint: Pubkey,
+        test: PriceTest,
         max_conf_bps: u16,
         max_delay_secs: u32,
+        #[max_len(5)]
+        witnesses: Vec<[u8; 20]>,
+        threshold: u8,
     },
     /// YES if the SPL mint's total supply, read on-chain at or after close, satisfies the comparison.
     TokenSupply { mint: Pubkey, cmp: Cmp, threshold: u64 },
     /// YES if the token account's balance, read on-chain at or after close, satisfies the comparison.
     TokenBalance { account: Pubkey, cmp: Cmp, threshold: u64 },
-    /// A question in words, settled by bonded proposals, escalating disputes and,
-    /// if disputes continue, a staked commit–reveal vote.
+    /// Retired: questions in words decided by votes. No new ones can be
+    /// created; any that exist settle INVALID after close (every token pays half).
     Question {
         #[max_len(280)]
         text: String,
@@ -51,6 +100,425 @@ pub enum Rule {
         source: String,
         proposal_bond: u64,
     },
+    /// YES if, before close, a statement that `threshold` of the listed
+    /// registered witnesses signed shows that fetching `url` satisfied `check`
+    /// (and was fetched at most `max_age_secs` before it was posted). NO at
+    /// close otherwise. No votes, no judges: the witnesses are fixed up front.
+    WebProof {
+        /// The public sources the witnesses read, each with its own check
+        /// (1–3). Who vouches that they are independent is the creator; the
+        /// market shows all of them.
+        #[max_len(3)]
+        sources: Vec<SourceSpec>,
+        /// How many listed sources must each show the claimed result (with
+        /// n − f readings each): 1 = any one source (another can stand in when
+        /// one is down), all = every source agrees. Any listed source showing
+        /// the opposite (f + 1 readings in the challenge window; see
+        /// `instructions::web::challenge_window`) voids the claim.
+        sources_needed: u8,
+        /// Ethereum-style secp256k1 addresses of registered witnesses.
+        #[max_len(5)]
+        witnesses: Vec<[u8; 20]>,
+        threshold: u8,
+        max_age_secs: u32,
+        /// After close, how long readable evidence may still be posted before
+        /// the market settles INVALID (e.g. the source was down).
+        grace_secs: u32,
+        /// What the check describes: a final record, or something that must
+        /// happen before close.
+        mode: WebMode,
+        /// Readings fetched before this unix time never count (e.g. a game's
+        /// scheduled end): a guard can't pass before the event could be final.
+        /// 0 = from creation.
+        observe_after: i64,
+    },
+}
+
+/// How a web-proof market reads its source over time.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub enum WebMode {
+    /// The source publishes a final record (a game result, a dated release).
+    /// Evidence either way counts whenever it is fetched, from creation until
+    /// close + grace; the check's guard (JSON) or marker (text) must hold, so a
+    /// page that isn't final yet is never evidence. The first evidence posted
+    /// stops trading.
+    FinalResult,
+    /// YES if the check holds at some moment before close: YES evidence is
+    /// fetched before close; NO evidence is fetched after close + max_age (so
+    /// every YES reading had its chance) and before close + grace.
+    BeforeDeadline,
+}
+
+/// What a witness checks in the fetched page. Deterministic: the same bytes
+/// always give the same answer (check spec v1, implemented once in the SDK).
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub enum WebCheck {
+    /// The response contains `text`. `visible`: match against the page as a
+    /// reader sees it (scripts and styles removed, tags stripped, entities
+    /// decoded, whitespace collapsed); otherwise against the raw body. Both are
+    /// Unicode-NFC normalised. `case_insensitive`: compare after lowercasing.
+    TextContains {
+        #[max_len(96)]
+        text: String,
+        /// Text that must be on the page for it to count at all (e.g. the
+        /// site's own heading), so an error or bot-check page is unreadable
+        /// rather than "the text isn't there".
+        #[max_len(64)]
+        marker: String,
+        visible: bool,
+        case_insensitive: bool,
+    },
+    /// The body is strict JSON; `select` picks one value and `test` checks it.
+    /// With a `guard`, the page only counts when the guard holds (e.g. the
+    /// game's status is "Final"); otherwise it is unreadable, never NO.
+    Json { guard: Option<JsonGuard>, select: JsonSelect, test: JsonTest },
+}
+
+/// A precondition for a JSON page to count as evidence.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub struct JsonGuard {
+    pub select: JsonSelect,
+    /// A JSON literal the selected value must equal.
+    #[max_len(64)]
+    pub value: String,
+}
+
+/// How a JSON check picks the value it tests.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub enum JsonSelect {
+    /// The value at an RFC 6901 pointer, e.g. `/gameData/status/abstractGameState`.
+    Pointer {
+        #[max_len(96)]
+        pointer: String,
+    },
+    /// In the array at `array`, the one item whose value at pointer `key`
+    /// (relative to the item) equals `key_value` (a JSON literal); then the
+    /// value at pointer `field` inside it (empty: the item itself).
+    /// No match, or more than one, is MALFORMED. Immune to list reordering.
+    Find {
+        #[max_len(96)]
+        array: String,
+        #[max_len(64)]
+        key: String,
+        #[max_len(64)]
+        key_value: String,
+        #[max_len(96)]
+        field: String,
+    },
+}
+
+/// How a JSON check tests the value it picked.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub enum JsonTest {
+    /// Equal to `value`, a JSON literal (`"Final"`, `true`, `3`, `null`).
+    /// Numbers compare by exact decimal value.
+    Equals {
+        #[max_len(96)]
+        value: String,
+    },
+    /// A number's whole part (rounded down), compared with `value`; any number
+    /// of decimals. Used where a source prints more decimals than matter
+    /// (a day's trading volume).
+    Floor { cmp: Cmp, value: i64 },
+    /// A number, read exactly as fixed point with `decimals` digits, compared with `value`.
+    Number {
+        cmp: Cmp,
+        value: i64,
+        decimals: u8,
+        /// Also accept a JSON string holding a plain decimal ("12.50").
+        allow_string: bool,
+    },
+}
+
+/// What a witness found when it applied a check.
+pub mod web_result {
+    /// The check held.
+    pub const HOLDS: u8 = 1;
+    /// The page parsed and the check did not hold.
+    pub const DOES_NOT_HOLD: u8 = 2;
+    /// The page could not be read the way the check needs (not JSON, duplicate
+    /// keys, pointer missing, wrong type, not a plain number...).
+    pub const MALFORMED: u8 = 3;
+    /// The fetch failed (error status, timeout, too large, not text).
+    pub const FETCH_FAILED: u8 = 4;
+}
+
+/// What a witness signs: the exact request, what it found and when.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub struct WebStatement {
+    pub version: u8,
+    #[max_len(200)]
+    pub url: String,
+    pub check: WebCheck,
+    /// Unix time the witness fetched the page.
+    pub fetched_at: i64,
+    pub http_status: u16,
+    /// SHA-256 of the response body.
+    pub content_sha256: [u8; 32],
+    /// The value found (JSON checks) or the matched text (text checks).
+    #[max_len(64)]
+    pub extracted: String,
+    /// One of `web_result::*`. Only HOLDS can settle a market YES.
+    pub result: u8,
+}
+
+impl WebStatement {
+    pub const DOMAIN: &'static [u8] = b"predicant-witness-statement-v2";
+}
+
+/// A registered witness: anyone can run one. Its record is public reputation.
+#[account]
+#[derive(InitSpace)]
+pub struct Witness {
+    pub address: [u8; 20],
+    pub operator: Pubkey,
+    pub bump: u8,
+    #[max_len(48)]
+    pub name: String,
+    #[max_len(120)]
+    pub endpoint: String,
+    /// Lamports staked (held by this account on top of its rent).
+    pub stake: u64,
+    pub registered_slot: u64,
+    /// Non-zero once the operator asked to withdraw: the witness can't be
+    /// listed in new markets, and the stake unlocks at this slot (and not
+    /// before `obligations_until`).
+    pub unbond_at_slot: u64,
+    pub slashed: bool,
+    /// Readings it signed that were posted as evidence (claims and
+    /// challenges), whatever the market's eventual outcome.
+    pub attestations: u64,
+    pub last_attested_slot: u64,
+    /// The latest moment a market listing this witness may still need its
+    /// evidence (close + grace + re-check). Its stake can't be withdrawn
+    /// before then, and it keeps counting as a witness for those markets
+    /// even while unbonding.
+    pub obligations_until: i64,
+    /// The furthest ahead (seconds from now) this witness's operator lets a
+    /// new market tie up its stake. Markets that would need it longer can't
+    /// list it: nobody can lock a witness's stake without its consent.
+    pub max_obligation_secs: u32,
+}
+
+impl Witness {
+    pub const SEED: &'static [u8] = b"witness";
+    /// Default horizon when an operator doesn't choose one: 60 days.
+    pub const DEFAULT_MAX_OBLIGATION_SECS: u32 = 60 * 86_400;
+    pub const REGISTER_DOMAIN: &'static [u8] = b"predicant-witness-register-v1";
+    /// Can be listed in a new market.
+    pub fn active(&self) -> bool {
+        !self.slashed && self.unbond_at_slot == 0
+    }
+    /// Its signatures count as evidence (for markets that listed it): not
+    /// slashed and its stake still locked, even while unbonding.
+    pub fn can_attest(&self) -> bool {
+        !self.slashed && self.stake > 0
+    }
+}
+
+/// One witness's own fetch, as submitted with evidence. With the market's URL
+/// and check, it rebuilds the exact statement that witness signed. Each
+/// witness reports the value it saw (a live number may differ between
+/// fetches); only the result has to agree.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub struct Sighting {
+    pub fetched_at: i64,
+    pub http_status: u16,
+    pub content_sha256: [u8; 32],
+    #[max_len(64)]
+    pub extracted: String,
+    pub signature: [u8; 65],
+}
+
+/// One witness's part of a settled proof (stored without the signature bytes'
+/// interpretation: anyone can re-verify them from the market's rule).
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug, InitSpace)]
+pub struct WitnessSighting {
+    pub address: [u8; 20],
+    pub sighting: Sighting,
+}
+
+/// How many Pyth readings settle a price market, and how far apart (seconds
+/// after close) they are taken. The market settles on their median, so one
+/// unusual print at close can't decide it alone.
+pub const PRICE_READINGS: usize = 3;
+pub const PRICE_SPACING_SECS: i64 = 30;
+
+/// One reading time of a price market: the feed's first update at or after
+/// `close_ts + i * PRICE_SPACING_SECS`.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, PartialEq, Debug, InitSpace)]
+pub struct PriceAnchor {
+    pub posted: bool,
+    /// The update's previous publish time is before this reading time, so it is
+    /// the feed's first update at or after it: no earlier one can replace it.
+    pub canonical: bool,
+    pub price: i64,
+    pub publish_time: i64,
+    /// Until this slot an earlier update may replace the reading; set once,
+    /// when the first reading for this time is posted (never restarts), or to
+    /// the posting slot for a canonical update.
+    pub end_slot: u64,
+    pub by: Pubkey,
+}
+
+/// A price market's readings, one per reading time (seeds: "readings", market).
+#[account]
+#[derive(InitSpace)]
+pub struct PriceReadings {
+    pub market: Pubkey,
+    pub bump: u8,
+    pub anchors: [PriceAnchor; PRICE_READINGS],
+}
+
+impl PriceReadings {
+    pub const SEED: &'static [u8] = b"readings";
+
+    pub fn all_posted(&self) -> bool {
+        self.anchors.iter().all(|a| a.posted)
+    }
+
+    /// Every reading is posted and none can still be replaced.
+    pub fn final_at(&self, slot: u64) -> bool {
+        self.anchors.iter().all(|a| a.posted && (a.canonical || slot >= a.end_slot))
+    }
+
+    /// Index of the median reading (ties broken by reading time).
+    pub fn median_index(&self) -> usize {
+        let mut idx = [0usize, 1, 2];
+        idx.sort_by_key(|&i| (self.anchors[i].price, i));
+        idx[PRICE_READINGS / 2]
+    }
+}
+
+/// The proof that settled a web-proof market, kept on-chain for anyone to check.
+#[account]
+#[derive(InitSpace)]
+pub struct WebProofRecord {
+    pub market: Pubkey,
+    pub bump: u8,
+    /// web_result::HOLDS (claims YES) or web_result::DOES_NOT_HOLD (claims NO).
+    pub claim: u8,
+    /// Evidence per source, in the order posted (each n − f readings of `claim`).
+    #[max_len(3)]
+    pub evidence: Vec<SourceEvidence>,
+    /// Enough sources (`sources_needed`) have shown the claim; the challenge
+    /// window runs from then.
+    pub complete: bool,
+    pub posted_by: Pubkey,
+    pub posted_slot: u64,
+    pub posted_ts: i64,
+    /// f + 1 listed witnesses saw the opposite when it matters (see
+    /// `web::challenge_window`): at least one honest witness disagrees, so the
+    /// market settles INVALID. Nothing is forfeited.
+    pub challenged: bool,
+    pub challenger: Pubkey,
+    pub challenged_ts: i64,
+    /// Which listed source the challenge's readings came from.
+    pub challenge_source: u8,
+    #[max_len(5)]
+    pub challenge_sightings: Vec<WitnessSighting>,
+    /// Appended (older records read it as zero): when enough sources had shown
+    /// the claim.
+    pub completed_ts: i64,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Debug, InitSpace)]
+pub struct SourceEvidence {
+    /// Index into the rule's `sources`.
+    pub source: u8,
+    #[max_len(4)]
+    pub sightings: Vec<WitnessSighting>,
+}
+
+impl WebProofRecord {
+    /// Earliest and latest fetch times across every posted source.
+    pub fn fetched_span(&self) -> Option<(i64, i64)> {
+        let all = self.evidence.iter().flat_map(|e| e.sightings.iter().map(|s| s.sighting.fetched_at));
+        let v: Vec<i64> = all.collect();
+        Some((*v.iter().min()?, *v.iter().max()?))
+    }
+}
+
+impl WebProofRecord {
+    pub const SEED: &'static [u8] = b"webproof";
+}
+
+/// Public integrity record of a web source (one per host), moved only by
+/// witness-signed evidence.
+#[account]
+#[derive(InitSpace)]
+pub struct WebSource {
+    #[max_len(100)]
+    pub host: String,
+    pub bump: u8,
+    /// Markets settled YES by proofs from this source.
+    pub proofs: u64,
+    /// Reported witness sightings, indexed by `web_result::*` (index 0 unused).
+    pub sightings: [u64; 5],
+    /// Claims on this source that f + 1 listed witnesses contradicted.
+    pub disagreements: u64,
+    /// After a market settled YES, a witness later found the value gone or changed.
+    pub retractions: u64,
+    pub first_seen_slot: u64,
+    pub last_seen_slot: u64,
+}
+
+impl WebSource {
+    pub const SEED: &'static [u8] = b"source";
+}
+
+/// Marks a piece of evidence as already counted (one account per statement).
+#[account]
+#[derive(InitSpace)]
+pub struct Receipt {
+    pub bump: u8,
+}
+
+impl Receipt {
+    pub const SEED: &'static [u8] = b"receipt";
+}
+
+/// Host of an https URL, lowercased: what a WebSource is keyed by.
+/// The host of an https URL, lowercased. Refuses anything a URL parser could
+/// read differently: credentials (`@`), backslashes, ports other than 443,
+/// characters outside a plain host name, IP literals in brackets.
+pub fn url_host(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.contains('@') || authority.contains('\\') || rest.contains('\\') {
+        return None;
+    }
+    let (host, port) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if port.is_some_and(|p| p != "443") {
+        return None;
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
+    if host.is_empty() || host.len() > 100 || !host.chars().all(plain) || !host.contains('.') {
+        return None;
+    }
+    Some(host.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::url_host;
+
+    #[test]
+    fn hosts() {
+        assert_eq!(url_host("https://statsapi.mlb.com/api?x=1").as_deref(), Some("statsapi.mlb.com"));
+        assert_eq!(url_host("https://API.Weather.gov:443/x").as_deref(), Some("api.weather.gov"));
+        for bad in ["https://user:pw@evil.com/", "https://good.com:pw@evil.com/", "https://evil.com\\@good.com/",
+                    "https://good.com:8443/", "https://[::1]/", "https://localhost/", "http://good.com/", "https://g%6fod.com/"] {
+            assert_eq!(url_host(bad), None, "{bad}");
+        }
+    }
+}
+
+pub fn host_hash(host: &str) -> [u8; 32] {
+    solana_sha256_hasher::hash(host.as_bytes()).to_bytes()
 }
 
 /// The part of a market that defines *what is being predicted*. Its hash is the
@@ -76,16 +544,31 @@ pub struct MarketParams {
     pub b: u64,
     /// Opening YES price in basis points (100..=9900).
     pub initial_price_bps: u16,
-    /// Trading fee in basis points on the collateral moved (0..=200).
+    /// Trading fee rate in basis points, prediction-market style: a fill of
+    /// `shares` at price p pays rate × shares × p × (1 − p) (0..=700; 200 = 0.02).
+    /// It goes to the market's liquidity provider (the creator, who funds the
+    /// subsidy), less the keeper's share.
     pub fee_bps: u16,
-    /// Slots each batch collects orders for before it can be cleared (1..=150).
+    /// Slots each batch collects orders for before it can be cleared (5..=150).
     pub batch_slots: u16,
     /// Slots after an observation during which an earlier reading can replace it.
     pub challenge_slots: u32,
     /// Paid to whoever posts the deciding observation, at settlement.
     pub keeper_bounty: u64,
-    /// For Question markets: the most collateral the vault may hold (security budget).
+    /// The most collateral the vault may hold (a risk budget); 0 = no cap.
     pub max_vault: u64,
+    /// Web-proof markets: paid once to each listed witness for a timely
+    /// signed reading of any result (including failures), from a budget of
+    /// n × witness_fee the creator funds at opening.
+    pub witness_fee: u64,
+    /// Paid to whoever clears a batch with at least one fill, from a reserve
+    /// the creator funds at opening, until the reserve runs out.
+    pub clear_reward: u64,
+    pub clear_reserve: u64,
+    /// Non-refundable fee every order pays when placed, burned at clearing,
+    /// so filling a batch with orders that can't fill isn't free (for the
+    /// creator either).
+    pub order_fee: u64,
 }
 
 pub mod status {
@@ -160,7 +643,8 @@ pub struct Market {
     pub challenge_end_slot: u64,
     pub settled_slot: u64,
 
-    // Question markets
+    // Legacy fields from retired Question markets (unused; kept so existing
+    // accounts keep their layout).
     pub dispute_round: u8,
     pub proposed_outcome: u8,
     pub current_bond: u64,
@@ -176,6 +660,29 @@ pub struct Market {
     // Stats
     pub volume: u64,
     pub trades: u64,
+
+    // Appended (older accounts read these as zero)
+    pub witness_fee: u64,
+    /// Witness payments not yet made.
+    pub witness_budget: u64,
+    pub clear_reward: u64,
+    /// Clearing rewards not yet paid.
+    pub clear_budget: u64,
+    pub order_fee: u64,
+    /// Web markets: the earliest fetch time among the posted evidence's
+    /// readings. Orders placed at or after it are refunded.
+    pub obs_first_fetched: i64,
+    /// Price markets: when witnesses showed the mint's daily volume meets the
+    /// minimum (0 = not yet).
+    pub volume_checked_ts: i64,
+    /// Price markets: the verified Pyth price recorded at opening (feed
+    /// exponent) and its publish time (0 = not yet).
+    pub open_price: i64,
+    pub open_publish_time: i64,
+    /// Version 2 markets: collateral the vault took in through the market's
+    /// own instructions (opening subsidy, cleared batches, complete sets), so
+    /// a transfer straight into the vault can't use up the vault cap.
+    pub vault_tracked: u64,
 }
 
 impl Market {
@@ -188,6 +695,48 @@ impl Market {
     pub fn lmsr(&self) -> crate::lmsr::State {
         crate::lmsr::State { q_yes: self.q_yes, q_no: self.q_no, b: self.b }
     }
+
+    /// The market's trading fee rate (see `clearing::fee`), paid to its liquidity provider.
+    pub fn fee_rate_bps(&self) -> u16 {
+        self.fee_bps
+    }
+
+    /// The last moment an order can be placed (see `trading_end`).
+    pub fn trading_end(&self) -> i64 {
+        trading_end(self.close_ts, &self.rule, self.batch_slots)
+    }
+
+    /// The vault balance the vault cap counts: what the market's own
+    /// instructions put in (version 2), not what anyone sent to the account.
+    pub fn vault_counted(&self, vault_amount: u64) -> u64 {
+        if self.version >= 2 { self.vault_tracked } else { vault_amount }
+    }
+}
+
+/// Seconds before the end of trading when new orders stop, beyond the batch
+/// length: a lagging cluster clock can't let anyone trade on a published result.
+pub const PRE_CLOSE_HALT_SECS: i64 = 15;
+
+/// Seconds a batch of `batch_slots` slots is assumed to take at most: 0.5 s a
+/// slot, 2.5 times the nominal 200 ms.
+pub fn batch_secs_bound(batch_slots: u16) -> i64 {
+    (batch_slots as i64 + 1) / 2
+}
+
+/// When orders stop: early enough that the last batch has finished
+/// collecting (see `batch_secs_bound`) before trading ends, so no batch
+/// straddles it. Trading ends at close, or for a final-result web market at
+/// `observe_after` if earlier: from then a final result may already be
+/// published, so nobody may still be trading.
+pub fn trading_end(close_ts: i64, rule: &Rule, batch_slots: u16) -> i64 {
+    let mut end = close_ts;
+    if let Rule::WebProof { mode: WebMode::FinalResult, observe_after, .. } = rule {
+        // 0: a market created before observe_after was required here.
+        if *observe_after > 0 {
+            end = end.min(*observe_after);
+        }
+    }
+    end - PRE_CLOSE_HALT_SECS - batch_secs_bound(batch_slots)
 }
 
 pub mod side {
@@ -243,43 +792,54 @@ pub struct Batch {
     pub claimed: u8,
     #[max_len(32)]
     pub orders: Vec<Order>,
+    /// Placement fees paid into escrow by this batch's orders; burned when the
+    /// batch clears (filled or not), so nobody, the creator included, gets
+    /// them back.
+    pub order_fees: u64,
+    /// Unix time of the latest order placed in this batch.
+    pub last_order_ts: i64,
 }
 
 impl Batch {
     pub const SEED: &'static [u8] = b"batch";
 }
 
-/// A staked vote on a Question market (commit, then reveal).
-#[account]
-#[derive(InitSpace)]
-pub struct Vote {
-    pub market: Pubkey,
-    pub voter: Pubkey,
-    pub bump: u8,
-    pub stake: u64,
-    pub commitment: [u8; 32],
-    pub revealed: bool,
-    pub choice: u8,
-    pub claimed: bool,
-}
 
-impl Vote {
-    pub const SEED: &'static [u8] = b"vote";
-}
+#[cfg(test)]
+mod trading_end_tests {
+    use super::*;
 
-/// A bond posted by a proposer or disputer on a Question market.
-#[account]
-#[derive(InitSpace)]
-pub struct Bond {
-    pub market: Pubkey,
-    pub poster: Pubkey,
-    pub bump: u8,
-    pub round: u8,
-    pub outcome: u8,
-    pub amount: u64,
-    pub claimed: bool,
-}
+    fn web(mode: WebMode, observe_after: i64) -> Rule {
+        Rule::WebProof {
+            sources: vec![],
+            sources_needed: 1,
+            witnesses: vec![[0; 20]],
+            threshold: 1,
+            max_age_secs: 300,
+            grace_secs: 3_600,
+            mode,
+            observe_after,
+        }
+    }
 
-impl Bond {
-    pub const SEED: &'static [u8] = b"bond";
+    #[test]
+    fn trading_stops_a_halt_and_one_batch_before_the_end() {
+        // 10 slots: at most 5.5 s (0.5 s a slot, rounded up).
+        assert_eq!(batch_secs_bound(10), 5);
+        assert_eq!(batch_secs_bound(150), 75);
+        let close = 100_000;
+        assert_eq!(trading_end(close, &web(WebMode::BeforeDeadline, 0), 10), close - PRE_CLOSE_HALT_SECS - 5);
+    }
+
+    #[test]
+    fn a_final_result_market_stops_at_observe_after() {
+        let close = 100_000;
+        assert_eq!(trading_end(close, &web(WebMode::FinalResult, 90_000), 10), 90_000 - PRE_CLOSE_HALT_SECS - 5);
+        // observe_after after close: close still ends it.
+        assert_eq!(trading_end(close, &web(WebMode::FinalResult, 110_000), 10), close - PRE_CLOSE_HALT_SECS - 5);
+        // Before-deadline markets read before close; observe_after doesn't end trading.
+        assert_eq!(trading_end(close, &web(WebMode::BeforeDeadline, 90_000), 10), close - PRE_CLOSE_HALT_SECS - 5);
+        // 0: a market from before observe_after was required trades to close.
+        assert_eq!(trading_end(close, &web(WebMode::FinalResult, 0), 10), close - PRE_CLOSE_HALT_SECS - 5);
+    }
 }

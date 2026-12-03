@@ -4,11 +4,14 @@
 //! MongoDB cache from the chain. Without MongoDB it still works, from memory.
 
 mod api;
+mod explainer;
 mod indexer;
 mod integrity;
 mod mcp;
 mod openapi;
 mod state;
+mod stats;
+mod trades;
 mod x402;
 
 use std::collections::HashMap;
@@ -43,9 +46,16 @@ struct Cli {
     mongodb_uri: Option<String>,
     #[arg(long, env = "MONGODB_DB", default_value = "predicant", global = true)]
     mongodb_db: String,
-    /// Collateral mint (devnet test USDC) used by the faucet, positions and x402.
+    /// Collateral mint (pUSDC, the devnet test dollar) used by the faucet, positions and x402.
     #[arg(long, env = "PREDICANT_COLLATERAL", global = true)]
     collateral: Option<String>,
+    /// Demo, bot and operator keys (Solana keys or 0x witness addresses, comma-separated)
+    /// whose activity /v1/stats reports as "ours" rather than organic.
+    #[arg(long, env = "PREDICANT_KNOWN_KEYS", global = true)]
+    known_keys: Option<String>,
+    /// A file of such keys: a JSON array (strings or {key, label}) or one key per line (# comments).
+    #[arg(long, env = "PREDICANT_KNOWN_KEYS_FILE", global = true)]
+    known_keys_file: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -57,7 +67,7 @@ enum Cmd {
         /// Listen address. Keep it on localhost and publish it with a proxy.
         #[arg(long, env = "PREDICANT_BIND", default_value = "127.0.0.1:4881")]
         bind: String,
-        /// Devnet faucet: keypair that is the test-USDC mint authority (and pays fees).
+        /// Devnet faucet: keypair that is the pUSDC mint authority (and pays fees).
         #[arg(long, env = "PREDICANT_FAUCET_KEYPAIR")]
         faucet_keypair: Option<PathBuf>,
         /// x402: address that receives payments for premium data.
@@ -120,11 +130,15 @@ async fn main() -> anyhow::Result<()> {
         None => None,
     };
     let collateral_mint = cli.collateral.as_deref().map(Pubkey::from_str).transpose()?;
+    let known = stats::KnownKeys::from_parts(cli.known_keys.as_deref(), cli.known_keys_file.as_deref())?;
+    if known.len() > 0 {
+        tracing::info!("{} known demo/bot/operator keys: /v1/stats reports their activity as \"ours\"", known.len());
+    }
 
     match cli.cmd {
         Cmd::Reindex => {
             let st = Arc::new(AppState {
-                cfg: Config { cluster: cli.cluster, rpc_url: cli.rpc.clone(), collateral_mint, x402_pay_to: None, x402_price: 0 },
+                cfg: Config { cluster: cli.cluster, collateral_mint, x402_pay_to: None, x402_price: 0, known },
                 rpc: Rpc::new(&cli.rpc),
                 db: db.clone(),
                 cache: RwLock::new(Cache::default()),
@@ -133,6 +147,7 @@ async fn main() -> anyhow::Result<()> {
                 faucet_last: Mutex::new(HashMap::new()),
                 started: Instant::now(),
                 x402: None,
+                explainer: Default::default(),
             });
             if let Some(db) = &db {
                 for c in ["markets", "history", "events"] {
@@ -148,7 +163,7 @@ async fn main() -> anyhow::Result<()> {
             let fee_payer = x402_fee_payer.map(|p| predicant_sdk::tx::load_keypair(&p)).transpose().map_err(|e| anyhow::anyhow!(e))?;
             let pay_to = x402_pay_to.as_deref().map(Pubkey::from_str).transpose()?;
             let st: Shared = Arc::new(AppState {
-                cfg: Config { cluster: cli.cluster, rpc_url: cli.rpc.clone(), collateral_mint, x402_pay_to: pay_to, x402_price },
+                cfg: Config { cluster: cli.cluster, collateral_mint, x402_pay_to: pay_to, x402_price, known },
                 rpc: Rpc::new(&cli.rpc),
                 db,
                 cache: RwLock::new(Cache::default()),
@@ -157,8 +172,12 @@ async fn main() -> anyhow::Result<()> {
                 faucet_last: Mutex::new(HashMap::new()),
                 started: Instant::now(),
                 x402: pay_to.map(|_| x402::X402 { fee_payer, used: Mutex::new(Default::default()) }),
+                explainer: Default::default(),
             });
             let loaded = indexer::load_from_mongo(&st).await.unwrap_or(0);
+            if let Err(e) = indexer::refresh_registry(&st).await {
+                tracing::warn!("initial registry refresh failed: {e:#}");
+            }
             if let Err(e) = indexer::refresh_accounts(&st).await {
                 tracing::warn!("initial refresh failed: {e:#}");
             }
@@ -175,27 +194,36 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/markets/{address}", get(api::get_market))
                 .route("/v1/markets/{address}/history", get(api::history))
                 .route("/v1/markets/{address}/integrity", get(integrity::integrity))
+                .route("/v1/markets/{address}/explainer", get(explainer::get_note).post(explainer::request_note))
                 .route("/v1/events/{event_id}", get(api::event_markets))
                 .route("/v1/quote", get(api::get_quote))
                 .route("/v1/positions/{owner}", get(api::positions))
+                .route("/v1/pnl/{owner}", get(api::pnl))
                 .route("/v1/feeds", get(api::feeds_live))
+                .route("/v1/witnesses", get(api::witnesses))
+                .route("/v1/witnesses/{address}", get(api::get_witness))
+                .route("/v1/sources", get(api::sources))
+                .route("/v1/sources/{host}", get(api::get_source))
+                .route("/v1/stats", get(stats::stats))
+                .route("/v1/trades", get(trades::list))
                 .route("/v1/tx/create-market", post(api::tx_create))
+                .route("/v1/tx/check-volume", post(api::tx_check_volume))
+                .route("/v1/tx/open-price", post(api::tx_open_price))
+                .route("/v1/tx/open", post(api::tx_open))
                 .route("/v1/tx/order", post(api::tx_order))
                 .route("/v1/tx/claim", post(api::tx_claim))
                 .route("/v1/tx/sets", post(api::tx_sets))
                 .route("/v1/tx/observe", post(api::tx_observe))
                 .route("/v1/tx/settle", post(api::tx_settle))
                 .route("/v1/tx/redeem", post(api::tx_redeem))
-                .route("/v1/tx/bond", post(api::tx_bond))
-                .route("/v1/tx/vote-commit", post(api::tx_vote_commit))
-                .route("/v1/tx/vote-reveal", post(api::tx_vote_reveal))
-                .route("/v1/tx/claim-bond", post(api::tx_claim_bond))
-                .route("/v1/tx/claim-vote", post(api::tx_claim_vote))
                 .route("/v1/faucet", post(api::faucet))
+                .route("/v1/faucet/{owner}", get(api::faucet_status))
                 .route("/v1/premium/history/{address}", get(x402::premium_history))
                 .route("/v1/stream", get(stream))
                 .route("/mcp", post(mcp::handle))
                 .route("/openapi.json", get(openapi_doc))
+                .route("/witness/{index}/identity", get(witness_identity))
+                .route("/witness/{index}/attest", post(witness_attest))
                 .layer(CorsLayer::permissive().expose_headers([
                     axum::http::HeaderName::from_static("payment-required"),
                     axum::http::HeaderName::from_static("payment-response"),
@@ -212,4 +240,40 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Forward a witness request to the witness service running beside the
+/// gateway (devnet hosting: several witness keys in one process). Each
+/// witness's registered endpoint is https://<host>/witness/<N>.
+async fn witness_forward(index: u32, path: &str, body: Option<axum::body::Bytes>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let Ok(upstream) = std::env::var("PREDICANT_WITNESS_UPSTREAM") else {
+        return (axum::http::StatusCode::NOT_FOUND, "no witnesses here").into_response();
+    };
+    let url = format!("{}/w/{index}/{path}", upstream.trim_end_matches('/'));
+    let client = reqwest::Client::new();
+    let req = match body {
+        Some(b) => client.post(url).header("content-type", "application/json").body(b),
+        None => client.get(url),
+    };
+    match req.timeout(std::time::Duration::from_secs(60)).send().await {
+        Ok(r) => {
+            let status = axum::http::StatusCode::from_u16(r.status().as_u16()).unwrap_or(axum::http::StatusCode::BAD_GATEWAY);
+            let bytes = r.bytes().await.unwrap_or_default();
+            (status, [("content-type", "application/json")], bytes).into_response()
+        }
+        Err(_) => (axum::http::StatusCode::BAD_GATEWAY, "witness unavailable").into_response(),
+    }
+}
+
+async fn witness_identity(axum::extract::Path(index): axum::extract::Path<u32>) -> axum::response::Response {
+    witness_forward(index, "identity", None).await
+}
+
+async fn witness_attest(axum::extract::Path(index): axum::extract::Path<u32>, body: axum::body::Bytes) -> axum::response::Response {
+    if body.len() > 16 * 1024 {
+        use axum::response::IntoResponse;
+        return (axum::http::StatusCode::PAYLOAD_TOO_LARGE, "request too large").into_response();
+    }
+    witness_forward(index, "attest", Some(body)).await
 }

@@ -1,5 +1,6 @@
 //! Logarithmic market scoring rule (Hanson, 2002) in deterministic fixed point,
-//! plus the batch cost split used by Predicant's fair batches.
+//! and the single batch price Predicant's fair batches clear at
+//! (`net_price_yes`).
 //!
 //! Cost function for a binary market with liquidity parameter `b`:
 //!
@@ -7,14 +8,17 @@
 //!             = max(qY, qN) + b · ln(1 + e^(-|qY - qN| / b))      (stable form)
 //!
 //! Buying Δ shares moves the state from q to q + Δ and costs C(q + Δ) − C(q).
-//! The cost depends only on the start and end states, not on the path. That is
-//! what makes an exact, order-independent split of one batch possible: the YES
-//! group pays the average of "YES trades first" and "YES trades second" (its
-//! Shapley value in a two-player game), the NO group pays the rest, and the two
-//! shares always add up to the batch's total cost.
+//! The cost depends only on the start and end states, not on the path, so a
+//! batch's cost doesn't depend on the order of its trades.
 //!
-//! Every value that leaves this module is rounded in the market's favour by the
-//! caller, and the caller re-checks solvency against real token supplies.
+//! Rounding: fixed-point steps here truncate, so a computed price can sit a
+//! few units of 2^-48 below the exact one. The caller rounds the per-share
+//! price up for net buyers and down for net sellers on a 1e-12 grid, the
+//! subsidy carries a 2-unit margin, and every clear re-checks solvency against
+//! real token supplies, so the market never pays out more than it holds.
+//!
+//! `split` (the earlier two-group Shapley split) is no longer used on-chain;
+//! the simulator and test-vector tools keep it for comparison.
 
 use fixed::types::I80F48;
 
@@ -264,6 +268,26 @@ pub fn split(s: &State, d_yes: i128, d_no: i128) -> Split {
         price_yes_after: q64_to_fx(price_yes_q64(&s.shifted(d_yes, d_no)) as i128),
         mid_price_yes: q64_to_fx(price_yes_q64(&s.shifted(d_yes / 2, d_no / 2)) as i128),
     }
+}
+
+/// The batch's single YES price: the average YES price along a move of
+/// `d_net` = d_yes − d_no shares of YES (the marginal price when the batch
+/// nets out). NO trades at 1 − p, so YES + NO prices always sum to 1 and
+/// complete sets can't be sold into a batch at a profit. The batch's total
+/// cost is still exactly C(q + d) − C(q): adding the same number of YES and NO
+/// shares to an LMSR costs exactly that number of collateral units.
+pub fn net_price_yes(s: &State, d_net: i128) -> Fx {
+    net_price_yes_from(s, cost_q64(s), d_net)
+}
+
+/// `net_price_yes` with C(q) already computed (`base` = `cost_q64(s)`), for
+/// callers that price many batches against the same state.
+pub fn net_price_yes_from(s: &State, base: i128, d_net: i128) -> Fx {
+    if d_net == 0 {
+        return q64_to_fx(price_yes_q64(s) as i128);
+    }
+    let c = cost_q64(&s.shifted(d_net, 0)) - base;
+    (q64_to_fx(c) / Fx::from_num(d_net)).max(Fx::ZERO).min(Fx::ONE)
 }
 
 /// Largest liquidity parameter accepted (keeps every 128-bit product in range).

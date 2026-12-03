@@ -2,12 +2,11 @@
 
 use anchor_lang::prelude::Pubkey;
 use anchor_lang::solana_program::instruction::Instruction;
-use anchor_lang::Discriminator;
 use std::str::FromStr;
 
 use crate::ix::{self, MarketKeys};
 use crate::rpc::{Rpc, RpcError};
-use crate::{batch_status, clearing, feeds, order_state, pda, status, Batch, Market, Rule, PROGRAM_ID};
+use crate::{batch_status, clearing, feeds, order_state, outcome, pda, status, Batch, Market, Rule, PROGRAM_ID};
 
 pub async fn markets(rpc: &Rpc) -> Result<Vec<(Pubkey, Market)>, RpcError> {
     let accs = rpc.program_accounts(&PROGRAM_ID, &[(0, crate::market_discriminator().to_vec())]).await?;
@@ -99,7 +98,7 @@ pub async fn keeper_actions(
     for (bkey, b) in batches(rpc, market_key).await? {
         let _ = bkey;
         if b.status == batch_status::OPEN && b.id == m.next_to_clear && slot >= b.close_slot {
-            let (_, c) = clearing::find_mask(&m.lmsr(), &b.orders, m.fee_bps);
+            let (_, c) = clearing::find_mask(&m.lmsr(), &b.orders, m.fee_rate_bps());
             out.push(KeeperAction {
                 market: *market_key,
                 what: format!("clear batch {} ({} filled, {} left out)", b.id, c.filled, c.excluded),
@@ -129,46 +128,45 @@ pub async fn keeper_actions(
         }
     }
 
-    // 2. Observe and settle after close.
-    if now >= m.close_ts && m.status != status::SETTLED {
+    // 2. Observe and settle (web evidence for YES can arrive before close).
+    let web_ready = matches!(m.rule, Rule::WebProof { .. }) && m.has_observation;
+    if (now >= m.close_ts || web_ready) && m.status != status::SETTLED {
         match &m.rule {
-            Rule::PythPrice { max_delay_secs, .. } => {
+            Rule::PythPrice { .. } => {
+                let rd = rpc.account(&pda::price_readings(market_key)).await?.and_then(|a| crate::decode_price_readings(&a.data));
                 if let Some(acct) = pyth_account_for(&m.rule) {
                     if let Some(a) = rpc.account(&acct).await? {
                         if let Ok(r) = predicant::pyth::parse_price_update(&a.data) {
-                            let in_window = r.publish_time >= m.close_ts
-                                && r.publish_time <= m.close_ts + *max_delay_secs as i64;
-                            let earlier = !m.has_observation || r.publish_time < m.obs_publish_time;
-                            let window_open = !m.has_observation || slot < m.challenge_end_slot;
-                            if in_window && earlier && window_open {
+                            let due = crate::readings::postable(&m, rd.as_ref(), r.publish_time, r.prev_publish_time, now, slot);
+                            if !due.is_empty() {
                                 out.push(KeeperAction {
                                     market: *market_key,
-                                    what: format!("post Pyth reading published at {}", r.publish_time),
-                                    ixs: vec![ix::observe_pyth(market_key, keeper, &acct)],
+                                    what: format!("post the Pyth update published at {} as reading {:?}", r.publish_time, due),
+                                    ixs: due.iter().map(|&i| ix::observe_pyth(market_key, keeper, &acct, i)).collect(),
                                 });
                             }
                         }
                     }
                 }
                 let all_cleared = m.next_to_clear == m.next_batch_id;
-                if all_cleared && m.has_observation && slot >= m.challenge_end_slot {
-                    out.push(KeeperAction {
+                match crate::readings::settle_state(&m, rd.as_ref(), now, slot) {
+                    crate::readings::PriceSettle::Median { bounty_owner, .. } if all_cleared => out.push(KeeperAction {
                         market: *market_key,
-                        what: "settle from the posted reading".into(),
+                        what: "settle on the median of the three readings".into(),
                         ixs: vec![
-                            ix::create_ata_idempotent(keeper, &m.obs_by, &k.collateral_mint, &k.collateral_program),
-                            ix::settle(&k, keeper, &m.obs_by),
+                            ix::create_ata_idempotent(keeper, &bounty_owner, &k.collateral_mint, &k.collateral_program),
+                            ix::settle_price(&k, keeper, &bounty_owner),
                         ],
-                    });
-                } else if all_cleared && !m.has_observation && now > m.close_ts + *max_delay_secs as i64 {
-                    out.push(KeeperAction {
+                    }),
+                    crate::readings::PriceSettle::Invalid if all_cleared => out.push(KeeperAction {
                         market: *market_key,
-                        what: "settle INVALID (no reading in time)".into(),
+                        what: "settle INVALID (a reading is missing)".into(),
                         ixs: vec![
                             ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
-                            ix::settle(&k, keeper, keeper),
+                            if rd.is_some() { ix::settle_price(&k, keeper, keeper) } else { ix::settle(&k, keeper, keeper) },
                         ],
-                    });
+                    }),
+                    _ => {}
                 }
             }
             Rule::TokenSupply { mint: target, .. } | Rule::TokenBalance { account: target, .. } => {
@@ -189,50 +187,50 @@ pub async fn keeper_actions(
                     });
                 }
             }
-            Rule::Question { .. } => {
-                let ready = (m.status == status::PROPOSED && slot >= m.challenge_end_slot)
-                    || (m.status == status::VOTING && slot >= m.vote_reveal_end_slot);
-                if ready {
+            Rule::WebProof { grace_secs, .. } => {
+                let all_cleared = m.next_to_clear == m.next_batch_id;
+                if all_cleared && m.has_observation && slot >= m.challenge_end_slot {
+                    let rec = rpc.account(&crate::pda::web_proof(market_key)).await?;
+                    if let Some(r) = rec.and_then(|a| crate::decode_web_proof(&a.data)) {
+                        {
+                            let w = predicant::instructions::web::web_settlement(&r);
+                            let (result, owner) = (w.outcome, w.bounty_owner);
+                            let owner = if owner == Pubkey::default() { *keeper } else { owner };
+                            let what = match result {
+                                outcome::YES => "settle YES from the posted web evidence",
+                                outcome::NO => "settle NO from the posted web evidence",
+                                _ => "settle INVALID (the source contradicted itself)",
+                            };
+                            out.push(KeeperAction {
+                                market: *market_key,
+                                what: what.into(),
+                                ixs: vec![
+                                    ix::create_ata_idempotent(keeper, &owner, &k.collateral_mint, &k.collateral_program),
+                                    ix::settle_web(&k, keeper, &owner),
+                                ],
+                            });
+                        }
+                    }
+                } else if all_cleared && !m.has_observation && now > m.close_ts + *grace_secs as i64 {
                     out.push(KeeperAction {
                         market: *market_key,
-                        what: "settle the question".into(),
+                        what: "settle INVALID (no readable evidence in the grace period)".into(),
                         ixs: vec![
                             ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
-                            ix::settle_question(&k, keeper),
+                            ix::settle(&k, keeper, keeper),
                         ],
                     });
                 }
             }
-        }
-    }
-    // 3. After a question settles, pay every bond and vote to its owner.
-    if m.status == status::SETTLED && matches!(m.rule, Rule::Question { .. }) {
-        let f = |d: &[u8]| vec![(0usize, d.to_vec()), (8usize, market_key.as_ref().to_vec())];
-        let bonds = rpc.program_accounts(&PROGRAM_ID, &f(predicant::state::Bond::DISCRIMINATOR)).await?;
-        for (_, a) in bonds {
-            if let Some(b) = crate::decode_bond(&a.data) {
-                if !b.claimed {
+            // Retired question markets: nobody decides; INVALID after close.
+            Rule::Question { .. } => {
+                if m.next_to_clear == m.next_batch_id && now >= m.close_ts {
                     out.push(KeeperAction {
                         market: *market_key,
-                        what: format!("pay bond of round {}", b.round),
+                        what: "settle a retired question market as INVALID".into(),
                         ixs: vec![
-                            ix::create_ata_idempotent(keeper, &b.poster, &k.collateral_mint, &k.collateral_program),
-                            ix::claim_bond(&k, &b.poster, b.round),
-                        ],
-                    });
-                }
-            }
-        }
-        let votes = rpc.program_accounts(&PROGRAM_ID, &f(predicant::state::Vote::DISCRIMINATOR)).await?;
-        for (_, a) in votes {
-            if let Some(v) = crate::decode_vote(&a.data) {
-                if !v.claimed {
-                    out.push(KeeperAction {
-                        market: *market_key,
-                        what: "pay a vote".into(),
-                        ixs: vec![
-                            ix::create_ata_idempotent(keeper, &v.voter, &k.collateral_mint, &k.collateral_program),
-                            ix::claim_vote(&k, &v.voter),
+                            ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
+                            ix::settle(&k, keeper, keeper),
                         ],
                     });
                 }
@@ -244,4 +242,80 @@ pub async fn keeper_actions(
 
 pub fn parse_pubkey(s: &str) -> Result<Pubkey, String> {
     Pubkey::from_str(s).map_err(|e| format!("bad address {s}: {e}"))
+}
+
+/// Every registered witness.
+pub async fn witnesses(rpc: &Rpc) -> Result<Vec<crate::Witness>, RpcError> {
+    use anchor_lang::Discriminator;
+    let mut out: Vec<crate::Witness> = rpc
+        .program_accounts(&PROGRAM_ID, &[(0, crate::Witness::DISCRIMINATOR.to_vec())])
+        .await?
+        .into_iter()
+        .filter_map(|(_, a)| crate::decode_witness(&a.data))
+        .collect();
+    out.sort_by(|a, b| b.attestations.cmp(&a.attestations).then(b.stake.cmp(&a.stake)));
+    Ok(out)
+}
+
+/// The SOL/USD price from Pyth's sponsored feed account (None if it can't be read).
+/// Used to compare witness stake (SOL) with a market's size (in a dollar stablecoin).
+pub async fn sol_price(rpc: &Rpc) -> Option<f64> {
+    let feed = feeds::by_symbol("SOL/USD")?;
+    let a = rpc.account(&feed.account()).await.ok()??;
+    let r = predicant::pyth::parse_price_update(&a.data).ok()?;
+    Some(r.price as f64 * 10f64.powi(r.expo))
+}
+
+/// Everything `warnings::market_warnings` can use, read from RPC: the vault
+/// balance, and for web markets the witness registry and the SOL price.
+pub async fn market_warnings(rpc: &Rpc, key: &Pubkey, m: &Market) -> Result<Vec<crate::warnings::Warning>, RpcError> {
+    let vault = token_balance(rpc, &pda::vault(key)).await?;
+    let web = matches!(m.rule, Rule::WebProof { .. });
+    let records = if web { Some(witnesses(rpc).await?) } else { None };
+    let price = if web { sol_price(rpc).await } else { None };
+    let ctx = crate::warnings::Context { witnesses: records.as_deref(), vault_balance: Some(vault), sol_price: price };
+    Ok(crate::warnings::market_warnings(m, &ctx))
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// A price market's readings account, if any reading has been posted.
+pub async fn price_readings(rpc: &Rpc, market_key: &Pubkey) -> Result<Option<crate::PriceReadings>, RpcError> {
+    Ok(rpc.account(&pda::price_readings(market_key)).await?.and_then(|a| crate::decode_price_readings(&a.data)))
+}
+
+/// Instructions posting a Pyth update account as every reading time it can
+/// fill now (close, +30 s, +60 s). Empty: this update can't be posted now.
+pub async fn price_observe_ixs(
+    rpc: &Rpc,
+    market_key: &Pubkey,
+    m: &Market,
+    observer: &Pubkey,
+    price_update: &Pubkey,
+) -> Result<Vec<Instruction>, RpcError> {
+    let Some(a) = rpc.account(price_update).await? else { return Ok(vec![]) };
+    let Ok(r) = predicant::pyth::parse_price_update(&a.data) else { return Ok(vec![]) };
+    let rd = price_readings(rpc, market_key).await?;
+    let slot = rpc.slot("confirmed").await?;
+    let due = crate::readings::postable(m, rd.as_ref(), r.publish_time, r.prev_publish_time, unix_now(), slot);
+    Ok(due.into_iter().map(|i| ix::observe_pyth(market_key, observer, price_update, i)).collect())
+}
+
+/// Instructions settling a price market now, or None if it can't settle yet.
+pub async fn price_settle_ixs(rpc: &Rpc, k: &MarketKeys, m: &Market, settler: &Pubkey) -> Result<Option<Vec<Instruction>>, RpcError> {
+    let rd = price_readings(rpc, &k.market).await?;
+    let slot = rpc.slot("confirmed").await?;
+    Ok(match crate::readings::settle_state(m, rd.as_ref(), unix_now(), slot) {
+        crate::readings::PriceSettle::Median { bounty_owner, .. } => Some(vec![
+            ix::create_ata_idempotent(settler, &bounty_owner, &k.collateral_mint, &k.collateral_program),
+            ix::settle_price(k, settler, &bounty_owner),
+        ]),
+        crate::readings::PriceSettle::Invalid => Some(vec![
+            ix::create_ata_idempotent(settler, settler, &k.collateral_mint, &k.collateral_program),
+            if rd.is_some() { ix::settle_price(k, settler, settler) } else { ix::settle(k, settler, settler) },
+        ]),
+        crate::readings::PriceSettle::Wait => None,
+    })
 }

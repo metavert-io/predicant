@@ -9,19 +9,33 @@ import { useDialog } from "./Dialog";
  * small pill in the header that opens a panel. When the gateway disappears
  * mid-session it flips to "Reading directly from Solana" and says so once.
  */
+/** The header and the mobile menu each mount a switch: say each change once. */
+let lastToast = { title: "", at: 0 };
+function once(title: string): boolean {
+  const now = Date.now();
+  if (lastToast.title === title && now - lastToast.at < 5_000) return false;
+  lastToast = { title, at: now };
+  return true;
+}
+
 export function SourceSwitch({ compact = false }: { compact?: boolean }) {
   const { kind, preference, setPreference, gateway, health } = useData();
   const { toast } = useDialog();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const prev = useRef(kind);
+  // Only a gateway that was lost can come back (at start-up the app reads
+  // from Solana until the gateway answers; that isn't news).
+  const lost = useRef(false);
 
   useEffect(() => {
     if (prev.current === kind) return;
     if (prev.current === "gateway" && kind === "chain") {
-      toast({ title: "Gateway stopped answering", body: "Reading directly from Solana now. Trading keeps working.", tone: "info" });
-    } else if (prev.current === "chain" && kind === "gateway" && preference === "auto") {
-      toast({ title: "Gateway is back", body: "Using it again for faster reads and live updates.", tone: "ok" });
+      lost.current = true;
+      if (once("lost")) toast({ title: "Gateway stopped answering", body: "Reading directly from Solana now. Trading keeps working.", tone: "info" });
+    } else if (prev.current === "chain" && kind === "gateway" && preference === "auto" && lost.current) {
+      lost.current = false;
+      if (once("back")) toast({ title: "Gateway is back", body: "Using it again for faster reads and live updates.", tone: "ok" });
     }
     prev.current = kind;
   }, [kind, preference, toast]);

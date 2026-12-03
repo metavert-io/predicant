@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-mock/
+dist-swarm/
 .taste-skill/
 tools/rust-vectors/target/
 tools/rust-vectors/Cargo.lock

@@ -1,9 +1,15 @@
 pub mod create_market;
-pub mod question;
+pub mod price;
 pub mod resolve;
+pub mod source;
+pub mod web;
+pub mod witness;
 pub mod trade;
 
 pub use create_market::*;
-pub use question::*;
+pub use price::*;
 pub use resolve::*;
+pub use source::*;
+pub use web::*;
+pub use witness::*;
 pub use trade::*;

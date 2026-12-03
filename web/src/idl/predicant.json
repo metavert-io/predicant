@@ -1,77 +1,89 @@
 {
-  "address": "97v2yB83FQMAVept7n84HuchcdbRLxv9vJ9JNACwWJLT",
+  "address": "9eStGuv98oXBk3oLQv3SAJ5JacNh5ET5NVLAWtWUBhjy",
   "metadata": {
     "name": "predicant",
     "version": "0.1.0",
     "spec": "0.1.0",
-    "description": "Predicant: an open prediction-market protocol on Solana where code settles every outcome",
+    "description": "Predicant: a decentralized prediction-market protocol on Solana where code settles every outcome",
     "repository": "https://github.com/metavert-io/predicant"
   },
   "instructions": [
     {
-      "name": "claim_bond",
-      "docs": [
-        "Question markets: pay a bond its share (bond account in remaining accounts)."
-      ],
+      "name": "add_stake",
       "discriminator": [
-        173,
-        34,
-        157,
-        61,
-        45,
+        58,
+        135,
+        189,
+        105,
+        160,
         120,
-        246,
-        11
+        165,
+        224
       ],
       "accounts": [
         {
-          "name": "market",
-          "writable": true
-        },
-        {
-          "name": "collateral_mint",
+          "name": "operator",
+          "writable": true,
+          "signer": true,
           "relations": [
-            "market"
+            "witness"
           ]
         },
         {
-          "name": "escrow",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  101,
-                  115,
-                  99,
-                  114,
-                  111,
-                  119
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "market"
-              }
-            ]
-          }
-        },
-        {
-          "name": "to",
-          "docs": [
-            "Owned by the bond poster or voter."
-          ],
+          "name": "witness",
           "writable": true
         },
         {
-          "name": "collateral_program"
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
         {
-          "name": "round",
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "check_volume",
+      "docs": [
+        "Price markets: witnesses show the token's daily volume meets the minimum."
+      ],
+      "discriminator": [
+        3,
+        3,
+        79,
+        41,
+        69,
+        198,
+        99,
+        231
+      ],
+      "accounts": [
+        {
+          "name": "submitter",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "source",
           "type": "u8"
+        },
+        {
+          "name": "sightings",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "Sighting"
+              }
+            }
+          }
         }
       ]
     },
@@ -294,73 +306,6 @@
       ]
     },
     {
-      "name": "claim_vote",
-      "docs": [
-        "Question markets: pay a vote its share (vote account in remaining accounts)."
-      ],
-      "discriminator": [
-        142,
-        82,
-        211,
-        173,
-        147,
-        246,
-        121,
-        89
-      ],
-      "accounts": [
-        {
-          "name": "market",
-          "writable": true
-        },
-        {
-          "name": "collateral_mint",
-          "relations": [
-            "market"
-          ]
-        },
-        {
-          "name": "escrow",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  101,
-                  115,
-                  99,
-                  114,
-                  111,
-                  119
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "market"
-              }
-            ]
-          }
-        },
-        {
-          "name": "to",
-          "docs": [
-            "Owned by the bond poster or voter."
-          ],
-          "writable": true
-        },
-        {
-          "name": "collateral_program"
-        }
-      ],
-      "args": [
-        {
-          "name": "voter",
-          "type": "pubkey"
-        }
-      ]
-    },
-    {
       "name": "clear_batch",
       "docs": [
         "Clear a closed batch at one price per side. The program leaves out only",
@@ -395,6 +340,7 @@
         },
         {
           "name": "collateral_mint",
+          "writable": true,
           "relations": [
             "market"
           ]
@@ -577,23 +523,26 @@
       "args": []
     },
     {
-      "name": "commit_vote",
+      "name": "contradict_web",
       "docs": [
-        "Question markets: commit a staked vote, sha256(choice || salt || voter)."
+        "During the challenge window, post f + 1 listed witnesses' opposite",
+        "readings (final result: from around the claim; before-deadline NO: that",
+        "the condition held before close). The market will settle INVALID. A",
+        "before-deadline YES can't be challenged."
       ],
       "discriminator": [
-        134,
-        97,
-        90,
-        126,
-        91,
-        66,
-        16,
-        26
+        106,
+        102,
+        179,
+        242,
+        78,
+        83,
+        147,
+        65
       ],
       "accounts": [
         {
-          "name": "voter",
+          "name": "challenger",
           "writable": true,
           "signer": true
         },
@@ -602,65 +551,56 @@
           "writable": true
         },
         {
-          "name": "vote",
+          "name": "record",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  118,
+                  119,
+                  101,
+                  98,
+                  112,
+                  114,
                   111,
-                  116,
+                  111,
+                  102
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "source",
+          "docs": [
+            "The challenged source's integrity record; created here if no market has",
+            "used this host yet."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  117,
+                  114,
+                  99,
                   101
                 ]
               },
               {
-                "kind": "account",
-                "path": "market"
-              },
-              {
-                "kind": "account",
-                "path": "voter"
+                "kind": "arg",
+                "path": "host_hash"
               }
             ]
           }
-        },
-        {
-          "name": "collateral_mint",
-          "relations": [
-            "market"
-          ]
-        },
-        {
-          "name": "voter_collateral",
-          "writable": true
-        },
-        {
-          "name": "escrow",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  101,
-                  115,
-                  99,
-                  114,
-                  111,
-                  119
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "market"
-              }
-            ]
-          }
-        },
-        {
-          "name": "collateral_program"
         },
         {
           "name": "system_program",
@@ -669,7 +609,7 @@
       ],
       "args": [
         {
-          "name": "commitment",
+          "name": "host_hash",
           "type": {
             "array": [
               "u8",
@@ -678,8 +618,18 @@
           }
         },
         {
-          "name": "stake",
-          "type": "u64"
+          "name": "source",
+          "type": "u8"
+        },
+        {
+          "name": "sightings",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "Sighting"
+              }
+            }
+          }
         }
       ]
     },
@@ -902,6 +852,32 @@
           }
         },
         {
+          "name": "escrow",
+          "docs": [
+            "Holds the unspent witness budget and clearing reserve."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  115,
+                  99,
+                  114,
+                  111,
+                  119
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
           "name": "creator_collateral",
           "writable": true
         },
@@ -948,7 +924,7 @@
     {
       "name": "observe_pyth",
       "docs": [
-        "Post a verified Pyth reading for a price market."
+        "Post a verified Pyth reading for one of a price market's three reading times."
       ],
       "discriminator": [
         129,
@@ -963,6 +939,7 @@
       "accounts": [
         {
           "name": "observer",
+          "writable": true,
           "signer": true
         },
         {
@@ -970,10 +947,160 @@
           "writable": true
         },
         {
+          "name": "readings",
+          "docs": [
+            "The market's readings; created by whoever posts the first one."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  97,
+                  100,
+                  105,
+                  110,
+                  103,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
           "name": "price_update"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
-      "args": []
+      "args": [
+        {
+          "name": "slot_index",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "observe_web",
+      "docs": [
+        "Post witness evidence for a web-proof market's outcome: `claim` HOLDS",
+        "(YES, readings before close) or DOES_NOT_HOLD (NO, readings at or after",
+        "close, within the grace period). A contradiction window follows."
+      ],
+      "discriminator": [
+        150,
+        133,
+        5,
+        224,
+        27,
+        44,
+        211,
+        231
+      ],
+      "accounts": [
+        {
+          "name": "observer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "record",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  119,
+                  101,
+                  98,
+                  112,
+                  114,
+                  111,
+                  111,
+                  102
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "source",
+          "docs": [
+            "The source's integrity record (host of the posted source's URL)."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  117,
+                  114,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "host_hash"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "host_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "source",
+          "type": "u8"
+        },
+        {
+          "name": "claim",
+          "type": "u8"
+        },
+        {
+          "name": "sightings",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "Sighting"
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "name": "open_market",
@@ -1159,6 +1286,176 @@
       "args": []
     },
     {
+      "name": "pay_witness",
+      "docs": [
+        "Pay a listed witness its fixed fee for one timely signed reading (any result)."
+      ],
+      "discriminator": [
+        117,
+        153,
+        48,
+        151,
+        95,
+        116,
+        183,
+        227
+      ],
+      "accounts": [
+        {
+          "name": "submitter",
+          "docs": [
+            "Anyone may submit a witness's reading on its behalf."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "witness",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  119,
+                  105,
+                  116,
+                  110,
+                  101,
+                  115,
+                  115
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "address"
+              }
+            ]
+          }
+        },
+        {
+          "name": "receipt",
+          "docs": [
+            "One payment per witness per market."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  99,
+                  101,
+                  105,
+                  112,
+                  116
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  119,
+                  105,
+                  116,
+                  110,
+                  101,
+                  115,
+                  115,
+                  45,
+                  112,
+                  97,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "arg",
+                "path": "address"
+              }
+            ]
+          }
+        },
+        {
+          "name": "collateral_mint",
+          "relations": [
+            "market"
+          ]
+        },
+        {
+          "name": "escrow",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  115,
+                  99,
+                  114,
+                  111,
+                  119
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "operator_collateral",
+          "docs": [
+            "Paid to the witness's operator, never to the submitter."
+          ],
+          "writable": true
+        },
+        {
+          "name": "collateral_program"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "address",
+          "type": {
+            "array": [
+              "u8",
+              20
+            ]
+          }
+        },
+        {
+          "name": "result",
+          "type": "u8"
+        },
+        {
+          "name": "sighting",
+          "type": {
+            "defined": {
+              "name": "Sighting"
+            }
+          }
+        },
+        {
+          "name": "source",
+          "type": "u8"
+        }
+      ]
+    },
+    {
       "name": "place_order",
       "docs": [
         "Add an order to the open batch (or open the next batch)."
@@ -1320,24 +1617,24 @@
       ]
     },
     {
-      "name": "post_bond",
+      "name": "record_open_price",
       "docs": [
-        "Question markets: propose an outcome (round 0) or dispute with twice the bond (later rounds)."
+        "Price markets: a fresh verified Pyth reading becomes the opening price,",
+        "with witnesses showing the token's price agrees with it."
       ],
       "discriminator": [
-        168,
-        151,
-        202,
-        119,
-        163,
-        58,
-        147,
-        247
+        115,
+        40,
+        135,
+        25,
+        30,
+        123,
+        43,
+        205
       ],
       "accounts": [
         {
-          "name": "poster",
-          "writable": true,
+          "name": "submitter",
           "signer": true
         },
         {
@@ -1345,58 +1642,23 @@
           "writable": true
         },
         {
-          "name": "bond",
-          "writable": true
-        },
-        {
-          "name": "collateral_mint",
-          "relations": [
-            "market"
-          ]
-        },
-        {
-          "name": "poster_collateral",
-          "writable": true
-        },
-        {
-          "name": "escrow",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  101,
-                  115,
-                  99,
-                  114,
-                  111,
-                  119
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "market"
-              }
-            ]
-          }
-        },
-        {
-          "name": "collateral_program"
-        },
-        {
-          "name": "system_program",
-          "address": "11111111111111111111111111111111"
+          "name": "price_update"
         }
       ],
       "args": [
         {
-          "name": "round",
+          "name": "source",
           "type": "u8"
         },
         {
-          "name": "choice",
-          "type": "u8"
+          "name": "sightings",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "Sighting"
+              }
+            }
+          }
         }
       ]
     },
@@ -1506,55 +1768,236 @@
       ]
     },
     {
-      "name": "reveal_vote",
+      "name": "register_witness",
       "docs": [
-        "Question markets: reveal a committed vote."
+        "Register a witness key (with proof that the caller holds it) and its SOL stake."
       ],
       "discriminator": [
-        100,
-        157,
-        139,
-        17,
-        186,
-        75,
-        185,
-        149
+        15,
+        169,
+        176,
+        40,
+        255,
+        146,
+        11,
+        147
       ],
       "accounts": [
         {
-          "name": "voter",
-          "signer": true,
-          "relations": [
-            "vote"
-          ]
-        },
-        {
-          "name": "market",
+          "name": "operator",
           "writable": true,
-          "relations": [
-            "vote"
-          ]
+          "signer": true
         },
         {
-          "name": "vote",
-          "writable": true
+          "name": "witness",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  119,
+                  105,
+                  116,
+                  110,
+                  101,
+                  115,
+                  115
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "address"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
         {
-          "name": "choice",
-          "type": "u8"
+          "name": "address",
+          "type": {
+            "array": [
+              "u8",
+              20
+            ]
+          }
         },
         {
-          "name": "salt",
+          "name": "proof",
+          "type": {
+            "array": [
+              "u8",
+              65
+            ]
+          }
+        },
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "endpoint",
+          "type": "string"
+        },
+        {
+          "name": "stake",
+          "type": "u64"
+        },
+        {
+          "name": "max_obligation_secs",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "report_retraction",
+      "docs": [
+        "After a final-result market settled YES, f + 1 of its witnesses show a",
+        "source that supplied the evidence no longer shows what settled it."
+      ],
+      "discriminator": [
+        206,
+        175,
+        208,
+        20,
+        235,
+        167,
+        138,
+        93
+      ],
+      "accounts": [
+        {
+          "name": "reporter",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "market"
+        },
+        {
+          "name": "record",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  119,
+                  101,
+                  98,
+                  112,
+                  114,
+                  111,
+                  111,
+                  102
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "source",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  117,
+                  114,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "host_hash"
+              }
+            ]
+          }
+        },
+        {
+          "name": "receipt",
+          "docs": [
+            "One retraction counted per market and source."
+          ],
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "host_hash",
           "type": {
             "array": [
               "u8",
               32
             ]
           }
+        },
+        {
+          "name": "source_index",
+          "type": "u8"
+        },
+        {
+          "name": "sightings",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "Sighting"
+              }
+            }
+          }
         }
       ]
+    },
+    {
+      "name": "request_unbond",
+      "docs": [
+        "Stop attesting; the stake unlocks after the unbonding period."
+      ],
+      "discriminator": [
+        11,
+        35,
+        179,
+        103,
+        226,
+        159,
+        251,
+        63
+      ],
+      "accounts": [
+        {
+          "name": "operator",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "witness"
+          ]
+        },
+        {
+          "name": "witness",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
     },
     {
       "name": "sets",
@@ -1831,54 +2274,26 @@
         },
         {
           "name": "collateral_program"
-        }
-      ],
-      "args": []
-    },
-    {
-      "name": "settle_question",
-      "docs": [
-        "Question markets: settle an undisputed proposal or a finished vote."
-      ],
-      "discriminator": [
-        127,
-        226,
-        219,
-        222,
-        71,
-        179,
-        68,
-        102
-      ],
-      "accounts": [
-        {
-          "name": "settler",
-          "signer": true
         },
         {
-          "name": "market",
-          "writable": true
-        },
-        {
-          "name": "collateral_mint",
-          "relations": [
-            "market"
-          ]
-        },
-        {
-          "name": "escrow",
-          "writable": true,
+          "name": "web_record",
+          "docs": [
+            "Web-proof markets with a posted claim: the claim's record."
+          ],
+          "optional": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
+                  119,
                   101,
-                  115,
-                  99,
+                  98,
+                  112,
                   114,
                   111,
-                  119
+                  111,
+                  102
                 ]
               },
               {
@@ -1889,11 +2304,181 @@
           }
         },
         {
-          "name": "bounty_to",
+          "name": "price_readings",
+          "docs": [
+            "Price markets with a posted reading: their readings."
+          ],
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  97,
+                  100,
+                  105,
+                  110,
+                  103,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "slash_witness",
+      "docs": [
+        "Anyone may submit two contradictory statements a witness signed about the",
+        "same fetch: the witness loses its stake (half to the reporter, half burned)."
+      ],
+      "discriminator": [
+        3,
+        36,
+        172,
+        26,
+        255,
+        83,
+        15,
+        51
+      ],
+      "accounts": [
+        {
+          "name": "reporter",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "witness",
           "writable": true
         },
         {
-          "name": "collateral_program"
+          "name": "incinerator",
+          "docs": [
+            "nothing by reporting itself (and nobody profits from a slashing they arranged)."
+          ],
+          "writable": true,
+          "address": "1nc1nerator11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "a",
+          "type": {
+            "defined": {
+              "name": "WebStatement"
+            }
+          }
+        },
+        {
+          "name": "sig_a",
+          "type": {
+            "array": [
+              "u8",
+              65
+            ]
+          }
+        },
+        {
+          "name": "b",
+          "type": {
+            "defined": {
+              "name": "WebStatement"
+            }
+          }
+        },
+        {
+          "name": "sig_b",
+          "type": {
+            "array": [
+              "u8",
+              65
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_witness",
+      "discriminator": [
+        51,
+        119,
+        78,
+        30,
+        136,
+        70,
+        111,
+        52
+      ],
+      "accounts": [
+        {
+          "name": "operator",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "witness"
+          ]
+        },
+        {
+          "name": "witness",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "endpoint",
+          "type": "string"
+        },
+        {
+          "name": "max_obligation_secs",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "withdraw_stake",
+      "discriminator": [
+        153,
+        8,
+        22,
+        138,
+        105,
+        176,
+        87,
+        66
+      ],
+      "accounts": [
+        {
+          "name": "operator",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "witness"
+          ]
+        },
+        {
+          "name": "witness",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": []
@@ -1914,19 +2499,6 @@
       ]
     },
     {
-      "name": "Bond",
-      "discriminator": [
-        224,
-        128,
-        48,
-        251,
-        182,
-        246,
-        111,
-        196
-      ]
-    },
-    {
       "name": "Market",
       "discriminator": [
         219,
@@ -1940,16 +2512,68 @@
       ]
     },
     {
-      "name": "Vote",
+      "name": "PriceReadings",
       "discriminator": [
-        96,
-        91,
-        104,
-        57,
+        46,
+        51,
+        238,
+        156,
+        233,
+        184,
+        227,
+        17
+      ]
+    },
+    {
+      "name": "Receipt",
+      "discriminator": [
+        39,
+        154,
+        73,
+        106,
+        80,
+        102,
         145,
-        35,
-        172,
-        155
+        153
+      ]
+    },
+    {
+      "name": "WebProofRecord",
+      "discriminator": [
+        191,
+        78,
+        134,
+        59,
+        157,
+        171,
+        103,
+        214
+      ]
+    },
+    {
+      "name": "WebSource",
+      "discriminator": [
+        219,
+        12,
+        190,
+        186,
+        92,
+        111,
+        46,
+        19
+      ]
+    },
+    {
+      "name": "Witness",
+      "discriminator": [
+        104,
+        26,
+        157,
+        218,
+        145,
+        21,
+        83,
+        28
       ]
     }
   ],
@@ -1994,6 +2618,19 @@
       ]
     },
     {
+      "name": "OpenPriceRecorded",
+      "discriminator": [
+        202,
+        90,
+        226,
+        59,
+        47,
+        209,
+        22,
+        251
+      ]
+    },
+    {
       "name": "OrderClaimed",
       "discriminator": [
         216,
@@ -2020,16 +2657,16 @@
       ]
     },
     {
-      "name": "Proposed",
+      "name": "PriceReadingPosted",
       "discriminator": [
-        216,
-        37,
-        138,
-        141,
-        130,
-        208,
-        180,
-        153
+        73,
+        91,
+        123,
+        219,
+        19,
+        158,
+        195,
+        114
       ]
     },
     {
@@ -2072,16 +2709,120 @@
       ]
     },
     {
-      "name": "VotingStarted",
+      "name": "SourceDisagreement",
       "discriminator": [
-        103,
-        82,
-        32,
-        202,
-        136,
-        204,
+        171,
         37,
-        112
+        223,
+        93,
+        35,
+        247,
+        212,
+        139
+      ]
+    },
+    {
+      "name": "SourceReported",
+      "discriminator": [
+        15,
+        197,
+        155,
+        114,
+        252,
+        18,
+        137,
+        68
+      ]
+    },
+    {
+      "name": "SourceRetraction",
+      "discriminator": [
+        186,
+        184,
+        40,
+        141,
+        6,
+        202,
+        180,
+        122
+      ]
+    },
+    {
+      "name": "VolumeChecked",
+      "discriminator": [
+        121,
+        233,
+        200,
+        162,
+        221,
+        223,
+        99,
+        0
+      ]
+    },
+    {
+      "name": "WebChallenged",
+      "discriminator": [
+        7,
+        79,
+        162,
+        182,
+        82,
+        194,
+        236,
+        125
+      ]
+    },
+    {
+      "name": "WebProven",
+      "discriminator": [
+        137,
+        38,
+        167,
+        82,
+        237,
+        248,
+        133,
+        236
+      ]
+    },
+    {
+      "name": "WitnessPaid",
+      "discriminator": [
+        44,
+        103,
+        127,
+        225,
+        9,
+        129,
+        150,
+        174
+      ]
+    },
+    {
+      "name": "WitnessRegistered",
+      "discriminator": [
+        13,
+        70,
+        140,
+        62,
+        80,
+        5,
+        238,
+        94
+      ]
+    },
+    {
+      "name": "WitnessSlashed",
+      "discriminator": [
+        44,
+        128,
+        242,
+        115,
+        152,
+        63,
+        138,
+        85
       ]
     }
   ],
@@ -2094,7 +2835,7 @@
     {
       "code": 6001,
       "name": "BadCloseTime",
-      "msg": "Close time must be at least 60 seconds in the future and within 5 years"
+      "msg": "Close time must leave at least a minute of trading and be within 5 years"
     },
     {
       "code": 6002,
@@ -2109,12 +2850,12 @@
     {
       "code": 6004,
       "name": "FeeTooHigh",
-      "msg": "Fee must be at most 200 basis points"
+      "msg": "Fee must be at most 700 basis points"
     },
     {
       "code": 6005,
       "name": "BadBatchLength",
-      "msg": "Batch length must be between 1 and 150 slots"
+      "msg": "Batch length must be between 5 and 150 slots"
     },
     {
       "code": 6006,
@@ -2325,6 +3066,111 @@
       "code": 6047,
       "name": "UnsupportedCollateral",
       "msg": "Collateral must be a classic SPL token mint"
+    },
+    {
+      "code": 6048,
+      "name": "BadSignature",
+      "msg": "A witness signature is malformed or does not verify"
+    },
+    {
+      "code": 6049,
+      "name": "WitnessInactive",
+      "msg": "This witness is not registered, is unbonding, or was slashed"
+    },
+    {
+      "code": 6050,
+      "name": "StatementMismatch",
+      "msg": "The statement does not match the market's rule"
+    },
+    {
+      "code": 6051,
+      "name": "CheckDidNotHold",
+      "msg": "The statement's check did not hold"
+    },
+    {
+      "code": 6052,
+      "name": "StatementTooOld",
+      "msg": "The statement was fetched outside the allowed window"
+    },
+    {
+      "code": 6053,
+      "name": "NotEnoughWitnesses",
+      "msg": "Not enough distinct listed witnesses signed"
+    },
+    {
+      "code": 6054,
+      "name": "NoEquivocation",
+      "msg": "The two statements do not contradict each other"
+    },
+    {
+      "code": 6055,
+      "name": "StakeLocked",
+      "msg": "The stake is still locked"
+    },
+    {
+      "code": 6056,
+      "name": "QuestionsRetired",
+      "msg": "Questions decided by votes are retired; use a web-proof market"
+    },
+    {
+      "code": 6057,
+      "name": "WitnessHorizon",
+      "msg": "a listed witness doesn't take obligations that far ahead"
+    },
+    {
+      "code": 6058,
+      "name": "OrderFeeTooLow",
+      "msg": "order fee is below the minimum"
+    },
+    {
+      "code": 6059,
+      "name": "TokenStateRetired",
+      "msg": "token supply and balance markets are retired: a bundle can stage the value around the reading"
+    },
+    {
+      "code": 6060,
+      "name": "BadLimit",
+      "msg": "a buy limit can't exceed what the shares could cost"
+    },
+    {
+      "code": 6061,
+      "name": "OrderTooLarge",
+      "msg": "an order can be at most 1,000,000,000 base units of shares; split bigger trades"
+    },
+    {
+      "code": 6062,
+      "name": "TooManyDecimals",
+      "msg": "collateral with more than 6 decimals isn't supported"
+    },
+    {
+      "code": 6063,
+      "name": "VolumeNotChecked",
+      "msg": "a price market opens only after witnesses show the token's daily volume meets the minimum, recently"
+    },
+    {
+      "code": 6064,
+      "name": "PriceMismatch",
+      "msg": "the token's witnessed price doesn't agree with the Pyth feed"
+    },
+    {
+      "code": 6065,
+      "name": "OpenPriceMissing",
+      "msg": "a price market opens only with a fresh verified opening price"
+    },
+    {
+      "code": 6066,
+      "name": "FeedNotForMint",
+      "msg": "price markets list only feeds whose token the program knows; this feed isn't paired with that mint"
+    },
+    {
+      "code": 6067,
+      "name": "BadReadingSlot",
+      "msg": "no such reading time: price markets take readings at close, +30 s and +60 s"
+    },
+    {
+      "code": 6068,
+      "name": "NotChallengeable",
+      "msg": "a before-deadline YES can't be challenged: its readings already show the condition held at that moment"
     }
   ],
   "types": [
@@ -2393,6 +3239,22 @@
                 }
               }
             }
+          },
+          {
+            "name": "order_fees",
+            "docs": [
+              "Placement fees paid into escrow by this batch's orders; burned when the",
+              "batch clears (filled or not), so nobody, the creator included, gets",
+              "them back."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "last_order_ts",
+            "docs": [
+              "Unix time of the latest order placed in this batch."
+            ],
+            "type": "i64"
           }
         ]
       }
@@ -2462,45 +3324,6 @@
       }
     },
     {
-      "name": "Bond",
-      "docs": [
-        "A bond posted by a proposer or disputer on a Question market."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "market",
-            "type": "pubkey"
-          },
-          {
-            "name": "poster",
-            "type": "pubkey"
-          },
-          {
-            "name": "bump",
-            "type": "u8"
-          },
-          {
-            "name": "round",
-            "type": "u8"
-          },
-          {
-            "name": "outcome",
-            "type": "u8"
-          },
-          {
-            "name": "amount",
-            "type": "u64"
-          },
-          {
-            "name": "claimed",
-            "type": "bool"
-          }
-        ]
-      }
-    },
-    {
       "name": "Cmp",
       "docs": [
         "Comparison used by every machine-checkable rule: `observed <cmp> threshold`."
@@ -2519,6 +3342,12 @@
           },
           {
             "name": "Lt"
+          },
+          {
+            "name": "Eq"
+          },
+          {
+            "name": "Ne"
           }
         ]
       }
@@ -2547,6 +3376,138 @@
           {
             "name": "close_ts",
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "JsonGuard",
+      "docs": [
+        "A precondition for a JSON page to count as evidence."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "select",
+            "type": {
+              "defined": {
+                "name": "JsonSelect"
+              }
+            }
+          },
+          {
+            "name": "value",
+            "docs": [
+              "A JSON literal the selected value must equal."
+            ],
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "JsonSelect",
+      "docs": [
+        "How a JSON check picks the value it tests."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Pointer",
+            "fields": [
+              {
+                "name": "pointer",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "Find",
+            "fields": [
+              {
+                "name": "array",
+                "type": "string"
+              },
+              {
+                "name": "key",
+                "type": "string"
+              },
+              {
+                "name": "key_value",
+                "type": "string"
+              },
+              {
+                "name": "field",
+                "type": "string"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "JsonTest",
+      "docs": [
+        "How a JSON check tests the value it picked."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Equals",
+            "fields": [
+              {
+                "name": "value",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "Floor",
+            "fields": [
+              {
+                "name": "cmp",
+                "type": {
+                  "defined": {
+                    "name": "Cmp"
+                  }
+                }
+              },
+              {
+                "name": "value",
+                "type": "i64"
+              }
+            ]
+          },
+          {
+            "name": "Number",
+            "fields": [
+              {
+                "name": "cmp",
+                "type": {
+                  "defined": {
+                    "name": "Cmp"
+                  }
+                }
+              },
+              {
+                "name": "value",
+                "type": "i64"
+              },
+              {
+                "name": "decimals",
+                "type": "u8"
+              },
+              {
+                "name": "allow_string",
+                "docs": [
+                  "Also accept a JSON string holding a plain decimal (\"12.50\")."
+                ],
+                "type": "bool"
+              }
+            ]
           }
         ]
       }
@@ -2798,6 +3759,69 @@
           {
             "name": "trades",
             "type": "u64"
+          },
+          {
+            "name": "witness_fee",
+            "type": "u64"
+          },
+          {
+            "name": "witness_budget",
+            "docs": [
+              "Witness payments not yet made."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "clear_reward",
+            "type": "u64"
+          },
+          {
+            "name": "clear_budget",
+            "docs": [
+              "Clearing rewards not yet paid."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "order_fee",
+            "type": "u64"
+          },
+          {
+            "name": "obs_first_fetched",
+            "docs": [
+              "Web markets: the earliest fetch time among the posted evidence's",
+              "readings. Orders placed at or after it are refunded."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "volume_checked_ts",
+            "docs": [
+              "Price markets: when witnesses showed the mint's daily volume meets the",
+              "minimum (0 = not yet)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "open_price",
+            "docs": [
+              "Price markets: the verified Pyth price recorded at opening (feed",
+              "exponent) and its publish time (0 = not yet)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "open_publish_time",
+            "type": "i64"
+          },
+          {
+            "name": "vault_tracked",
+            "docs": [
+              "Version 2 markets: collateral the vault took in through the market's",
+              "own instructions (opening subsidy, cleared batches, complete sets), so",
+              "a transfer straight into the vault can't use up the vault cap."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -2868,14 +3892,17 @@
           {
             "name": "fee_bps",
             "docs": [
-              "Trading fee in basis points on the collateral moved (0..=200)."
+              "Trading fee rate in basis points, prediction-market style: a fill of",
+              "`shares` at price p pays rate × shares × p × (1 − p) (0..=700; 200 = 0.02).",
+              "It goes to the market's liquidity provider (the creator, who funds the",
+              "subsidy), less the keeper's share."
             ],
             "type": "u16"
           },
           {
             "name": "batch_slots",
             "docs": [
-              "Slots each batch collects orders for before it can be cleared (1..=150)."
+              "Slots each batch collects orders for before it can be cleared (5..=150)."
             ],
             "type": "u16"
           },
@@ -2896,7 +3923,37 @@
           {
             "name": "max_vault",
             "docs": [
-              "For Question markets: the most collateral the vault may hold (security budget)."
+              "The most collateral the vault may hold (a risk budget); 0 = no cap."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "witness_fee",
+            "docs": [
+              "Web-proof markets: paid once to each listed witness for a timely",
+              "signed reading of any result (including failures), from a budget of",
+              "n × witness_fee the creator funds at opening."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "clear_reward",
+            "docs": [
+              "Paid to whoever clears a batch with at least one fill, from a reserve",
+              "the creator funds at opening, until the reserve runs out."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "clear_reserve",
+            "type": "u64"
+          },
+          {
+            "name": "order_fee",
+            "docs": [
+              "Non-refundable fee every order pays when placed, burned at clearing,",
+              "so filling a batch with orders that can't fill isn't free (for the",
+              "creator either)."
             ],
             "type": "u64"
           }
@@ -2931,6 +3988,26 @@
           {
             "name": "replaced",
             "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OpenPriceRecorded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "price",
+            "type": "i64"
+          },
+          {
+            "name": "publish_time",
+            "type": "i64"
           }
         ]
       }
@@ -3095,7 +4172,55 @@
       }
     },
     {
-      "name": "Proposed",
+      "name": "PriceAnchor",
+      "docs": [
+        "One reading time of a price market: the feed's first update at or after",
+        "`close_ts + i * PRICE_SPACING_SECS`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "posted",
+            "type": "bool"
+          },
+          {
+            "name": "canonical",
+            "docs": [
+              "The update's previous publish time is before this reading time, so it is",
+              "the feed's first update at or after it: no earlier one can replace it."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "price",
+            "type": "i64"
+          },
+          {
+            "name": "publish_time",
+            "type": "i64"
+          },
+          {
+            "name": "end_slot",
+            "docs": [
+              "Until this slot an earlier update may replace the reading; set once,",
+              "when the first reading for this time is posted (never restarts), or to",
+              "the posting slot for a canonical update."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "by",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PriceReadingPosted",
+      "docs": [
+        "One of a price market's three readings (close, +30 s, +60 s) was posted."
+      ],
       "type": {
         "kind": "struct",
         "fields": [
@@ -3104,24 +4229,129 @@
             "type": "pubkey"
           },
           {
+            "name": "slot_index",
+            "type": "u8"
+          },
+          {
+            "name": "price",
+            "type": "i64"
+          },
+          {
+            "name": "publish_time",
+            "type": "i64"
+          },
+          {
+            "name": "canonical",
+            "type": "bool"
+          },
+          {
             "name": "by",
             "type": "pubkey"
           },
           {
-            "name": "outcome",
-            "type": "u8"
-          },
-          {
-            "name": "bond",
+            "name": "end_slot",
             "type": "u64"
           },
           {
-            "name": "round",
+            "name": "replaced",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PriceReadings",
+      "docs": [
+        "A price market's readings, one per reading time (seeds: \"readings\", market)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "bump",
             "type": "u8"
           },
           {
-            "name": "challenge_end_slot",
-            "type": "u64"
+            "name": "anchors",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "PriceAnchor"
+                  }
+                },
+                3
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "PriceTest",
+      "docs": [
+        "What a price market asks about the closing price."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Level",
+            "fields": [
+              {
+                "name": "cmp",
+                "type": {
+                  "defined": {
+                    "name": "Cmp"
+                  }
+                }
+              },
+              {
+                "name": "level",
+                "type": "i64"
+              }
+            ]
+          },
+          {
+            "name": "Move",
+            "fields": [
+              {
+                "name": "bps",
+                "type": "i32"
+              }
+            ]
+          },
+          {
+            "name": "Range",
+            "fields": [
+              {
+                "name": "low",
+                "type": "i64"
+              },
+              {
+                "name": "high",
+                "type": "i64"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Receipt",
+      "docs": [
+        "Marks a piece of evidence as already counted (one account per statement)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bump",
+            "type": "u8"
           }
         ]
       }
@@ -3176,20 +4406,20 @@
                 }
               },
               {
-                "name": "cmp",
-                "type": {
-                  "defined": {
-                    "name": "Cmp"
-                  }
-                }
-              },
-              {
-                "name": "threshold",
-                "type": "i64"
-              },
-              {
                 "name": "expo",
                 "type": "i32"
+              },
+              {
+                "name": "mint",
+                "type": "pubkey"
+              },
+              {
+                "name": "test",
+                "type": {
+                  "defined": {
+                    "name": "PriceTest"
+                  }
+                }
               },
               {
                 "name": "max_conf_bps",
@@ -3198,6 +4428,21 @@
               {
                 "name": "max_delay_secs",
                 "type": "u32"
+              },
+              {
+                "name": "witnesses",
+                "type": {
+                  "vec": {
+                    "array": [
+                      "u8",
+                      20
+                    ]
+                  }
+                }
+              },
+              {
+                "name": "threshold",
+                "type": "u8"
               }
             ]
           },
@@ -3257,6 +4502,88 @@
               {
                 "name": "proposal_bond",
                 "type": "u64"
+              }
+            ]
+          },
+          {
+            "name": "WebProof",
+            "fields": [
+              {
+                "name": "sources",
+                "docs": [
+                  "The public sources the witnesses read, each with its own check",
+                  "(1–3). Who vouches that they are independent is the creator; the",
+                  "market shows all of them."
+                ],
+                "type": {
+                  "vec": {
+                    "defined": {
+                      "name": "SourceSpec"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "sources_needed",
+                "docs": [
+                  "How many listed sources must each show the claimed result (with",
+                  "n − f readings each): 1 = any one source (another can stand in when",
+                  "one is down), all = every source agrees. Any listed source showing",
+                  "the opposite (f + 1 readings in the challenge window; see",
+                  "`instructions::web::challenge_window`) voids the claim."
+                ],
+                "type": "u8"
+              },
+              {
+                "name": "witnesses",
+                "docs": [
+                  "Ethereum-style secp256k1 addresses of registered witnesses."
+                ],
+                "type": {
+                  "vec": {
+                    "array": [
+                      "u8",
+                      20
+                    ]
+                  }
+                }
+              },
+              {
+                "name": "threshold",
+                "type": "u8"
+              },
+              {
+                "name": "max_age_secs",
+                "type": "u32"
+              },
+              {
+                "name": "grace_secs",
+                "docs": [
+                  "After close, how long readable evidence may still be posted before",
+                  "the market settles INVALID (e.g. the source was down)."
+                ],
+                "type": "u32"
+              },
+              {
+                "name": "mode",
+                "docs": [
+                  "What the check describes: a final record, or something that must",
+                  "happen before close."
+                ],
+                "type": {
+                  "defined": {
+                    "name": "WebMode"
+                  }
+                }
+              },
+              {
+                "name": "observe_after",
+                "docs": [
+                  "Readings fetched before this unix time never count (e.g. a game's",
+                  "scheduled end): a guard can't pass before the event could be final.",
+                  "0 = from creation."
+                ],
+                "type": "i64"
               }
             ]
           }
@@ -3320,9 +4647,319 @@
       }
     },
     {
-      "name": "Vote",
+      "name": "Sighting",
       "docs": [
-        "A staked vote on a Question market (commit, then reveal)."
+        "One witness's own fetch, as submitted with evidence. With the market's URL",
+        "and check, it rebuilds the exact statement that witness signed. Each",
+        "witness reports the value it saw (a live number may differ between",
+        "fetches); only the result has to agree."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "fetched_at",
+            "type": "i64"
+          },
+          {
+            "name": "http_status",
+            "type": "u16"
+          },
+          {
+            "name": "content_sha256",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "extracted",
+            "type": "string"
+          },
+          {
+            "name": "signature",
+            "type": {
+              "array": [
+                "u8",
+                65
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SourceDisagreement",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "source",
+            "type": "pubkey"
+          },
+          {
+            "name": "host",
+            "type": "string"
+          },
+          {
+            "name": "witness_a",
+            "type": {
+              "array": [
+                "u8",
+                20
+              ]
+            }
+          },
+          {
+            "name": "witness_b",
+            "type": {
+              "array": [
+                "u8",
+                20
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SourceEvidence",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "source",
+            "docs": [
+              "Index into the rule's `sources`."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "sightings",
+            "type": {
+              "vec": {
+                "defined": {
+                  "name": "WitnessSighting"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SourceReported",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "source",
+            "type": "pubkey"
+          },
+          {
+            "name": "host",
+            "type": "string"
+          },
+          {
+            "name": "witness",
+            "type": {
+              "array": [
+                "u8",
+                20
+              ]
+            }
+          },
+          {
+            "name": "result",
+            "type": "u8"
+          },
+          {
+            "name": "fetched_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SourceRetraction",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "source",
+            "type": "pubkey"
+          },
+          {
+            "name": "host",
+            "type": "string"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "witness",
+            "type": {
+              "array": [
+                "u8",
+                20
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SourceSpec",
+      "docs": [
+        "One public source a web market reads: where, and what is checked there."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "url",
+            "type": "string"
+          },
+          {
+            "name": "check",
+            "type": {
+              "defined": {
+                "name": "WebCheck"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "VolumeChecked",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "checked_ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WebChallenged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "challenger",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WebCheck",
+      "docs": [
+        "What a witness checks in the fetched page. Deterministic: the same bytes",
+        "always give the same answer (check spec v1, implemented once in the SDK)."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "TextContains",
+            "fields": [
+              {
+                "name": "text",
+                "type": "string"
+              },
+              {
+                "name": "marker",
+                "docs": [
+                  "Text that must be on the page for it to count at all (e.g. the",
+                  "site's own heading), so an error or bot-check page is unreadable",
+                  "rather than \"the text isn't there\"."
+                ],
+                "type": "string"
+              },
+              {
+                "name": "visible",
+                "type": "bool"
+              },
+              {
+                "name": "case_insensitive",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Json",
+            "fields": [
+              {
+                "name": "guard",
+                "type": {
+                  "option": {
+                    "defined": {
+                      "name": "JsonGuard"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "select",
+                "type": {
+                  "defined": {
+                    "name": "JsonSelect"
+                  }
+                }
+              },
+              {
+                "name": "test",
+                "type": {
+                  "defined": {
+                    "name": "JsonTest"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "WebMode",
+      "docs": [
+        "How a web-proof market reads its source over time."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "FinalResult"
+          },
+          {
+            "name": "BeforeDeadline"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WebProofRecord",
+      "docs": [
+        "The proof that settled a web-proof market, kept on-chain for anyone to check."
       ],
       "type": {
         "kind": "struct",
@@ -3332,43 +4969,96 @@
             "type": "pubkey"
           },
           {
-            "name": "voter",
-            "type": "pubkey"
-          },
-          {
             "name": "bump",
             "type": "u8"
           },
           {
-            "name": "stake",
-            "type": "u64"
-          },
-          {
-            "name": "commitment",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "revealed",
-            "type": "bool"
-          },
-          {
-            "name": "choice",
+            "name": "claim",
+            "docs": [
+              "web_result::HOLDS (claims YES) or web_result::DOES_NOT_HOLD (claims NO)."
+            ],
             "type": "u8"
           },
           {
-            "name": "claimed",
+            "name": "evidence",
+            "docs": [
+              "Evidence per source, in the order posted (each n − f readings of `claim`)."
+            ],
+            "type": {
+              "vec": {
+                "defined": {
+                  "name": "SourceEvidence"
+                }
+              }
+            }
+          },
+          {
+            "name": "complete",
+            "docs": [
+              "Enough sources (`sources_needed`) have shown the claim; the challenge",
+              "window runs from then."
+            ],
             "type": "bool"
+          },
+          {
+            "name": "posted_by",
+            "type": "pubkey"
+          },
+          {
+            "name": "posted_slot",
+            "type": "u64"
+          },
+          {
+            "name": "posted_ts",
+            "type": "i64"
+          },
+          {
+            "name": "challenged",
+            "docs": [
+              "f + 1 listed witnesses saw the opposite when it matters (see",
+              "`web::challenge_window`): at least one honest witness disagrees, so the",
+              "market settles INVALID. Nothing is forfeited."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "challenger",
+            "type": "pubkey"
+          },
+          {
+            "name": "challenged_ts",
+            "type": "i64"
+          },
+          {
+            "name": "challenge_source",
+            "docs": [
+              "Which listed source the challenge's readings came from."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "challenge_sightings",
+            "type": {
+              "vec": {
+                "defined": {
+                  "name": "WitnessSighting"
+                }
+              }
+            }
+          },
+          {
+            "name": "completed_ts",
+            "docs": [
+              "Appended (older records read it as zero): when enough sources had shown",
+              "the claim."
+            ],
+            "type": "i64"
           }
         ]
       }
     },
     {
-      "name": "VotingStarted",
+      "name": "WebProven",
       "type": {
         "kind": "struct",
         "fields": [
@@ -3377,11 +5067,389 @@
             "type": "pubkey"
           },
           {
-            "name": "commit_end_slot",
+            "name": "source",
+            "docs": [
+              "Which listed source this evidence read."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "url",
+            "type": "string"
+          },
+          {
+            "name": "fetched_at",
+            "type": "i64"
+          },
+          {
+            "name": "content_sha256",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "extracted",
+            "type": "string"
+          },
+          {
+            "name": "signers",
+            "type": {
+              "vec": {
+                "array": [
+                  "u8",
+                  20
+                ]
+              }
+            }
+          },
+          {
+            "name": "by",
+            "type": "pubkey"
+          },
+          {
+            "name": "complete",
+            "docs": [
+              "Enough sources have now shown the claim; the challenge window started."
+            ],
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WebSource",
+      "docs": [
+        "Public integrity record of a web source (one per host), moved only by",
+        "witness-signed evidence."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "host",
+            "type": "string"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "proofs",
+            "docs": [
+              "Markets settled YES by proofs from this source."
+            ],
             "type": "u64"
           },
           {
-            "name": "reveal_end_slot",
+            "name": "sightings",
+            "docs": [
+              "Reported witness sightings, indexed by `web_result::*` (index 0 unused)."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                5
+              ]
+            }
+          },
+          {
+            "name": "disagreements",
+            "docs": [
+              "Claims on this source that f + 1 listed witnesses contradicted."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "retractions",
+            "docs": [
+              "After a market settled YES, a witness later found the value gone or changed."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "first_seen_slot",
+            "type": "u64"
+          },
+          {
+            "name": "last_seen_slot",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WebStatement",
+      "docs": [
+        "What a witness signs: the exact request, what it found and when."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "version",
+            "type": "u8"
+          },
+          {
+            "name": "url",
+            "type": "string"
+          },
+          {
+            "name": "check",
+            "type": {
+              "defined": {
+                "name": "WebCheck"
+              }
+            }
+          },
+          {
+            "name": "fetched_at",
+            "docs": [
+              "Unix time the witness fetched the page."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "http_status",
+            "type": "u16"
+          },
+          {
+            "name": "content_sha256",
+            "docs": [
+              "SHA-256 of the response body."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "extracted",
+            "docs": [
+              "The value found (JSON checks) or the matched text (text checks)."
+            ],
+            "type": "string"
+          },
+          {
+            "name": "result",
+            "docs": [
+              "One of `web_result::*`. Only HOLDS can settle a market YES."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Witness",
+      "docs": [
+        "A registered witness: anyone can run one. Its record is public reputation."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "address",
+            "type": {
+              "array": [
+                "u8",
+                20
+              ]
+            }
+          },
+          {
+            "name": "operator",
+            "type": "pubkey"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "endpoint",
+            "type": "string"
+          },
+          {
+            "name": "stake",
+            "docs": [
+              "Lamports staked (held by this account on top of its rent)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "registered_slot",
+            "type": "u64"
+          },
+          {
+            "name": "unbond_at_slot",
+            "docs": [
+              "Non-zero once the operator asked to withdraw: the witness can't be",
+              "listed in new markets, and the stake unlocks at this slot (and not",
+              "before `obligations_until`)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "slashed",
+            "type": "bool"
+          },
+          {
+            "name": "attestations",
+            "docs": [
+              "Readings it signed that were posted as evidence (claims and",
+              "challenges), whatever the market's eventual outcome."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "last_attested_slot",
+            "type": "u64"
+          },
+          {
+            "name": "obligations_until",
+            "docs": [
+              "The latest moment a market listing this witness may still need its",
+              "evidence (close + grace + re-check). Its stake can't be withdrawn",
+              "before then, and it keeps counting as a witness for those markets",
+              "even while unbonding."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "max_obligation_secs",
+            "docs": [
+              "The furthest ahead (seconds from now) this witness's operator lets a",
+              "new market tie up its stake. Markets that would need it longer can't",
+              "list it: nobody can lock a witness's stake without its consent."
+            ],
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WitnessPaid",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "address",
+            "type": {
+              "array": [
+                "u8",
+                20
+              ]
+            }
+          },
+          {
+            "name": "result",
+            "type": "u8"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WitnessRegistered",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "witness",
+            "type": "pubkey"
+          },
+          {
+            "name": "address",
+            "type": {
+              "array": [
+                "u8",
+                20
+              ]
+            }
+          },
+          {
+            "name": "operator",
+            "type": "pubkey"
+          },
+          {
+            "name": "stake",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WitnessSighting",
+      "docs": [
+        "One witness's part of a settled proof (stored without the signature bytes'",
+        "interpretation: anyone can re-verify them from the market's rule)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "address",
+            "type": {
+              "array": [
+                "u8",
+                20
+              ]
+            }
+          },
+          {
+            "name": "sighting",
+            "type": {
+              "defined": {
+                "name": "Sighting"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "WitnessSlashed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "witness",
+            "type": "pubkey"
+          },
+          {
+            "name": "address",
+            "type": {
+              "array": [
+                "u8",
+                20
+              ]
+            }
+          },
+          {
+            "name": "reporter",
+            "type": "pubkey"
+          },
+          {
+            "name": "reward",
+            "type": "u64"
+          },
+          {
+            "name": "burned",
             "type": "u64"
           }
         ]

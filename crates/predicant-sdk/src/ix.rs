@@ -24,6 +24,9 @@ pub struct MarketKeys {
     pub yes_mint: Pubkey,
     pub no_mint: Pubkey,
     pub creator: Pubkey,
+    /// The market's placement fee. Sells pass the owner's collateral account
+    /// only when it is non-zero (the fee is paid from it).
+    pub order_fee: u64,
 }
 
 impl MarketKeys {
@@ -35,6 +38,7 @@ impl MarketKeys {
             yes_mint: m.yes_mint,
             no_mint: m.no_mint,
             creator: m.creator,
+            order_fee: m.order_fee,
         }
     }
     pub fn outcome_mint(&self, side: u8) -> Pubkey {
@@ -82,6 +86,14 @@ pub fn create_and_open(
         .to_account_metas(None),
         data::CreateMarket { event_id, spec: spec.clone(), params: params.clone() }.data(),
     );
+    let mut create = create;
+    // Web-proof markets check that every listed witness is registered, and
+    // record the market's obligation on each (so the accounts are writable).
+    if let crate::Rule::WebProof { witnesses, .. } = &spec.rule {
+        for w in witnesses {
+            create.accounts.push(AccountMeta::new(pda::witness(w), false));
+        }
+    }
     let open = ix(
         acc::OpenMarket {
             creator: *creator,
@@ -119,7 +131,10 @@ pub fn place_order(
         (Some(k.collateral_ata(owner)), None, None, None)
     } else {
         let mint = k.outcome_mint(side);
-        (None, Some(mint), Some(pda::outcome_ata(owner, &mint)), Some(k.escrow_outcome(side)))
+        // Sells pass the collateral account only when there is a placement fee
+        // to pay from it (a seller may have no collateral account at all).
+        let owner_collateral = if k.order_fee > 0 { Some(k.collateral_ata(owner)) } else { None };
+        (owner_collateral, Some(mint), Some(pda::outcome_ata(owner, &mint)), Some(k.escrow_outcome(side)))
     };
     ix(
         acc::PlaceOrder {
@@ -218,10 +233,20 @@ pub fn sets(k: &MarketKeys, owner: &Pubkey, amount: u64, mint: bool) -> Instruct
     )
 }
 
-pub fn observe_pyth(market: &Pubkey, observer: &Pubkey, price_update: &Pubkey) -> Instruction {
+/// Post a Pyth update as one of a price market's readings (`slot_index` 0, 1
+/// or 2: close, +30 s, +60 s). The first one also creates the readings account,
+/// paid by `observer`.
+pub fn observe_pyth(market: &Pubkey, observer: &Pubkey, price_update: &Pubkey, slot_index: u8) -> Instruction {
     ix(
-        acc::ObservePyth { observer: *observer, market: *market, price_update: *price_update }.to_account_metas(None),
-        data::ObservePyth {}.data(),
+        acc::ObservePyth {
+            observer: *observer,
+            market: *market,
+            readings: pda::price_readings(market),
+            price_update: *price_update,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data::ObservePyth { slot_index }.data(),
     )
 }
 
@@ -244,6 +269,47 @@ pub fn settle(k: &MarketKeys, settler: &Pubkey, bounty_owner: &Pubkey) -> Instru
             escrow: pda::escrow(&k.market),
             bounty_to: k.collateral_ata(bounty_owner),
             collateral_program: k.collateral_program,
+            web_record: None,
+            price_readings: None,
+        }
+        .to_account_metas(None),
+        data::Settle {}.data(),
+    )
+}
+
+/// Settle a price market that has readings posted: on their median once all
+/// three are final, or INVALID if one is still missing after the deadline.
+/// `bounty_owner`: see `readings::settle_state`.
+pub fn settle_price(k: &MarketKeys, settler: &Pubkey, bounty_owner: &Pubkey) -> Instruction {
+    ix(
+        acc::Settle {
+            settler: *settler,
+            market: k.market,
+            collateral_mint: k.collateral_mint,
+            escrow: pda::escrow(&k.market),
+            bounty_to: k.collateral_ata(bounty_owner),
+            collateral_program: k.collateral_program,
+            web_record: None,
+            price_readings: Some(pda::price_readings(&k.market)),
+        }
+        .to_account_metas(None),
+        data::Settle {}.data(),
+    )
+}
+
+/// Settle a web-proof market that has a posted claim (bonds settle from its record).
+/// `bounty_owner`: see `web_settlement_preview`.
+pub fn settle_web(k: &MarketKeys, settler: &Pubkey, bounty_owner: &Pubkey) -> Instruction {
+    ix(
+        acc::Settle {
+            settler: *settler,
+            market: k.market,
+            collateral_mint: k.collateral_mint,
+            escrow: pda::escrow(&k.market),
+            bounty_to: k.collateral_ata(bounty_owner),
+            collateral_program: k.collateral_program,
+            web_record: Some(pda::web_proof(&k.market)),
+            price_readings: None,
         }
         .to_account_metas(None),
         data::Settle {}.data(),
@@ -280,6 +346,7 @@ pub fn creator_withdraw(k: &MarketKeys) -> Instruction {
             no_mint: k.no_mint,
             vault: pda::vault(&k.market),
             fee_vault: pda::fee_vault(&k.market),
+            escrow: pda::escrow(&k.market),
             creator_collateral: k.collateral_ata(&k.creator),
             collateral_program: k.collateral_program,
         }
@@ -315,84 +382,204 @@ pub fn compute_limit(units: u32) -> Instruction {
     }
 }
 
-// ---------------------------------------------------------------- Question markets
+// ---------------------------------------------------------------- witnesses and web proofs
 
-pub use predicant::instructions::question::vote_commitment;
-
-/// Propose (round 0) or dispute (round = current + 1) a Question market's outcome.
-pub fn post_bond(k: &MarketKeys, poster: &Pubkey, round: u8, choice: u8) -> Instruction {
+/// `max_obligation_secs`: the furthest ahead a new market may tie up this
+/// witness's stake (0 = the default, 60 days).
+#[allow(clippy::too_many_arguments)]
+pub fn register_witness(
+    operator: &Pubkey,
+    address: [u8; 20],
+    proof: [u8; 65],
+    name: &str,
+    endpoint: &str,
+    stake: u64,
+    max_obligation_secs: u32,
+) -> Instruction {
     ix(
-        acc::PostBond {
-            poster: *poster,
-            market: k.market,
-            bond: pda::bond(&k.market, round),
-            collateral_mint: k.collateral_mint,
-            poster_collateral: k.collateral_ata(poster),
-            escrow: pda::escrow(&k.market),
-            collateral_program: k.collateral_program,
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
-        data::PostBond { round, choice }.data(),
+        acc::RegisterWitness { operator: *operator, witness: pda::witness(&address), system_program: system_program::ID }
+            .to_account_metas(None),
+        data::RegisterWitness { address, proof, name: name.into(), endpoint: endpoint.into(), stake, max_obligation_secs }
+            .data(),
     )
 }
 
-pub fn commit_vote(k: &MarketKeys, voter: &Pubkey, commitment: [u8; 32], stake: u64) -> Instruction {
+fn manage(operator: &Pubkey, address: &[u8; 20]) -> Vec<AccountMeta> {
+    acc::ManageWitness { operator: *operator, witness: pda::witness(address), system_program: system_program::ID }
+        .to_account_metas(None)
+}
+
+pub fn add_stake(operator: &Pubkey, address: &[u8; 20], amount: u64) -> Instruction {
+    ix(manage(operator, address), data::AddStake { amount }.data())
+}
+
+pub fn update_witness(operator: &Pubkey, address: &[u8; 20], name: &str, endpoint: &str, max_obligation_secs: u32) -> Instruction {
     ix(
-        acc::CommitVote {
-            voter: *voter,
-            market: k.market,
-            vote: pda::vote(&k.market, voter),
-            collateral_mint: k.collateral_mint,
-            voter_collateral: k.collateral_ata(voter),
-            escrow: pda::escrow(&k.market),
-            collateral_program: k.collateral_program,
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
-        data::CommitVote { commitment, stake }.data(),
+        manage(operator, address),
+        data::UpdateWitness { name: name.into(), endpoint: endpoint.into(), max_obligation_secs }.data(),
     )
 }
 
-pub fn reveal_vote(k: &MarketKeys, voter: &Pubkey, choice: u8, salt: [u8; 32]) -> Instruction {
+pub fn request_unbond(operator: &Pubkey, address: &[u8; 20]) -> Instruction {
+    ix(manage(operator, address), data::RequestUnbond {}.data())
+}
+
+pub fn withdraw_stake(operator: &Pubkey, address: &[u8; 20]) -> Instruction {
+    ix(manage(operator, address), data::WithdrawStake {}.data())
+}
+
+
+pub const INCINERATOR: Pubkey = Pubkey::from_str_const("1nc1nerator11111111111111111111111111111111");
+
+pub fn slash_witness(
+    reporter: &Pubkey,
+    address: &[u8; 20],
+    a: crate::WebStatement,
+    sig_a: [u8; 65],
+    b: crate::WebStatement,
+    sig_b: [u8; 65],
+) -> Instruction {
     ix(
-        acc::RevealVote { voter: *voter, market: k.market, vote: pda::vote(&k.market, voter) }.to_account_metas(None),
-        data::RevealVote { choice, salt }.data(),
+        acc::SlashWitness { reporter: *reporter, witness: pda::witness(address), incinerator: INCINERATOR }
+            .to_account_metas(None),
+        data::SlashWitness { a, sig_a, b, sig_b }.data(),
     )
 }
 
-pub fn settle_question(k: &MarketKeys, settler: &Pubkey) -> Instruction {
-    ix(
-        acc::SettleQuestion {
-            settler: *settler,
-            market: k.market,
-            collateral_mint: k.collateral_mint,
-            escrow: pda::escrow(&k.market),
-            bounty_to: k.collateral_ata(settler),
-            collateral_program: k.collateral_program,
-        }
-        .to_account_metas(None),
-        data::SettleQuestion {}.data(),
-    )
+fn witness_metas(metas: &mut Vec<AccountMeta>, signers: &[[u8; 20]]) {
+    for s in signers {
+        metas.push(AccountMeta::new(pda::witness(s), false));
+    }
 }
 
-fn claim_stake_accounts(k: &MarketKeys, to_owner: &Pubkey, extra: Pubkey) -> Vec<AccountMeta> {
-    let mut metas = acc::ClaimStake {
+/// Post n − f witnesses' sightings as evidence for a web-proof market's
+/// outcome (`claim`: `web_result::HOLDS` for YES, `DOES_NOT_HOLD` for NO).
+/// `signers` are the witness addresses in the same order as `sightings`.
+pub fn observe_web(
+    k: &MarketKeys,
+    url: &str,
+    source_index: u8,
+    observer: &Pubkey,
+    claim: u8,
+    sightings: Vec<predicant::state::Sighting>,
+    signers: &[[u8; 20]],
+) -> Instruction {
+    let (source, host_hash) = source_of(url);
+    let mut metas = acc::ObserveWeb {
+        observer: *observer,
         market: k.market,
-        collateral_mint: k.collateral_mint,
-        escrow: pda::escrow(&k.market),
-        to: k.collateral_ata(to_owner),
-        collateral_program: k.collateral_program,
+        record: pda::web_proof(&k.market),
+        source,
+        system_program: system_program::ID,
     }
     .to_account_metas(None);
-    metas.push(AccountMeta::new(extra, false));
-    metas
+    witness_metas(&mut metas, signers);
+    ix(metas, data::ObserveWeb { host_hash, source: source_index, claim, sightings }.data())
 }
 
-pub fn claim_bond(k: &MarketKeys, poster: &Pubkey, round: u8) -> Instruction {
-    ix(claim_stake_accounts(k, poster, pda::bond(&k.market, round)), data::ClaimBond { round }.data())
+/// Challenge a posted claim with f + 1 opposite sightings of listed source
+/// `source_index` (see `predicant::instructions::web::challenge_window` for
+/// which readings count): the market will settle INVALID. The challenger pays
+/// for the source's record if no market has used its host yet.
+pub fn contradict_web(
+    k: &MarketKeys,
+    url: &str,
+    source_index: u8,
+    challenger: &Pubkey,
+    sightings: Vec<predicant::state::Sighting>,
+    signers: &[[u8; 20]],
+) -> Instruction {
+    let (source, host_hash) = source_of(url);
+    let mut metas = acc::ContradictWeb {
+        challenger: *challenger,
+        market: k.market,
+        record: pda::web_proof(&k.market),
+        source,
+        system_program: system_program::ID,
+    }
+    .to_account_metas(None);
+    witness_metas(&mut metas, signers);
+    ix(metas, data::ContradictWeb { host_hash, source: source_index, sightings }.data())
 }
 
-pub fn claim_vote(k: &MarketKeys, voter: &Pubkey) -> Instruction {
-    ix(claim_stake_accounts(k, voter, pda::vote(&k.market, voter)), data::ClaimVote { voter: *voter }.data())
+/// Pay a listed witness its fee for one timely signed reading (any result),
+/// to its operator's collateral account. Anyone may submit it.
+pub fn pay_witness(
+    k: &MarketKeys,
+    submitter: &Pubkey,
+    address: [u8; 20],
+    operator: &Pubkey,
+    result: u8,
+    sighting: predicant::state::Sighting,
+    source_index: u8,
+) -> Instruction {
+    ix(
+        acc::PayWitness {
+            submitter: *submitter,
+            market: k.market,
+            witness: pda::witness(&address),
+            receipt: pda::witness_pay_receipt(&k.market, &address),
+            collateral_mint: k.collateral_mint,
+            escrow: pda::escrow(&k.market),
+            operator_collateral: k.collateral_ata(operator),
+            collateral_program: k.collateral_program,
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data::PayWitness { address, result, sighting, source: source_index }.data(),
+    )
+}
+
+fn source_of(url: &str) -> (Pubkey, [u8; 32]) {
+    let host = predicant::state::url_host(url).expect("https URL");
+    (pda::web_source(&host), predicant::state::host_hash(&host))
+}
+
+/// After a final-result market settled YES, f + 1 of its witnesses show that
+/// listed source `source_index` (one that supplied the evidence) no longer
+/// shows what settled it. `signers` in sighting order.
+pub fn report_retraction(
+    reporter: &Pubkey,
+    market: &Pubkey,
+    url: &str,
+    source_index: u8,
+    sightings: Vec<predicant::state::Sighting>,
+    signers: &[[u8; 20]],
+) -> Instruction {
+    let (source, host_hash) = source_of(url);
+    let mut metas = acc::ReportRetraction {
+        reporter: *reporter,
+        market: *market,
+        record: pda::web_proof(market),
+        source,
+        receipt: pda::retraction_receipt(market, source_index),
+        system_program: system_program::ID,
+    }
+    .to_account_metas(None);
+    witness_metas(&mut metas, signers);
+    ix(metas, data::ReportRetraction { host_hash, source_index, sightings }.data())
+}
+
+
+/// Price markets: post n − f witness readings showing the token's daily
+/// volume meets the minimum (before opening). `signers` in sighting order.
+pub fn check_volume(market: &Pubkey, submitter: &Pubkey, source: u8, sightings: Vec<predicant::state::Sighting>, signers: &[[u8; 20]]) -> Instruction {
+    let mut metas = acc::CheckVolume { submitter: *submitter, market: *market }.to_account_metas(None);
+    witness_metas(&mut metas, signers);
+    ix(metas, data::CheckVolume { source, sightings }.data())
+}
+
+/// Price markets: record a fresh verified Pyth reading as the opening price,
+/// with n − f witness readings of the token's price that agree with it.
+pub fn record_open_price(
+    market: &Pubkey,
+    submitter: &Pubkey,
+    price_update: &Pubkey,
+    source: u8,
+    sightings: Vec<predicant::state::Sighting>,
+    signers: &[[u8; 20]],
+) -> Instruction {
+    let mut metas = acc::RecordOpenPrice { submitter: *submitter, market: *market, price_update: *price_update }.to_account_metas(None);
+    witness_metas(&mut metas, signers);
+    ix(metas, data::RecordOpenPrice { source, sightings }.data())
 }

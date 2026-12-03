@@ -1,16 +1,19 @@
 /**
  * Gateway data source (docs/API.md v1). Reads come from the gateway's cache;
  * writes come back as unsigned transactions that the wallet signs and the app
- * sends to Solana itself. Actions the gateway has no endpoint for (sealed
- * votes) are built client-side by the chain source.
+ * sends to Solana itself. Evidence signatures (which the gateway's view leaves
+ * out) are read straight from the chain, so anyone can re-check them.
  */
 import { Transaction } from "@solana/web3.js";
 import type { Action } from "./actions";
 import type { ChainSource } from "./chain";
-import { bytesToHex } from "./eventspec";
 import { fmtScaled } from "./format";
 import { BuiltTx, DataSource } from "./source";
 import type {
+  FaucetStatus,
+  PnlView,
+  EvidenceView,
+  ExplainerView,
   FeedView,
   HealthView,
   HistoryPoint,
@@ -20,6 +23,11 @@ import type {
   PortfolioView,
   PositionView,
   StreamMessage,
+  TradesPage,
+  TradesQuery,
+  WebSourceView,
+  WitnessPaymentView,
+  WitnessView,
 } from "./types";
 
 export class GatewayError extends Error {
@@ -69,6 +77,16 @@ export async function gatewayHealth(base: string, timeoutMs = 2500): Promise<Hea
 
 const str = (x: bigint | number) => Number(x);
 
+/**
+ * JSON with integers that may not fit a double (an i64 check value) written as
+ * exact JSON numbers: values wrapped by `exact()` are emitted without quotes.
+ */
+const EXACT = "\u0000exact:";
+const exact = (v: number | string | bigint) => `${EXACT}${BigInt(v)}`;
+function stringifyExact(body: unknown): string {
+  return JSON.stringify(body).replace(/"\\u0000exact:(-?\d+)"/g, "$1");
+}
+
 interface TxResponse {
   transactions?: string[];
   transaction?: string;
@@ -100,8 +118,19 @@ export class GatewaySource implements DataSource {
     return { slot: res.slot, markets };
   }
 
-  getMarket(address: string) {
-    return this.get<MarketDetail>(`/v1/markets/${address}`);
+  async getMarket(address: string): Promise<MarketDetail> {
+    const d = await this.get<MarketDetail>(`/v1/markets/${address}`);
+    // The gateway's v1 market view predates the witness-pay and placement-fee
+    // fields: read them from the account itself when they're missing.
+    if (d.market.order_fee === undefined) {
+      const extra = await this.chain.marketExtras(address).catch(() => null);
+      if (extra) Object.assign(d.market, extra);
+    }
+    const e = d.market.evidence;
+    if (e && !e.settles) {
+      e.settles = e.challenged ? "invalid" : e.complete === false ? "waiting for more sources" : e.claim_outcome;
+    }
+    return d;
   }
 
   async history(address: string): Promise<HistoryPoint[]> {
@@ -179,8 +208,8 @@ export class GatewaySource implements DataSource {
     };
   }
 
-  private async tx(path: string, body: unknown): Promise<BuiltTx> {
-    const res = await request<TxResponse>(this.base, `/v1/tx/${path}`, { method: "POST", body: JSON.stringify(body) });
+  private async tx(path: string, body: unknown, timeoutMs = 6000): Promise<BuiltTx> {
+    const res = await request<TxResponse>(this.base, `/v1/tx/${path}`, { method: "POST", body: stringifyExact(body) }, timeoutMs);
     const list = res.transactions?.length ? res.transactions : res.transaction ? [res.transaction] : [];
     if (!list.length) throw new GatewayError("The gateway returned no transaction.", 500);
     const { transactions: _t, transaction: _one, message, ...extra } = res;
@@ -196,6 +225,10 @@ export class GatewaySource implements DataSource {
   async build(a: Action): Promise<BuiltTx> {
     switch (a.type) {
       case "order":
+        // The gateway's v1 builder leaves the owner's collateral account out of
+        // sells, but every order now pays the placement fee from it: build
+        // sells on markets that charge one here instead.
+        if (a.action === "sell" && (a.market.order_fee ?? 0) > 0) return this.chain.build(a);
         return this.tx("order", {
           owner: a.owner,
           market: a.market.address,
@@ -204,6 +237,21 @@ export class GatewaySource implements DataSource {
           shares: str(a.shares),
           limit: str(a.limit),
         });
+      case "check_volume":
+      case "open_price":
+      case "open": {
+        // The gateway asks the witnesses server-side; a gateway without these
+        // endpoints (older than price-market opening) leaves it to the browser.
+        const path = a.type === "check_volume" ? "check-volume" : a.type === "open_price" ? "open-price" : "open";
+        const submitter = a.type === "open" ? a.creator : a.submitter;
+        try {
+          // Witnesses get up to 45 seconds to answer.
+          return await this.tx(path, { submitter, market: a.market.address }, a.type === "open" ? 6000 : 60_000);
+        } catch (e) {
+          if (e instanceof GatewayError && (e.status === 404 || e.status === 405)) return this.chain.build(a);
+          throw e;
+        }
+      }
       case "claim":
         return this.tx("claim", { payer: a.payer, market: a.market.address, batch_id: a.batchId, index: a.index });
       case "sets":
@@ -214,18 +262,46 @@ export class GatewaySource implements DataSource {
         return this.tx("settle", { settler: a.settler, market: a.market.address });
       case "redeem":
         return this.tx("redeem", { owner: a.owner, market: a.market.address });
-      case "bond":
-        return this.tx("bond", { poster: a.poster, market: a.market.address, choice: a.choice });
       case "create": {
         const r = a.spec.rule;
         const rule =
           r.kind === "pyth_price"
-            ? { kind: r.kind, feed_id: r.feedId, cmp: r.cmp, threshold: str(r.threshold), expo: r.expo, max_conf_bps: r.maxConfBps, max_delay_secs: r.maxDelaySecs, threshold_display: fmtScaled(r.threshold, r.expo) }
+            ? {
+                kind: r.kind,
+                feed_id: r.feedId,
+                expo: r.expo,
+                mint: r.mint,
+                // Prices as decimal text in the feed's units (view::price_test_from_json).
+                test:
+                  r.test.type === "level"
+                    ? { type: "level", cmp: r.test.cmp, level: fmtScaled(r.test.level, r.expo) }
+                    : r.test.type === "move"
+                      ? { type: "move", bps: r.test.bps }
+                      : { type: "range", low: fmtScaled(r.test.low, r.expo), high: fmtScaled(r.test.high, r.expo) },
+                witnesses: r.witnesses,
+                threshold: r.threshold,
+                max_conf_bps: r.maxConfBps,
+                max_delay_secs: r.maxDelaySecs,
+              }
             : r.kind === "token_supply"
               ? { kind: r.kind, mint: r.mint, cmp: r.cmp, threshold: str(r.threshold) }
               : r.kind === "token_balance"
                 ? { kind: r.kind, account: r.account, cmp: r.cmp, threshold: str(r.threshold) }
-                : { kind: r.kind, text: r.text, source: r.source, proposal_bond: str(r.proposalBond) };
+                : {
+                    kind: r.kind,
+                    // Every source with its own check (api::rule_from_json: sources[] + sources_needed).
+                    sources: r.sources.map((x) => ({
+                      url: x.url,
+                      check: x.check.type === "json" && x.check.test.type === "number" ? { ...x.check, test: { ...x.check.test, value: exact(x.check.test.value) } } : x.check,
+                    })),
+                    sources_needed: r.sourcesNeeded,
+                    witnesses: r.witnesses,
+                    threshold: r.threshold,
+                    max_age_secs: r.maxAgeSecs,
+                    grace_secs: r.graceSecs,
+                    mode: r.mode,
+                    observe_after: r.observeAfter,
+                  };
         const p = a.params;
         return this.tx("create-market", {
           creator: a.creator,
@@ -239,28 +315,65 @@ export class GatewaySource implements DataSource {
             challenge_slots: p.challengeSlots,
             keeper_bounty: str(p.keeperBounty),
             max_vault: str(p.maxVault),
+            witness_fee: str(r.kind === "web_proof" ? p.witnessFee : 0n),
+            clear_reward: str(p.clearReward),
+            clear_reserve: str(p.clearReserve),
+            order_fee: str(p.orderFee),
           },
           collateral_mint: a.collateralMint,
         });
       }
-      case "commit":
-        // The commitment is computed here; the gateway never sees the choice or the salt.
-        return this.tx("vote-commit", { voter: a.voter, market: a.market.address, commitment: bytesToHex(a.commitment), stake: str(a.stake) });
-      case "reveal":
-        return this.tx("vote-reveal", { voter: a.voter, market: a.market.address, choice: a.choice, salt: bytesToHex(a.salt) });
-      case "claimBond":
-        return this.tx("claim-bond", { payer: a.payer, market: a.market.address, round: a.round, owner: a.owner });
-      case "claimVote":
-        return this.tx("claim-vote", { payer: a.payer, market: a.market.address, owner: a.owner });
     }
   }
 
-  /** Bonds and votes are read straight from their accounts (the gateway has no endpoint for them). */
-  stakes(m: MarketView, owner: string) {
-    return this.chain.stakes(m, owner);
+  /** The record on chain: the gateway's evidence view leaves out the signatures. */
+  evidence(m: MarketView): Promise<EvidenceView | null> {
+    return this.chain.evidence(m);
   }
 
-  async faucet(owner: string): Promise<{ signature: string }> {
-    return request<{ signature: string }>(this.base, "/v1/faucet", { method: "POST", body: JSON.stringify({ owner }) }, 30_000);
+  witnessPayments(m: MarketView): Promise<WitnessPaymentView[]> {
+    return this.chain.witnessPayments(m);
+  }
+
+  async witnesses(): Promise<WitnessView[]> {
+    return (await this.get<{ witnesses: WitnessView[] }>("/v1/witnesses")).witnesses;
+  }
+
+  async sources(): Promise<WebSourceView[]> {
+    return (await this.get<{ sources: WebSourceView[] }>("/v1/sources")).sources;
+  }
+
+  async explainer(address: string): Promise<ExplainerView | null> {
+    try {
+      return await this.get<ExplainerView>(`/v1/markets/${address}/explainer`);
+    } catch (e) {
+      if (e instanceof GatewayError && !e.unreachable && (e.status === 404 || e.status === 501)) return null;
+      throw e;
+    }
+  }
+
+  /** Ask the gateway to write a description (202 while it writes; 501 without an AI key). */
+  async requestExplainer(address: string): Promise<void> {
+    await request<unknown>(this.base, `/v1/markets/${address}/explainer`, { method: "POST", body: "{}" });
+  }
+
+  async faucet(owner: string): Promise<{ signature: string; next_claim_at?: number }> {
+    return request<{ signature: string; next_claim_at?: number }>(this.base, "/v1/faucet", { method: "POST", body: JSON.stringify({ owner }) }, 30_000);
+  }
+
+  async pnl(owner: string): Promise<PnlView> {
+    return this.get<PnlView>(`/v1/pnl/${owner}`);
+  }
+
+  async trades(q: TradesQuery = {}): Promise<TradesPage> {
+    const qs = new URLSearchParams();
+    if (q.market) qs.set("market", q.market);
+    if (q.limit) qs.set("limit", String(q.limit));
+    if (q.before) qs.set("before", q.before);
+    return this.get<TradesPage>(`/v1/trades?${qs}`);
+  }
+
+  async faucetStatus(owner: string): Promise<FaucetStatus> {
+    return this.get<FaucetStatus>(`/v1/faucet/${owner}`);
   }
 }

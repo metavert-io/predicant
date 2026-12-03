@@ -1,0 +1,13 @@
+[package]
+name = "predicant-sim"
+version = "0.1.0"
+description = "Adversarial batch-by-batch trading simulation of Predicant's clearing, using the program's own LMSR and clearing code"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+predicant = { path = "../../programs/predicant", features = ["no-entrypoint"] }
+anchor-lang = "1.2.2"

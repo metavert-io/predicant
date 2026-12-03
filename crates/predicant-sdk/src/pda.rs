@@ -47,10 +47,36 @@ pub fn outcome_ata(owner: &Pubkey, outcome_mint: &Pubkey) -> Pubkey {
     ata(owner, outcome_mint, &TOKEN_2022_PROGRAM)
 }
 
-pub fn bond(market: &Pubkey, round: u8) -> Pubkey {
-    Pubkey::find_program_address(&[b"bond", market.as_ref(), &[round]], &PROGRAM_ID).0
+pub fn witness(address: &[u8; 20]) -> Pubkey {
+    Pubkey::find_program_address(&[b"witness", address], &PROGRAM_ID).0
 }
 
-pub fn vote(market: &Pubkey, voter: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[b"vote", market.as_ref(), voter.as_ref()], &PROGRAM_ID).0
+/// A price market's three Pyth readings.
+pub fn price_readings(market: &Pubkey) -> Pubkey {
+    by_market(b"readings", market)
+}
+
+pub fn web_proof(market: &Pubkey) -> Pubkey {
+    by_market(b"webproof", market)
+}
+
+/// A web source's integrity record: keyed by the SHA-256 of its lowercased host.
+pub fn web_source(host: &str) -> Pubkey {
+    let h = predicant::state::host_hash(&host.to_ascii_lowercase());
+    Pubkey::find_program_address(&[b"source", &h], &PROGRAM_ID).0
+}
+
+pub fn receipt(key: &[u8; 32]) -> Pubkey {
+    Pubkey::find_program_address(&[b"receipt", key], &PROGRAM_ID).0
+}
+
+/// One retraction counted per market and listed source.
+pub fn retraction_receipt(market: &Pubkey, source_index: u8) -> Pubkey {
+    Pubkey::find_program_address(&[b"receipt", b"retraction", market.as_ref(), &[source_index]], &PROGRAM_ID).0
+}
+
+
+/// Marks a witness as paid for a market.
+pub fn witness_pay_receipt(market: &Pubkey, address: &[u8; 20]) -> Pubkey {
+    Pubkey::find_program_address(&[b"receipt", b"witness-pay", market.as_ref(), address.as_ref()], &PROGRAM_ID).0
 }

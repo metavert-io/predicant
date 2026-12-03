@@ -41,6 +41,7 @@ import { useActor } from "../lib/wallet";
 import { CodeBlock, CopyButton } from "./CodeBlock";
 import { useDialog } from "./Dialog";
 import { FinalityTimer } from "./tx";
+import { CASH } from "../lib/cash";
 
 const DECIMALS = 6;
 /** Longest single approval the passkey may give an agent; extending later starts a new window. */
@@ -106,7 +107,7 @@ export function AgentBudget() {
   const [progress, setProgress] = useState<SendProgress | null>(null);
   const [slotSecs, setSlotSecs] = useState(0.4);
 
-  // The budget is in the markets' collateral (test USDC on devnet).
+  // The budget is in the markets' collateral (pUSDC on devnet).
   const markets = useLoad(config.collateralMint ? null : (s) => s.listMarkets({}), [], { market: "*" });
   const mintStr = config.collateralMint ?? markets.data?.markets[0]?.collateral_mint;
   const mint = useMemo(() => (mintStr ? new PublicKey(mintStr) : null), [mintStr]);
@@ -213,7 +214,7 @@ export function AgentBudget() {
       step(
         "Creating your agent wallet",
         async () => {
-          if (!mint) throw new Error("There is no test USDC mint yet: create a market first, or set VITE_COLLATERAL_MINT.");
+          if (!mint) throw new Error(`There is no ${CASH} mint yet: create a market first, or set VITE_COLLATERAL_MINT.`);
           if (!actor.address) {
             actor.connect();
             throw new Error("Connect a wallet first: it pays the network fee.");
@@ -310,22 +311,22 @@ export function AgentBudget() {
         acct={acct}
         busy={busy}
         canFaucet={!!faucet && config.cluster !== "mainnet-beta"}
-        onFaucet={() => step("Sending test USDC", async () => void (await faucet!(acct.wallet.toBase58())), "1,000 test USDC sent to your agent wallet")}
+        onFaucet={() => step(`Sending ${CASH}`, async () => void (await faucet!(acct.wallet.toBase58())), `100 ${CASH} sent to your agent wallet`)}
         onDeposit={(amount) =>
           step(
-            "Moving USDC",
+            `Moving ${CASH}`,
             async () => {
               if (!mint || !actor.address) throw new Error("Connect a wallet first.");
               const me = new PublicKey(actor.address);
               await send([ensureAtaIx(me, acct.wallet, mint), transferCheckedIx(me, acct.wallet, mint, amount, DECIMALS)], false);
             },
-            "USDC moved to your agent wallet",
+            `${CASH} moved to your agent wallet`,
           )
         }
         onWithdraw={async () => {
           if (!mint || !actor.address || acct.usdc === 0n) return;
           const ok = await confirm({
-            title: `Move ${usd(acct.usdc)} USDC back?`,
+            title: `Move ${usd(acct.usdc)} ${CASH} back?`,
             body: `It goes to your connected wallet ${shortAddr(actor.address)}. Your passkey approves it. Agents keep their budgets but have nothing to spend until you add more.`,
             confirmLabel: "Move it back",
           });
@@ -333,7 +334,7 @@ export function AgentBudget() {
           await step(
             "Waiting for your passkey",
             async () => send(await withdrawIxs(acct.swig, { ...(await ownerSig()), to: new PublicKey(actor.address!), mint, amount: acct.usdc, decimals: DECIMALS }), true),
-            "USDC moved back to your wallet",
+            `${CASH} moved back to your wallet`,
           );
         }}
         onForget={async () => {
@@ -469,20 +470,20 @@ function WalletCard({
         </div>
         <div className="sm:text-right">
           <p className="label">Holds</p>
-          <p className="num mt-1 text-[24px]">{usd(acct.usdc)} USDC</p>
+          <p className="num mt-1 text-[24px]">{usd(acct.usdc)} {CASH}</p>
         </div>
       </div>
       <div className="flex flex-wrap items-end gap-3">
         <div className="field w-[170px]">
-          <label htmlFor="deposit">USDC from your wallet</label>
+          <label htmlFor="deposit">{CASH} from your wallet</label>
           <input id="deposit" className="input input--num" inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} />
         </div>
         <button type="button" className="btn btn--secondary" disabled={!!busy || !amount} onClick={() => amount && onDeposit(amount)}>
-          Add USDC
+          Add {CASH}
         </button>
         {canFaucet && (
           <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={onFaucet}>
-            Get 1,000 test USDC
+            Get 100 {CASH}
           </button>
         )}
         <button type="button" className="btn btn--secondary" disabled={!!busy || acct.usdc === 0n} onClick={onWithdraw}>
@@ -537,7 +538,7 @@ function NewMandate({
       </div>
       <div className="grid gap-5 sm:grid-cols-2">
         <div className="field">
-          <label htmlFor="agent-budget">Budget in USDC</label>
+          <label htmlFor="agent-budget">Budget in {CASH}</label>
           <input id="agent-budget" className="input input--num" inputMode="decimal" value={budgetText} onChange={(e) => setBudgetText(e.target.value)} />
         </div>
         <div className="field">
@@ -556,7 +557,7 @@ function NewMandate({
       <p className="flex items-start gap-2 text-[16px]">
         <ShieldCheck size={20} className="mt-0.5 shrink-0" style={{ color: "var(--yes)" }} aria-hidden />
         <span>
-          Your agent can spend up to <span className="num">{budget ? usd(budget) : "…"}</span> USDC on Predicant markets until {localDate(end.getTime() / 1000)}. You can stop it any time.
+          Your agent can spend up to <span className="num">{budget ? usd(budget) : "…"}</span> {CASH} on Predicant markets until {localDate(end.getTime() / 1000)}. You can stop it any time.
         </span>
       </p>
       <p className="text-[14px] text-muted">
@@ -596,8 +597,8 @@ function MandateCard({
       ? `Waiting for your passkey to approve ${shortAddr(pending.agent)}.`
       : "Its key was never approved. Remove it and start again."
     : active
-      ? `Can spend ${usd(m.remaining)} more USDC on Predicant markets until about ${endsAt}.`
-      : `Its time ended about ${endsAt}. It cannot trade until you extend it; ${usd(m.remaining)} USDC of its budget is left.`;
+      ? `Can spend ${usd(m.remaining)} more ${CASH} on Predicant markets until about ${endsAt}.`
+      : `Its time ended about ${endsAt}. It cannot trade until you extend it; ${usd(m.remaining)} ${CASH} of its budget is left.`;
   return (
     <li className="card flex flex-wrap items-center justify-between gap-4 p-5">
       <div className="min-w-0">

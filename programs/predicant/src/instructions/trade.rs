@@ -1,8 +1,7 @@
 //! Fair batches: orders collect for `batch_slots`, then anyone clears the batch.
 //! Every buyer and seller of YES in a batch gets the same price, and likewise for
-//! NO; the two groups split the batch's LMSR cost by their Shapley values, so no
-//! one gains by being first, last or faster. Order of submission inside a batch
-//! does not matter at all.
+//! NO (see `clearing`), so no one gains by being first, last or faster inside a
+//! batch. Order of submission inside a batch does not matter at all.
 
 use anchor_lang::prelude::*;
 use anchor_spl::associated_token::AssociatedToken;
@@ -17,6 +16,9 @@ use crate::state::*;
 use crate::util::{self, to_u64};
 
 pub const KEEPER_SHARE_BPS: u64 = 2_000;
+/// After a batch's close, how long a keeper has to clear it normally (~5 minutes at 200 ms slots).
+pub const STALE_BATCH_SLOTS: u64 = 1_500;
+pub use crate::state::PRE_CLOSE_HALT_SECS;
 use crate::clearing::E12;
 
 // ---------------------------------------------------------------- place_order
@@ -76,10 +78,18 @@ pub fn place_order(
     {
         let m = &ctx.accounts.market;
         require!(m.opened && m.status == status::TRADING, PredicantError::TradingClosed);
-        require!(clock.unix_timestamp < m.close_ts, PredicantError::TradingClosed);
+        // Orders stop early enough that the last batch finishes collecting
+        // before trading ends (see state::trading_end): no batch straddles the
+        // moment a result can exist.
+        require!(clock.unix_timestamp < m.trading_end(), PredicantError::TradingClosed);
         require!(side == side::YES || side == side::NO, PredicantError::BadOutcome);
-        require!(shares > 0, PredicantError::ZeroAmount);
+        // At least one whole share, so a batch can't be filled with dust.
+        require!(shares >= 10u64.saturating_pow(m.collateral_decimals as u32), PredicantError::ZeroAmount);
+        require!(shares <= clearing::MAX_ORDER_SHARES, PredicantError::OrderTooLarge);
         require!(!is_buy || limit > 0, PredicantError::ZeroAmount);
+        // No share costs more than 1 plus the highest fee (0.07 × 0.25): a buy
+        // can't escrow more, so one order can't fill the vault cap alone.
+        require!(!is_buy || limit <= shares.saturating_add(shares / 50).saturating_add(1), PredicantError::BadLimit);
         require_keys_eq!(ctx.accounts.collateral_program.key(), m.collateral_program);
     }
 
@@ -116,9 +126,10 @@ pub fn place_order(
 
     let decimals = ctx.accounts.collateral_mint.decimals;
     if is_buy {
-        // Security budget (Question markets): vault plus every buy limit escrowed
-        // in any batch not yet cleared, plus this order.
-        let projected = (ctx.accounts.vault.amount as u128)
+        // Vault cap: what the vault holds through the market's own
+        // instructions, plus every buy limit escrowed in any batch not yet
+        // cleared, plus this order.
+        let projected = (ctx.accounts.market.vault_counted(ctx.accounts.vault.amount) as u128)
             + ctx.accounts.market.escrowed_buys as u128
             + limit as u128;
         require!(
@@ -161,6 +172,26 @@ pub fn place_order(
         )?;
     }
 
+    // The placement fee: non-refundable, so a batch's 32 places can't be
+    // filled for free with orders that can never fill.
+    let order_fee = ctx.accounts.market.order_fee;
+    if order_fee > 0 {
+        let from = ctx.accounts.owner_collateral.as_ref().ok_or(PredicantError::WrongOwner)?;
+        require_keys_eq!(from.owner, ctx.accounts.owner.key(), PredicantError::WrongOwner);
+        util::transfer(
+            &ctx.accounts.collateral_program.to_account_info(),
+            &from.to_account_info(),
+            &ctx.accounts.collateral_mint.to_account_info(),
+            &ctx.accounts.escrow.to_account_info(),
+            &ctx.accounts.owner.to_account_info(),
+            order_fee,
+            decimals,
+            &[],
+        )?;
+        let b = &mut ctx.accounts.batch;
+        b.order_fees = b.order_fees.checked_add(order_fee).ok_or(PredicantError::Overflow)?;
+    }
+    ctx.accounts.batch.last_order_ts = clock.unix_timestamp;
     if is_buy {
         let m = &mut ctx.accounts.market;
         m.escrowed_buys = m.escrowed_buys.checked_add(limit).ok_or(PredicantError::Overflow)?;
@@ -205,6 +236,7 @@ pub struct ClearBatch<'info> {
     #[account(mut, has_one = market)]
     pub batch: Box<Account<'info, Batch>>,
 
+    #[account(mut)]
     pub collateral_mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut)]
     pub yes_mint: Box<InterfaceAccount<'info, Mint>>,
@@ -244,7 +276,29 @@ pub fn clear_batch(ctx: Context<ClearBatch>) -> Result<()> {
     // order, it repeatedly leaves out the order with the strictest limit in a
     // group whose limit fails, until the rest clear. No keeper chooses.
     let state = ctx.accounts.market.lmsr();
-    let (_mask, c) = clearing::find_mask(&state, &ctx.accounts.batch.orders, ctx.accounts.market.fee_bps);
+    let fee_rate = ctx.accounts.market.fee_rate_bps();
+    let orders = &ctx.accounts.batch.orders;
+    // A batch still collecting when the deciding evidence or reading arrived
+    // is refunded whole: nobody can trade in the same transaction (or slot) as
+    // the result.
+    let caught_by_result = {
+        let m = &ctx.accounts.market;
+        let b = &ctx.accounts.batch;
+        // Still collecting when the result was posted, or (web markets) took an
+        // order after the evidence's first reading was fetched.
+        m.has_observation
+            && (b.close_slot > m.obs_slot || (m.obs_first_fetched > 0 && b.last_order_ts >= m.obs_first_fetched))
+    };
+    let stale = caught_by_result || clock.slot > ctx.accounts.batch.close_slot + STALE_BATCH_SLOTS;
+    let c = if stale {
+        // A batch nobody could clear in time (say its search ran out of
+        // compute) is cleared with every order left out and refunded, so a
+        // market can never be stuck behind it.
+        let all = if orders.len() >= 32 { u32::MAX } else { (1u32 << orders.len()) - 1 };
+        clearing::clear(&state, orders, all, fee_rate).map_err(|_| error!(PredicantError::Overflow))?
+    } else {
+        clearing::find_mask(&state, orders, fee_rate).1
+    };
     for (o, f) in ctx.accounts.batch.orders.iter_mut().zip(c.fills.iter()) {
         o.state = f.state;
         o.amount = f.amount;
@@ -273,8 +327,14 @@ pub fn clear_batch(ctx: Context<ClearBatch>) -> Result<()> {
         util::transfer(&cp, &ctx.accounts.vault.to_account_info(), &cmint,
             &ctx.accounts.escrow.to_account_info(), &market_ai, to_u64(sells_total - buys_total)?, decimals, signer)?;
     }
+    // Fees go to the market's liquidity provider, less the keeper's share;
+    // placement fees are burned. A batch with at least one fill also earns
+    // the clearer the market's clearing reward while the reserve lasts.
     let keeper_reward = to_u64(fees_total * KEEPER_SHARE_BPS as u128 / 10_000)?;
     let to_fee_vault = to_u64(fees_total)? - keeper_reward;
+    util::burn(&cp, &cmint, &ctx.accounts.escrow.to_account_info(), &market_ai, ctx.accounts.batch.order_fees, signer)?;
+    let clear_reward = if filled > 0 && !stale { m.clear_reward.min(m.clear_budget) } else { 0 };
+    let keeper_reward = keeper_reward.checked_add(clear_reward).ok_or(PredicantError::Overflow)?;
     util::transfer(&cp, &ctx.accounts.escrow.to_account_info(), &cmint,
         &ctx.accounts.keeper_collateral.to_account_info(), &market_ai, keeper_reward, decimals, signer)?;
     util::transfer(&cp, &ctx.accounts.escrow.to_account_info(), &cmint,
@@ -287,9 +347,16 @@ pub fn clear_batch(ctx: Context<ClearBatch>) -> Result<()> {
     // State.
     let batch_buy_limits: u64 = ctx.accounts.batch.orders.iter().filter(|o| o.is_buy).map(|o| o.limit).sum();
     let m = &mut ctx.accounts.market;
+    m.clear_budget -= clear_reward;
+    m.escrow_reserved = m.escrow_reserved.checked_sub(clear_reward).ok_or(PredicantError::Overflow)?;
     m.escrowed_buys = m.escrowed_buys.saturating_sub(batch_buy_limits);
     m.q_yes += d_yes;
     m.q_no += d_no;
+    if buys_total >= sells_total {
+        m.vault_tracked = m.vault_tracked.saturating_add(to_u64(buys_total - sells_total)?);
+    } else {
+        m.vault_tracked = m.vault_tracked.saturating_sub(to_u64(sells_total - buys_total)?);
+    }
     m.pending_yes = m.pending_yes.checked_add(minted_yes).ok_or(PredicantError::Overflow)?;
     m.pending_no = m.pending_no.checked_add(minted_no).ok_or(PredicantError::Overflow)?;
     m.next_to_clear += 1;
@@ -443,9 +510,13 @@ pub fn claim_order(ctx: Context<ClaimOrder>, index: u8) -> Result<()> {
             paid_out = o.limit;
         }
         (order_state::EXCLUDED, false) => {
-            util::transfer(&op, &ctx.accounts.escrow_outcome.to_account_info(),
-                &ctx.accounts.outcome_mint.to_account_info(),
-                &ctx.accounts.owner_outcome.to_account_info(), &market_ai, o.shares, decimals, signer)?;
+            // Burn the escrowed shares and mint the same number to the owner,
+            // rather than transferring them: a transfer into an account that
+            // requires memos would fail, and one owner could then keep the
+            // batch from ever closing. Supply is unchanged.
+            let mint = ctx.accounts.outcome_mint.to_account_info();
+            util::burn(&op, &mint, &ctx.accounts.escrow_outcome.to_account_info(), &market_ai, o.shares, signer)?;
+            util::mint_to(&op, &mint, &ctx.accounts.owner_outcome.to_account_info(), &market_ai, o.shares, signer)?;
         }
         _ => return err!(PredicantError::AlreadyClaimed),
     }
@@ -536,7 +607,7 @@ pub fn sets(ctx: Context<Sets>, amount: u64, mint: bool) -> Result<()> {
             Clock::get()?.unix_timestamp < ctx.accounts.market.close_ts,
             PredicantError::TradingClosed
         );
-        let projected = ctx.accounts.vault.amount as u128
+        let projected = ctx.accounts.market.vault_counted(ctx.accounts.vault.amount) as u128
             + ctx.accounts.market.escrowed_buys as u128
             + amount as u128;
         require!(projected <= ctx.accounts.market.max_vault as u128, PredicantError::SecurityBudgetFull);
@@ -563,6 +634,8 @@ pub fn sets(ctx: Context<Sets>, amount: u64, mint: bool) -> Result<()> {
             &ctx.accounts.collateral_mint.to_account_info(), &ctx.accounts.owner_collateral.to_account_info(),
             &market_ai, amount, decimals, signer)?;
     }
-    emit!(SetsMinted { market: ctx.accounts.market.key(), owner: owner.key(), amount, minted: mint });
+    let m = &mut ctx.accounts.market;
+    m.vault_tracked = if mint { m.vault_tracked.saturating_add(amount) } else { m.vault_tracked.saturating_sub(amount) };
+    emit!(SetsMinted { market: m.key(), owner: owner.key(), amount, minted: mint });
     Ok(())
 }

@@ -1,15 +1,16 @@
-import { DownloadSimple, Gavel, Scales, ShieldCheck, UploadSimple } from "@phosphor-icons/react";
-import { ReactNode, useRef, useState } from "react";
-import { hexToBytes } from "../lib/eventspec";
+import { ShieldCheck } from "@phosphor-icons/react";
+import { ReactNode, useState } from "react";
+import { Link } from "react-router";
 import { useLoad, useSlot } from "../lib/data";
-import { isTied, stakePayouts } from "../lib/payouts";
 import { cents, duration, fmtScaled, parseAmount, relative, shares as fmtShares, slotsToSeconds, usd, utcDate } from "../lib/format";
-import { feedName, sourceLine, tokenAmount } from "../lib/render";
+import { priceTestWords, testOf } from "../lib/price";
+import { CMP_WORDS, feedName, sourceLine, tokenAmount, webRule } from "../lib/render";
 import type { MarketView, PortfolioView } from "../lib/types";
-import { Choice, downloadVote, loadVote, parseVoteFile, saveVote, sealVote, SealedVote } from "../lib/votes";
+import { agreementLine, challengeWhen, evidenceBySource, evidenceComplete, fmtDuration, ruleSources, sourcesNeeded } from "../lib/webproof";
 import { ExplorerLink, Hint, SlotCountdown } from "./bits";
-import { useDialog } from "./Dialog";
 import { FinalityTimer, useTx } from "./tx";
+import { CliCommand, TsCountdown, WitnessLink } from "./WebProof";
+import { CASH } from "../lib/cash";
 
 const OUT_COLOR: Record<string, string> = { yes: "var(--yes)", no: "var(--no)", invalid: "var(--p-accent)", none: "var(--p-muted)" };
 
@@ -17,14 +18,78 @@ function Row({ k, children }: { k: string; children: ReactNode }) {
   return (
     <div className="grid gap-1 border-t border-line py-3 sm:grid-cols-[180px_1fr] sm:gap-6">
       <dt className="text-[14px] text-muted">{k}</dt>
-      <dd className="m-0 text-[16px] leading-relaxed">{children}</dd>
+      <dd className="m-0 min-w-0 text-[16px] leading-relaxed [overflow-wrap:anywhere]">{children}</dd>
     </div>
+  );
+}
+
+function WebRows({ m }: { m: MarketView }) {
+  const r = webRule(m.rule);
+  const sources = ruleSources(r);
+  const witnesses = useLoad((s) => s.witnesses(), [], { refreshMs: 120_000 });
+  return (
+    <>
+      <Row k={sources.length > 1 ? "The readings that count" : "The reading that counts"}>
+        {sources.length === 1 ? (
+          <>
+            A plain GET of{" "}
+            <a className="link break-all" href={sources[0].url} target="_blank" rel="noreferrer">
+              {sources[0].url}
+            </a>{" "}
+            where {sources[0].check_text}.{" "}
+          </>
+        ) : (
+          <>
+            A plain GET of each listed source, where its own check holds:
+            <ol className="my-2 grid list-none gap-1.5 p-0">
+              {sources.map((s, i) => (
+                <li key={i} className="text-[15px]">
+                  <span className="num text-muted">({i + 1})</span>{" "}
+                  <a className="link break-all" href={s.url} target="_blank" rel="noreferrer">
+                    {s.url}
+                  </a>
+                  , where {s.check_text}.
+                </li>
+              ))}
+            </ol>
+            {agreementLine(r)}{" "}
+          </>
+        )}
+        {r.mode === "final_result"
+          ? `This is a final record: evidence either way counts from ${r.observe_after > 0 ? utcDate(r.observe_after) : "creation"} until ${fmtDuration(r.grace_secs)} after close, and the first evidence posted stops trading.`
+          : `YES needs a reading fetched before close${r.observe_after > 0 ? ` (and after ${utcDate(r.observe_after)})` : ""}; NO needs readings fetched after close, posted between ${r.max_age_secs} seconds and ${fmtDuration(r.grace_secs)} after it.`}{" "}
+        Each reading must be posted within {r.max_age_secs} seconds of its fetch.
+      </Row>
+      <Row k="Witnesses">
+        <span className="block">
+          {r.threshold} of these {r.witnesses.length} registered witnesses must sign the same result (n − f, tolerating f = {r.fault_tolerance ?? r.witnesses.length - r.threshold}{" "}
+          faulty). Each stakes SOL that anyone can have slashed by showing two contradictory statements it signed about one fetch.
+        </span>
+        <span className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+          {r.witnesses.map((w) => (
+            <WitnessLink key={w} address={w} witnesses={witnesses.data} />
+          ))}
+        </span>
+      </Row>
+      <Row k="If it's challenged">
+        {r.mode === "before_deadline" && "A YES claim can't be challenged: its readings already show the check held before close, and nothing seen later undoes that. Against a NO claim, d"}
+        {r.mode === "before_deadline" ? "uring" : "During"} the challenge window ({duration(slotsToSeconds(m.challenge_slots))}
+        {sources.length > 1 ? ", which starts once enough sources have shown the claim" : ""}), f + 1 = {r.challenge_threshold} listed witness
+        {r.challenge_threshold === 1 ? "" : "es"} who signed{" "}
+        {r.mode === "before_deadline" ? "a reading showing the check hold" : "the opposite reading"}
+        {sources.length > 1 ? " on any listed source" : ""}{" "}
+        {r.mode === "before_deadline" ? "before close" : "from a minute before the claim's readings until a minute after it was posted"} make the market
+        settle INVALID: at least one honest witness disagrees, so the source or the claim is in doubt. Nothing is forfeited.
+        {sources.length > 1 && " A challenge before enough sources have shown the claim settles it INVALID at once."}
+      </Row>
+    </>
   );
 }
 
 /** "How this settles": the rule, the data source, who can settle, the windows, INVALID, and the keys. */
 export function HowItSettles({ m }: { m: MarketView }) {
   const challengeSecs = slotsToSeconds(m.challenge_slots);
+  const cmp = (m.rule.cmp ?? "gte") as keyof typeof CMP_WORDS;
   return (
     <section className="card p-5 sm:p-6" aria-labelledby="settles">
       <div className="flex items-center gap-2">
@@ -34,43 +99,53 @@ export function HowItSettles({ m }: { m: MarketView }) {
         </h2>
       </div>
       <dl className="mt-4">
-        <Row k="Decided by">{sourceLine(m)}</Row>
+        <Row k="Follows from">{sourceLine(m)}</Row>
         {m.rule_kind === "pyth_price" && (
-          <Row k="The reading that counts">
-            The first {feedName(m.rule)} reading published at or after {utcDate(m.close_ts)}. A reading posted later can be replaced by an earlier one for{" "}
-            {duration(challengeSecs)}; earliest wins. Readings with a confidence band wider than {(Number(m.rule.max_conf_bps) / 100).toFixed(2)}% are refused.
+          <Row k="The readings that count">
+            The median of three {feedName(m.rule)} readings: the feed's first update at or after {utcDate(m.close_ts)}, 30 seconds after and 60 seconds after. YES if
+            the median is {priceTestWords(testOf(m.rule), Number(m.rule.expo ?? 0))}
+            {testOf(m.rule).type === "move" && m.open_price_display ? ` (the opening price was $${m.open_price_display})` : ""}. A reading that isn't provably the first
+            after its time can be replaced by an earlier one for {duration(challengeSecs)}. Readings with a confidence band wider than{" "}
+            {(Number(m.rule.max_conf_bps) / 100).toFixed(2)}% are refused.
           </Row>
         )}
         {(m.rule_kind === "token_balance" || m.rule_kind === "token_supply") && (
           <Row k="The reading that counts">
-            The first on-chain read at or after {utcDate(m.close_ts)}: {m.rule_kind === "token_balance" ? "the account's balance" : "the token's supply"} must be{" "}
-            {m.rule.cmp === "gte" ? "at least" : m.rule.cmp === "gt" ? "more than" : m.rule.cmp === "lte" ? "at most" : "less than"} {tokenAmount(m.rule, Number(m.rule.threshold))}.
-            The program reads the account itself, so the reading cannot be faked.
+            The first on-chain read at or after {utcDate(m.close_ts)}: {m.rule_kind === "token_balance" ? "the account's balance" : "the token's supply"} must be {CMP_WORDS[cmp]}{" "}
+            {tokenAmount(m.rule, Number(m.rule.threshold))}. The program reads the account itself, so the reading cannot be faked.
           </Row>
         )}
+        {m.rule_kind === "web_proof" && <WebRows m={m} />}
         {m.rule_kind === "question" && (
-          <Row k="How the answer is found">
-            After close, anyone proposes YES, NO or INVALID with a bond of {usd(Number(m.rule.proposal_bond))} USDC. Anyone who disagrees disputes by posting double the bond.
-            After two disputes the question goes to a staked vote with sealed ballots. The losing side's bonds and stakes pay the winners; if the vote ties, or nobody
-            bonded the result, every stake and bond goes back to whoever posted it.
+          <Row k="Retired">
+            Markets decided by bonded answers and votes are retired. This one was created before that; nobody can propose or vote on it, and after close anyone can settle it
+            INVALID.
           </Row>
         )}
         <Row k="Who can settle">
           Anyone, by sending one transaction.{" "}
           {m.rule_kind === "question"
-            ? `Whoever settles it earns a ${usd(m.keeper_bounty)} USDC bounty from the creator.`
-            : `The person who posts the deciding reading earns a ${usd(m.keeper_bounty)} USDC bounty from the creator.`}
+            ? "There is no reading to post."
+            : m.rule_kind === "web_proof"
+              ? `The creator's ${usd(m.keeper_bounty)} ${CASH} bounty goes to whoever posted the claim, or to the challenger if a challenge made it INVALID${
+                  ruleSources(webRule(m.rule)).length > 1 ? ", or to whoever settles if too few sources showed the claim in time" : ""
+                }.`
+              : `The person who posts the deciding reading earns a ${usd(m.keeper_bounty)} ${CASH} bounty from the creator.`}
         </Row>
-        <Row k="If it can't be decided">
+        <Row k="If there's no valid result">
           {m.rule_kind === "pyth_price"
             ? `If no acceptable reading is posted within ${m.rule.max_delay_secs} seconds of close (plus a 10-minute grace period to post one), the market settles INVALID.`
-            : m.rule_kind === "question"
-              ? "Voters can choose INVALID, and a tied or empty vote is INVALID, with every stake and bond returned."
-              : "Token readings never fail, so this market always settles YES or NO."}{" "}
-          INVALID pays every YES and NO token half a USDC.
+            : m.rule_kind === "web_proof"
+              ? `If no readable evidence arrives by ${fmtDuration(webRule(m.rule).grace_secs)} after close (the site was down, or the page changed shape)${
+                  ruleSources(webRule(m.rule)).length > 1 ? `, or fewer than ${sourcesNeeded(webRule(m.rule))} sources show the claim by then` : ""
+                }, the market settles INVALID. A page that can't be read never counts as YES or NO.`
+              : m.rule_kind === "question"
+                ? "Always: a retired question market settles INVALID."
+                : "Token readings never fail, so this market always settles YES or NO."}{" "}
+          INVALID pays every YES and NO token half a {CASH}.
         </Row>
         <Row k="Keys">
-          No one holds a key that decides or changes the outcome. The rule above was fixed when the market was created and is hashed into its event id; the program has no
+          No one holds a key that changes the outcome or overrides the rule. The rule was fixed when the market was created and is hashed into its event id; the program has no
           admin, pause or upgrade switch for markets.
         </Row>
         <Row k="Check it yourself">
@@ -79,22 +154,124 @@ export function HowItSettles({ m }: { m: MarketView }) {
             {m.rule.feed_account && <ExplorerLink id={String(m.rule.feed_account)}>Pyth price feed</ExplorerLink>}
             {m.rule.account && <ExplorerLink id={String(m.rule.account)}>Token account</ExplorerLink>}
             {m.rule.mint && <ExplorerLink id={String(m.rule.mint)}>Token mint</ExplorerLink>}
+            {m.rule_kind === "web_proof" && (
+              <Link to="/sources" className="link">
+                Observation history of {webRule(m.rule).host}
+              </Link>
+            )}
+          </span>
+          <span className="mt-2 block text-[13px] text-muted">
+            Event id <span className="num break-all text-soft">{m.event_id}</span>
+            <br />
+            Creator <span className="num break-all text-soft">{m.creator}</span>
           </span>
         </Row>
       </dl>
-      <details className="mt-2 border-t border-line pt-3">
-        <summary className="cursor-pointer text-[14px] text-muted">The rule, exactly as stored</summary>
-        <p className="mt-3 text-[15px] leading-relaxed text-soft">{m.rule_text}</p>
-        <dl className="mt-3 grid gap-1 text-[13px] text-muted">
-          <div>
-            Event id <span className="num break-all text-soft">{m.event_id}</span>
-          </div>
-          <div>
-            Creator <span className="num break-all text-soft">{m.creator}</span>
-          </div>
-        </dl>
-      </details>
     </section>
+  );
+}
+
+function SettleButton({ m, onDone, label = "Settle the market" }: { m: MarketView; onDone: () => void; label?: string }) {
+  const { run, progress, busy, actor } = useTx();
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn--primary btn--block"
+        disabled={busy}
+        onClick={async () => {
+          if (!actor.address) return actor.connect();
+          if (await run({ type: "settle", settler: actor.address, market: m }, { success: "Market settled" })) onDone();
+        }}
+      >
+        {label}
+      </button>
+      {progress && <FinalityTimer progress={progress} />}
+    </>
+  );
+}
+
+/** Web-proof markets once trading has stopped: where the evidence stands and, when it's time, Settle. */
+function WebSettle({ m, onDone }: { m: MarketView; onDone: () => void }) {
+  const slot = useSlot(400);
+  const now = Date.now() / 1000;
+  const r = webRule(m.rule);
+  const e = m.evidence;
+  const grace = m.close_ts + r.grace_secs;
+  if (!e) {
+    const canInvalid = now > grace;
+    return (
+      <div className="card p-5">
+        <p className="label">After close</p>
+        <p className="mt-1 text-[20px]">{canInvalid ? "No evidence arrived" : "Waiting for witness evidence"}</p>
+        <p className="mt-2 text-soft">
+          {canInvalid ? (
+            "Nobody posted readable evidence in time. Anyone can settle the market INVALID: every token pays half."
+          ) : (
+            <>
+              Keepers ask the listed witnesses and post their signed readings. Evidence can be posted for <TsCountdown until={grace} />; after that the market settles INVALID.
+            </>
+          )}
+        </p>
+        <div className="mt-4 grid gap-2">{canInvalid ? <SettleButton m={m} onDone={onDone} label="Settle as INVALID" /> : <CliCommand cmd={`predicant prove ${m.address}`} />}</div>
+      </div>
+    );
+  }
+  if (!e.challenged && !evidenceComplete(e)) {
+    // Some sources have shown the claim, not enough yet: the challenge window hasn't started.
+    const shown = evidenceBySource(e).length;
+    const need = sourcesNeeded(r);
+    const late = now > grace;
+    return (
+      <div className="card p-5">
+        <p className="label">Evidence posted</p>
+        <p className="mt-1 text-[20px]" style={{ color: late ? "var(--p-accent)" : undefined }}>
+          {late ? "Too few sources: settles INVALID" : `${e.claim_outcome.toUpperCase()} shown on ${shown} of ${need} sources`}
+        </p>
+        <p className="mt-2 text-soft">
+          {late ? (
+            "Not enough sources showed the claim before the evidence deadline. Anyone can settle the market INVALID: every token pays half."
+          ) : (
+            <>
+              Trading has stopped. {need - shown} more source{need - shown === 1 ? "" : "s"} must show it within <TsCountdown until={grace} />; the challenge window starts then. If
+              they don't, the market settles INVALID.
+            </>
+          )}
+        </p>
+        <div className="mt-4 grid gap-2">{late ? <SettleButton m={m} onDone={onDone} label="Settle as INVALID" /> : <CliCommand cmd={`predicant prove ${m.address}`} />}</div>
+      </div>
+    );
+  }
+  const windowOpen = !!m.observation && slot > 0 && slot < m.observation.challenge_end_slot;
+  const settles = e.challenged ? "invalid" : e.claim_outcome;
+  const color = settles === "yes" ? "var(--yes)" : settles === "no" ? "var(--no)" : "var(--p-accent)";
+  return (
+    <div className="card p-5">
+      <p className="label">Evidence posted</p>
+      <p className="mt-1 text-[20px]" style={{ color }}>
+        {e.challenged ? "Challenged: settles INVALID" : `${e.claim_outcome.toUpperCase()} claimed`}
+      </p>
+      <p className="mt-2 text-soft">
+        {windowOpen ? (
+          e.challenged ? (
+            <>
+              {e.challenge_sightings.length} listed witnesses saw the opposite {challengeWhen(webRule(m.rule).mode)}. Anyone can settle once the window ends in{" "}
+              <SlotCountdown until={m.observation!.challenge_end_slot} />.
+            </>
+          ) : (
+            <>
+              Trading has stopped. f + 1 = {r.challenge_threshold} listed witnesses who saw the opposite can still challenge it for{" "}
+              <SlotCountdown until={m.observation!.challenge_end_slot} />; a challenge makes it INVALID.
+            </>
+          )
+        ) : e.challenged ? (
+          "The challenge stands: anyone can settle now, and every token pays 0.50."
+        ) : (
+          `No challenge arrived. Anyone can settle now: ${e.claim_outcome.toUpperCase()}.`
+        )}
+      </p>
+      <div className="mt-4 grid gap-2">{!windowOpen ? <SettleButton m={m} onDone={onDone} /> : !e.challenged ? <CliCommand cmd={`predicant challenge ${m.address}`} /> : null}</div>
+    </div>
   );
 }
 
@@ -116,16 +293,25 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
           </p>
           <p className="mt-3 text-soft">
             {m.outcome === "invalid"
-              ? "The market could not be decided by its rule. Every YES and every NO token redeems for 0.50 USDC."
-              : `Each ${m.outcome.toUpperCase()} token redeems for 1 USDC. ${m.outcome === "yes" ? "NO" : "YES"} tokens are worth nothing.`}
-            {m.observation && m.rule_kind === "pyth_price" && ` Deciding reading: ${m.observation.value_display ?? m.observation.value}, published ${utcDate(m.observation.publish_time)}.`}
+              ? `The rule's conditions for a YES or NO result weren't met. Every YES and every NO token redeems for 0.50 ${CASH}.`
+              : `Each ${m.outcome.toUpperCase()} token redeems for 1 ${CASH}. ${m.outcome === "yes" ? "NO" : "YES"} tokens are worth nothing.`}
+            {m.observation && m.rule_kind === "pyth_price" && m.outcome !== "invalid" && ` Decided on the median of three Pyth readings: ${m.observation.value_display ?? m.observation.value}, published ${utcDate(m.observation.publish_time)}.`}
+            {m.rule_kind === "web_proof" &&
+              m.evidence &&
+              (m.evidence.challenged
+                ? ` A claim of ${m.evidence.claim_outcome.toUpperCase()} was challenged by ${m.evidence.challenge_sightings.length} listed witnesses who saw the opposite ${challengeWhen(webRule(m.rule).mode)}.`
+                : !evidenceComplete(m.evidence)
+                  ? ` Only ${evidenceBySource(m.evidence).length} of the ${sourcesNeeded(webRule(m.rule))} sources needed showed the claim in time.`
+                  : ` Settled on ${evidenceBySource(m.evidence).reduce((a, g) => a + g.sightings.length, 0)} signed witness readings${
+                      evidenceBySource(m.evidence).length > 1 ? ` from ${evidenceBySource(m.evidence).length} sources` : ""
+                    }, first posted ${relative(m.evidence.posted_ts)}.`)}
           </p>
         </div>
         <div className="p-5">
           {position && (position.yes > 0 || position.no > 0) ? (
             <>
               <p className="text-soft">
-                You hold {fmtShares(position.yes)} YES and {fmtShares(position.no)} NO, worth <span className="num text-ink">{usd(pays)} USDC</span>.
+                You hold {fmtShares(position.yes)} YES and {fmtShares(position.no)} NO, worth <span className="num text-ink">{usd(pays)} {CASH}</span>.
               </p>
               <button
                 type="button"
@@ -133,11 +319,11 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
                 disabled={busy || pays === 0}
                 onClick={async () => {
                   if (!actor.address) return actor.connect();
-                  const r = await run({ type: "redeem", owner: actor.address, market: m, yes: BigInt(position.yes), no: BigInt(position.no) }, { success: `Redeemed ${usd(pays)} USDC` });
+                  const r = await run({ type: "redeem", owner: actor.address, market: m, yes: BigInt(position.yes), no: BigInt(position.no) }, { success: `Redeemed ${usd(pays)} ${CASH}` });
                   if (r) onDone();
                 }}
               >
-                {pays === 0 ? "Nothing to redeem" : `Redeem ${usd(pays)} USDC`}
+                {pays === 0 ? "Nothing to redeem" : `Redeem ${usd(pays)} ${CASH}`}
               </button>
             </>
           ) : (
@@ -148,20 +334,36 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
               <FinalityTimer progress={progress} />
             </div>
           )}
-          {m.rule_kind === "question" && actor.address && <StakePayouts m={m} owner={actor.address} />}
         </div>
       </div>
     );
   }
 
-  if (m.rule_kind === "question") return <QuestionPanel m={m} onDone={onDone} />;
+  if (m.rule_kind === "question") {
+    return (
+      <div className="card p-5">
+        <p className="label">Retired question market</p>
+        <p className="mt-1 text-[20px]">Settles INVALID</p>
+        <p className="mt-2 text-soft">Votes no longer settle this market, so its rule is INVALID after close. Anyone can settle it now; every YES and NO token then redeems for 0.50 {CASH}.</p>
+        <div className="mt-4 grid gap-2">
+          <SettleButton m={m} onDone={onDone} label="Settle as INVALID" />
+        </div>
+      </div>
+    );
+  }
+
+  if (m.rule_kind === "web_proof") return <WebSettle m={m} onDone={onDone} />;
 
   // Price and token markets after close.
   const obs = m.observation;
-  const windowOpen = obs ? slot < obs.challenge_end_slot : false;
+  const rd = m.rule_kind === "pyth_price" ? m.price_readings ?? null : null;
+  const allPosted = !!rd && rd.readings.every((r) => r.posted);
+  // A price market waits for all three readings and every one of their windows.
+  const windowOpen = rd ? !allPosted || rd.readings.some((r) => !r.canonical && slot < r.end_slot) : obs ? slot < obs.challenge_end_slot : false;
   // The program allows INVALID only after the reading window plus a 600 s grace period to post one.
   const invalidAt = m.rule_kind === "pyth_price" ? m.close_ts + Number(m.rule.max_delay_secs) + 600 : Infinity;
-  const canInvalid = !obs && now > invalidAt;
+  const canInvalid = (!obs || (!!rd && !allPosted)) && now > invalidAt;
+  const lastWindow = rd ? Math.max(...rd.readings.filter((r) => r.posted && !r.canonical).map((r) => r.end_slot), 0) : 0;
   const value = obs
     ? m.rule_kind === "pyth_price"
       ? obs.value_display ?? fmtScaled(obs.value, Number(m.rule.expo))
@@ -171,7 +373,30 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
   return (
     <div className="card p-5">
       <p className="label">After close</p>
-      {obs ? (
+      {rd ? (
+        <>
+          <p className="mt-1 text-[20px]">{allPosted ? `Median of three readings: ${rd.readings[rd.median_index ?? 0].price_display}` : "Readings at close, +30 s and +60 s"}</p>
+          <ol className="mt-3 grid gap-1 text-[15px]">
+            {rd.readings.map((r, i) => (
+              <li key={i} className="flex justify-between gap-3">
+                <span className="text-soft">{["At close", "+30 s", "+60 s"][i]}</span>
+                <span className="num" style={{ color: allPosted && rd.median_index === i ? "var(--p-ink)" : undefined }}>
+                  {r.posted ? `${r.price_display} · ${utcDate(r.publish_time)}${r.canonical ? " · final" : slot < r.end_slot ? " · can be replaced" : " · final"}` : now >= r.at ? "waiting for a keeper" : "not yet"}
+                </span>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-3 text-soft">
+            {canInvalid
+              ? "A reading never arrived in time. Anyone can settle the market as INVALID."
+              : !allPosted
+                ? "Each reading is Pyth's first update at or after its time; the market settles on the middle one, so one odd print can't decide it. Anyone can post them: the program checks them, not the sender."
+                : windowOpen
+                  ? <>An earlier update can still replace a reading for <SlotCountdown until={lastWindow} />.</>
+                  : "Every reading is final. Anyone can settle now."}
+          </p>
+        </>
+      ) : obs ? (
         <>
           <p className="mt-1 text-[20px]">Reading posted: {value}</p>
           <p className="mt-2 text-soft">
@@ -196,7 +421,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
         </>
       )}
       <div className="mt-4 grid gap-2">
-        {!obs && !canInvalid && (
+        {(!obs || (rd && !allPosted)) && !canInvalid && (
           <button
             type="button"
             className="btn btn--primary btn--block"
@@ -206,22 +431,10 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
               if (await run({ type: "observe", observer: actor.address, market: m }, { success: "Reading posted" })) onDone();
             }}
           >
-            Post the reading
+            {rd ? "Post the next reading" : "Post the reading"}
           </button>
         )}
-        {(canInvalid || (obs && !windowOpen)) && (
-          <button
-            type="button"
-            className="btn btn--primary btn--block"
-            disabled={busy}
-            onClick={async () => {
-              if (!actor.address) return actor.connect();
-              if (await run({ type: "settle", settler: actor.address, market: m }, { success: "Market settled" })) onDone();
-            }}
-          >
-            Settle the market
-          </button>
-        )}
+        {(canInvalid || (obs && !windowOpen)) && <SettleButton m={m} onDone={onDone} />}
       </div>
       {progress && (
         <div className="mt-4">
@@ -229,307 +442,6 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
         </div>
       )}
     </div>
-  );
-}
-
-/** Bonds and the vote this wallet can collect on a settled question market. Keepers push these too. */
-function StakePayouts({ m, owner }: { m: MarketView; owner: string }) {
-  const stakes = useLoad((s) => s.stakes(m, owner), [m.address, owner], { market: m.address });
-  const { run, busy, actor, progress } = useTx();
-  const s = stakes.data;
-  if (!s || (!s.bonds.length && !s.vote)) return null;
-  const pay = stakePayouts(m, s);
-  const tied = isTied(m);
-  const rows: Array<{ key: string; label: string; amount: number | null; claimed: boolean; action: () => Promise<unknown> }> = [
-    ...s.bonds.map((b) => ({
-      key: `bond-${b.round}`,
-      label: `${b.round === 0 ? "Proposal" : `Dispute ${b.round}`} bond on ${b.outcome.toUpperCase()}, ${usd(b.amount)} USDC`,
-      amount: pay.bonds.get(b.round) ?? null,
-      claimed: b.claimed,
-      action: () => run({ type: "claimBond", payer: actor.address!, market: m, round: b.round, owner }, { success: "Bond payout collected" }),
-    })),
-    ...(s.vote
-      ? [
-          {
-            key: "vote",
-            label: `Vote ${s.vote.revealed ? `for ${s.vote.choice.toUpperCase()}` : "never revealed"}, ${usd(s.vote.stake)} USDC staked`,
-            amount: pay.vote,
-            claimed: s.vote.claimed,
-            action: () => run({ type: "claimVote", payer: actor.address!, market: m, owner }, { success: "Vote payout collected" }),
-          },
-        ]
-      : []),
-  ];
-  return (
-    <div className="mt-5 border-t border-line pt-4">
-      <p className="text-[16px]">Your bonds and vote</p>
-      <p className="mt-1 text-[14px] text-soft">
-        {tied ? "The vote tied, so every bond and stake is returned in full." : "Bonds and stakes on the result share the losing side's. Keepers push these payouts; you can collect yours now."}
-      </p>
-      <ul className="mt-3 grid gap-2">
-        {rows.map((r) => (
-          <li key={r.key} className="flex items-center justify-between gap-3 border-t border-line pt-2">
-            <span className="text-[15px]">
-              {r.label}
-              <span className="block text-[13px] text-muted">{r.claimed ? "Paid out" : r.amount === 0 ? "Pays nothing: it was on the losing side" : r.amount !== null ? `Pays ${usd(r.amount)} USDC` : "Pays its share"}</span>
-            </span>
-            {!r.claimed && r.amount !== 0 && (
-              <button
-                type="button"
-                className="btn btn--secondary btn--sm"
-                disabled={busy}
-                onClick={async () => {
-                  if (await r.action()) stakes.reload();
-                }}
-              >
-                Collect
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-      {progress && (
-        <div className="mt-3">
-          <FinalityTimer progress={progress} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-const CHOICES: Choice[] = ["yes", "no", "invalid"];
-
-function ChoicePicker({ value, onChange, exclude }: { value: Choice | null; onChange: (c: Choice) => void; exclude?: string }) {
-  return (
-    <div className="grid grid-cols-3 gap-2" role="group" aria-label="Outcome">
-      {CHOICES.filter((c) => c !== exclude).map((c) => (
-        <button
-          key={c}
-          type="button"
-          className="choice"
-          aria-pressed={value === c}
-          data-on={value === c ? (c === "no" ? "no" : "yes") : undefined}
-          style={value === c && c === "invalid" ? { borderColor: "var(--p-accent)", background: "color-mix(in oklab, var(--p-accent) 16%, var(--p-bg))" } : undefined}
-          onClick={() => onChange(c)}
-        >
-          {c.toUpperCase()}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** Propose, dispute (double the bond), commit a sealed vote, reveal it, settle. */
-export function QuestionPanel({ m, onDone }: { m: MarketView; onDone: () => void }) {
-  const slot = useSlot(400);
-  const { run, progress, busy, actor } = useTx();
-  const { toast } = useDialog();
-  const [choice, setChoice] = useState<Choice | null>(null);
-  const [stakeText, setStakeText] = useState("50");
-  const [sealed, setSealed] = useState<SealedVote | null>(() => (actor.address ? loadVote(m.address, actor.address) : null));
-  const fileRef = useRef<HTMLInputElement>(null);
-  const q = m.question!;
-  const base = Number(m.rule.proposal_bond);
-
-  const wrap = (title: string, body: ReactNode, children: ReactNode, icon = <Gavel size={20} aria-hidden />) => (
-    <div className="card p-5">
-      <p className="flex items-center gap-2 text-[20px]">
-        {icon} {title}
-      </p>
-      <div className="mt-2 text-soft">{body}</div>
-      <div className="mt-4 grid gap-3">{children}</div>
-      {progress && <FinalityTimer progress={progress} />}
-    </div>
-  );
-
-  const need = () => {
-    if (!actor.address) {
-      actor.connect();
-      return false;
-    }
-    return true;
-  };
-
-  if (m.status === "trading") {
-    return wrap(
-      "Propose the answer",
-      <>
-        The question closed {relative(m.close_ts)}. Post a bond of <span className="num text-ink">{usd(base)} USDC</span> on the answer you believe. If nobody disputes it within{" "}
-        {duration(slotsToSeconds(m.challenge_slots))}, it stands and your bond comes back.
-      </>,
-      <>
-        <ChoicePicker value={choice} onChange={setChoice} />
-        <button
-          type="button"
-          className="btn btn--primary btn--block"
-          disabled={busy || !choice}
-          onClick={async () => {
-            if (!need() || !choice) return;
-            if (await run({ type: "bond", poster: actor.address!, market: m, round: 0, choice, amount: BigInt(base) }, { success: "Answer proposed" })) onDone();
-          }}
-        >
-          {choice ? `Propose ${choice.toUpperCase()} with ${usd(base)} USDC` : "Choose an answer"}
-        </button>
-      </>,
-    );
-  }
-
-  if (m.status === "proposed") {
-    const open = slot < q.challenge_end_slot;
-    const doubled = q.current_bond * 2;
-    if (!open) {
-      return wrap(
-        `${q.proposed_outcome.toUpperCase()} stands`,
-        "Nobody disputed the proposal in time. Anyone can settle the market now.",
-        <button
-          type="button"
-          className="btn btn--primary btn--block"
-          disabled={busy}
-          onClick={async () => {
-            if (need() && (await run({ type: "settle", settler: actor.address!, market: m }, { success: "Market settled" }))) onDone();
-          }}
-        >
-          Settle the market
-        </button>,
-      );
-    }
-    return wrap(
-      `Proposed: ${q.proposed_outcome.toUpperCase()}`,
-      <>
-        Backed by a <span className="num text-ink">{usd(q.current_bond)} USDC</span> bond. It stands unless someone disputes within <SlotCountdown until={q.challenge_end_slot} />. To dispute, post{" "}
-        <span className="num text-ink">{usd(doubled)} USDC</span>, double the current bond, on another answer.
-        {q.dispute_round + 1 >= 2 && " This would be the second dispute, which sends the question to a staked vote."}
-      </>,
-      <>
-        <ChoicePicker value={choice} onChange={setChoice} exclude={q.proposed_outcome} />
-        <button
-          type="button"
-          className="btn btn--primary btn--block"
-          disabled={busy || !choice}
-          onClick={async () => {
-            if (!need() || !choice) return;
-            if (await run({ type: "bond", poster: actor.address!, market: m, round: q.dispute_round + 1, choice, amount: BigInt(doubled) }, { success: "Dispute posted" })) onDone();
-          }}
-        >
-          {choice ? `Dispute with ${choice.toUpperCase()}: ${usd(doubled)} USDC` : "Choose another answer"}
-        </button>
-      </>,
-      <Scales size={20} aria-hidden />,
-    );
-  }
-
-  // Voting
-  const committing = slot < q.vote_commit_end_slot;
-  const revealing = !committing && slot < q.vote_reveal_end_slot;
-  if (committing) {
-    const stake = parseAmount(stakeText, m.collateral_decimals);
-    return wrap(
-      "Vote on the answer",
-      <>
-        Two disputes sent this question to a vote. Stake USDC on the answer you believe; ballots stay sealed until reveal, then the side with the most stake wins and is paid
-        by the others. Sealed votes close in <SlotCountdown until={q.vote_commit_end_slot} />. <span className="num text-ink">{usd(q.total_stake)} USDC</span> is staked so far.
-      </>,
-      sealed ? (
-        <div className="grid gap-3">
-          <p className="text-[15px]">
-            Your sealed vote: <span className="text-ink">{sealed.choice.toUpperCase()}</span>, {usd(sealed.stake)} USDC. Keep the file: you need it to reveal from another device.
-          </p>
-          <button type="button" className="btn btn--secondary" onClick={() => downloadVote(sealed)}>
-            <DownloadSimple size={16} aria-hidden /> Download vote file
-          </button>
-        </div>
-      ) : (
-        <>
-          <ChoicePicker value={choice} onChange={setChoice} />
-          <div className="field">
-            <label htmlFor="stake">Stake (USDC)</label>
-            <input id="stake" className="input input--num" inputMode="decimal" value={stakeText} onChange={(e) => setStakeText(e.target.value)} />
-          </div>
-          <button
-            type="button"
-            className="btn btn--primary btn--block"
-            disabled={busy || !choice || !stake}
-            onClick={async () => {
-              if (!need() || !choice || !stake) return;
-              const v = sealVote(m.address, actor.address!, choice, Number(stake));
-              saveVote(v);
-              const r = await run({ type: "commit", voter: actor.address!, market: m, commitment: hexToBytes(v.commitment), stake, choice }, { success: "Sealed vote committed" });
-              if (r) {
-                setSealed(v);
-                downloadVote(v);
-                onDone();
-              }
-            }}
-          >
-            {choice ? `Seal ${choice.toUpperCase()} with ${stake ? usd(stake) : "0.00"} USDC` : "Choose an answer"}
-          </button>
-          <p className="text-[13px] text-muted">A random secret is made in your browser and saved here; the vote file downloads when you commit.</p>
-        </>
-      ),
-      <Scales size={20} aria-hidden />,
-    );
-  }
-  if (revealing) {
-    return wrap(
-      "Reveal your vote",
-      <>Sealed voting is over. Reveal within <SlotCountdown until={q.vote_reveal_end_slot} /> or your stake goes to the voters who did.</>,
-      <>
-        {sealed ? (
-          <button
-            type="button"
-            className="btn btn--primary btn--block"
-            disabled={busy}
-            onClick={async () => {
-              if (!need()) return;
-              if (await run({ type: "reveal", voter: actor.address!, market: m, choice: sealed.choice, salt: hexToBytes(sealed.salt) }, { success: "Vote revealed" })) onDone();
-            }}
-          >
-            Reveal {sealed.choice.toUpperCase()}
-          </button>
-        ) : (
-          <p className="text-[15px]">No sealed vote from this wallet is saved in this browser.</p>
-        )}
-        <button type="button" className="btn btn--secondary" onClick={() => fileRef.current?.click()}>
-          <UploadSimple size={16} aria-hidden /> Load a vote file
-        </button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="application/json"
-          className="hidden"
-          aria-label="Vote file"
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            if (!f) return;
-            try {
-              const v = parseVoteFile(await f.text());
-              if (v.market !== m.address) throw new Error("This file is for another market.");
-              saveVote(v);
-              setSealed(v);
-            } catch (err) {
-              toast({ title: "That file can't be used", body: err instanceof Error ? err.message : String(err), tone: "error" });
-            }
-          }}
-        />
-      </>,
-    );
-  }
-  const v = q.votes;
-  return wrap(
-    "Votes are in",
-    <>
-      Revealed stake: YES {usd(v.yes)}, NO {usd(v.no)}, INVALID {usd(v.invalid)} USDC. The most stake wins; a tie is INVALID. Anyone can settle now.
-    </>,
-    <button
-      type="button"
-      className="btn btn--primary btn--block"
-      disabled={busy}
-      onClick={async () => {
-        if (need() && (await run({ type: "settle", settler: actor.address!, market: m }, { success: "Market settled" }))) onDone();
-      }}
-    >
-      Settle the market
-    </button>,
   );
 }
 
@@ -587,7 +499,7 @@ export function CompleteSets({ m, position, onDone }: { m: MarketView; position:
     <details className="card p-5">
       <summary className="cursor-pointer text-[16px]">
         Advanced: YES + NO pairs
-        <Hint>One USDC always makes one YES and one NO token, and a pair always turns back into one USDC. Useful for market makers; it never moves the price.</Hint>
+        <Hint>One {CASH} always makes one YES and one NO token, and a pair always turns back into one {CASH}. Useful for market makers; it never moves the price.</Hint>
       </summary>
       <div className="mt-4 grid gap-3">
         <div className="field">
@@ -613,7 +525,7 @@ export function CompleteSets({ m, position, onDone }: { m: MarketView; position:
             disabled={busy || !amt || Number(amt ?? 0n) > pairs}
             onClick={async () => {
               if (!actor.address) return actor.connect();
-              if (amt && (await run({ type: "sets", owner: actor.address, market: m, amount: amt, mint: false }, { success: "Pairs turned into USDC" }))) onDone();
+              if (amt && (await run({ type: "sets", owner: actor.address, market: m, amount: amt, mint: false }, { success: `Pairs turned into ${CASH}` }))) onDone();
             }}
           >
             Return pairs

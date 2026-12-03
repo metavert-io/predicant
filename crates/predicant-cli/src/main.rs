@@ -1,6 +1,7 @@
 //! `predicant`: every Predicant action from the command line, plus the keeper
 //! and market-maker bots. Every command takes `--json`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
@@ -9,38 +10,66 @@ use anchor_lang::prelude::Pubkey;
 use anchor_lang::solana_program::instruction::Instruction;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
+use predicant_sdk::attest;
+use predicant_sdk::warnings;
 use predicant_sdk::client::{self, parse_pubkey};
 use predicant_sdk::ix::{self, MarketKeys};
 use predicant_sdk::rpc::Rpc;
 use predicant_sdk::{
-    feeds, order_state, outcome, outcome_name, pda, quote, render, side, status, status_name, tx, Cmp, EventSpec, Market,
-    MarketParams, Rule, TOKEN_PROGRAM,
+    feeds, order_state, outcome_name, web_result, pda, quote, render, side, status, status_name, tx, Cmp, EventSpec, Market,
+    JsonGuard, JsonSelect, JsonTest, MarketParams, PriceTest, Rule, WebCheck, WebMode, TOKEN_PROGRAM,
 };
 use serde_json::{json, Value};
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
 #[derive(Parser)]
-#[command(name = "predicant", version, about = "Open prediction markets on Solana, settled by code")]
+#[command(name = "predicant", version, about = "Decentralized prediction markets on Solana, settled by code")]
 struct Cli {
     /// Solana JSON-RPC endpoint.
     #[arg(long, env = "PREDICANT_RPC", default_value = "https://api.devnet.solana.com", global = true)]
     rpc: String,
-    /// Keypair file that signs and pays.
+    /// Keypair file that signs and pays. Default: ~/.config/predicant/id.json (made by
+    /// `predicant wallet new`), else the Solana CLI's ~/.config/solana/id.json.
     #[arg(long, env = "PREDICANT_KEYPAIR", global = true)]
     keypair: Option<PathBuf>,
-    /// Collateral mint for new markets (devnet test USDC).
-    #[arg(long, env = "PREDICANT_COLLATERAL", global = true)]
+    /// Collateral mint for new markets. Default: pUSDC, Predicant's devnet test dollar.
+    #[arg(long, env = "PREDICANT_COLLATERAL", default_value = PUSDC_MINT, global = true)]
     collateral: Option<String>,
     /// Print machine-readable JSON.
     #[arg(long, global = true)]
     json: bool,
+    /// Ask a witness at another URL than the one it registered, as 0xADDRESS=URL (repeatable).
+    #[arg(long = "witness-url", global = true)]
+    witness_urls: Vec<String>,
+    /// A Predicant gateway (only `stats`, `trades` and `faucet claim` use one; everything else reads the chain).
+    #[arg(long, env = "PREDICANT_GATEWAY", default_value = "https://predicant.metavert.io", global = true)]
+    gateway: String,
     #[command(subcommand)]
     cmd: Cmd,
 }
 
+/// Predicant's devnet test dollar (6 decimals), minted only by the devnet faucet.
+const PUSDC_MINT: &str = "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv";
+
+/// Where `predicant wallet new` saves a wallet.
+fn default_wallet_path() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/predicant/id.json"))
+}
+
+/// The keypair to use when none is given: Predicant's own wallet file, else the Solana CLI's.
+fn default_keypair() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    [home.join(".config/predicant/id.json"), home.join(".config/solana/id.json")].into_iter().find(|p| p.exists())
+}
+
 #[derive(Subcommand)]
 enum Cmd {
+    /// Your wallet: make one, or show its address and balances.
+    Wallet {
+        #[command(subcommand)]
+        action: WalletAction,
+    },
     /// List markets.
     Markets {
         #[arg(long)]
@@ -77,7 +106,8 @@ enum Cmd {
         /// Spend up to this much collateral (fee included).
         #[arg(long)]
         budget: Option<f64>,
-        #[arg(long, default_value_t = 300)]
+        /// Price protection above the quote, in basis points (default 2%, at most 5%).
+        #[arg(long, default_value_t = 200, value_parser = clap::value_parser!(u16).range(0..=500))]
         slippage_bps: u16,
     },
     /// Sell YES or NO shares (joins the open batch).
@@ -86,11 +116,16 @@ enum Cmd {
         side: SideArg,
         #[arg(long)]
         shares: f64,
-        #[arg(long, default_value_t = 300)]
+        /// Price protection above the quote, in basis points (default 2%, at most 5%).
+        #[arg(long, default_value_t = 200, value_parser = clap::value_parser!(u16).range(0..=500))]
         slippage_bps: u16,
     },
     /// Deliver your cleared orders (keepers usually do this for you).
     Claim { market: String },
+    /// Price markets: finish opening one that was created but not opened (volume
+    /// check, opening price, then open; skips what is already done and still fresh).
+    /// The last step must be signed by the market's creator.
+    Open { market: String },
     /// Mint or redeem complete YES+NO sets at exactly 1 collateral each.
     Sets { market: String, action: SetsAction, amount: f64 },
     /// Post the deciding reading (Pyth or on-chain account) after close.
@@ -106,16 +141,22 @@ enum Cmd {
     Redeem { market: String },
     /// Market creator: withdraw fees and, after settlement, leftover collateral.
     Withdraw { market: String },
-    /// Question markets: propose an outcome, or dispute with twice the bond.
-    Bond { market: String, choice: ChoiceArg },
-    /// Question markets: commit a staked vote (prints the salt to keep).
-    VoteCommit { market: String, choice: ChoiceArg, stake: f64 },
-    /// Question markets: reveal a committed vote.
-    VoteReveal { market: String, choice: ChoiceArg, salt: String },
-    /// Question markets: collect a bond's payout after settlement.
-    ClaimBond { market: String, round: u8, #[arg(long)] poster: Option<String> },
-    /// Question markets: collect a vote's payout after settlement.
-    ClaimVote { market: String, #[arg(long)] voter: Option<String> },
+    /// Witnesses: keys, registration and stake.
+    Witness {
+        #[command(subcommand)]
+        action: WitnessAction,
+    },
+    /// Web-proof markets: ask the market's witnesses and post their evidence (n − f readings).
+    Prove {
+        market: String,
+        /// Only show what the witnesses said; don't post.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Web-proof markets: contradict a posted claim with f + 1 witnesses' readings (final result: around the claim; before deadline: the check holding before close, against a NO). Settles INVALID.
+    Challenge { market: String },
+    /// Web-proof markets: pay each listed witness its fee for a timely signed reading (any result).
+    PayWitnesses { market: String },
     /// Your positions.
     Positions { owner: Option<String> },
     /// Live Pyth prices of known feeds.
@@ -149,54 +190,130 @@ enum Cmd {
     },
     /// Program and network facts.
     Info,
+    /// Pilot metrics from a gateway (GET /v1/stats): lifecycles, settlement and payout
+    /// times, disputes, refunds, execution cost, witnesses and sources, split into
+    /// the gateway's known demo/bot/operator keys ("ours") and everyone else.
+    Stats,
+    /// Recent trades from a gateway (GET /v1/trades), newest first: who bought or sold
+    /// what, at what price, and whether it filled or was refunded.
+    Trades {
+        /// Only this market (address).
+        #[arg(long)]
+        market: Option<String>,
+        /// How many rows (1-200).
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+        /// Older than this trade id (the `next` of a previous page).
+        #[arg(long)]
+        before: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
 enum CreateKind {
-    /// YES if a Pyth price is above/below a threshold at close.
+    /// A token's price at close, from a Pyth feed: above/below a level, a move from
+    /// the opening price, or inside a range. Before it opens, its witnesses show the
+    /// token trades at least $50M a day and that its price agrees with Pyth; this
+    /// command runs all four steps (create, volume check, opening price, open).
+    /// Give exactly one of --above, --below, --move-up, --move-down or --range.
     Price {
+        /// SOL/USD or BTC/USD (on devnet; ETH/USD's devnet account is stale).
         #[arg(long, default_value = "SOL/USD")]
         feed: String,
-        /// YES if price ≥ this.
-        #[arg(long, conflicts_with = "below")]
-        above: Option<f64>,
-        /// YES if price < this.
+        /// The token on Solana the market names (default: the feed's own, e.g. wrapped SOL for SOL/USD).
         #[arg(long)]
-        below: Option<f64>,
+        mint: Option<String>,
+        /// YES if the closing price is at or above this (e.g. 180 or 180.25).
+        #[arg(long, value_name = "PRICE")]
+        above: Option<String>,
+        /// YES if the closing price is below this.
+        #[arg(long, value_name = "PRICE")]
+        below: Option<String>,
+        /// YES if the closing price is at least this many percent above the opening price (e.g. 5 or 2.5).
+        #[arg(long, value_name = "PCT")]
+        move_up: Option<String>,
+        /// YES if the closing price is at least this many percent below the opening price.
+        #[arg(long, value_name = "PCT")]
+        move_down: Option<String>,
+        /// YES if LOW ≤ the closing price < HIGH.
+        #[arg(long, num_args = 2, value_names = ["LOW", "HIGH"])]
+        range: Option<Vec<String>>,
+        /// A witness address (0x…) that checks volume and price before opening; repeat or comma-separate (1–5).
+        #[arg(long = "witness", value_delimiter = ',', required = true)]
+        witnesses: Vec<String>,
+        /// Witnesses whose readings each check needs (n ≥ 3f + 1 with f = n − k; at most 4). Default: the one tolerating the most faulty witnesses (as for web markets).
+        #[arg(long)]
+        threshold: Option<u8>,
         #[arg(long, default_value_t = 100)]
         max_conf_bps: u16,
         #[arg(long, default_value_t = 120)]
         max_delay_secs: u32,
     },
-    /// YES if a token account holds at least N tokens at close.
-    Balance {
+    /// YES if registered witnesses see a check hold on a public URL before close.
+    /// Text: --text. JSON: --pointer or --find-array/--find-key/--find-value/--field,
+    /// then --equals or --cmp/--number.
+    Web {
         #[arg(long)]
-        account: String,
+        url: String,
+        /// Witness addresses (0x…), comma-separated.
+        #[arg(long, value_delimiter = ',')]
+        witnesses: Vec<String>,
+        /// Witnesses that must sign (at least two thirds of them; default ⌈2n/3⌉).
         #[arg(long)]
-        at_least: f64,
-        #[arg(long, default_value_t = 6)]
-        decimals: u8,
-    },
-    /// YES if a mint's supply is at least N at close.
-    Supply {
+        threshold: Option<u8>,
+        #[arg(long, default_value_t = 300)]
+        max_age_secs: u32,
+        /// How long after close readable evidence may still be posted before INVALID.
+        #[arg(long, default_value_t = 86_400)]
+        grace_secs: u32,
+        /// Readings fetched before this time don't count (e.g. the game's scheduled end); same formats as --at.
         #[arg(long)]
-        mint: String,
+        observe_after: Option<String>,
+        /// Another source the witnesses read, as JSON {"url": ..., "check": {...}} in the API's check shape (repeat; up to 3 sources in all)
+        #[arg(long = "extra-source")]
+        extra_sources: Vec<String>,
+        /// How many listed sources must each show the result (default: all of them agree; 1 = any one, another stands in if one is down)
         #[arg(long)]
-        at_least: f64,
-        #[arg(long, default_value_t = 6)]
-        decimals: u8,
-    },
-    /// A question in words, settled by bonded proposals and, if disputed, a staked vote.
-    Question {
+        sources_needed: Option<u8>,
+        /// final-result (a final record; needs --guard-* or --marker) or before-deadline.
+        #[arg(long, value_enum, default_value = "final-result")]
+        mode: ModeArg,
         #[arg(long)]
-        text: String,
+        text: Option<String>,
+        /// Text checks: text that must be on the page for it to count (e.g. its heading).
         #[arg(long)]
-        source: String,
-        #[arg(long, default_value_t = 10.0)]
-        bond: f64,
-        /// Most collateral the vault may hold (≤ 25× bond).
-        #[arg(long, default_value_t = 200.0)]
-        max_vault: f64,
+        marker: Option<String>,
+        /// JSON checks: the page only counts when the value at this pointer…
+        #[arg(long)]
+        guard_pointer: Option<String>,
+        /// …equals this JSON literal (e.g. '"Final"').
+        #[arg(long)]
+        guard_equals: Option<String>,
+        /// Match the raw body instead of the visible text.
+        #[arg(long)]
+        raw: bool,
+        #[arg(long)]
+        ignore_case: bool,
+        #[arg(long)]
+        pointer: Option<String>,
+        #[arg(long)]
+        find_array: Option<String>,
+        #[arg(long)]
+        find_key: Option<String>,
+        /// A JSON literal, e.g. 776496 or '"BOS"'.
+        #[arg(long)]
+        find_value: Option<String>,
+        #[arg(long, default_value = "")]
+        field: String,
+        /// A JSON literal, e.g. '"Final"' or true.
+        #[arg(long)]
+        equals: Option<String>,
+        #[arg(long, value_enum)]
+        cmp: Option<CmpArg>,
+        #[arg(long)]
+        number: Option<String>,
+        #[arg(long)]
+        allow_string: bool,
     },
 }
 
@@ -211,15 +328,94 @@ struct CreateParams {
     /// Opening YES probability.
     #[arg(long, global = true, default_value_t = 0.5)]
     open: f64,
-    #[arg(long, global = true, default_value_t = 100)]
+    /// Trading fee rate in basis points: each fill pays rate × shares × p × (1 − p),
+    /// to the market's liquidity provider (you). 200 = 0.02; at most 700.
+    #[arg(long, global = true, default_value_t = 200)]
     fee_bps: u16,
     #[arg(long, global = true, default_value_t = 10)]
     batch_slots: u16,
-    #[arg(long, global = true, default_value_t = 150)]
-    challenge_slots: u32,
+    /// Slots after evidence or a reading during which it can be challenged (web markets need ≥ 300).
+    #[arg(long, global = true)]
+    challenge_slots: Option<u32>,
     /// Paid to the keeper whose reading decides the market.
     #[arg(long, global = true, default_value_t = 1.0)]
     bounty: f64,
+    /// Web markets: paid once to each listed witness for a timely signed reading.
+    #[arg(long, global = true, default_value_t = 0.25)]
+    witness_fee: f64,
+    /// Paid to whoever clears a batch with a fill, from a reserve you fund.
+    /// At most the placement fee (otherwise a keeper could farm it with tiny orders).
+    #[arg(long, global = true, default_value_t = 0.01)]
+    clear_reward: f64,
+    #[arg(long, global = true, default_value_t = 1.0)]
+    clear_reserve: f64,
+    /// Non-refundable fee per order placed, burned: makes filling a batch with junk orders cost something.
+    #[arg(long, global = true, default_value_t = 0.01)]
+    order_fee: f64,
+}
+
+#[derive(Subcommand)]
+enum WitnessAction {
+    /// Make a new witness key, saved to a file only you can read. Prints its address.
+    Keygen { out: PathBuf },
+    /// Register a witness key (signs and pays with --keypair, which becomes its operator).
+    Register {
+        #[arg(long)]
+        key_file: PathBuf,
+        #[arg(long)]
+        name: String,
+        /// The witness service's public base URL (https).
+        #[arg(long)]
+        endpoint: String,
+        /// SOL to stake (at least 0.1).
+        #[arg(long, default_value_t = 0.5)]
+        stake: f64,
+        /// The furthest ahead (days) a new market may tie up this witness's stake.
+        #[arg(long, default_value_t = 60)]
+        max_obligation_days: u32,
+    },
+    /// Show one witness, or every registered witness.
+    Show { address: Option<String> },
+    /// Stop being listed in new markets and start the 7-day unbonding clock.
+    Unbond { address: String },
+    /// Withdraw the stake once unbonded and every market it served is done.
+    Withdraw { address: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ModeArg {
+    FinalResult,
+    BeforeDeadline,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CmpArg {
+    Gte,
+    Gt,
+    Lte,
+    Lt,
+    Eq,
+    Ne,
+}
+
+impl CmpArg {
+    fn cmp(self) -> Cmp {
+        match self {
+            CmpArg::Gte => Cmp::Gte,
+            CmpArg::Gt => Cmp::Gt,
+            CmpArg::Lte => Cmp::Lte,
+            CmpArg::Lt => Cmp::Lt,
+            CmpArg::Eq => Cmp::Eq,
+            CmpArg::Ne => Cmp::Ne,
+        }
+    }
+}
+
+/// "12.5" → (125, 1): an exact decimal as an integer and its number of decimals.
+fn exact_decimal(s: &str) -> Result<(i64, u8)> {
+    let decimals = s.split_once('.').map(|(_, f)| f.len()).unwrap_or(0);
+    let v = predicant_sdk::check::fixed_point(s, decimals as u8).ok_or_else(|| anyhow!("--number must be a plain decimal"))?;
+    Ok((i64::try_from(v).map_err(|_| anyhow!("--number too large"))?, decimals as u8))
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -228,21 +424,35 @@ enum SideArg {
     No,
 }
 #[derive(Clone, Copy, ValueEnum)]
-enum ChoiceArg {
-    Yes,
-    No,
-    Invalid,
-}
-#[derive(Clone, Copy, ValueEnum)]
 enum SetsAction {
     Mint,
     Redeem,
 }
 #[derive(Subcommand)]
+enum WalletAction {
+    /// Make a new wallet, saved to a file only you can read (default ~/.config/predicant/id.json).
+    New {
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Address, devnet SOL and pUSDC of your wallet (or of --owner).
+    Show {
+        #[arg(long)]
+        owner: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum FaucetAction {
-    /// Create a new 6-decimal test USDC mint whose authority is the keypair.
+    /// Get 100 pUSDC from the gateway's devnet faucet (once per wallet per hour).
+    Claim {
+        /// Send to this address instead of your wallet's.
+        #[arg(long)]
+        to: Option<String>,
+    },
+    /// Faucet operator: create a new 6-decimal test-dollar mint whose authority is the keypair.
     Init,
-    /// Mint test USDC to an owner.
+    /// Faucet operator: mint test dollars to an owner (needs the mint authority).
     Mint {
         to: String,
         #[arg(long, default_value_t = 1000.0)]
@@ -258,27 +468,27 @@ impl SideArg {
         }
     }
 }
-impl ChoiceArg {
-    fn code(self) -> u8 {
-        match self {
-            ChoiceArg::Yes => outcome::YES,
-            ChoiceArg::No => outcome::NO,
-            ChoiceArg::Invalid => outcome::INVALID,
-        }
-    }
-}
 
 struct Ctx {
     rpc: Rpc,
     keypair: Option<PathBuf>,
     collateral: Option<String>,
     json: bool,
+    witness_urls: HashMap<String, String>,
+    http: reqwest::Client,
 }
 
 impl Ctx {
     fn signer(&self) -> Result<Keypair> {
         let p = self.keypair.clone().ok_or_else(|| anyhow!("this command needs --keypair (or PREDICANT_KEYPAIR)"))?;
         tx::load_keypair(&p).map_err(|e| anyhow!(e))
+    }
+
+    /// A progress line for people (stderr, so --json output stays clean; silent with --json).
+    fn progress(&self, line: &str) {
+        if !self.json {
+            eprintln!("{line}");
+        }
     }
 
     fn out(&self, human: impl FnOnce() -> String, v: Value) {
@@ -317,6 +527,15 @@ impl Ctx {
 fn units(x: f64, decimals: u8) -> u64 {
     (x * 10f64.powi(decimals as i32)).round() as u64
 }
+/// What's left of a buy budget to size the order with, once the market's
+/// placement fee (charged on top of the order's limit) is set aside.
+fn budget_after_order_fee(budget: u64, m: &predicant_sdk::Market) -> Result<u64> {
+    match budget.checked_sub(m.order_fee) {
+        Some(b) if b > 0 => Ok(b),
+        _ => bail!("the budget doesn't cover this market's placement fee of {:.4}", display(m.order_fee, m.collateral_decimals)),
+    }
+}
+
 fn display(x: u64, decimals: u8) -> f64 {
     x as f64 / 10f64.powi(decimals as i32)
 }
@@ -356,6 +575,103 @@ fn sent_line(s: &tx::Sent) -> String {
     )
 }
 
+/// Warnings as lines for people: "  [serious] text".
+fn warning_lines(ws: &[warnings::Warning]) -> String {
+    ws.iter().map(|w| format!("  [{}] {}", w.severity.name(), w.text)).collect::<Vec<_>>().join("\n")
+}
+
+/// "2 serious, 1 caution" (empty when there are none).
+fn warning_counts(ws: &[warnings::Warning]) -> String {
+    [warnings::Severity::Serious, warnings::Severity::Caution, warnings::Severity::Info]
+        .iter()
+        .filter_map(|sev| {
+            let n = ws.iter().filter(|w| w.severity == *sev).count();
+            (n > 0).then(|| format!("{n} {}", sev.name()))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn secs_text(v: &Value) -> String {
+    match v["median"].as_f64() {
+        None => "–".into(),
+        Some(x) => format!("median {} (n={})", render::fmt_duration(x.round() as i64), v["n"]),
+    }
+}
+
+fn stats_human(v: &Value) -> String {
+    let pct = |x: &Value| x.as_f64().map(|f| format!("{:.1}%", f * 100.0)).unwrap_or_else(|| "–".into());
+    let mut out = format!(
+        "Pilot stats at slot {} ({} known demo/bot/operator keys).\nOurs: {} of markets, {} of orders, {} of volume, {} of witness readings.\n",
+        v["slot"], v["known_keys"], pct(&v["share_ours"]["markets"]), pct(&v["share_ours"]["orders"]),
+        pct(&v["share_ours"]["volume"]), pct(&v["share_ours"]["witness_readings"])
+    );
+    for (name, label) in [("others", "Everyone else (organic)"), ("ours", "Ours (demo, bots, operators)")] {
+        let s = &v[name];
+        let m = &s["markets"];
+        let o = &s["orders"];
+        let w = &s["witnesses"];
+        let r = &o["refunds_by_reason"];
+        out += &format!(
+            "\n{label}\n  markets      {} created, {} trading, {} awaiting result, {} settled (YES {}, NO {}, INVALID {}; INVALID rate {})\n  \
+             settlement   close→settle {}; close→first payout {}\n  \
+             disputes     {} web challenges, {} price readings replaced, {} retractions\n  \
+             orders       {} placed, {} filled, {} refunded (limit {}, result {}, stale {}); {} traders\n  \
+             execution    cost vs price before batch: median {} bps; fee median {} bps\n  \
+             witnesses    {} readings paid, FETCH_FAILED {}, fetch→post {}\n",
+            m["created"], m["trading"], m["awaiting_result"], m["settled"], m["yes"], m["no"], m["invalid"], pct(&m["invalid_rate"]),
+            secs_text(&s["settlement"]["close_to_settle_secs"]), secs_text(&s["settlement"]["close_to_first_payout_secs"]),
+            s["disputes"]["web_challenges"], s["disputes"]["price_readings_replaced"], s["disputes"]["retractions"],
+            o["placed"], o["filled"], o["refunded"], r["limit"], r["result"], r["stale"], o["unique_traders"],
+            s["execution"]["cost_vs_pre_batch_price_bps"]["median"], s["execution"]["fee_bps"]["median"],
+            w["readings_paid"], pct(&w["fetch_failed_share"]), secs_text(&w["reading_to_post_secs"]),
+        );
+        for src in s["sources"].as_array().cloned().unwrap_or_default() {
+            out += &format!("  source       {}: {} readings, {} readable\n", src["host"].as_str().unwrap_or("?"), src["readings"], pct(&src["success_rate"]));
+        }
+    }
+    out
+}
+
+/// GET /v1/trades as lines: time, trader, what, price, status, market.
+fn trades_human(v: &Value) -> String {
+    let s = &v["summary"];
+    let mut out = format!(
+        "{} trades in the last hour · {:.2} traded in 24 h · {} traders in 24 h\n",
+        s["trades_1h"], s["volume_24h"].as_u64().unwrap_or(0) as f64 / 1e6, s["traders_24h"]
+    );
+    let rows = v["trades"].as_array().cloned().unwrap_or_default();
+    if rows.is_empty() {
+        out += "No trades yet.\n";
+    }
+    let now = v["now"].as_i64().unwrap_or(0);
+    for t in rows {
+        let when = match t["ts"].as_i64() {
+            Some(ts) if now > 0 => format!("{} ago", render::fmt_duration((now - ts).max(0))),
+            Some(ts) => ts.to_string(),
+            None => "?".into(),
+        };
+        let trader = t["trader"].as_str().unwrap_or("?");
+        let short = if trader.len() > 10 { format!("{}…{}", &trader[..4], &trader[trader.len() - 4..]) } else { trader.to_string() };
+        let price = t["price"].as_f64().map(|p| format!(" @ {:.1}¢", p * 100.0)).unwrap_or_default();
+        out += &format!(
+            "{:>12}  {:<10} {} {:.2} {}{}  {}  {}\n",
+            when,
+            short,
+            t["action"].as_str().unwrap_or("?"),
+            t["shares"].as_u64().unwrap_or(0) as f64 / 1e6,
+            t["side"].as_str().unwrap_or("?").to_uppercase(),
+            price,
+            t["status"].as_str().unwrap_or("?"),
+            t["title"].as_str().or(t["market"].as_str()).unwrap_or("?"),
+        );
+    }
+    if let Some(next) = v["next"].as_str() {
+        out += &format!("More: --before {next}\n");
+    }
+    out
+}
+
 pub fn market_json(key: &Pubkey, m: &Market) -> Value {
     let d = m.collateral_decimals;
     json!({
@@ -381,6 +697,10 @@ pub fn market_json(key: &Pubkey, m: &Market) -> Value {
         "open_batch_live": m.open_batch_live,
         "open_batch_close_slot": m.open_batch_close_slot,
         "observation": if m.has_observation { json!({"value": m.obs_value.to_string(), "publish_time": m.obs_publish_time, "by": m.obs_by.to_string(), "challenge_end_slot": m.challenge_end_slot}) } else { Value::Null },
+        "opened": m.opened,
+        "rule": predicant_sdk::view::rule_json(&m.rule),
+        // Price markets: the token, its volume check and the opening price.
+        "opening": price_open_json(m),
     })
 }
 
@@ -388,8 +708,111 @@ pub fn market_json(key: &Pubkey, m: &Market) -> Value {
 async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).init();
     let cli = Cli::parse();
-    let c = Ctx { rpc: Rpc::new(&cli.rpc), keypair: cli.keypair, collateral: cli.collateral, json: cli.json };
+    let mut witness_urls = HashMap::new();
+    for w in &cli.witness_urls {
+        let (addr, url) = w.split_once('=').ok_or_else(|| anyhow!("--witness-url looks like 0xADDRESS=URL"))?;
+        let addr = predicant_sdk::witness::parse_address(addr).map_err(|e| anyhow!(e))?;
+        witness_urls.insert(predicant_sdk::witness::address_hex(&addr), url.to_string());
+    }
+    let c = Ctx {
+        rpc: Rpc::new(&cli.rpc),
+        keypair: cli.keypair.or_else(default_keypair),
+        collateral: cli.collateral,
+        json: cli.json,
+        witness_urls,
+        http: reqwest::Client::builder().user_agent("predicant-cli").build()?,
+    };
     match cli.cmd {
+        Cmd::Wallet { action } => match action {
+            WalletAction::New { out } => {
+                let out = out.or_else(default_wallet_path).ok_or_else(|| anyhow!("no home directory; pass --out"))?;
+                if out.exists() {
+                    bail!("{} already exists; not overwriting a wallet", out.display());
+                }
+                if let Some(dir) = out.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                let kp = Keypair::new();
+                {
+                    use std::io::Write;
+                    use std::os::unix::fs::OpenOptionsExt;
+                    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&out)?;
+                    writeln!(f, "{}", serde_json::to_string(&kp.to_bytes().to_vec())?)?;
+                }
+                let addr = kp.pubkey().to_string();
+                c.out(
+                    || {
+                        format!(
+                            "New wallet saved to {} (mode 600). Keep it private.\naddress {addr}\n\nNext:\n  devnet SOL for fees: https://faucet.solana.com (choose devnet, paste the address)\n  100 pUSDC to trade:  predicant faucet claim",
+                            out.display()
+                        )
+                    },
+                    json!({"address": addr, "file": out.display().to_string()}),
+                );
+            }
+            WalletAction::Show { owner } => {
+                let owner = match owner {
+                    Some(o) => parse_pubkey(&o).map_err(|e| anyhow!(e))?,
+                    None => c.signer().context("no wallet yet: run `predicant wallet new` (or pass --keypair)")?.pubkey(),
+                };
+                let lamports = c.rpc.balance(&owner).await?;
+                let mint = parse_pubkey(c.collateral.as_deref().unwrap_or(PUSDC_MINT)).map_err(|e| anyhow!(e))?;
+                let cash = client::token_balance(&c.rpc, &pda::ata(&owner, &mint, &TOKEN_PROGRAM)).await.unwrap_or(0);
+                c.out(
+                    || format!("address {owner}\nSOL     {:.4}\npUSDC   {:.2}", lamports as f64 / 1e9, cash as f64 / 1e6),
+                    json!({"address": owner.to_string(), "lamports": lamports, "pusdc": cash, "mint": mint.to_string()}),
+                );
+            }
+        },
+        Cmd::Faucet { action: FaucetAction::Claim { to } } => {
+            let to = match to {
+                Some(t) => parse_pubkey(&t).map_err(|e| anyhow!(e))?.to_string(),
+                None => c.signer().context("no wallet yet: run `predicant wallet new` (or pass --keypair or --to)")?.pubkey().to_string(),
+            };
+            let url = format!("{}/v1/faucet", cli.gateway.trim_end_matches('/'));
+            let resp = c.http.post(&url).json(&json!({"owner": to})).timeout(Duration::from_secs(60)).send().await.with_context(|| format!("no faucet at {url}"))?;
+            let status = resp.status();
+            let v: Value = resp.json().await.unwrap_or(Value::Null);
+            if !status.is_success() {
+                bail!("the faucet didn't send ({status}): {}", v.get("error").and_then(|e| e.as_str()).unwrap_or("no reason given"));
+            }
+            c.out(|| format!("100 pUSDC on its way to {to}.\nsignature {}", v.get("signature").and_then(|s| s.as_str()).unwrap_or("?")), v.clone());
+        }
+        Cmd::Stats => {
+            let url = format!("{}/v1/stats", cli.gateway.trim_end_matches('/'));
+            let resp = c.http.get(&url).timeout(Duration::from_secs(30)).send().await.with_context(|| format!("no gateway at {url} (set --gateway or PREDICANT_GATEWAY)"))?;
+            let status = resp.status();
+            let body = resp.text().await?;
+            let v: Value = serde_json::from_str(&body).with_context(|| format!("{url} answered {status} with something that isn't JSON"))?;
+            if !status.is_success() {
+                bail!("{url}: {}", v["error"].as_str().unwrap_or(status.as_str()));
+            }
+            c.out(|| stats_human(&v), v.clone());
+        }
+        Cmd::Trades { market, limit, before } => {
+            if let Some(m) = &market {
+                parse_pubkey(m).map_err(|e| anyhow!(e))?;
+            }
+            let mut url = reqwest::Url::parse(&format!("{}/v1/trades", cli.gateway.trim_end_matches('/'))).context("--gateway is not a URL")?;
+            {
+                let mut q = url.query_pairs_mut();
+                q.append_pair("limit", &limit.clamp(1, 200).to_string());
+                if let Some(m) = &market {
+                    q.append_pair("market", m);
+                }
+                if let Some(b) = &before {
+                    q.append_pair("before", b);
+                }
+            }
+            let resp = c.http.get(url.clone()).timeout(Duration::from_secs(30)).send().await.with_context(|| format!("no gateway at {url} (set --gateway or PREDICANT_GATEWAY)"))?;
+            let status = resp.status();
+            let body = resp.text().await?;
+            let v: Value = serde_json::from_str(&body).with_context(|| format!("{url} answered {status} with something that isn't JSON"))?;
+            if !status.is_success() {
+                bail!("{url}: {}", v["error"].as_str().unwrap_or(status.as_str()));
+            }
+            c.out(|| trades_human(&v), v.clone());
+        }
         Cmd::Info => {
             let slot = c.rpc.slot("confirmed").await?;
             c.out(
@@ -404,32 +827,47 @@ async fn main() -> Result<()> {
                 .filter(|(_, m)| want.as_deref().map(|w| status_name(m.status) == w).unwrap_or(true))
                 .take(limit)
                 .collect();
+            // Warnings: the witness registry and SOL price once for the whole list (vault balances not read).
+            let any_web = rows.iter().any(|(_, m)| matches!(m.rule, Rule::WebProof { .. }));
+            let records = if any_web { Some(client::witnesses(&c.rpc).await?) } else { None };
+            let price = if any_web { client::sol_price(&c.rpc).await } else { None };
+            let ctx = warnings::Context { witnesses: records.as_deref(), vault_balance: None, sol_price: price };
+            let ws: Vec<Vec<warnings::Warning>> = rows.iter().map(|(_, m)| warnings::market_warnings(m, &ctx)).collect();
             c.out(
                 || {
                     if rows.is_empty() {
                         return "No markets yet.".into();
                     }
                     rows.iter()
-                        .map(|(k, m)| {
+                        .zip(&ws)
+                        .map(|((k, m), w)| {
+                            let counts = warning_counts(w);
                             format!(
-                                "{:>5.1}%  {:<9} {}\n        {}",
+                                "{:>5.1}%  {:<9} {}\n        {}{}",
                                 predicant_sdk::price_yes(m) * 100.0,
                                 if m.status == status::SETTLED { outcome_name(m.outcome) } else { status_name(m.status) },
                                 render::market_title(m),
-                                k
+                                k,
+                                if counts.is_empty() { String::new() } else { format!("\n        warnings: {counts}") }
                             )
                         })
                         .collect::<Vec<_>>()
                         .join("\n")
                 },
-                json!({"markets": rows.iter().map(|(k, m)| market_json(k, m)).collect::<Vec<_>>()}),
+                json!({"markets": rows.iter().zip(&ws).map(|((k, m), w)| {
+                    let mut v = market_json(k, m);
+                    v["warnings"] = warnings::warnings_json(w);
+                    v
+                }).collect::<Vec<_>>()}),
             );
         }
         Cmd::Show { market } => {
             let (key, m) = c.load(&market).await?;
             let (slot, now) = c.clock().await?;
             let open = client::open_batch(&c.rpc, &key, &m, slot).await?;
+            let ws = client::market_warnings(&c.rpc, &key, &m).await?;
             let mut v = market_json(&key, &m);
+            v["warnings"] = warnings::warnings_json(&ws);
             v["open_batch"] = open.as_ref().map(|b| json!({"id": b.id, "close_slot": b.close_slot, "orders": b.orders.len()})).unwrap_or(Value::Null);
             v["slot"] = json!(slot);
             c.out(
@@ -444,11 +882,15 @@ async fn main() -> Result<()> {
                         render::fmt_time(m.close_ts),
                         if now >= m.close_ts { "closed".to_string() } else { format!("in {} s", m.close_ts - now) }
                     );
+                    s += &price_open_words(&m);
                     if let Some(b) = &open {
                         s += &format!("\nBatch {} is open with {} orders; it closes at slot {} (now {}).", b.id, b.orders.len(), b.close_slot, slot);
                     }
                     if m.has_observation {
                         s += &format!("\nObserved value {} published at {} by {}.", m.obs_value, render::fmt_time(m.obs_publish_time), m.obs_by);
+                    }
+                    if !ws.is_empty() {
+                        s += &format!("\n\nWarnings ({}):\n{}", warning_counts(&ws), warning_lines(&ws));
                     }
                     s
                 },
@@ -463,59 +905,167 @@ async fn main() -> Result<()> {
                 .map_err(|e| anyhow!(e))?;
             let cmint = c.rpc.account(&collateral).await?.ok_or_else(|| anyhow!("collateral mint not found"))?;
             let decimals = cmint.data[44];
-            let mut max_vault = 0;
+            let max_vault = 0;
             let rule = match kind {
-                CreateKind::Price { feed, above, below, max_conf_bps, max_delay_secs } => {
-                    let f = feeds::by_symbol(&feed).ok_or_else(|| anyhow!("unknown feed {feed}"))?;
-                    let (cmp, x) = match (above, below) {
-                        (Some(x), None) => (Cmp::Gte, x),
-                        (None, Some(x)) => (Cmp::Lt, x),
-                        _ => bail!("give --above or --below"),
+                CreateKind::Price { feed, mint, above, below, move_up, move_down, range, witnesses, threshold, max_conf_bps, max_delay_secs } => {
+                    let f = feeds::by_symbol(&feed).ok_or_else(|| anyhow!("unknown feed {feed} (known: SOL/USD, BTC/USD, ETH/USD)"))?;
+                    let mint = match mint {
+                        Some(m) => parse_pubkey(&m).map_err(|e| anyhow!(e))?,
+                        None => f.mint(),
                     };
-                    Rule::PythPrice {
-                        feed_id: f.id(),
-                        cmp,
-                        threshold: (x * 10f64.powi(-f.expo)).round() as i64,
-                        expo: f.expo,
-                        max_conf_bps,
-                        max_delay_secs,
-                    }
+                    let test = price_test_arg(f.expo, above, below, move_up, move_down, range)?;
+                    let witnesses = parse_witnesses(&witnesses)?;
+                    let threshold = match threshold {
+                        Some(k) => k,
+                        None => default_threshold(witnesses.len()).ok_or_else(|| anyhow!("list 1 to 5 witnesses"))?,
+                    };
+                    check_panel(&witnesses, threshold)?;
+                    Rule::PythPrice { feed_id: f.id(), expo: f.expo, mint, test, max_conf_bps, max_delay_secs, witnesses, threshold }
                 }
-                CreateKind::Balance { account, at_least, decimals: d } => Rule::TokenBalance {
-                    account: parse_pubkey(&account).map_err(|e| anyhow!(e))?,
-                    cmp: Cmp::Gte,
-                    threshold: units(at_least, d),
-                },
-                CreateKind::Supply { mint, at_least, decimals: d } => Rule::TokenSupply {
-                    mint: parse_pubkey(&mint).map_err(|e| anyhow!(e))?,
-                    cmp: Cmp::Gte,
-                    threshold: units(at_least, d),
-                },
-                CreateKind::Question { text, source, bond, max_vault: mv } => {
-                    max_vault = units(mv, decimals);
-                    Rule::Question { text, source, proposal_bond: units(bond, decimals) }
+                CreateKind::Web {
+                    url, witnesses, threshold, max_age_secs, grace_secs, observe_after, mode, text, marker, guard_pointer, guard_equals,
+                    raw, ignore_case, pointer, find_array, find_key, find_value, field, equals, cmp, number, allow_string,
+                    extra_sources, sources_needed,
+                } => {
+                    let witnesses = witnesses
+                        .iter()
+                        .map(|w| predicant_sdk::witness::parse_address(w).map_err(|e| anyhow!("bad witness address {w}: {e}")))
+                        .collect::<Result<Vec<_>>>()?;
+                    let check = if let Some(text) = text {
+                        let marker = marker.ok_or_else(|| anyhow!("text checks need --marker (text that must be on the page)"))?;
+                        WebCheck::TextContains { text, marker, visible: !raw, case_insensitive: ignore_case }
+                    } else {
+                        let select = match (pointer, find_array, find_key, find_value) {
+                            (Some(pointer), None, None, None) => JsonSelect::Pointer { pointer },
+                            (None, Some(array), Some(key), Some(key_value)) => JsonSelect::Find { array, key, key_value, field },
+                            _ => bail!("give --text, --pointer, or --find-array with --find-key and --find-value"),
+                        };
+                        let test = match (equals, cmp, number) {
+                            (Some(value), None, None) => JsonTest::Equals { value },
+                            (None, Some(c), Some(n)) => {
+                                let (value, decimals) = exact_decimal(&n)?;
+                                JsonTest::Number { cmp: c.cmp(), value, decimals, allow_string }
+                            }
+                            _ => bail!("give --equals, or --cmp with --number"),
+                        };
+                        let guard = match (guard_pointer, guard_equals) {
+                            (Some(pointer), Some(value)) => Some(JsonGuard { select: JsonSelect::Pointer { pointer }, value }),
+                            (None, None) => None,
+                            _ => bail!("give both --guard-pointer and --guard-equals"),
+                        };
+                        WebCheck::Json { guard, select, test }
+                    };
+                    // Default: the largest f with n ≥ 3f + 1, claim with n − f.
+                    let threshold = threshold.unwrap_or((witnesses.len() - (witnesses.len().saturating_sub(1)) / 3) as u8);
+                    let mode = match mode {
+                        ModeArg::FinalResult => WebMode::FinalResult,
+                        ModeArg::BeforeDeadline => WebMode::BeforeDeadline,
+                    };
+                    // Final-result markets stop trading at observe_after (default: close).
+                    let observe_after = match observe_after {
+                        Some(t) => parse_time(&t, now)?,
+                        None if mode == WebMode::FinalResult => close_ts,
+                        None => 0,
+                    };
+                    let mut sources = vec![predicant_sdk::SourceSpec { url, check }];
+                    for e in &extra_sources {
+                        let v: Value = serde_json::from_str(e).map_err(|err| anyhow!("--extra-source must be JSON {{\"url\": ..., \"check\": {{...}}}}: {err}"))?;
+                        let url = v.get("url").and_then(Value::as_str).ok_or_else(|| anyhow!("--extra-source needs a url"))?.to_string();
+                        let check = predicant_sdk::view::check_from_json(v.get("check").ok_or_else(|| anyhow!("--extra-source needs a check"))?)
+                            .map_err(|err| anyhow!("--extra-source check: {err}"))?;
+                        sources.push(predicant_sdk::SourceSpec { url, check });
+                    }
+                    if sources.len() > 3 {
+                        bail!("a market lists at most 3 sources");
+                    }
+                    let sources_needed = sources_needed.unwrap_or(sources.len() as u8);
+                    if sources_needed == 0 || sources_needed as usize > sources.len() {
+                        bail!("--sources-needed must be between 1 and the number of sources ({})", sources.len());
+                    }
+                    Rule::WebProof { sources, sources_needed, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after }
                 }
             };
+            let web = matches!(rule, Rule::WebProof { .. });
             let spec = EventSpec { version: 1, rule, close_ts };
             let params = MarketParams {
                 b: units(p.liquidity, decimals),
                 initial_price_bps: (p.open * 10_000.0).round() as u16,
                 fee_bps: p.fee_bps,
                 batch_slots: p.batch_slots,
-                challenge_slots: p.challenge_slots,
+                challenge_slots: p.challenge_slots.unwrap_or(if web {
+                    predicant::instructions::MIN_WEB_CHALLENGE_SLOTS
+                } else {
+                    predicant::instructions::create_market::MIN_PRICE_CHALLENGE_SLOTS
+                }),
                 keeper_bounty: units(p.bounty, decimals),
                 max_vault,
+                witness_fee: if web { units(p.witness_fee, decimals) } else { 0 },
+                clear_reward: units(p.clear_reward, decimals),
+                clear_reserve: units(p.clear_reserve, decimals),
+                order_fee: units(p.order_fee, decimals),
             };
+            // Warnings first: what an interface would tell people about this market. Nothing is asked.
+            let ws = {
+                let records = if web { Some(client::witnesses(&c.rpc).await?) } else { None };
+                let price = if web { client::sol_price(&c.rpc).await } else { None };
+                let mut subject = warnings::Subject::of_new(kp.pubkey(), &spec.rule, &params, decimals).with_collateral(collateral);
+                subject.subsidy = predicant_sdk::lmsr::opening(params.b, params.initial_price_bps).2;
+                warnings::warnings(&subject, &warnings::Context { witnesses: records.as_deref(), vault_balance: None, sol_price: price })
+            };
+            if !c.json && !ws.is_empty() {
+                eprintln!("Warnings for this market ({}):\n{}\nSee docs/MARKET-POLICY.md for what the reference app does with them.", warning_counts(&ws), warning_lines(&ws));
+            }
             let cprog = cmint_owner(&c.rpc, &collateral).await?;
             let (market, ixs) = ix::create_and_open(&kp.pubkey(), &spec, &params, &collateral, &cprog);
             // The two steps go in separate transactions when they don't fit in one.
             let (create, open) = (ixs[0].clone(), ixs[1].clone());
+            let price = matches!(spec.rule, Rule::PythPrice { .. });
+            if price {
+                c.progress(&format!("1/4  Creating the market {market}…"));
+            }
             let s1 = c.send(vec![create], &kp, &[]).await?;
-            let s2 = c.send(vec![open], &kp, &[]).await?;
+            let mut steps = vec![json!({"step": "create", "tx": sent_json(&s1)})];
+            let mut lines = vec![sent_line(&s1)];
+            if price {
+                // A price market opens only after its witnesses show the token
+                // qualifies and an opening price is recorded.
+                let done = open_price_market(&c, &kp, &market).await.map_err(|e| {
+                    anyhow!("{e:#}\nThe market {market} was created but not opened. Finish with: predicant open {market}")
+                })?;
+                for s in done {
+                    lines.push(s.line.clone());
+                    steps.push(s.json);
+                }
+            } else {
+                let s2 = c.send(vec![open], &kp, &[]).await?;
+                lines.push(sent_line(&s2));
+                steps.push(json!({"step": "open", "tx": sent_json(&s2)}));
+            }
             let m = client::market(&c.rpc, &market).await?.ok_or_else(|| anyhow!("market not found after create"))?;
+            let txs: Vec<Value> = steps.iter().filter_map(|s| s.get("tx").cloned()).collect();
             c.out(
-                || format!("Created {}\n  {}\n  worst-case loss {:.2}\n{}\n{}", render::market_title(&m), market, display(m.subsidy, decimals), sent_line(&s1), sent_line(&s2)),
-                json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": render::market_title(&m), "subsidy": display(m.subsidy, decimals), "tx": [sent_json(&s1), sent_json(&s2)]}),
+                || format!("Created {}\n  {}\n  worst-case loss {:.2}{}\n{}", render::market_title(&m), market, display(m.subsidy, decimals), price_open_words(&m), lines.join("\n")),
+                json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": render::market_title(&m), "subsidy": display(m.subsidy, decimals), "warnings": warnings::warnings_json(&ws), "tx": txs, "steps": steps, "opening": price_open_json(&m)}),
+            );
+        }
+        Cmd::Open { market } => {
+            let kp = c.signer()?;
+            let (key, m) = c.load(&market).await?;
+            if m.opened {
+                bail!("this market is already open");
+            }
+            if !matches!(m.rule, Rule::PythPrice { .. }) && m.creator != kp.pubkey() {
+                bail!("only the market's creator can open it");
+            }
+            let done = if matches!(m.rule, Rule::PythPrice { .. }) {
+                open_price_market(&c, &kp, &key).await?
+            } else {
+                vec![open_step(&c, &kp, &key, &m).await?]
+            };
+            let m = client::market(&c.rpc, &key).await?.ok_or_else(|| anyhow!("market not found"))?;
+            c.out(
+                || format!("Opened {}\n  {}{}\n{}", render::market_title(&m), key, price_open_words(&m), done.iter().map(|s| s.line.clone()).collect::<Vec<_>>().join("\n")),
+                json!({"market": key.to_string(), "opened": m.opened, "steps": done.iter().map(|s| s.json.clone()).collect::<Vec<_>>(), "opening": price_open_json(&m)}),
             );
         }
         Cmd::Quote { market, side: sd, sell, shares, budget } => {
@@ -525,13 +1075,16 @@ async fn main() -> Result<()> {
             let d = m.collateral_decimals;
             let q = match (shares, budget) {
                 (Some(s), _) => quote::quote(&m, open.as_ref(), sd.code(), !sell, units(s, d), 300),
-                (None, Some(b)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd.code(), units(b, d), 300),
+                // The placement fee comes out of the budget before sizing.
+                (None, Some(b)) if !sell => quote::shares_for_budget(&m, open.as_ref(), sd.code(), budget_after_order_fee(units(b, d), &m)?, 300),
                 _ => bail!("give --shares, or --budget for a buy"),
             }
             .ok_or_else(|| anyhow!("no fill possible at that size"))?;
+            let mut v = serde_json::to_value(&q)?;
+            v["order_fee"] = json!(m.order_fee);
             c.out(
-                || format!("{} {:.4} shares: {:.4} + fee {:.4}  (avg {:.4}; YES after batch {:.1}%)", if sell { "sell" } else { "buy" }, display(q.shares, d), display(q.amount, d), display(q.fee, d), q.avg_price, q.price_yes_after * 100.0),
-                serde_json::to_value(&q)?,
+                || format!("{} {:.4} shares: {:.4} + fee {:.4} + placement fee {:.4}  (avg {:.4}; YES after batch {:.1}%)", if sell { "sell" } else { "buy" }, display(q.shares, d), display(q.amount, d), display(q.fee, d), display(m.order_fee, d), q.avg_price, q.price_yes_after * 100.0),
+                v,
             );
         }
         Cmd::Buy { market, side: sd, shares, budget, slippage_bps } => {
@@ -542,16 +1095,21 @@ async fn main() -> Result<()> {
             let d = m.collateral_decimals;
             let q = match (shares, budget) {
                 (Some(s), _) => quote::quote(&m, open.as_ref(), sd.code(), true, units(s, d), slippage_bps),
-                (None, Some(b)) => quote::shares_for_budget(&m, open.as_ref(), sd.code(), units(b, d), slippage_bps),
+                // The placement fee is charged on top of the limit, so it comes out of the budget first.
+                (None, Some(b)) => quote::shares_for_budget(&m, open.as_ref(), sd.code(), budget_after_order_fee(units(b, d), &m)?, slippage_bps),
                 _ => bail!("give --shares or --budget"),
             }
             .ok_or_else(|| anyhow!("no fill possible at that size"))?;
             let k = MarketKeys::from_market(key, &m);
             let batch_id = client::batch_for_new_order(&m, slot);
             let s = c.send(vec![ix::place_order(&k, &kp.pubkey(), batch_id, sd.code(), true, q.shares, q.suggested_limit)], &kp, &[]).await?;
+            let max_spend = q.suggested_limit.saturating_add(m.order_fee);
             c.out(
-                || format!("Order in batch {batch_id}: buy {:.4} {} for at most {:.4}. It fills at the batch price when a keeper clears it.\n{}", display(q.shares, d), if sd.code() == side::YES { "YES" } else { "NO" }, display(q.suggested_limit, d), sent_line(&s)),
-                json!({"batch_id": batch_id, "shares": q.shares, "limit": q.suggested_limit, "quote": q, "tx": sent_json(&s)}),
+                || format!(
+                    "Order in batch {batch_id}: buy {:.4} {} for at most {:.4}, plus a non-refundable placement fee of {:.4} (at most {:.4} in all). It fills at the batch price when a keeper clears it.\n{}",
+                    display(q.shares, d), if sd.code() == side::YES { "YES" } else { "NO" }, display(q.suggested_limit, d), display(m.order_fee, d), display(max_spend, d), sent_line(&s)
+                ),
+                json!({"batch_id": batch_id, "shares": q.shares, "limit": q.suggested_limit, "order_fee": m.order_fee, "max_spend": max_spend, "quote": q, "tx": sent_json(&s)}),
             );
         }
         Cmd::Sell { market, side: sd, shares, slippage_bps } => {
@@ -563,10 +1121,19 @@ async fn main() -> Result<()> {
             let q = quote::quote(&m, open.as_ref(), sd.code(), false, units(shares, d), slippage_bps).ok_or_else(|| anyhow!("no fill possible"))?;
             let k = MarketKeys::from_market(key, &m);
             let batch_id = client::batch_for_new_order(&m, slot);
-            let s = c.send(vec![ix::place_order(&k, &kp.pubkey(), batch_id, sd.code(), false, q.shares, q.suggested_limit)], &kp, &[]).await?;
+            let mut ixs = vec![];
+            if m.order_fee > 0 {
+                // The placement fee is paid from the seller's collateral account.
+                ixs.push(ix::create_ata_idempotent(&kp.pubkey(), &kp.pubkey(), &k.collateral_mint, &k.collateral_program));
+            }
+            ixs.push(ix::place_order(&k, &kp.pubkey(), batch_id, sd.code(), false, q.shares, q.suggested_limit));
+            let s = c.send(ixs, &kp, &[]).await?;
             c.out(
-                || format!("Order in batch {batch_id}: sell {:.4} for at least {:.4}.\n{}", display(q.shares, d), display(q.suggested_limit, d), sent_line(&s)),
-                json!({"batch_id": batch_id, "quote": q, "tx": sent_json(&s)}),
+                || format!(
+                    "Order in batch {batch_id}: sell {:.4} for at least {:.4}, paying a non-refundable placement fee of {:.4} now.\n{}",
+                    display(q.shares, d), display(q.suggested_limit, d), display(m.order_fee, d), sent_line(&s)
+                ),
+                json!({"batch_id": batch_id, "order_fee": m.order_fee, "quote": q, "tx": sent_json(&s)}),
             );
         }
         Cmd::Claim { market } => {
@@ -600,21 +1167,38 @@ async fn main() -> Result<()> {
                 (Rule::PythPrice { .. }, None) => client::pyth_account_for(&m.rule).ok_or_else(|| anyhow!("no known account for this feed; pass --price-update"))?,
                 (Rule::TokenSupply { mint, .. }, _) => *mint,
                 (Rule::TokenBalance { account, .. }, _) => *account,
-                (Rule::Question { .. }, _) => bail!("question markets settle by `bond`"),
+                (Rule::Question { .. }, _) => bail!("question markets are retired; they settle INVALID after close"),
+                (Rule::WebProof { .. }, _) => bail!("web-proof markets settle from witness evidence, not a reading"),
             };
-            let ixx = if matches!(m.rule, Rule::PythPrice { .. }) { ix::observe_pyth(&key, &kp.pubkey(), &target) } else { ix::observe_account(&key, &kp.pubkey(), &target) };
-            let s = c.send(vec![ixx], &kp, &[]).await?;
+            let ixs = if matches!(m.rule, Rule::PythPrice { .. }) {
+                let ixs = client::price_observe_ixs(&c.rpc, &key, &m, &kp.pubkey(), &target).await?;
+                if ixs.is_empty() {
+                    bail!("this Pyth update can't be posted now: readings are taken at close, +30 s and +60 s, each the first update at or after its time, and an earlier one only replaces a later one while its challenge window is open");
+                }
+                ixs
+            } else {
+                vec![ix::observe_account(&key, &kp.pubkey(), &target)]
+            };
+            let s = c.send(ixs, &kp, &[]).await?;
             c.out(|| format!("Reading posted.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
         }
         Cmd::Settle { market } => {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
             let k = MarketKeys::from_market(key, &m);
-            let ixs = if matches!(m.rule, Rule::Question { .. }) {
-                vec![ix::create_ata_idempotent(&kp.pubkey(), &kp.pubkey(), &k.collateral_mint, &k.collateral_program), ix::settle_question(&k, &kp.pubkey())]
+            let me = kp.pubkey();
+            let ixs = if matches!(m.rule, Rule::WebProof { .. }) && m.has_observation {
+                let rec = c.rpc.account(&pda::web_proof(&key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data));
+                let rec = rec.ok_or_else(|| anyhow!("web evidence record not found"))?;
+                let owner = predicant::instructions::web::web_settlement(&rec).bounty_owner;
+                vec![ix::create_ata_idempotent(&me, &owner, &k.collateral_mint, &k.collateral_program), ix::settle_web(&k, &me, &owner)]
+            } else if matches!(m.rule, Rule::PythPrice { .. }) {
+                client::price_settle_ixs(&c.rpc, &k, &m, &me)
+                    .await?
+                    .ok_or_else(|| anyhow!("not yet: a price market settles once all three readings (close, +30 s, +60 s) are posted and final, or INVALID if one is still missing {} s after its window", predicant::instructions::resolve::INVALID_GRACE_SECS))?
             } else {
-                let owner = if m.has_observation { m.obs_by } else { kp.pubkey() };
-                vec![ix::create_ata_idempotent(&kp.pubkey(), &owner, &k.collateral_mint, &k.collateral_program), ix::settle(&k, &kp.pubkey(), &owner)]
+                let owner = if m.has_observation { m.obs_by } else { me };
+                vec![ix::create_ata_idempotent(&me, &owner, &k.collateral_mint, &k.collateral_program), ix::settle(&k, &me, &owner)]
             };
             let s = c.send(ixs, &kp, &[]).await?;
             let m = client::market(&c.rpc, &key).await?.unwrap();
@@ -641,51 +1225,78 @@ async fn main() -> Result<()> {
             let s = c.send(vec![ix::creator_withdraw(&MarketKeys::from_market(key, &m))], &kp, &[]).await?;
             c.out(|| format!("Withdrawn.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
         }
-        Cmd::Bond { market, choice } => {
-            let kp = c.signer()?;
+        Cmd::Witness { action } => witness_cmd(&c, action).await?,
+        Cmd::Prove { market, dry_run } => {
             let (key, m) = c.load(&market).await?;
-            let round = if m.status == status::TRADING { 0 } else { m.dispute_round + 1 };
-            let s = c.send(vec![ix::post_bond(&MarketKeys::from_market(key, &m), &kp.pubkey(), round, choice.code())], &kp, &[]).await?;
-            c.out(|| format!("Bond posted (round {round}).\n{}", sent_line(&s)), json!({"round": round, "tx": sent_json(&s)}));
+            let Rule::WebProof { sources, sources_needed, .. } = &m.rule else { bail!("not a web-proof market") };
+            let rec = c.rpc.account(&pda::web_proof(&key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data));
+            let (_, now) = c.clock().await?;
+            let mut posted = vec![];
+            let mut lines = vec![];
+            let mut claim_so_far = rec.as_ref().map(|r| r.claim);
+            let mut have = rec.as_ref().map(|r| r.evidence.len()).unwrap_or(0);
+            for (i, src) in sources.iter().enumerate() {
+                if have >= *sources_needed as usize || rec.as_ref().is_some_and(|r| r.complete || r.challenged || r.evidence.iter().any(|e| e.source as usize == i)) {
+                    continue;
+                }
+                let g = attest::gather(&c.rpc, &c.http, &m, i as u8, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+                let summary = attest_summary(&g);
+                lines.push(format!("source {} ({}):\n{}", i + 1, render::host_of(&src.url), summary.0));
+                let Some((claim, sightings, signers)) = attest::evidence(&m, i as u8, &g, now) else { continue };
+                if claim_so_far.is_some_and(|c0| c0 != claim) {
+                    lines.push(format!("source {} shows the opposite of the claim already posted: a challenge (predicant challenge) would void the market", i + 1));
+                    continue;
+                }
+                if dry_run {
+                    lines.push(format!("  could post {} evidence from source {}", if claim == web_result::HOLDS { "YES" } else { "NO" }, i + 1));
+                    claim_so_far = Some(claim);
+                    have += 1;
+                    continue;
+                }
+                let kp = c.signer()?;
+                let k = MarketKeys::from_market(key, &m);
+                let s = c.send(vec![ix::observe_web(&k, &src.url, i as u8, &kp.pubkey(), claim, sightings, &signers)], &kp, &[]).await?;
+                lines.push(format!("  posted {} evidence from source {}\n{}", if claim == web_result::HOLDS { "YES" } else { "NO" }, i + 1, sent_line(&s)));
+                posted.push(json!({"source": i, "claim": if claim == web_result::HOLDS { "yes" } else { "no" }, "tx": sent_json(&s)}));
+                claim_so_far = Some(claim);
+                have += 1;
+            }
+            let complete = have >= *sources_needed as usize;
+            c.out(
+                || format!("{}\n{} of {} needed sources {}.", lines.join("\n"), have, sources_needed, if complete { "have shown the claim" } else { "so far" }),
+                json!({"posted": posted, "sources_shown": have, "sources_needed": sources_needed, "complete": complete}),
+            );
+            if posted.is_empty() && !dry_run && have == 0 {
+                bail!("nothing to post");
+            }
         }
-        Cmd::VoteCommit { market, choice, stake } => {
+        Cmd::Challenge { market } => {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
-            let salt: [u8; 32] = rand::random();
-            let commitment = ix::vote_commitment(choice.code(), &salt, &kp.pubkey());
-            // Save the salt before sending: without it the vote cannot be revealed.
-            let dir = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".config/predicant/votes");
-            std::fs::create_dir_all(&dir)?;
-            let file = dir.join(format!("{}-{}.json", key, kp.pubkey()));
-            std::fs::write(&file, serde_json::to_string_pretty(&json!({"market": key.to_string(), "voter": kp.pubkey().to_string(), "choice": format!("{:?}", choice.code()), "salt": hex::encode(salt)}))?)?;
-            eprintln!("salt saved to {}", file.display());
-            let s = c.send(vec![ix::commit_vote(&MarketKeys::from_market(key, &m), &kp.pubkey(), commitment, units(stake, m.collateral_decimals))], &kp, &[]).await?;
-            let salt_hex = hex::encode(salt);
-            c.out(|| format!("Vote committed. Keep this salt to reveal later:\n  {salt_hex}\n{}", sent_line(&s)), json!({"salt": salt_hex, "tx": sent_json(&s)}));
+            let rec = c.rpc.account(&pda::web_proof(&key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data))
+                .ok_or_else(|| anyhow!("no evidence posted on this market"))?;
+            let Rule::WebProof { sources, .. } = &m.rule else { bail!("not a web-proof market") };
+            let mut answers = vec![];
+            let mut sent = None;
+            for (i, src) in sources.iter().enumerate() {
+                let g = attest::gather(&c.rpc, &c.http, &m, i as u8, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+                answers.push(format!("source {} ({}):\n{}", i + 1, render::host_of(&src.url), attest_summary(&g).0));
+                if let Some((sightings, signers)) = attest::challenge(&m, &rec, i as u8, &g) {
+                    sent = Some(c.send(vec![ix::contradict_web(&MarketKeys::from_market(key, &m), &src.url, i as u8, &kp.pubkey(), sightings, &signers)], &kp, &[]).await?);
+                    break;
+                }
+            }
+            let Some(s) = sent else {
+                bail!("{}\nnot enough witnesses saw the opposite on any listed source when it counts (a before-deadline YES can't be challenged)", answers.join("\n"));
+            };
+            c.out(|| format!("Challenge posted: the market will settle INVALID.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
         }
-        Cmd::VoteReveal { market, choice, salt } => {
+        Cmd::PayWitnesses { market } => {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
-            let raw = hex::decode(salt.trim()).context("salt must be hex")?;
-            let sb: [u8; 32] = raw.try_into().map_err(|_| anyhow!("salt must be 32 bytes (64 hex characters)"))?;
-            let s = c.send(vec![ix::reveal_vote(&MarketKeys::from_market(key, &m), &kp.pubkey(), choice.code(), sb)], &kp, &[]).await?;
-            c.out(|| format!("Vote revealed.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
-        }
-        Cmd::ClaimBond { market, round, poster } => {
-            let kp = c.signer()?;
-            let (key, m) = c.load(&market).await?;
-            let k = MarketKeys::from_market(key, &m);
-            let poster = match poster { Some(p) => parse_pubkey(&p).map_err(|e| anyhow!(e))?, None => kp.pubkey() };
-            let s = c.send(vec![ix::create_ata_idempotent(&kp.pubkey(), &poster, &k.collateral_mint, &k.collateral_program), ix::claim_bond(&k, &poster, round)], &kp, &[]).await?;
-            c.out(|| format!("Bond paid out.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
-        }
-        Cmd::ClaimVote { market, voter } => {
-            let kp = c.signer()?;
-            let (key, m) = c.load(&market).await?;
-            let k = MarketKeys::from_market(key, &m);
-            let voter = match voter { Some(p) => parse_pubkey(&p).map_err(|e| anyhow!(e))?, None => kp.pubkey() };
-            let s = c.send(vec![ix::create_ata_idempotent(&kp.pubkey(), &voter, &k.collateral_mint, &k.collateral_program), ix::claim_vote(&k, &voter)], &kp, &[]).await?;
-            c.out(|| format!("Vote paid out.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
+            let gs = attest::gather_all(&c.rpc, &c.http, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let paid = pay_witnesses(&c, &kp, &key, &m, &gs).await?;
+            c.out(|| format!("Paid {paid} witness(es)."), json!({"paid": paid}));
         }
         Cmd::Positions { owner } => {
             let owner = match owner {
@@ -719,8 +1330,9 @@ async fn main() -> Result<()> {
         Cmd::Keeper { interval_ms, once } => {
             let kp = c.signer()?;
             eprintln!("keeper {} watching program {}", kp.pubkey(), predicant_sdk::PROGRAM_ID);
+            let mut memo = WebMemo::default();
             loop {
-                if let Err(e) = keeper_pass(&c, &kp).await {
+                if let Err(e) = keeper_pass(&c, &kp, &mut memo).await {
                     eprintln!("keeper pass failed: {e:#}");
                 }
                 if once {
@@ -753,18 +1365,321 @@ async fn main() -> Result<()> {
                         Instruction { program_id: TOKEN_PROGRAM, accounts: vec![anchor_lang::prelude::AccountMeta::new(mint.pubkey(), false)], data },
                     ];
                     let s = c.send(ixs, &kp, &[&mint]).await?;
-                    c.out(|| format!("Test USDC mint: {}\n{}", mint.pubkey(), sent_line(&s)), json!({"mint": mint.pubkey().to_string(), "tx": sent_json(&s)}));
+                    c.out(|| format!("Test-dollar mint: {}\n{}", mint.pubkey(), sent_line(&s)), json!({"mint": mint.pubkey().to_string(), "tx": sent_json(&s)}));
                 }
                 FaucetAction::Mint { to, amount } => {
                     let mint = parse_pubkey(c.collateral.as_deref().ok_or_else(|| anyhow!("set --collateral"))?).map_err(|e| anyhow!(e))?;
                     let to = parse_pubkey(&to).map_err(|e| anyhow!(e))?;
                     let s = c.send(faucet_ixs(&kp.pubkey(), &mint, &to, units(amount, 6)), &kp, &[]).await?;
-                    c.out(|| format!("Sent {amount} test USDC to {to}.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
+                    c.out(|| format!("Sent {amount} test dollars to {to}.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
                 }
+                FaucetAction::Claim { .. } => unreachable!("handled above"),
             }
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------- price markets
+
+/// One step of opening a market, for output.
+struct Step {
+    line: String,
+    json: Value,
+}
+
+fn parse_witnesses(list: &[String]) -> Result<Vec<[u8; 20]>> {
+    list.iter()
+        .map(|w| w.trim())
+        .filter(|w| !w.is_empty())
+        .map(|w| predicant_sdk::witness::parse_address(w).map_err(|e| anyhow!("bad witness address {w}: {e}")))
+        .collect()
+}
+
+/// The default threshold for `n` witnesses, as for web markets: the valid one
+/// (k ≤ min(n, 4) with n ≥ 3f + 1, f = n − k) that tolerates the most faulty
+/// witnesses.
+fn default_threshold(n: usize) -> Option<u8> {
+    (1..=n.min(4)).find(|&k| n > 3 * (n - k)).map(|k| k as u8)
+}
+
+/// The same panel rules the program checks at creation.
+fn check_panel(witnesses: &[[u8; 20]], k: u8) -> Result<()> {
+    let n = witnesses.len();
+    if n == 0 || n > 5 {
+        bail!("list between 1 and 5 witnesses");
+    }
+    if witnesses.iter().enumerate().any(|(i, w)| witnesses[..i].contains(w)) {
+        bail!("a witness is listed twice");
+    }
+    let f = n.saturating_sub(k as usize);
+    if k == 0 || k as usize > n || k > 4 || n < 3 * f + 1 {
+        bail!("threshold {k} doesn't fit {n} witnesses: k ≤ 4 and n ≥ 3f + 1 with f = n − k (1–3 witnesses: all; 4: 3 or 4; 5: 4)");
+    }
+    Ok(())
+}
+
+/// "180.25" as an integer in units of 10^expo, refusing more decimals than the exponent keeps.
+fn exact_in_expo(s: &str, expo: i32, what: &str) -> Result<i128> {
+    let s = s.trim();
+    let decimals = s.split_once('.').map(|(_, f)| f.len()).unwrap_or(0);
+    if decimals as i64 > -(expo as i64) {
+        bail!("{what} {s} has more than {} decimals", -expo);
+    }
+    predicant::instructions::price::decimal_in_expo(s, expo).ok_or_else(|| anyhow!("{what} {s} is not a plain positive number like 180 or 180.25"))
+}
+
+fn price_test_arg(
+    expo: i32,
+    above: Option<String>,
+    below: Option<String>,
+    move_up: Option<String>,
+    move_down: Option<String>,
+    range: Option<Vec<String>>,
+) -> Result<PriceTest> {
+    let given = [above.is_some(), below.is_some(), move_up.is_some(), move_down.is_some(), range.is_some()].iter().filter(|x| **x).count();
+    if given != 1 {
+        bail!("give exactly one of --above, --below, --move-up, --move-down or --range");
+    }
+    let price = |s: &str| -> Result<i64> { i64::try_from(exact_in_expo(s, expo, "price")?).map_err(|_| anyhow!("price {s} is too large")) };
+    let pct = |s: &str| -> Result<i32> {
+        let bps = i32::try_from(exact_in_expo(s, -2, "percentage")?).map_err(|_| anyhow!("percentage {s} is too large"))?;
+        if bps == 0 {
+            bail!("the move must be more than 0%");
+        }
+        Ok(bps)
+    };
+    Ok(if let Some(x) = above {
+        PriceTest::Level { cmp: Cmp::Gte, level: price(&x)? }
+    } else if let Some(x) = below {
+        PriceTest::Level { cmp: Cmp::Lt, level: price(&x)? }
+    } else if let Some(p) = move_up {
+        let bps = pct(&p)?;
+        if bps > 100_000 {
+            bail!("a rise of at most 1000%");
+        }
+        PriceTest::Move { bps }
+    } else if let Some(p) = move_down {
+        let bps = pct(&p)?;
+        if bps > 9_999 {
+            bail!("a fall of less than 100%");
+        }
+        PriceTest::Move { bps: -bps }
+    } else {
+        let r = range.unwrap_or_default();
+        let (low, high) = (price(&r[0])?, price(&r[1])?);
+        if low >= high {
+            bail!("--range LOW HIGH: LOW must be below HIGH");
+        }
+        PriceTest::Range { low, high }
+    })
+}
+
+/// n − f readings showing the volume minimum, fetched recently enough that
+/// the program accepts them now (with a minute's room for the transaction).
+fn volume_evidence(g: &attest::Gathered, k: usize, now: i64) -> Option<(Vec<predicant_sdk::Sighting>, Vec<[u8; 20]>)> {
+    use predicant::instructions::{price::VOLUME_MAX_AGE_SECS, web::CLOCK_SKEW_SECS};
+    let (s, w) = g.saying_within(web_result::HOLDS, (now - VOLUME_MAX_AGE_SECS + 60, now + CLOCK_SKEW_SECS), k);
+    (w.len() >= k).then_some((s, w))
+}
+
+/// n − f price readings the program accepts with a Pyth reading of `price`
+/// published at `publish`: fetched within the window around it (leaving room
+/// for the account to move on a little before the transaction lands) and
+/// within the allowed gap of it.
+fn price_evidence(g: &attest::Gathered, k: usize, expo: i32, price: i64, publish: i64) -> Option<(Vec<predicant_sdk::Sighting>, Vec<[u8; 20]>)> {
+    use predicant::instructions::price as pm;
+    let pyth = price as i128;
+    let picked: Vec<_> = g
+        .all_signed()
+        .into_iter()
+        .filter(|a| {
+            a.result == web_result::HOLDS
+                && a.sighting.fetched_at >= publish - pm::PRICE_WITNESS_WINDOW_SECS + 30
+                && a.sighting.fetched_at <= publish + pm::PRICE_WITNESS_WINDOW_SECS
+                && pm::decimal_in_expo(&a.sighting.extracted, expo).is_some_and(|seen| (seen - pyth).abs() * 10_000 <= pm::MAX_PRICE_GAP_BPS * pyth)
+        })
+        .take(k)
+        .collect();
+    (picked.len() >= k).then(|| picked.iter().map(|a| (a.sighting.clone(), a.address)).unzip())
+}
+
+fn usd_whole(x: i64) -> String {
+    let s = x.to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    format!("${out}")
+}
+
+/// A price market's opening facts in words ("" for other markets).
+fn price_open_words(m: &Market) -> String {
+    use predicant::instructions::price as pm;
+    let Rule::PythPrice { mint, expo, .. } = &m.rule else { return String::new() };
+    let mut s = format!("\n  token mint {mint}");
+    s += &if m.volume_checked_ts > 0 {
+        format!("\n  volume check passed {} (≥ {} a day; {})", render::fmt_time(m.volume_checked_ts), usd_whole(pm::MIN_DAILY_VOLUME_USD), (0..pm::PRICE_SOURCES).map(|i| render::host_of(&pm::market_data_url(mint, i))).collect::<Vec<_>>().join(" or "))
+    } else {
+        format!("\n  volume check not done yet (needs ≥ {} a day)", usd_whole(pm::MIN_DAILY_VOLUME_USD))
+    };
+    s += &if m.open_publish_time > 0 {
+        format!("\n  opening price {} (Pyth, published {})", render::fmt_scaled(m.open_price as i128, *expo), render::fmt_time(m.open_publish_time))
+    } else {
+        "\n  opening price not recorded yet".to_string()
+    };
+    if !m.opened {
+        s += "\n  not open yet: predicant open <market> finishes it";
+    }
+    s
+}
+
+/// A price market's opening facts as JSON (null for other markets).
+fn price_open_json(m: &Market) -> Value {
+    use predicant::instructions::price as pm;
+    let Rule::PythPrice { mint, expo, .. } = &m.rule else { return Value::Null };
+    json!({
+        "mint": mint.to_string(),
+        "volume_checked_ts": m.volume_checked_ts,
+        "min_daily_volume_usd": pm::MIN_DAILY_VOLUME_USD,
+        "volume_sources": (0..pm::PRICE_SOURCES).map(|i| pm::market_data_url(mint, i)).collect::<Vec<_>>(),
+        "open_price": m.open_price.to_string(),
+        "open_price_display": if m.open_publish_time > 0 { Value::from(render::fmt_scaled(m.open_price as i128, *expo)) } else { Value::Null },
+        "open_publish_time": m.open_publish_time,
+        "opened": m.opened,
+    })
+}
+
+/// Send the open_market instruction for a created market (creator signs).
+async fn open_step(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market) -> Result<Step> {
+    if m.creator != kp.pubkey() {
+        bail!("the market's creator ({}) must open it: predicant open {key}", m.creator);
+    }
+    let spec = EventSpec { version: 1, rule: m.rule.clone(), close_ts: m.close_ts };
+    // Only the accounts matter for open_market; the parameters are already on the market.
+    let params = MarketParams {
+        b: m.b,
+        initial_price_bps: m.initial_price_bps,
+        fee_bps: m.fee_bps,
+        batch_slots: m.batch_slots,
+        challenge_slots: m.challenge_slots,
+        keeper_bounty: m.keeper_bounty,
+        max_vault: 0,
+        witness_fee: m.witness_fee,
+        clear_reward: m.clear_reward,
+        clear_reserve: m.clear_budget,
+        order_fee: m.order_fee,
+    };
+    let (derived, ixs) = ix::create_and_open(&m.creator, &spec, &params, &m.collateral_mint, &m.collateral_program);
+    if derived != *key {
+        bail!("can't rebuild this market's address from its rule");
+    }
+    let s = c.send(vec![ixs[1].clone()], kp, &[]).await?;
+    Ok(Step { line: format!("  opened (funded the worst-case loss)\n{}", sent_line(&s)), json: json!({"step": "open", "tx": sent_json(&s)}) })
+}
+
+/// Qualify and open a created price market: the volume check (unless one is
+/// still fresh), the opening price (unless one is still fresh), then open.
+async fn open_price_market(c: &Ctx, kp: &Keypair, key: &Pubkey) -> Result<Vec<Step>> {
+    use predicant::instructions::price as pm;
+    let mut done = vec![];
+    let load = || async { client::market(&c.rpc, key).await?.ok_or_else(|| anyhow!("no Predicant market at {key}")) };
+    let m = load().await?;
+    if m.opened {
+        return Ok(done);
+    }
+    let Rule::PythPrice { threshold, expo, mint, max_conf_bps, witnesses, .. } = m.rule.clone() else {
+        bail!("not a price market");
+    };
+    let k = threshold as usize;
+    let n = witnesses.len();
+    let (_, now) = c.clock().await?;
+
+    // 2. The token trades enough. Leave room for the remaining steps inside the
+    // 10 minutes the check stays valid.
+    if m.volume_checked_ts == 0 || now - m.volume_checked_ts > pm::VOLUME_MAX_AGE_SECS - 180 {
+        c.progress(&format!("2/4  Asking the {n} witnesses whether token {mint} trades at least {} a day…", usd_whole(pm::MIN_DAILY_VOLUME_USD)));
+        // Any one of the fixed sources is enough (another stands in if one is down or rate-limited).
+        let mut found = None;
+        let mut answers = vec![];
+        for src in 0..pm::PRICE_SOURCES {
+            let g = attest::gather_price(&c.rpc, &c.http, &m, attest::PriceCheck::Volume, src, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let (_, now) = c.clock().await?;
+            let summary = attest_summary(&g);
+            answers.push(format!("source {} ({}):\n{}", src + 1, render::host_of(&pm::market_data_url(&mint, src)), summary.0));
+            if let Some(ev) = volume_evidence(&g, k, now) {
+                found = Some((src, ev, summary));
+                break;
+            }
+        }
+        let Some((src, (sightings, signers), summary)) = found else {
+            bail!("the volume check needs {k} witnesses showing at least {} of daily volume on one source; they answered:\n{}", usd_whole(pm::MIN_DAILY_VOLUME_USD), answers.join("\n"));
+        };
+        let s = c.send(vec![ix::check_volume(key, &kp.pubkey(), src, sightings, &signers)], kp, &[]).await?;
+        done.push(Step {
+            line: format!("  volume check posted ({} witnesses)\n{}", signers.len(), sent_line(&s)),
+            json: json!({"step": "check_volume", "witnesses": summary.1, "tx": sent_json(&s)}),
+        });
+    } else {
+        c.progress(&format!("2/4  Volume already checked at {}.", render::fmt_time(m.volume_checked_ts)));
+    }
+
+    // 3. The opening price: a fresh Pyth reading and witness prices that agree with it.
+    let m = load().await?;
+    let (_, now) = c.clock().await?;
+    if m.open_publish_time == 0 || now - m.open_publish_time > pm::VOLUME_MAX_AGE_SECS - 60 {
+        c.progress(&format!("3/4  Asking the witnesses for the token's price and recording Pyth's as the opening price…"));
+        let acct = client::pyth_account_for(&m.rule).ok_or_else(|| anyhow!("no known Pyth account for this feed"))?;
+        let a = c.rpc.account(&acct).await?.ok_or_else(|| anyhow!("Pyth account {acct} not found"))?;
+        let r = predicant::pyth::parse_price_update(&a.data).map_err(|_| anyhow!("{acct} is not a Pyth price update"))?;
+        let (_, now) = c.clock().await?;
+        if now - r.publish_time > pm::OPEN_PRICE_MAX_AGE_SECS - 10 {
+            bail!(
+                "Pyth's account {acct} was last updated {} s ago; the opening price must be at most {} s old. Try again shortly (on devnet only SOL/USD and BTC/USD are kept fresh).",
+                now - r.publish_time,
+                pm::OPEN_PRICE_MAX_AGE_SECS
+            );
+        }
+        if r.price <= 0 || (r.conf as u128) * 10_000 > (max_conf_bps as u128) * (r.price as u128) {
+            bail!("Pyth's confidence interval is wider than this market accepts right now; try again shortly");
+        }
+        let mut found = None;
+        let mut answers = vec![];
+        for src in 0..pm::PRICE_SOURCES {
+            let g = attest::gather_price(&c.rpc, &c.http, &m, attest::PriceCheck::Price, src, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let summary = attest_summary(&g);
+            answers.push(format!("source {} ({}):\n{}", src + 1, render::host_of(&pm::market_data_url(&mint, src)), summary.0));
+            if let Some(ev) = price_evidence(&g, k, expo, r.price, r.publish_time) {
+                found = Some((src, ev, summary));
+                break;
+            }
+        }
+        let Some((src, (sightings, signers), summary)) = found else {
+            bail!(
+                "the opening price needs {k} witnesses on one source whose price is within {}% of Pyth's {} (fetched within {} s of it); they answered:\n{}",
+                pm::MAX_PRICE_GAP_BPS as f64 / 100.0,
+                render::fmt_scaled(r.price as i128, r.expo),
+                pm::PRICE_WITNESS_WINDOW_SECS,
+                answers.join("\n")
+            );
+        };
+        let s = c.send(vec![ix::record_open_price(key, &kp.pubkey(), &acct, src, sightings, &signers)], kp, &[]).await?;
+        done.push(Step {
+            line: format!("  opening price {} recorded ({} witnesses agree)\n{}", render::fmt_scaled(r.price as i128, r.expo), signers.len(), sent_line(&s)),
+            json: json!({"step": "record_open_price", "price_update": acct.to_string(), "pyth_price": r.price.to_string(), "pyth_publish_time": r.publish_time, "witnesses": summary.1, "tx": sent_json(&s)}),
+        });
+    } else {
+        c.progress(&format!("3/4  Opening price already recorded at {}.", render::fmt_time(m.open_publish_time)));
+    }
+
+    // 4. Open: the creator funds the worst-case loss.
+    let m = load().await?;
+    c.progress("4/4  Opening the market…");
+    done.push(open_step(c, kp, key, &m).await?);
+    Ok(done)
 }
 
 async fn cmint_owner(rpc: &Rpc, mint: &Pubkey) -> Result<Pubkey> {
@@ -801,11 +1716,210 @@ fn system_create_account(from: &Pubkey, to: &Pubkey, lamports: u64, space: u64, 
     }
 }
 
-async fn keeper_pass(c: &Ctx, kp: &Keypair) -> Result<()> {
+fn attest_summary(g: &attest::Gathered) -> (String, Value) {
+    let mut lines = Vec::new();
+    let mut js = Vec::new();
+    for a in &g.attestations {
+        let name = match a.result {
+            web_result::HOLDS => "holds",
+            web_result::DOES_NOT_HOLD => "does not hold",
+            web_result::MALFORMED => "unreadable",
+            _ => "fetch failed",
+        };
+        lines.push(format!("  {}  {name}  {}{}", predicant_sdk::witness::address_hex(&a.address), a.sighting.extracted,
+            if a.reason.is_empty() { String::new() } else { format!("  ({})", a.reason) }));
+        js.push(json!({"witness": predicant_sdk::witness::address_hex(&a.address), "result": name, "extracted": a.sighting.extracted, "reason": a.reason, "fetched_at": a.sighting.fetched_at}));
+    }
+    for (w, e) in &g.errors {
+        lines.push(format!("  {w}  no answer: {e}"));
+        js.push(json!({"witness": w, "error": e}));
+    }
+    (lines.join("\n"), json!(js))
+}
+
+/// Pay each listed witness that hasn't been paid for this market, using the
+/// readings just gathered (any result counts). Returns how many were paid.
+async fn pay_witnesses(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, gs: &[attest::Gathered]) -> Result<usize> {
+    if m.witness_budget == 0 {
+        return Ok(0);
+    }
+    let k = MarketKeys::from_market(*key, m);
+    let mut paid = 0;
+    let mut done: std::collections::HashSet<[u8; 20]> = std::collections::HashSet::new();
+    // A witness is paid once per market, for a reading of any listed source.
+    for (src, a) in gs.iter().enumerate().flat_map(|(i, g)| g.all_signed().into_iter().map(move |a| (i as u8, a))) {
+        if !done.insert(a.address) || c.rpc.account(&pda::witness_pay_receipt(key, &a.address)).await?.is_some() {
+            continue;
+        }
+        let Some(w) = c.rpc.account(&pda::witness(&a.address)).await?.and_then(|x| predicant_sdk::decode_witness(&x.data)) else { continue };
+        let ixs = vec![
+            ix::create_ata_idempotent(&kp.pubkey(), &w.operator, &k.collateral_mint, &k.collateral_program),
+            ix::pay_witness(&k, &kp.pubkey(), a.address, &w.operator, a.result, a.sighting.clone(), src),
+        ];
+        match c.send(ixs, kp, &[]).await {
+            Ok(_) => paid += 1,
+            Err(e) => eprintln!("{}  paying {}: {e:#}", &key.to_string()[..8], predicant_sdk::witness::address_hex(&a.address)),
+        }
+    }
+    Ok(paid)
+}
+
+async fn witness_cmd(c: &Ctx, action: WitnessAction) -> Result<()> {
+    use predicant_sdk::witness::{address_hex, address_of, parse_address, registration_proof};
+    let read_key = |p: &PathBuf| -> Result<k256::ecdsa::SigningKey> {
+        let raw = std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?;
+        let bytes = hex::decode(raw.trim().trim_start_matches("0x")).context("key file must hold hex")?;
+        k256::ecdsa::SigningKey::from_slice(&bytes).context("not a secp256k1 key")
+    };
+    match action {
+        WitnessAction::Keygen { out } => {
+            if out.exists() {
+                bail!("{} already exists; not overwriting a key", out.display());
+            }
+            let key = k256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
+            {
+                use std::io::Write;
+                use std::os::unix::fs::OpenOptionsExt;
+                let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&out)?;
+                writeln!(f, "{}", hex::encode(key.to_bytes()))?;
+            }
+            let addr = address_hex(&address_of(key.verifying_key()));
+            c.out(|| format!("Witness key saved to {} (mode 600).\naddress {addr}", out.display()), json!({"address": addr, "file": out.display().to_string()}));
+        }
+        WitnessAction::Register { key_file, name, endpoint, stake, max_obligation_days } => {
+            let kp = c.signer()?;
+            let key = read_key(&key_file)?;
+            let addr = address_of(key.verifying_key());
+            let proof = registration_proof(&key, &kp.pubkey());
+            let lamports = (stake * 1e9).round() as u64;
+            let s = c.send(vec![ix::register_witness(&kp.pubkey(), addr, proof, &name, &endpoint, lamports, max_obligation_days.saturating_mul(86_400))], &kp, &[]).await?;
+            c.out(|| format!("Registered witness {} with {stake} SOL.\n{}", address_hex(&addr), sent_line(&s)), json!({"address": address_hex(&addr), "tx": sent_json(&s)}));
+        }
+        WitnessAction::Show { address } => {
+            let list: Vec<([u8; 20], predicant_sdk::Witness)> = match address {
+                Some(a) => {
+                    let addr = parse_address(&a).map_err(|e| anyhow!(e))?;
+                    let acct = c.rpc.account(&pda::witness(&addr)).await?.ok_or_else(|| anyhow!("not registered"))?;
+                    vec![(addr, predicant_sdk::decode_witness(&acct.data).ok_or_else(|| anyhow!("not a witness account"))?)]
+                }
+                None => client::witnesses(&c.rpc).await?.into_iter().map(|w| (w.address, w)).collect(),
+            };
+            let js: Vec<Value> = list.iter().map(|(a, w)| json!({
+                "address": address_hex(a), "name": w.name, "endpoint": w.endpoint, "operator": w.operator.to_string(),
+                "stake_sol": w.stake as f64 / 1e9, "attestations": w.attestations, "slashed": w.slashed,
+                "unbonding": w.unbond_at_slot != 0, "obligations_until": w.obligations_until,
+            })).collect();
+            c.out(
+                || list.iter().map(|(a, w)| format!("{}  {}  {:.2} SOL  {} attestations{}{}  {}", address_hex(a), w.name, w.stake as f64 / 1e9,
+                    w.attestations, if w.slashed { "  SLASHED" } else { "" }, if w.unbond_at_slot != 0 { "  unbonding" } else { "" }, w.endpoint))
+                    .collect::<Vec<_>>().join("\n"),
+                json!(js),
+            );
+        }
+        WitnessAction::Unbond { address } => {
+            let kp = c.signer()?;
+            let addr = parse_address(&address).map_err(|e| anyhow!(e))?;
+            let s = c.send(vec![ix::request_unbond(&kp.pubkey(), &addr)], &kp, &[]).await?;
+            c.out(|| format!("Unbonding started.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
+        }
+        WitnessAction::Withdraw { address } => {
+            let kp = c.signer()?;
+            let addr = parse_address(&address).map_err(|e| anyhow!(e))?;
+            let s = c.send(vec![ix::withdraw_stake(&kp.pubkey(), &addr)], &kp, &[]).await?;
+            c.out(|| format!("Stake withdrawn.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
+        }
+    }
+    Ok(())
+}
+
+/// What the keeper remembers between passes for web markets: when it last
+/// asked each market's witnesses, and (before-deadline markets) readings that
+/// the condition held taken before close, which are what can challenge a NO.
+#[derive(Default)]
+struct WebMemo {
+    asked: HashMap<Pubkey, i64>,
+    held: HashMap<(Pubkey, u8), Vec<attest::Attestation>>,
+}
+
+/// Web-proof markets the keeper looks after: post evidence once enough
+/// witnesses agree, challenge a claim when f + 1 witnesses' readings put it in
+/// doubt (see `attest::challenge`), and pay witnesses for their readings.
+async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, memo: &mut WebMemo) -> Result<()> {
+    if !matches!(m.rule, Rule::WebProof { .. }) || !m.opened || m.status == status::SETTLED {
+        return Ok(());
+    }
+    let every = if m.status == status::OBSERVED { 20 } else { 120 };
+    if memo.asked.get(key).is_some_and(|t| now - t < every) {
+        return Ok(());
+    }
+    memo.asked.insert(*key, now);
+    let Rule::WebProof { sources, sources_needed, .. } = &m.rule else { return Ok(()) };
+    let mut gs = attest::gather_all(&c.rpc, &c.http, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+    let before_deadline = matches!(m.rule, Rule::WebProof { mode: WebMode::BeforeDeadline, .. });
+    if before_deadline {
+        // Keep readings that it held, taken before close (one per witness and source).
+        for (i, g) in gs.iter_mut().enumerate() {
+            let kept = memo.held.entry((*key, i as u8)).or_default();
+            for a in &g.attestations {
+                if a.result == web_result::HOLDS && a.sighting.fetched_at < m.close_ts && kept.iter().all(|k| k.address != a.address) {
+                    kept.push(a.clone());
+                }
+            }
+            g.attestations.extend(kept.iter().cloned());
+        }
+    }
+    let k = MarketKeys::from_market(*key, m);
+    let rec = c.rpc.account(&pda::web_proof(key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data));
+    let open_for_evidence = (m.status == status::TRADING && !m.has_observation)
+        || (m.status == status::OBSERVED && rec.as_ref().is_some_and(|r| !r.complete && !r.challenged));
+    if open_for_evidence {
+        // Post each source that shows the same claim, until enough agree.
+        let mut claim_so_far = rec.as_ref().map(|r| r.claim);
+        let mut have = rec.as_ref().map(|r| r.evidence.len()).unwrap_or(0);
+        for (i, g) in gs.iter().enumerate() {
+            if have >= *sources_needed as usize || rec.as_ref().is_some_and(|r| r.evidence.iter().any(|e| e.source as usize == i)) {
+                continue;
+            }
+            let Some((claim, sightings, signers)) = attest::evidence(m, i as u8, g, now) else { continue };
+            if claim_so_far.is_some_and(|c0| c0 != claim) {
+                continue;
+            }
+            let s = c.send(vec![ix::observe_web(&k, &sources[i].url, i as u8, &kp.pubkey(), claim, sightings, &signers)], kp, &[]).await?;
+            println!("{}  posted {} evidence from source {} ({} witnesses, {} ms)", &key.to_string()[..8],
+                if claim == web_result::HOLDS { "YES" } else { "NO" }, i + 1, signers.len(), s.confirmed_ms.unwrap_or(0));
+            claim_so_far = Some(claim);
+            have += 1;
+        }
+    }
+    if m.status == status::OBSERVED {
+        if let Some(rec) = rec.as_ref().filter(|r| !r.challenged) {
+            // f + 1 readings that put the claim in doubt void it.
+            for (i, g) in gs.iter().enumerate() {
+                if let Some((sightings, signers)) = attest::challenge(m, rec, i as u8, g) {
+                    c.send(vec![ix::contradict_web(&k, &sources[i].url, i as u8, &kp.pubkey(), sightings, &signers)], kp, &[]).await?;
+                    println!("{}  challenged the claim: {} witnesses saw the opposite on source {}", &key.to_string()[..8], signers.len(), i + 1);
+                    break;
+                }
+            }
+        }
+    }
+    let paid = pay_witnesses(c, kp, key, m, &gs).await?;
+    if paid > 0 {
+        println!("{}  paid {paid} witness(es)", &key.to_string()[..8]);
+    }
+    Ok(())
+}
+
+async fn keeper_pass(c: &Ctx, kp: &Keypair, memo: &mut WebMemo) -> Result<()> {
     let (slot, now) = c.clock().await?;
     for (key, m) in client::markets(&c.rpc).await? {
-        if m.status == status::SETTLED && m.next_to_clear == m.next_batch_id {
-            // still deliver any unclaimed orders below
+        // Never opened (a price market that never qualified, or one still
+        // being opened): nothing to clear, observe, settle or pay.
+        if !m.opened {
+            continue;
+        }
+        if let Err(e) = keeper_web(c, kp, &key, &m, now, memo).await {
+            eprintln!("{}  web evidence: {e:#}", &key.to_string()[..8]);
         }
         let actions = client::keeper_actions(&c.rpc, &kp.pubkey(), &key, &m, slot, now).await?;
         for a in actions {
@@ -841,21 +1955,34 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64) -> 
         if !m.opened || m.status != status::TRADING || now >= m.close_ts - 5 {
             continue;
         }
-        let Rule::PythPrice { cmp, threshold, expo, .. } = m.rule.clone() else { continue };
+        let Rule::PythPrice { test, expo, .. } = m.rule.clone() else { continue };
         let Some(acct) = client::pyth_account_for(&m.rule) else { continue };
         let Some(a) = c.rpc.account(&acct).await? else { continue };
         let Ok(r) = predicant::pyth::parse_price_update(&a.data) else { continue };
-        if r.expo != expo || r.price <= 0 || threshold <= 0 {
+        if r.expo != expo || r.price <= 0 {
             continue;
         }
         let s = r.price as f64;
-        let k = threshold as f64;
         let tau = ((m.close_ts - now).max(1) as f64) / (365.0 * 86_400.0);
-        let d2 = ((s / k).ln() - 0.5 * vol * vol * tau) / (vol * tau.sqrt());
-        let p_above = phi(d2);
-        let fair = match cmp {
-            Cmp::Gte | Cmp::Gt => p_above,
-            Cmp::Lte | Cmp::Lt => 1.0 - p_above,
+        // Lognormal chance the closing price ends at or above k.
+        let p_above = |k: f64| -> f64 {
+            if k <= 0.0 {
+                return 1.0;
+            }
+            phi(((s / k).ln() - 0.5 * vol * vol * tau) / (vol * tau.sqrt()))
+        };
+        let fair = match test {
+            PriceTest::Level { cmp: Cmp::Gte | Cmp::Gt, level } if level > 0 => p_above(level as f64),
+            PriceTest::Level { cmp: Cmp::Lte | Cmp::Lt, level } if level > 0 => 1.0 - p_above(level as f64),
+            PriceTest::Level { .. } => continue,
+            PriceTest::Move { bps } => {
+                if m.open_price <= 0 {
+                    continue;
+                }
+                let k = m.open_price as f64 * (1.0 + bps as f64 / 10_000.0);
+                if bps > 0 { p_above(k) } else { 1.0 - p_above(k) }
+            }
+            PriceTest::Range { low, high } => (p_above(low as f64) - p_above(high as f64)).max(0.0),
         };
         // Wait while any of our orders is still in an uncleared batch.
         let pending = client::batches(&c.rpc, &key).await?;
@@ -866,14 +1993,16 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64) -> 
         // The price the market will be at once orders already waiting clear.
         let market_p = match open.as_ref() {
             Some(b) if !b.orders.is_empty() => {
-                let (_, cl) = predicant_sdk::clearing::find_mask(&m.lmsr(), &b.orders, m.fee_bps);
+                let (_, cl) = predicant_sdk::clearing::find_mask(&m.lmsr(), &b.orders, m.fee_rate_bps());
                 predicant_sdk::lmsr::price_yes(&m.lmsr().shifted(cl.d_yes, cl.d_no)).to_num::<f64>()
             }
             _ => predicant_sdk::price_yes(&m),
         };
         let (sd, gap) = if fair > market_p + edge { (side::YES, fair - market_p) } else if fair < market_p - edge { (side::NO, market_p - fair) } else { continue };
         let budget = units(max_spend * (gap / 0.2).min(1.0), m.collateral_decimals).max(10_000);
-        let Some(q) = quote::shares_for_budget(&m, open.as_ref(), sd, budget, 300) else { continue };
+        // The placement fee is charged on top of the limit.
+        let Some(sizing) = budget.checked_sub(m.order_fee).filter(|b| *b > 0) else { continue };
+        let Some(q) = quote::shares_for_budget(&m, open.as_ref(), sd, sizing, 300) else { continue };
         // Don't push the price past fair value.
         let after = if sd == side::YES { q.price_yes_after } else { 1.0 - q.price_yes_after };
         let fair_side = if sd == side::YES { fair } else { 1.0 - fair };
@@ -882,10 +2011,101 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64) -> 
         }
         let kk = MarketKeys::from_market(key, &m);
         let batch_id = client::batch_for_new_order(&m, slot);
-        match c.send(vec![ix::place_order(&kk, &kp.pubkey(), batch_id, sd, true, q.shares, budget)], kp, &[]).await {
-            Ok(_) => println!("{}  fair {:.1}% vs market {:.1}%: bought {} worth {:.2}", &key.to_string()[..8], fair * 100.0, market_p * 100.0, if sd == side::YES { "YES" } else { "NO" }, display(budget, m.collateral_decimals)),
+        match c.send(vec![ix::place_order(&kk, &kp.pubkey(), batch_id, sd, true, q.shares, q.suggested_limit)], kp, &[]).await {
+            Ok(_) => println!(
+                "{}  fair {:.1}% vs market {:.1}%: ordered {} for at most {:.2} (+{:.2} placement fee)",
+                &key.to_string()[..8], fair * 100.0, market_p * 100.0, if sd == side::YES { "YES" } else { "NO" },
+                display(q.suggested_limit, m.collateral_decimals), display(m.order_fee, m.collateral_decimals)
+            ),
             Err(e) => eprintln!("{}  order failed: {e:#}", &key.to_string()[..8]),
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(x: &str) -> Option<String> {
+        Some(x.to_string())
+    }
+
+    #[test]
+    fn trades_as_lines() {
+        let v = json!({
+            "now": 1000,
+            "summary": {"trades_1h": 2, "volume_24h": 3_500_000, "traders_24h": 1},
+            "trades": [
+                {"ts": 940, "trader": "AbCdEfGhIjKlMn", "action": "buy", "shares": 2_000_000, "side": "yes", "price": 0.615, "status": "filled", "title": "SOL/USD ≥ 80", "market": "M"},
+                {"ts": null, "trader": "Zz", "action": "sell", "shares": 500_000, "side": "no", "price": null, "status": "placed", "title": null, "market": "M2"}
+            ],
+            "next": "M2:1:0"
+        });
+        let out = trades_human(&v);
+        assert!(out.starts_with("2 trades in the last hour · 3.50 traded in 24 h · 1 traders in 24 h"), "{out}");
+        assert!(out.contains("AbCd…KlMn"), "{out}");
+        assert!(out.contains("buy 2.00 YES @ 61.5¢  filled  SOL/USD ≥ 80"), "{out}");
+        assert!(out.contains("sell 0.50 NO  placed  M2"), "{out}");
+        assert!(out.ends_with("More: --before M2:1:0\n"), "{out}");
+        assert!(trades_human(&json!({"trades": [], "summary": {}})).contains("No trades yet."));
+    }
+
+    #[test]
+    fn price_tests_from_flags() {
+        assert_eq!(price_test_arg(-8, s("180.25"), None, None, None, None).unwrap(), PriceTest::Level { cmp: Cmp::Gte, level: 18_025_000_000 });
+        assert_eq!(price_test_arg(-8, None, s("90000"), None, None, None).unwrap(), PriceTest::Level { cmp: Cmp::Lt, level: 9_000_000_000_000 });
+        assert_eq!(price_test_arg(-8, None, None, s("5"), None, None).unwrap(), PriceTest::Move { bps: 500 });
+        assert_eq!(price_test_arg(-8, None, None, None, s("2.5"), None).unwrap(), PriceTest::Move { bps: -250 });
+        assert_eq!(
+            price_test_arg(-8, None, None, None, None, Some(vec!["170".into(), "190.5".into()])).unwrap(),
+            PriceTest::Range { low: 17_000_000_000, high: 19_050_000_000 }
+        );
+        assert!(price_test_arg(-8, s("1"), s("2"), None, None, None).is_err(), "two tests");
+        assert!(price_test_arg(-8, None, None, None, None, None).is_err(), "no test");
+        assert!(price_test_arg(-8, None, None, None, None, Some(vec!["190".into(), "170".into()])).is_err(), "low above high");
+        assert!(price_test_arg(-8, None, None, s("0"), None, None).is_err(), "zero move");
+        assert!(price_test_arg(-8, None, None, None, s("100"), None).is_err(), "fall of 100%");
+        assert!(price_test_arg(-8, None, None, s("2.555"), None, None).is_err(), "too many decimals");
+        assert!(price_test_arg(-8, s("-5"), None, None, None, None).is_err(), "negative");
+    }
+
+    #[test]
+    fn default_threshold_tolerates_the_most_faults() {
+        assert_eq!((1..=6).map(default_threshold).collect::<Vec<_>>(), vec![Some(1), Some(2), Some(3), Some(3), Some(4), None]);
+        assert!(check_panel(&[[1; 20], [2; 20], [3; 20], [4; 20]], 4).is_ok());
+        assert!(check_panel(&[[1; 20], [2; 20], [3; 20], [4; 20]], 2).is_err());
+        assert!(check_panel(&[[1; 20], [1; 20]], 2).is_err(), "duplicate");
+    }
+
+    fn att(addr: u8, fetched_at: i64, extracted: &str) -> attest::Attestation {
+        attest::Attestation {
+            address: [addr; 20],
+            result: web_result::HOLDS,
+            reason: String::new(),
+            sighting: predicant_sdk::Sighting { fetched_at, http_status: 200, content_sha256: [0; 32], extracted: extracted.into(), signature: [0; 65] },
+        }
+    }
+
+    #[test]
+    fn opening_readings_must_agree_with_pyth() {
+        // Pyth 150.00 at t = 1000.
+        let g = attest::Gathered {
+            attestations: vec![
+                att(1, 990, "150.1"),
+                att(2, 995, "160"),   // 6.7% off
+                att(3, 1_100, "149.5"),
+                att(4, 850, "150"),   // too early
+                att(5, 1_010, "151.2"),
+            ],
+            errors: vec![],
+        };
+        let (s, w) = price_evidence(&g, 3, -8, 15_000_000_000, 1_000).unwrap();
+        assert_eq!(w, vec![[1; 20], [3; 20], [5; 20]]);
+        assert_eq!(s.len(), 3);
+        assert!(price_evidence(&g, 4, -8, 15_000_000_000, 1_000).is_none());
+        let (_, w) = volume_evidence(&g, 2, 1_100).unwrap();
+        assert_eq!(w, vec![[1; 20], [2; 20]]);
+        assert!(volume_evidence(&g, 2, 1_700).is_none(), "older than ten minutes");
+    }
 }

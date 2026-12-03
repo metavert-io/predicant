@@ -38,6 +38,9 @@ pub fn quote(m: &Market, open_batch: Option<&Batch>, side: u8, is_buy: bool, sha
     if orders.len() >= predicant::state::MAX_ORDERS {
         return None; // the open batch is full; the order would go in the next one
     }
+    if shares > predicant::clearing::MAX_ORDER_SHARES {
+        return None; // larger than one order may be; split it
+    }
     let others = orders.len();
     orders.push(Order {
         owner: Pubkey::default(),
@@ -50,7 +53,7 @@ pub fn quote(m: &Market, open_batch: Option<&Batch>, side: u8, is_buy: bool, sha
         fee: 0,
     });
     let state = m.lmsr();
-    let (mask, c) = clearing::find_mask(&state, &orders, m.fee_bps);
+    let (mask, c) = clearing::find_mask(&state, &orders, m.fee_rate_bps());
     let me = orders.len() - 1;
     if mask & (1u32 << me) != 0 {
         return None;
@@ -61,7 +64,10 @@ pub fn quote(m: &Market, open_batch: Option<&Batch>, side: u8, is_buy: bool, sha
         let d = (x as u128 * slippage_bps as u128 / 10_000) as u64;
         if up { x.saturating_add(d) } else { x.saturating_sub(d) }
     };
-    let suggested_limit = if is_buy { slip(f.amount + f.fee, true) } else { slip(f.amount.saturating_sub(f.fee), false) };
+    // A buy's limit can't exceed what the shares could ever cost (the program refuses more).
+    let cap = max_buy_limit(shares);
+    let suggested_limit =
+        if is_buy { slip(f.amount + f.fee, true).min(cap) } else { slip(f.amount.saturating_sub(f.fee), false) };
     Some(Quote {
         side: if side == crate::side::YES { "yes" } else { "no" },
         action: if is_buy { "buy" } else { "sell" },
@@ -79,7 +85,12 @@ pub fn quote(m: &Market, open_batch: Option<&Batch>, side: u8, is_buy: bool, sha
 
 /// Largest number of shares a buyer can get for `budget` (fee included) while
 /// leaving `slippage_bps` of headroom for other orders in the batch, by
-/// bisection. The returned quote's `suggested_limit` is the full budget.
+/// bisection. The returned quote's `suggested_limit` is the budget, capped at
+/// the most the program accepts for that many shares. `None` when the budget
+/// can't buy one whole share (the program's minimum order).
+///
+/// The budget excludes the market's placement fee (`order_fee`): callers
+/// subtract it first, since the program charges it on top of the limit.
 pub fn shares_for_budget(m: &Market, open_batch: Option<&Batch>, side: u8, budget: u64, slippage_bps: u16) -> Option<Quote> {
     let target = (budget as u128 * 10_000 / (10_000 + slippage_bps as u128)) as u64;
     // Grow the upper bound until it costs more than the budget (cheap outcomes
@@ -106,8 +117,15 @@ pub fn shares_for_budget(m: &Market, open_batch: Option<&Batch>, side: u8, budge
             _ => hi = mid - 1,
         }
     }
-    best.map(|mut q| {
-        q.suggested_limit = budget;
+    let one_share = 10u64.saturating_pow(m.collateral_decimals as u32);
+    best.filter(|q| q.shares >= one_share).map(|mut q| {
+        q.suggested_limit = budget.min(max_buy_limit(q.shares));
         q
     })
+}
+
+/// The largest limit the program accepts on a buy of `shares` (no share costs
+/// more than 1 plus the highest fee).
+pub fn max_buy_limit(shares: u64) -> u64 {
+    shares.saturating_add(shares / 50).saturating_add(1)
 }

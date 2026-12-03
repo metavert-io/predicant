@@ -8,19 +8,58 @@ import { sha256 } from "@noble/hashes/sha2";
 import { PublicKey } from "@solana/web3.js";
 import type { Action } from "./actions";
 import { findMask, PendingOrder, toFloat } from "./clearing";
-import { FEEDS, SIDE } from "./constants";
-import { bytesToHex, eventIdHex, EventSpec } from "./eventspec";
+import { FEEDS, marketTradingEnd, SIDE } from "./constants";
+import { bytesToHex, eventIdHex, EventSpec, SourceSpec, statementDigest, WebRuleSpec } from "./eventspec";
 import { fmtScaled } from "./format";
 import { LmsrState, opening, priceYes } from "./lmsr";
-import { ruleText, title } from "./render";
+import { pythRuleView } from "./price";
+import * as pda from "./pda";
+import { ruleSymbolic, ruleText, title } from "./render";
 import { applyFilter, BuiltTx, DataSource } from "./source";
-import type { BatchView, FeedView, HistoryPoint, MarketDetail, MarketFilter, MarketView, OrderView, PortfolioView, PositionView, StakesView, StreamMessage } from "./types";
-import { stakePayouts } from "./payouts";
+import type {
+  FaucetStatus,
+  BatchView,
+  EvidenceView,
+  ExplainerView,
+  FeedView,
+  HistoryPoint,
+  MarketDetail,
+  MarketFilter,
+  MarketView,
+  OrderView,
+  PortfolioView,
+  PositionView,
+  SightingView,
+  StreamMessage,
+  TradesPage,
+  TradesQuery,
+  TradeView,
+  WebSourceView,
+  WitnessPaymentView,
+  WitnessView,
+} from "./types";
+import { pageOf } from "./trades";
+import {
+  defaultThreshold,
+  DEFAULT_MAX_OBLIGATION_SECS,
+  espnMlbSideSource,
+  espnTemplate,
+  mlbTemplate,
+  noaaTemplate,
+  sightingStatement,
+  signDigest,
+  treasuryTemplate,
+  WEB_RESULT,
+  WebDraft,
+  webRuleView,
+  witnessAddressOf,
+} from "./webproof";
 
 const key = (seed: string) => new PublicKey(sha256(new TextEncoder().encode(seed))).toBase58();
 
 export const DEMO_WALLET = key("predicant-demo-wallet");
-const MOCK_USDC = key("predicant-mock-usdc");
+/** Predicant's devnet test USDC (a dollar stablecoin the warnings know). */
+const MOCK_USDC = "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv";
 const KEEPER = key("predicant-keeper");
 const BOTS = [key("bot-1"), key("bot-2"), key("bot-3"), key("bot-4")];
 const SOL = FEEDS[0];
@@ -37,8 +76,14 @@ function rng(seed: number) {
   };
 }
 
+/** Demo witness keys: derived from fixed seeds so the fixtures' signatures really verify. */
+const WITNESS_KEYS = [0, 1, 2, 3, 4].map((i) => sha256(new TextEncoder().encode(`predicant-demo-witness-${i}`)));
+const WITNESS_ADDRS = WITNESS_KEYS.map(witnessAddressOf);
+const SOL_LAMPORTS = 1_000_000_000;
+
 interface MockMarket {
   view: MarketView;
+  evidence?: EvidenceView | null;
   q: LmsrState;
   batches: BatchView[];
   history: HistoryPoint[];
@@ -53,6 +98,8 @@ export class MockSource implements DataSource {
   private usdc = 2_480 * U;
   private rand = rng(7);
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Every order as a trade row (GET /v1/trades in demo form). */
+  private tradeRows = new Map<string, TradeView>();
 
   constructor() {
     this.seed();
@@ -99,7 +146,7 @@ export class MockSource implements DataSource {
       rule,
       rule_text: ruleText(kind, rule, spec.closeTs),
       close_ts: spec.closeTs,
-      created_ts: this.now() - opts.points * 360 - 600,
+      created_ts: opts.created_ts ?? this.now() - opts.points * 360 - 600,
       status: opts.status ?? "trading",
       outcome: opts.outcome ?? "none",
       price_yes: priceYes(q),
@@ -108,10 +155,14 @@ export class MockSource implements DataSource {
       b: opts.b,
       subsidy: o.subsidy,
       initial_price_bps: opts.bps,
-      fee_bps: opts.fee_bps ?? 100,
+      fee_bps: opts.fee_bps ?? 200,
       batch_slots: opts.batch_slots ?? 10,
       challenge_slots: opts.challenge_slots ?? 150,
       keeper_bounty: 2 * U,
+      // Placement fee (burned at clearing), clearing reward and reserve as the create page's defaults.
+      order_fee: U / 100,
+      clear_reward: U / 100,
+      clear_budget: U - Math.min(opts.points, 40) * (U / 100),
       volume: history.reduce((a, h) => a + h.volume, 0),
       trades: opts.points * 3,
       collateral_mint: MOCK_USDC,
@@ -123,10 +174,11 @@ export class MockSource implements DataSource {
       next_batch_id: opts.points + 1,
       next_to_clear: opts.points + 1,
       observation: opts.observation ?? null,
-      question: opts.question ?? null,
-      max_vault: opts.max_vault,
+      retired: opts.retired,
+      max_vault: opts.max_vault ?? null,
       slot,
     };
+    view.rule_symbolic = ruleSymbolic(kind, rule, spec.closeTs, view.created_ts);
     const batches: BatchView[] = [];
     return { view, q, batches, history };
   }
@@ -135,27 +187,40 @@ export class MockSource implements DataSource {
     const now = this.now();
     const hour = 3600;
     const at21 = (days: number) => Math.floor((now + days * 86_400) / 86_400) * 86_400 + 21 * hour;
+    // Price markets name wrapped SOL and list four witnesses (3 of 4 for each opening check).
     const solRule = (cmp: "gte" | "lt", price: number, closeTs: number): { spec: EventSpec; rule: MarketView["rule"] } => {
-      const threshold = BigInt(Math.round(price * 1e8));
-      return {
-        spec: { version: 1, closeTs, rule: { kind: "pyth_price", feedId: SOL.feedIdHex, cmp, threshold, expo: -8, maxConfBps: 100, maxDelaySecs: 60 } },
-        rule: {
-          feed_id: SOL.feedIdHex,
-          feed_symbol: "SOL/USD",
-          feed_account: SOL.account,
-          cmp,
-          threshold: Number(threshold),
-          expo: -8,
-          threshold_display: fmtScaled(threshold, -8),
-          max_conf_bps: 100,
-          max_delay_secs: 60,
-        },
+      const level = BigInt(Math.round(price * 1e8));
+      const witnesses = WITNESS_ADDRS.slice(0, 4);
+      const spec: EventSpec = {
+        version: 1,
+        closeTs,
+        rule: { kind: "pyth_price", feedId: SOL.feedIdHex, expo: -8, mint: SOL.mint, test: { type: "level", cmp, level }, maxConfBps: 100, maxDelaySecs: 120, witnesses, threshold: 3 },
       };
+      const rule = pythRuleView({
+        feed_id: SOL.feedIdHex,
+        expo: -8,
+        mint: SOL.mint,
+        test: { type: "level", cmp, level: level.toString() },
+        max_conf_bps: 100,
+        max_delay_secs: 120,
+        witnesses,
+        threshold: 3,
+      }) as unknown as MarketView["rule"];
+      return { spec, rule };
+    };
+    /** What the opening checks recorded: volume checked, then a Pyth opening price, just before the market opened. */
+    const qualified = (v: MarketView, openPrice: number) => {
+      const p = BigInt(Math.round(openPrice * 1e8));
+      v.volume_checked_ts = v.created_ts - 95;
+      v.open_price = p.toString();
+      v.open_price_display = fmtScaled(p, -8);
+      v.open_publish_time = v.created_ts - 40;
     };
 
     // 1. SOL/USD price market, mid-trading, with an open batch.
     const a = solRule("gte", 150, at21(4));
     const m1 = this.make("sol-150", a.spec, a.rule, { b: 500 * U, bps: 4500, walk: 0.035, points: 64, seed: 11 });
+    qualified(m1.view, 146.37);
     this.markets.set(m1.view.address, m1);
     this.openBatch(m1, [
       { owner: BOTS[0], side: "yes", action: "buy", shares: 120 * U, limit: 60 * U },
@@ -194,33 +259,8 @@ export class MockSource implements DataSource {
       observation: { value: 13_752_310_000, value_display: "137.5231", publish_time: now - 2 * 86_400 + 1, by: KEEPER, challenge_end_slot: this.currentSlot() - 400_000 },
     });
     m2.view.created_ts = now - 9 * 86_400;
+    qualified(m2.view, 131.12);
     this.markets.set(m2.view.address, m2);
-
-    // 3. Question market in its staked vote.
-    const qText = "Will the Solana Foundation announce the Perps and Prediction Markets hackathon winners before 15 January 2027?";
-    const qSpec: EventSpec = { version: 1, closeTs: now - 6 * hour, rule: { kind: "question", text: qText, source: "solana.org/news", proposalBond: BigInt(20 * U) } };
-    const m3 = this.make("q-winners", qSpec, { text: qText, source: "solana.org/news", proposal_bond: 20 * U }, {
-      rule_kind: "question",
-      b: 200 * U,
-      bps: 5000,
-      walk: 0.05,
-      points: 36,
-      seed: 3,
-      status: "voting",
-      max_vault: 500 * U,
-      challenge_slots: 9000,
-      question: {
-        proposed_outcome: "yes",
-        current_bond: 80 * U,
-        dispute_round: 2,
-        challenge_end_slot: 0,
-        vote_commit_end_slot: this.currentSlot() + 5400,
-        vote_reveal_end_slot: this.currentSlot() + 14_400,
-        votes: { yes: 0, no: 0, invalid: 0 },
-        total_stake: 340 * U,
-      },
-    });
-    this.markets.set(m3.view.address, m3);
 
     // 4. Token-balance fundraising market.
     const fund = key("fundraising-usdc-account");
@@ -236,32 +276,6 @@ export class MockSource implements DataSource {
     });
     this.markets.set(m4.view.address, m4);
 
-    // 5. Question market with a proposal waiting out its challenge window.
-    const q2Text = "Will Solana mainnet produce blocks for all of 1 to 7 January 2027 without a cluster restart?";
-    const q2Spec: EventSpec = { version: 1, closeTs: now - 2 * hour, rule: { kind: "question", text: q2Text, source: "status.solana.com", proposalBond: BigInt(25 * U) } };
-    const m5 = this.make("q-uptime", q2Spec, { text: q2Text, source: "status.solana.com", proposal_bond: 25 * U }, {
-      rule_kind: "question",
-      b: 250 * U,
-      bps: 8000,
-      walk: 0.025,
-      points: 30,
-      seed: 9,
-      status: "proposed",
-      max_vault: 600 * U,
-      challenge_slots: 9000,
-      question: {
-        proposed_outcome: "yes",
-        current_bond: 25 * U,
-        dispute_round: 0,
-        challenge_end_slot: this.currentSlot() + 6100,
-        vote_commit_end_slot: 0,
-        vote_reveal_end_slot: 0,
-        votes: { yes: 0, no: 0, invalid: 0 },
-        total_stake: 0,
-      },
-    });
-    this.markets.set(m5.view.address, m5);
-
     // 6. Token supply market.
     const mint = key("community-token-mint");
     const tSpec: EventSpec = { version: 1, closeTs: at21(12), rule: { kind: "token_supply", mint, cmp: "gte", threshold: BigInt(1_000_000 * U) } };
@@ -275,57 +289,339 @@ export class MockSource implements DataSource {
     });
     this.markets.set(m6.view.address, m6);
 
-    // 7. A question settled by its vote, where the demo wallet proposed the winner and voted for it.
-    const q3Text = "Will the Firedancer validator client be running on more than 20% of mainnet stake on 1 December 2026?";
-    const q3Spec: EventSpec = { version: 1, closeTs: now - 3 * 86_400, rule: { kind: "question", text: q3Text, source: "validators.app", proposalBond: BigInt(20 * U) } };
-    const m7 = this.make("q-firedancer", q3Spec, { text: q3Text, source: "validators.app", proposal_bond: 20 * U }, {
-      rule_kind: "question",
-      b: 200 * U,
-      bps: 4000,
-      walk: 0.04,
-      drift: 0.006,
-      points: 40,
-      seed: 17,
-      status: "settled",
-      outcome: "yes",
-      max_vault: 500 * U,
-      challenge_slots: 9000,
-      question: {
-        proposed_outcome: "yes",
-        current_bond: 80 * U,
-        dispute_round: 2,
-        challenge_end_slot: 0,
-        vote_commit_end_slot: this.currentSlot() - 30_000,
-        vote_reveal_end_slot: this.currentSlot() - 20_000,
-        votes: { yes: 260 * U, no: 90 * U, invalid: 0 },
-        total_stake: 380 * U,
-        tied: false,
-        bond_totals: { yes: 100 * U, no: 40 * U, invalid: 0 },
-      },
-    });
-    m7.view.created_ts = now - 12 * 86_400;
-    this.markets.set(m7.view.address, m7);
-    this.stakeFixtures.set(m7.view.address, {
-      bonds: [
-        { round: 0, outcome: "yes", amount: 20 * U, claimed: false },
-        { round: 2, outcome: "yes", amount: 80 * U, claimed: false },
-      ],
-      vote: { stake: 60 * U, revealed: true, choice: "yes", claimed: false },
-    });
+    this.seedWeb(now);
 
     // The demo wallet's holdings.
     this.balances.set(m1.view.address, { yes: 180 * U, no: 0 });
     this.balances.set(m2.view.address, { yes: 0, no: 95 * U });
     this.balances.set(m4.view.address, { yes: 60 * U, no: 25 * U });
-    this.balances.set(m3.view.address, { yes: 40 * U, no: 0 });
-    this.balances.set(m7.view.address, { yes: 35 * U, no: 0 });
   }
 
-  private stakeFixtures = new Map<string, StakesView>();
+  // ------------------------------------------------------------------ web-proof fixtures
 
-  async stakes(m: MarketView, owner: string): Promise<StakesView> {
-    const s = owner === DEMO_WALLET ? this.stakeFixtures.get(m.address) : undefined;
-    return structuredClone(s ?? { bonds: [], vote: null });
+  private witnessList: WitnessView[] = [];
+  private sourceList: WebSourceView[] = [];
+  private notes = new Map<string, string>();
+
+  /** A witness's signed sighting of one of the market's sources, with a real signature from its demo key. */
+  private sighting(source: SourceSpec, witness: number, fetchedAt: number, extracted: string, result: number): SightingView {
+    const s: SightingView = {
+      witness: WITNESS_ADDRS[witness],
+      fetched_at: fetchedAt,
+      http_status: 200,
+      content_sha256: bytesToHex(sha256(new TextEncoder().encode(`${source.url}|${fetchedAt}|${extracted}|${witness}`))),
+      extracted,
+    };
+    const digest = statementDigest(sightingStatement(source, s, result));
+    s.signature = bytesToHex(signDigest(WITNESS_KEYS[witness], digest));
+    return s;
+  }
+
+  private webMarket(
+    name: string,
+    draft: WebDraft,
+    witnesses: number[],
+    closeTs: number,
+    opts: Partial<MarketView> & { b: number; bps: number; walk: number; points: number; seed: number; drift?: number },
+  ): { m: MockMarket; rule: WebRuleSpec } {
+    const threshold = defaultThreshold(witnesses.length)!;
+    const rule: WebRuleSpec = {
+      kind: "web_proof",
+      sources: draft.sources,
+      sourcesNeeded: draft.sourcesNeeded,
+      witnesses: witnesses.map((i) => WITNESS_ADDRS[i]),
+      threshold,
+      maxAgeSecs: draft.maxAgeSecs,
+      graceSecs: draft.graceSecs,
+      mode: draft.mode,
+      observeAfter: draft.observeAfter,
+    };
+    const view = webRuleView({
+      sources: rule.sources,
+      sources_needed: rule.sourcesNeeded,
+      witnesses: rule.witnesses,
+      threshold,
+      max_age_secs: rule.maxAgeSecs,
+      grace_secs: rule.graceSecs,
+      mode: rule.mode,
+      observe_after: rule.observeAfter,
+    });
+    const m = this.make(name, { version: 1, closeTs, rule }, view as unknown as MarketView["rule"], { rule_kind: "web_proof", challenge_slots: 1500, ...opts });
+    m.evidence = null;
+    // n × 0.25 USDC funded at opening; what's left after the payments made so far.
+    m.view.witness_fee = U / 4;
+    m.view.witness_budget = (witnesses.length * U) / 4;
+    this.markets.set(m.view.address, m);
+    return { m, rule };
+  }
+
+  /** Mark listed witnesses of a market as paid (their witness-pay receipts exist). */
+  private pay(m: MockMarket, indices: number[]) {
+    const list = (m.view.rule.witnesses as string[]) ?? [];
+    const paid = this.paid.get(m.view.address) ?? new Set<string>();
+    for (const i of indices) if (list[i]) paid.add(list[i]);
+    this.paid.set(m.view.address, paid);
+    m.view.witness_budget = Math.max(0, (list.length - paid.size) * (m.view.witness_fee ?? 0));
+  }
+
+  private seedWeb(now: number) {
+    const slot = this.currentSlot();
+    const hour = 3600;
+    // As on devnet today: the first four witnesses are run by one operator on one server.
+    const sharedOperator = key("witness-operator-devnet");
+
+    this.witnessList = [
+      ["Northwind Witness", 5.0, 41, 0, false],
+      ["Harbor Labs", 3.0, 28, 0, false],
+      ["Ostrava Node", 2.5, 17, 0, false],
+      ["Quillon", 1.0, 9, 0, false],
+      ["Lantern", 0, 3, slot + 180_000, true],
+    ].map(([name, sol, att, unbond, slashed], i) => ({
+      address: WITNESS_ADDRS[i],
+      account: pda.witnessPda(WITNESS_ADDRS[i]).toBase58(),
+      operator: i < 4 ? sharedOperator : key(`witness-operator-${i}`),
+      name: String(name),
+      endpoint: `https://witness-${i + 1}.predicant.example`,
+      stake: Math.round(Number(sol) * SOL_LAMPORTS),
+      registered_slot: SLOT0 - 2_000_000 + i * 90_000,
+      unbond_at_slot: Number(unbond),
+      slashed: Boolean(slashed),
+      attestations: Number(att),
+      last_attested_slot: slot - 4_000 * (i + 1),
+      active: !slashed && !unbond,
+      obligations_until: now + 9 * 86_400,
+      max_obligation_secs: i === 3 ? 14 * 86_400 : DEFAULT_MAX_OBLIGATION_SECS,
+    }));
+
+    // 1. An NBA game from ESPN's summary, still trading: 3 of 4 witnesses (tolerates 1 faulty).
+    // Trading closes at the scheduled tip-off; readings count from 2.5 hours after it.
+    const tipoff = Math.floor((now + 2 * 86_400) / 1800) * 1800;
+    const w1 = this.webMarket(
+      "espn-bos",
+      { ...espnTemplate({ sport: "basketball", league: "nba", event: "401705123", team: "BOS" }), observeAfter: tipoff + 9_000 },
+      [0, 1, 2, 3],
+      tipoff,
+      { b: 300 * U, bps: 5500, walk: 0.04, points: 34, seed: 41 },
+    );
+    this.notes.set(
+      w1.m.view.address,
+      "This market asks whether the team with the abbreviation BOS is marked as the winner of ESPN game 401705123 in ESPN's public game summary. " +
+        "Trading stops at the scheduled tip-off. It settles YES when 3 of the 4 listed witnesses sign that the summary, fetched after the game is marked completed, shows BOS with winner set to true; " +
+        "NO when 3 sign that it shows false. While the game is not marked completed the page does not count either way. If no readable evidence is posted within " +
+        "2 days after close, for example because the page changed shape, the market settles INVALID and every token pays half.",
+    );
+
+    // 2. An MLB game, 3 of 3 (every witness must sign): evidence posted three minutes ago, challenge window still open.
+    const w2 = this.webMarket("mlb-home", { ...mlbTemplate({ gamePk: "778412", side: "home" }), observeAfter: now - 3 * hour }, [0, 1, 2], now - 4 * hour, {
+      b: 250 * U,
+      bps: 5000,
+      walk: 0.05,
+      points: 28,
+      seed: 52,
+    });
+    {
+      const posted = now - 180;
+      const sightings = [0, 1, 2].map((i) => this.sighting(w2.rule.sources[0], i, posted - 40 + i * 6, "true", WEB_RESULT.holds));
+      w2.m.evidence = {
+        claim: "holds",
+        claim_outcome: "yes",
+        sightings,
+        evidence: [{ source: 0, sightings }],
+        complete: true,
+        challenge_source: null,
+        posted_by: KEEPER,
+        posted_slot: slot - 450,
+        posted_ts: posted,
+        challenged: false,
+        challenger: null,
+        challenged_ts: 0,
+        challenge_sightings: [],
+        settles: "yes",
+      };
+      w2.m.view.status = "observed";
+      w2.m.view.observation = { value: 1, publish_time: posted - 28, by: KEEPER, challenge_end_slot: slot - 450 + w2.m.view.challenge_slots };
+      this.pay(w2.m, [0, 1]);
+    }
+
+    // 2b. An MLB game read from two sources, MLB's Stats API and ESPN's summary, and both must
+    // agree (3 of 4 witnesses on each). MLB's readings are posted; ESPN's aren't yet, so the
+    // challenge window hasn't started and the market waits for the second source.
+    const start2 = now - 5 * hour;
+    const mlb2 = mlbTemplate({ gamePk: "778433", side: "away" });
+    const w2b = this.webMarket(
+      "mlb-espn-away",
+      { ...mlb2, sources: [...mlb2.sources, espnMlbSideSource({ event: "401816951", side: "away" })], sourcesNeeded: 2, observeAfter: start2 + 3 * hour },
+      [0, 1, 2, 3],
+      start2,
+      { b: 300 * U, bps: 4800, walk: 0.045, points: 32, seed: 58 },
+    );
+    {
+      const posted = now - 140;
+      const sightings = [0, 1, 3].map((i, j) => this.sighting(w2b.rule.sources[0], i, posted - 50 + j * 7, "true", WEB_RESULT.holds));
+      w2b.m.evidence = {
+        claim: "holds",
+        claim_outcome: "yes",
+        sightings,
+        evidence: [{ source: 0, sightings }],
+        complete: false,
+        challenge_source: null,
+        posted_by: KEEPER,
+        posted_slot: slot - 350,
+        posted_ts: posted,
+        challenged: false,
+        challenger: null,
+        challenged_ts: 0,
+        challenge_sightings: [],
+        settles: "waiting for more sources",
+      };
+      w2b.m.view.status = "observed";
+      // The program sets challenge_end_slot to u64::MAX until enough sources agree.
+      w2b.m.view.observation = { value: 1, publish_time: posted - 36, by: KEEPER, challenge_end_slot: Number("18446744073709551615") };
+      this.pay(w2b.m, [0, 1, 3]);
+    }
+    this.notes.set(
+      w2b.m.view.address,
+      "This market asks whether the away team won MLB game 778433, and it reads two sources: MLB's own Stats API and ESPN's game summary. " +
+        "It settles YES only when 3 of the 4 listed witnesses sign that each source, once it marks the game final, shows the away team as the winner. " +
+        "If 2 witnesses see the opposite on either source around the claim, or if ESPN never shows the result within 2 days after close, it settles INVALID and every token pays half.",
+    );
+
+    // 3. A NOAA station reading before a deadline, 3 of 4: claimed YES, then 2 (f + 1) witnesses
+    // saw the opposite around the claim, so it settles INVALID.
+    const w3 = this.webMarket("noaa-knyc", noaaTemplate({ station: "KNYC", cmp: "gte", celsius: "30" }), [0, 1, 2, 3], now - 2 * hour, {
+      b: 200 * U,
+      bps: 3500,
+      walk: 0.05,
+      drift: 0.004,
+      points: 30,
+      seed: 63,
+    });
+    {
+      const posted = now - 40 * 60;
+      const fetched = posted - 3 * hour;
+      const sightings = [0, 1, 3].map((i, j) => this.sighting(w3.rule.sources[0], i, fetched - 50 + j * 10, "30.6", WEB_RESULT.holds));
+      const ev: EvidenceView = {
+        claim: "holds",
+        claim_outcome: "yes",
+        sightings,
+        evidence: [{ source: 0, sightings }],
+        complete: true,
+        challenge_source: 0,
+        posted_by: KEEPER,
+        posted_slot: slot - 6000,
+        posted_ts: posted,
+        challenged: true,
+        challenger: key("challenger-1"),
+        challenged_ts: now - 34 * 60,
+        challenge_sightings: [2, 1].map((i, j) => this.sighting(w3.rule.sources[0], i, fetched - 20 + j * 30, "29.4", WEB_RESULT.does_not_hold)),
+        settles: "invalid",
+      };
+      w3.m.evidence = ev;
+      w3.m.view.status = "observed";
+      w3.m.view.observation = { value: 3, publish_time: fetched - 30, by: KEEPER, challenge_end_slot: slot - 6000 + w3.m.view.challenge_slots };
+      this.pay(w3.m, [0, 1, 2, 3]);
+    }
+
+    // 4. US debt to the penny on a date: settled YES, every witness paid. The demo wallet posted the evidence.
+    const date = new Date((now - 4 * 86_400) * 1000).toISOString().slice(0, 10);
+    const recordDay = Math.floor(Date.parse(`${date}T00:00:00Z`) / 1000);
+    const w4 = this.webMarket(
+      "treasury",
+      { ...treasuryTemplate({ date, cmp: "gte", dollars: "38000000000000" }), observeAfter: recordDay + 86_400 },
+      [0, 1, 2],
+      recordDay + 20 * hour,
+      { b: 400 * U, bps: 6000, walk: 0.03, drift: 0.003, points: 40, seed: 74, status: "settled", outcome: "yes", created_ts: now - 20 * 86_400 },
+    );
+    {
+      const posted = recordDay + 86_400 + 15 * hour;
+      const value = '"38214377951234.56"';
+      const sightings = [0, 1, 2].map((i) => this.sighting(w4.rule.sources[0], i, posted - 60 + i * 9, value, WEB_RESULT.holds));
+      w4.m.evidence = {
+        claim: "holds",
+        claim_outcome: "yes",
+        sightings,
+        evidence: [{ source: 0, sightings }],
+        complete: true,
+        challenge_source: null,
+        posted_by: DEMO_WALLET,
+        posted_slot: slot - 640_000,
+        posted_ts: posted,
+        challenged: false,
+        challenger: null,
+        challenged_ts: 0,
+        challenge_sightings: [],
+        settles: "yes",
+      };
+      w4.m.view.observation = { value: 1, publish_time: posted - 42, by: DEMO_WALLET, challenge_end_slot: slot - 638_500 };
+      this.pay(w4.m, [0, 1, 2]);
+    }
+
+    // 5. A retired question market: nobody decides it; after close it settles INVALID.
+    const qText = "Will the Solana Foundation announce the Perps and Prediction Markets hackathon winners before 15 January 2027?";
+    const qRule = { text: qText, source: "solana.org/news", proposal_bond: 20 * U, retired: true };
+    const q = this.make("q-winners", { version: 1, closeTs: now - 6 * hour, rule: { kind: "token_supply", mint: key("retired-question"), cmp: "gte", threshold: 0n } }, qRule, {
+      rule_kind: "question",
+      retired: true,
+      b: 200 * U,
+      bps: 5000,
+      walk: 0.05,
+      points: 36,
+      seed: 3,
+    });
+    // A retired market's event id comes from its question text (it can't be re-encoded: questions are no longer created).
+    q.view.event_id = bytesToHex(sha256(new TextEncoder().encode(qText)));
+    this.markets.set(q.view.address, q);
+
+    this.balances.set(w1.m.view.address, { yes: 40 * U, no: 0 });
+    this.balances.set(w4.m.view.address, { yes: 75 * U, no: 0 });
+    this.balances.set(q.view.address, { yes: 30 * U, no: 0 });
+
+    this.sourceList = [
+      ["api.fiscaldata.treasury.gov", 6, [18, 4, 0, 1], 0, 0],
+      ["statsapi.mlb.com", 4, [11, 3, 1, 0], 0, 0],
+      ["site.api.espn.com", 3, [9, 5, 0, 2], 0, 0],
+      ["api.weather.gov", 1, [6, 2, 2, 3], 1, 0],
+    ].map(([host, proofs, c, dis, ret], i) => ({
+      host: String(host),
+      account: pda.sourcePda(String(host)).toBase58(),
+      proofs: Number(proofs),
+      sightings: { holds: (c as number[])[0], does_not_hold: (c as number[])[1], malformed: (c as number[])[2], fetch_failed: (c as number[])[3] },
+      disagreements: Number(dis),
+      retractions: Number(ret),
+      first_seen_slot: SLOT0 - 1_800_000 + i * 120_000,
+      last_seen_slot: slot - 500 * (i + 1),
+    }));
+  }
+
+  private paid = new Map<string, Set<string>>();
+
+  async witnessPayments(m: MarketView): Promise<WitnessPaymentView[]> {
+    const paid = this.paid.get(m.address) ?? new Set<string>();
+    const market = new PublicKey(m.address);
+    return ((m.rule.witnesses as string[]) ?? []).map((w) => ({ address: w, receipt: pda.witnessPayReceiptPda(market, w).toBase58(), paid: paid.has(w) }));
+  }
+
+  async evidence(m: MarketView): Promise<EvidenceView | null> {
+    return structuredClone(this.markets.get(m.address)?.evidence ?? null);
+  }
+
+  async witnesses(): Promise<WitnessView[]> {
+    return structuredClone(this.witnessList);
+  }
+
+  async sources(): Promise<WebSourceView[]> {
+    return structuredClone(this.sourceList);
+  }
+
+  async explainer(address: string): Promise<ExplainerView | null> {
+    const text = this.notes.get(address);
+    return {
+      market: address,
+      note: text ? { description: text, sources: [], model: "demo fixture (no model was called)", created_ts: this.now() - 3600 } : null,
+      stale: false,
+      generating: false,
+      available: true,
+    };
   }
 
   private openBatch(m: MockMarket, orders: Array<Omit<OrderView, "index" | "state" | "amount" | "fee">>): BatchView {
@@ -355,6 +651,50 @@ export class MockSource implements DataSource {
     this.listeners.forEach((l) => l(msg));
   }
 
+  /** Bring the trade rows up to date with every batch's orders; stream the ones that changed. */
+  private syncTrades(stream = true) {
+    const slot = this.currentSlot();
+    for (const m of this.markets.values()) {
+      for (const b of m.batches) {
+        for (const o of b.orders) {
+          const filled = o.state === "filled" || (o.state === "claimed" && o.amount > 0);
+          const status: TradeView["status"] = o.state === "pending" ? "placed" : filled ? "filled" : "refunded";
+          const id = `${m.view.address}:${b.id}:${o.index}`;
+          const prev = this.tradeRows.get(id);
+          if (prev && prev.status === status && prev.amount === (status === "placed" ? null : filled ? o.amount : 0)) continue;
+          const t: TradeView = {
+            id,
+            market: m.view.address,
+            title: m.view.title,
+            kind: m.view.rule_kind,
+            batch_id: b.id,
+            index: o.index,
+            trader: o.owner,
+            side: o.side,
+            action: o.action,
+            shares: o.shares,
+            price: filled ? (o.side === "yes" ? b.price_yes : b.price_no) : null,
+            amount: status === "placed" ? null : filled ? o.amount : 0,
+            fee: status === "placed" ? null : filled ? o.fee : 0,
+            status,
+            slot: b.open_slot,
+            ts: this.now() - Math.round(((slot - b.open_slot) * 400) / 1000),
+            signature: bytesToHex(sha256(new TextEncoder().encode(id))).slice(0, 64),
+            updated_slot: status === "placed" ? b.open_slot : b.cleared_slot,
+          };
+          if (prev) t.ts = prev.ts;
+          this.tradeRows.set(id, t);
+          if (stream) this.emit({ type: "trade", market: t.market, slot: t.updated_slot, ts: t.ts, trade: t });
+        }
+      }
+    }
+  }
+
+  async trades(q: TradesQuery): Promise<TradesPage> {
+    this.syncTrades(false);
+    return pageOf([...this.tradeRows.values()], q, this.now(), this.currentSlot());
+  }
+
   private tick() {
     const slot = this.currentSlot();
     for (const m of this.markets.values()) {
@@ -372,7 +712,7 @@ export class MockSource implements DataSource {
         }
       }
       // Bots trade on the open SOL and fundraising markets now and then.
-      if (m.view.status === "trading" && !m.view.open_batch && this.rand() < 0.035 && m.view.rule_kind !== "token_supply") {
+      if (m.view.status === "trading" && m.view.close_ts > this.now() && !m.view.open_batch && this.rand() < 0.035 && m.view.rule_kind !== "token_supply") {
         const side = this.rand() < m.view.price_yes ? "yes" : "no";
         const shares = Math.round(10 + this.rand() * 80) * U;
         const p = side === "yes" ? m.view.price_yes : 1 - m.view.price_yes;
@@ -380,6 +720,7 @@ export class MockSource implements DataSource {
         this.emit({ type: "order_placed", market: m.view.address, slot });
       }
     }
+    this.syncTrades();
   }
 
   private deliver(m: MockMarket, o: OrderView) {
@@ -407,16 +748,17 @@ export class MockSource implements DataSource {
       o.fee = Number(f.fee);
       volume += o.amount;
     });
-    m.q = { ...m.q, qYes: m.q.qYes + clearing.dYes, qNo: m.q.qNo + clearing.dNo };
+    m.q = { ...m.q, qYes: m.q.qYes + Number(clearing.dYes), qNo: m.q.qNo + Number(clearing.dNo) };
     b.status = "cleared";
     b.cleared_slot = slot;
-    b.price_yes = clearing.dYes !== 0 || b.orders.some((o) => o.side === "yes") ? toFloat(clearing.priceYes) : null;
+    b.price_yes = clearing.dYes !== 0n || b.orders.some((o) => o.side === "yes") ? toFloat(clearing.priceYes) : null;
     b.price_no = b.orders.some((o) => o.side === "no") ? toFloat(clearing.priceNo) : null;
     const v = m.view;
     v.price_yes = priceYes(m.q);
     v.q_yes = String(Math.round(m.q.qYes));
     v.q_no = String(Math.round(m.q.qNo));
     v.volume += volume;
+    if (clearing.fills.some((f) => f.state === "filled") && (v.clear_budget ?? 0) > 0) v.clear_budget = Math.max(0, (v.clear_budget ?? 0) - (v.clear_reward ?? 0));
     v.trades += clearing.fills.filter((f) => f.state === "filled").length;
     v.next_to_clear = b.id + 1;
     v.open_batch = null;
@@ -436,7 +778,16 @@ export class MockSource implements DataSource {
   async getMarket(address: string): Promise<MarketDetail> {
     const m = this.markets.get(address);
     if (!m) throw new Error("No market at this address in the demo data.");
-    return { slot: this.currentSlot(), market: structuredClone(m.view), batches: structuredClone(m.batches) };
+    const market = structuredClone(m.view);
+    if (market.rule_kind === "web_proof") {
+      // The gateway's evidence view has no signatures; the page reads them with evidence().
+      const e = structuredClone(m.evidence ?? null);
+      e?.sightings.forEach((x) => delete x.signature);
+      e?.evidence?.forEach((g) => g.sightings.forEach((x) => delete x.signature));
+      e?.challenge_sightings.forEach((x) => delete x.signature);
+      market.evidence = e;
+    }
+    return { slot: this.currentSlot(), market, batches: structuredClone(m.batches) };
   }
 
   async history(address: string): Promise<HistoryPoint[]> {
@@ -493,9 +844,19 @@ export class MockSource implements DataSource {
     throw new Error("Demo mode does not build real transactions.");
   }
 
-  async faucet(owner: string): Promise<{ signature: string }> {
-    if (owner === DEMO_WALLET) this.usdc += 1000 * U;
-    return { signature: bytesToHex(sha256(new TextEncoder().encode(String(Date.now())))).slice(0, 64) };
+  private nextClaim = 0;
+
+  async faucet(owner: string): Promise<{ signature: string; next_claim_at?: number }> {
+    const now = Math.floor(Date.now() / 1000);
+    if (now < this.nextClaim) throw new Error(`one claim per wallet per hour: this wallet can claim again in ${Math.ceil((this.nextClaim - now) / 60)} minutes`);
+    if (owner === DEMO_WALLET) this.usdc += 100 * U;
+    this.nextClaim = now + 3600;
+    return { signature: bytesToHex(sha256(new TextEncoder().encode(String(Date.now())))).slice(0, 64), next_claim_at: this.nextClaim };
+  }
+
+  async faucetStatus(): Promise<FaucetStatus> {
+    const now = Math.floor(Date.now() / 1000);
+    return { enabled: true, symbol: "pUSDC", mint: MOCK_USDC, amount: 100 * U, every_secs: 3600, next_claim_at: now < this.nextClaim ? this.nextClaim : null, now };
   }
 
   /** Apply an action to the demo state (what the program would do once the transaction lands). */
@@ -504,11 +865,14 @@ export class MockSource implements DataSource {
     if (a.type === "create") {
       return { extra: { market: [...this.markets.keys()][0] } };
     }
+    if (a.type === "check_volume" || a.type === "open_price" || a.type === "open") return {};
     const m = this.markets.get(a.market.address);
     if (!m) throw new Error("Unknown demo market.");
     const v = m.view;
     switch (a.type) {
       case "order": {
+        if (this.now() >= marketTradingEnd(v)) throw new Error("Orders have stopped for this market.");
+        this.usdc -= v.order_fee ?? 0;
         let open = m.batches.find((b) => b.status === "open" && slot < b.close_slot);
         if (!open) open = this.openBatch(m, []);
         if (a.action === "buy") this.usdc -= Number(a.limit);
@@ -520,6 +884,7 @@ export class MockSource implements DataSource {
         open.orders.push({ index: open.orders.length, owner: a.owner, side: a.side, action: a.action, shares: Number(a.shares), limit: Number(a.limit), state: "pending", amount: 0, fee: 0 });
         v.open_batch = { id: open.id, close_slot: open.close_slot, orders: open.orders.length };
         this.emit({ type: "order_placed", market: v.address, slot });
+        this.syncTrades();
         return { extra: { batch_id: open.id } };
       }
       case "claim": {
@@ -550,52 +915,18 @@ export class MockSource implements DataSource {
         this.balances.set(v.address, { yes: 0, no: 0 });
         return { extra: { paid } };
       }
-      case "bond": {
-        this.usdc -= Number(a.amount);
-        const q = v.question!;
-        q.dispute_round = a.round;
-        q.proposed_outcome = a.choice;
-        q.current_bond = Number(a.amount);
-        if (a.round >= 2) {
-          v.status = "voting";
-          q.vote_commit_end_slot = slot + v.challenge_slots;
-          q.vote_reveal_end_slot = q.vote_commit_end_slot + v.challenge_slots;
-        } else {
-          v.status = "proposed";
-          q.challenge_end_slot = slot + v.challenge_slots;
-        }
-        this.emit({ type: "market", market: v.address, slot });
-        return {};
-      }
-      case "commit": {
-        this.usdc -= Number(a.stake);
-        v.question!.total_stake += Number(a.stake);
-        this.emit({ type: "market", market: v.address, slot });
-        return {};
-      }
-      case "reveal": {
-        return {};
-      }
-      case "claimBond":
-      case "claimVote": {
-        const s = this.stakeFixtures.get(v.address);
-        const pay = s ? stakePayouts(v, s) : null;
-        if (s && pay) {
-          if (a.type === "claimBond") {
-            const b = s.bonds.find((x) => x.round === a.round);
-            if (b && !b.claimed) {
-              this.usdc += pay.bonds.get(b.round) ?? 0;
-              b.claimed = true;
-            }
-          } else if (s.vote && !s.vote.claimed) {
-            this.usdc += pay.vote;
-            s.vote.claimed = true;
-          }
-        }
+      case "settle": {
+        const e = m.evidence;
+        if (v.rule_kind === "web_proof" && e) {
+          // Too few sources by close + grace settles INVALID too (resolve::settle).
+          v.outcome = e.challenged || e.complete === false ? "invalid" : e.claim_outcome;
+        } else if (v.rule_kind === "web_proof" || v.rule_kind === "question") v.outcome = "invalid";
+        else if (!v.observation) v.outcome = "invalid";
+        v.status = "settled";
+        this.emit({ type: "settled", market: v.address, slot });
         return {};
       }
       case "observe":
-      case "settle":
         return {};
     }
   }

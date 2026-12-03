@@ -7,7 +7,7 @@
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { fetchSwig, Swig } from "@swig-wallet/classic";
 import { ChainSource } from "../../src/lib/chain";
-import { LocalQuote, sharesForBudget } from "../../src/lib/clearing";
+import { LocalQuote, minShares, sharesForBudget } from "../../src/lib/clearing";
 import { PROGRAM_ID } from "../../src/lib/constants";
 import { MandateView, predicantOnly, readMandates, roleForAgent, walletAddressOf, wrapForAgent } from "../../src/lib/mandate";
 import { lmsrState, pendingOrders } from "../../src/lib/orderplan";
@@ -55,11 +55,15 @@ export function fmt(base: bigint, decimals = 6): string {
   return `${s} USDC`;
 }
 
-/** A budget order quoted locally, with the same clearing code the program runs. */
+/** A budget order quoted locally, with the same clearing code the program runs (placement fee included in the budget). */
 export function planBuy(m: MarketView, detail: { batches: Parameters<typeof pendingOrders>[1] }, slot: number, side: "yes" | "no", budget: bigint, slippageBps: number): { batchId: number; quote: LocalQuote } {
   const pend = pendingOrders(m, detail.batches, slot);
-  const quote = sharesForBudget(lmsrState(m), pend.orders, m.fee_bps, side, budget, slippageBps);
+  // The budget covers the placement fee too (paid whether the order fills or not).
+  const orderFee = BigInt(m.order_fee ?? 0);
+  if (budget <= orderFee) throw new Error("The budget doesn't cover the market's placement fee.");
+  const quote = sharesForBudget(lmsrState(m), pend.orders, m.fee_bps, side, budget - orderFee, slippageBps);
   if (!quote) throw new Error("No fill is possible at that size in the open batch.");
+  if (quote.shares < minShares(m.collateral_decimals ?? 6)) throw new Error("That budget buys less than one share, the smallest order the program accepts.");
   return { batchId: pend.batchId, quote };
 }
 

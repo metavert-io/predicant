@@ -18,11 +18,14 @@ or builds transactions for people to sign.
           ┌────────────────┴────────────────┐
           │      Predicant program           │
           │  markets · batches · LMSR ·      │
-          │  settlement · bonds · votes      │
+          │  settlement · witness registry   │
           └───────┬───────────────┬─────────┘
                   │               │
          Pyth receiver       SPL Token programs
        (verified prices)   (collateral, YES/NO tokens)
+
+   witnesses (anyone can run one): fetch a public URL, apply the
+   market's check, sign what they saw; keepers post the signatures
 ```
 
 ## Markets
@@ -32,9 +35,10 @@ A market is created from two things:
 - **The event** (`EventSpec`): a rule and a close time. Its SHA-256 hash is the
   **event id**. Two markets on the same event share an id, whoever created them,
   so clients and other venues can tell they are the same question.
-- **Parameters** chosen by the creator: liquidity `b`, opening price, fee,
-  batch length, challenge window, keeper bounty and, for questions in words,
-  a cap on the vault.
+- **Parameters** chosen by the creator: liquidity `b`, opening price, fee
+  rate, batch length (≥ 5 slots), challenge window, keeper bounty, an optional
+  vault cap, and for web markets a witness fee; plus a placement fee per order
+  (at least 0.01 of a six-decimal token) and a clearing reward with its reserve.
 
 The rule can't change after creation, and the plain-English description is
 generated from it, never typed by a person, so the words can't say something
@@ -42,14 +46,15 @@ the rule doesn't do.
 
 | Rule | Decided by |
 |---|---|
-| `PythPrice` | The first Pyth reading published at or after close, verified on-chain by the Pyth receiver program. An earlier reading can replace a later one during the challenge window. Readings with a wide confidence band are refused. |
-| `TokenBalance` | The balance of a named SPL token account, read on-chain at or after close. |
-| `TokenSupply` | The supply of a named SPL mint, read on-chain at or after close. |
-| `Question` | Words. A bonded proposal stands unless disputed; each dispute doubles the bond; after two disputes a staked commit–reveal vote decides (INVALID is a choice). |
+| `PythPrice` | A token that trades on Solana (its mint), priced by a Pyth feed. Three questions about the price at close: above/below a level, a move of at least ±X% from the opening price, or within a range [low, high). Decided by the median of three Pyth readings, each the feed's first update at or after close, close + 30 s and close + 60 s, verified on-chain by the Pyth receiver program. A reading whose previous update was before its time is final at once; otherwise an earlier update can replace it during that reading's own challenge window, which never restarts. The feed must be paired with the mint in the program's `PRICE_FEEDS` table. Readings with a wide confidence band are refused. Before opening, the market's witnesses must show the token trades at least $50M a day and that its price agrees with Pyth (see below). |
+| `WebProof` | Public web data (JSON or page text) from 1–3 listed sources, each with its own check, read by the market's listed witnesses: n witnesses tolerating f faulty ones (n ≥ 3f + 1). A claim needs n − f signed readings on each of `sources_needed` sources (posted source by source; the challenge window starts once enough agree); f + 1 opposite readings on any listed source in the challenge window settle INVALID (see below for what each mode accepts). The creator vouches for the sources' independence; the market shows every source, its check and its on-chain record. |
+| `TokenBalance`, `TokenSupply` | Retired for new markets: a balance or supply can be staged around the reading inside one bundle. |
+| `Question` | Retired: markets decided by votes. Existing ones settle INVALID. |
 
 Outcome tokens are Token-2022 mints owned by the market, with on-chain metadata
-naming the event id. Collateral is any classic SPL token mint (USDC on mainnet,
-a test mint on devnet).
+naming the event id. Collateral is chosen by the market's creator: any classic SPL token mint (USDC on mainnet,
+a test mint on devnet). The reference app creates markets in USDC and warns when a market's collateral
+isn't a known dollar stablecoin.
 
 ## Pricing: LMSR with a known worst case
 
@@ -69,63 +74,125 @@ with a solvency check against the real token supplies:
 ## Fair batches
 
 Orders don't trade one by one. Each market collects orders for `batch_slots`
-slots (2 s at 10 slots), and then anyone may clear the batch. Clearing:
+slots (at least 5, about 2 s), and then anyone may clear the batch. Clearing:
 
-1. Nets every YES order (buys minus sells) and every NO order.
-2. Splits the batch's LMSR cost between the YES group and the NO group by
-   their **Shapley values**. The YES group pays the average of what it would
-   pay going first and going second. Because LMSR cost depends only on the
-   start and end states, the two shares add up exactly to the batch's cost.
-3. Gives everyone in a group the same price per share. Buyers pay
-   `ceil(shares · p)` and sellers receive `floor(shares · p)`, so the market
-   always collects at least what the curve charges.
+1. Nets every YES order (buys minus sells) and every NO order: d_yes, d_no.
+2. Prices the whole batch at **one price**: YES at p and NO at 1 − p, where p is
+   the average YES price along the net move d_yes − d_no. Because adding equal
+   YES and NO shares to an LMSR costs exactly that many collateral units, the
+   batch still pays exactly `C(q + d) − C(q)`, and selling a complete set into a
+   batch can never pay more than the 1 it cost to mint.
+3. Gives everyone on a side the same price per share, rounded against the
+   trader (up for net buyers, down for net sellers).
 4. Leaves out orders whose limits can't be met. **The program decides this, not
-   whoever clears.** Within a group, the loosest limits always fill first, so a
-   binary search finds the fewest strictest orders to drop.
+   whoever clears, and not arrival order.** It takes the violating groups in a
+   fixed order (YES buys, YES sells, NO buys, NO sells); within a group the
+   loosest limits fill first, orders with equal limits are kept or dropped
+   together, and a binary search finds the fewest strictest orders to drop.
+   Then it puts back whatever fits, trying each group's left-out tiers from the
+   loosest down, so an order too big to fill at the price its own size creates
+   can't keep a smaller, fillable one out.
+5. Stays within a fixed budget of 26 price evaluations, so every batch clears
+   inside one transaction's compute limit (an order is at most 10⁹ base units
+   of shares, which keeps each evaluation's cost bounded; bigger trades are
+   several orders). If the search runs out before it settles on a set, every
+   order is refunded; if putting orders back runs out, the set found so far
+   stands. The worst batches measured use about 1.25M of the 1.4M units.
 
-Arriving first, last or faster gives no advantage, and nobody can reorder,
-sandwich or censor orders inside a batch. A full batch of 32 orders that all
-fail clears in about 645k compute units, under half of Solana's limit.
+Every order pays a small non-refundable placement fee (at least 0.01), burned at
+clearing, so filling a batch's 32 places with orders that can never fill isn't
+free. Orders stop at `trading_end` (`state::trading_end`, shown in the API): the
+end of trading minus a 15 s halt and one batch length, assumed at 0.5 s a slot,
+so no batch straddles it. Trading ends at close, or for a `FinalResult` web
+market at `observe_after` if earlier, since from then the result may already be
+published. A batch still collecting when the deciding evidence or reading was
+fetched is refunded whole, so nobody can trade on a result already seen; for web
+evidence that moment is the (f + 1)-th earliest fetch of the claim's readings
+(`supported_fetch_time`), so one faulty witness can't backdate it. A batch nobody
+clears within 1,500 slots (about five minutes) of closing can be cleared by
+anyone with every order refunded, so a market can never be stuck.
+
+The vault cap counts what the market's own instructions put in the vault
+(`vault_tracked`, market version 2), not the vault's token balance, so tokens
+sent straight to the vault can't fill the cap and stop trading.
 
 `clearing.rs` is pure Rust shared by the program, the SDK and the gateway. A
 quote from the API is computed by the same code that will clear the order.
 
 ## Settlement
 
-There is no admin key, no oracle committee and no resolver role.
+There is no admin key, no oracle committee, no vote and no resolver role.
 
-- **Price markets.** Anyone may post a Pyth `PriceUpdateV2` account. The
-  program checks:
-  - the receiver program owns it and it is fully verified;
-  - the feed id and exponent match the rule;
-  - it was published after close and inside the window;
-  - its confidence is within bounds.
-  An earlier valid reading replaces a later one while the challenge window is
-  open. The poster of the deciding reading earns the creator's keeper bounty.
-  If no reading arrives, the market settles INVALID (every token redeems for
-  half), but only after a grace period, so an in-time reading can always be
-  posted first.
-- **On-chain-state markets.** The first reading after close is final. The
-  observation must be the only non-compute-budget instruction in its
-  transaction and must be top-level (checked through the instructions sysvar and
-  stack height), so the observer can't move the value and read it in one
-  transaction. A closed account reads as zero. These markets suit accounts the
-  observer doesn't control, such as escrow or fundraising accounts; anyone
-  able to move the balance between transactions can still influence the result.
-- **Questions.** Proposal, doubling disputes, then a staked commit–reveal vote.
-  Losing bonds and stakes pay the winners. On a tie, or when nobody bonded the
-  result, everything is returned. A Question market's vault is capped at 25×
-  its proposal bond, so the value at stake stays within what disputes can
-  defend.
+- **Price markets.** A price market takes three readings, at close, +30 s and
+  +60 s (`observe_pyth(slot_index)`, stored in a `PriceReadings` account,
+  seeds `["readings", market]`), and settles on their median. Anyone may post
+  a Pyth `PriceUpdateV2` account for a reading. The program checks that the
+  receiver program owns it and it is fully verified, that the feed id and
+  exponent match, that it was published at or after the reading's time and
+  inside the window (`max_delay_secs` ≥ 90), and that its confidence is
+  within bounds. One update may fill several readings. The poster of the
+  median reading earns the keeper bounty. If a reading never arrives, the
+  market settles INVALID (every token redeems for half), but only after a
+  grace period, so an in-time reading can always be posted first.
+- **Qualifying a price market.** A program can't see trading volume, so before a
+  price market opens, n − f of its listed witnesses (n ≥ 3f + 1) show, from a source
+  the program fixes (CoinGecko's price endpoint for the mint) and readings fetched in
+  the last 10 minutes, that the token's 24-hour volume is at least
+  `MIN_DAILY_VOLUME_USD` ($50M, a program constant) (`check_volume`). Then the same
+  witnesses read the token's price, each within 2% of a verified Pyth reading at most
+  a minute old, which becomes the market's opening price (`record_open_price`), a
+  plausibility check; move markets are measured from it. The feed itself is tied to
+  the token by the program's `PRICE_FEEDS` table, checked at creation. `open_market`
+  refuses until both are done (the volume reading at most 10 minutes old).
+- **Web-proof markets.** The creator lists 1–5 registered witnesses and the
+  claim threshold k = n − f, with n ≥ 3f + 1 (1–3 witnesses must all sign; 4
+  or 5 tolerate one faulty witness).
+  - *Witnesses* stake SOL, prove they hold their key, and set a horizon: no
+    market can tie up their stake further ahead than they allow. A witness
+    that signs two different statements about the same URL, check and second
+    can be slashed by anyone (half to the reporter, half burned).
+  - *Evidence:* anyone posts exactly n − f readings of one result, each signed
+    by a listed witness about its own fetch, inside the window the rule's mode
+    allows (`FinalResult`: any time from `observe_after` (required, after the
+    market opens) to close + grace, the page must pass its guard or marker;
+    `BeforeDeadline`: YES fetched before close, NO fetched after close + max_age,
+    with grace ≥ max_age + 5 minutes). Trading stops.
+  - *Challenge* (`web::challenge_window`): during the challenge window (at
+    least 600 slots), f + 1 listed witnesses' opposite readings settle the
+    market INVALID. Which readings count depends on the question:
+    `FinalResult` claims are contradicted by readings fetched from 60 s before
+    the claim's first reading to 60 s after the claim was posted;
+    `BeforeDeadline` NO claims by readings that saw the check hold before close;
+    a `BeforeDeadline` YES can't be challenged (`NotChallengeable`) and settles
+    at once, since a later or lagging reading doesn't make an earlier sighting
+    untrue. At least one of the f + 1 is honest if at most f are faulty, so the
+    claim is genuinely in doubt; nobody forfeits anything.
+  - *Witness pay:* the creator funds n × witness fee at opening; each listed
+    witness is paid once for a timely signed reading of any result (a failed
+    fetch included), submitted by anyone, to its operator.
+  - *Source records:* one account per host counts sightings, disagreements and
+    retractions, moved only by evidence from panels with f ≥ 1. A retraction
+    (`report_retraction`) needs f + 1 listed witnesses who later read the
+    opposite on a source that was in a settled-YES final-result claim, counted
+    once per market and source.
+- **Retired types.** Token-state and question markets can't be created; any
+  existing ones still settle.
+
+**The trust assumption is explicit:** a web-proof market is correct if at
+most f of its n listed witnesses are faulty and the source publishes the
+truth. The creator chooses the witnesses; the market page shows them, their
+operators and f.
 
 ## Keepers
 
-Clearing batches, delivering orders, posting readings, settling and paying out
-bonds and votes are all permissionless. `predicant keeper` does all of it and
-earns:
+Clearing batches, delivering orders, posting readings and evidence,
+challenging, paying witnesses and settling are all permissionless.
+`predicant keeper` does all of it and earns:
 
-- 20% of each batch's fees;
-- the keeper bounty, which goes to whoever posts the deciding reading.
+- 20% of each batch's trading fees, plus the market's clearing reward for a
+  batch with a fill, while its reserve lasts;
+- the keeper bounty, which goes to whoever posts the deciding reading or the
+  challenge that showed it in doubt.
 
 Anyone can run a keeper. If nobody does, users can do every step themselves.
 
@@ -184,6 +251,58 @@ and needs to know nothing about it.
 The web app's Agents page creates the wallet, funds it, gives and stops budgets; `web/tools/agent`
 is the agent's side. A LiteSVM test runs both programs end to end (`web/README.md`).
 
+## Devnet test apparatus: the agent swarm
+
+The public devnet deployment runs thirty procedural test agents (`web/tools/agent/swarm`). They
+use no language model. They exist so the devnet site has live activity and so the agent path is
+exercised all the time: every order goes through the same steps an outside AI agent's order does.
+The swarm is test equipment. It runs only on devnet, and it is not part of the protocol.
+
+- **The path.** An agent asks the gateway's MCP server for markets (`find_markets`), prices
+  (`live_prices`) and its holdings (`positions`), and for an unsigned order (`build_order`, owner =
+  its Swig wallet). The agent tool's own code keeps the `place_order` instruction, wraps it under
+  the agent's mandate and signs with the agent key, which pays the fee. The keeper claims fills as
+  it does for everyone.
+- **Pacing.** One clock for the whole swarm ticks every 5-10 s (about 480 orders an hour in all).
+  Each tick picks one agent, weighted by its activity level and by whether it is in a session:
+  10-60 minute sessions that start at random inside the agent's local active hours. Busy agents
+  trade every minute or two while in a session; quiet ones a few times a day.
+- **Personas** (`personas.ts`). Longshot hunters, favourite grinders, value traders (Kelly-fraction
+  sizing, 3-8 point edges), momentum and contrarian traders, sports fans who overrate their teams,
+  weather watchers, crypto traders and casual traders. Each agent's view of a market is a shared fair
+  value plus its own bias and noise, so agents disagree. Stakes are lognormal, and each market is
+  capped at 15% of the agent's bankroll.
+- **Fair values** (`fairvalue.ts`), cached and shared by every agent: price markets use the same
+  lognormal model as the CLI's market maker; `api.weather.gov` markets use the NWS hourly forecast
+  for the station; `site.api.espn.com` markets use ESPN's odds (moneyline with the vig removed),
+  live win probability during games, the matchup predictor, then team records. Markets with other
+  rules are traded only by momentum and casual agents, with small stakes.
+- **Exits.** A mandate lets an agent buy only, because selling moves outcome tokens and Swig refuses
+  that (the LiteSVM test checks this). An agent takes profit or cuts a loss by buying the same number
+  of shares on the other side: a YES + NO pair always pays 1, so this fixes the result just as a sale
+  would. The owner key then turns pairs back into pUSDC and redeems settled markets, as a person
+  would on the Portfolio page.
+- **Keys and money.** Every key comes from one secret, `SWARM_SEED`: a treasury key, and for each
+  agent an agent key, a P-256 owner key standing in for a person's passkey, and its Swig wallet. The
+  owner key gives each agent a mandate (150 pUSDC, a SOL allowance for batch rent, a one-week window),
+  and replaces it or extends it when the budget, the allowance or the window runs low. Wallets
+  claim pUSDC from the gateway's faucet. The treasury pays for setup and tops agent keys up with SOL;
+  it asks devnet's faucet for SOL when low and logs its address and balance so a person can send more.
+- **Counted as ours.** At start the container writes every swarm address (`swarm addresses`) into
+  the gateway's known-keys file, so `/v1/stats` reports the swarm's activity under "ours", apart
+  from everyone else's.
+- **Devnet only.** The swarm refuses to start unless the RPC's genesis hash is devnet's and the
+  gateway reports `cluster: devnet`. The container starts it only when `SWARM_SEED` is set; setting
+  `SWARM_ENABLE=0` (or removing the seed) and restarting turns it off.
+
+```sh
+cd web
+npm run swarm -- addresses              # SWARM_SEED in the environment; prints public addresses only
+npm run swarm -- setup --dry-run        # what setup would do (wallets, mandates, funding)
+npm run swarm -- run --dry-run          # decide and build orders through the gateway; send nothing
+npm run swarm -- status --json          # balances, mandates, last trades
+```
+
 ## Solana features used
 
 | Feature | Where |
@@ -192,18 +311,26 @@ is the agent's side. A LiteSVM test runs both programs end to end (`web/README.m
 | 200 ms slots | Batch windows are counted in slots (10 slots ≈ 2 s). |
 | Token-2022 metadata | YES/NO tokens carry their own on-chain metadata, with no extra metadata program. |
 | Pyth pull oracle (receiver program) | Verified price readings, checked on-chain. |
-| Instructions sysvar and stack height | On-chain-state observations must be alone in their transaction. |
+| `secp256k1_recover` syscall | Verifies witness signatures (Ethereum-style addresses). |
 | Anchor 1.x | Program and IDL. LiteSVM runs every test against the compiled program. |
 | x402 V2 | Paid bulk data for agents, settled in USDC on Solana. |
 | secp256r1 precompile (passkeys) and Swig | Agent budgets owned by a passkey and enforced on-chain. |
 
 ## Known limits
 
-- **Unaudited.** This is a hackathon build. Use devnet.
+- **Unaudited research prototype.** Use devnet.
+- **Witnesses are a trust assumption.** More than f faulty witnesses can sign a
+  false claim or void a market; signed fetch times are the witness's own
+  assertion. On devnet the demo witnesses are run by one operator on one
+  server.
+- **INVALID pays half.** Anyone holding cheap losing tokens gains if a market
+  goes INVALID; the market page says so.
+- **Visible order flow.** Pending orders are public until their batch clears;
+  someone can join the same batch and exit in the next one. Batches remove
+  speed advantages, not information advantages; commit-reveal or encrypted
+  orders are future work.
 - **Pyth sponsored feeds.** On devnet only SOL/USD's sponsored account updates
   continuously; other feeds need a reading posted through Pyth's pull flow.
-- **Question markets** rely on bonded participants and voters showing up. The
-  vault cap bounds what can be at stake.
 - **Upgrade authority.** The devnet deployment keeps it during the hackathon.
   The plan is to remove it (`solana program set-upgrade-authority --final`)
   once the code is reviewed, after which nobody can change the program.

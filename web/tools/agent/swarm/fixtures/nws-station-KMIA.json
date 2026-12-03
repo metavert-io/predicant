@@ -1,0 +1,14 @@
+{
+ "id": "https://api.weather.gov/stations/KMIA",
+ "geometry": {
+  "type": "Point",
+  "coordinates": [
+   -80.31639,
+   25.79056
+  ]
+ },
+ "properties": {
+  "stationIdentifier": "KMIA",
+  "name": "Miami, Miami International Airport"
+ }
+}

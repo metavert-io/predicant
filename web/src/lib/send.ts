@@ -7,6 +7,7 @@
  */
 import { Connection, SendTransactionError, Transaction } from "@solana/web3.js";
 import idl from "../idl/predicant.json";
+import { CASH } from "./cash";
 
 export interface Signer {
   publicKey: { toBase58(): string };
@@ -150,7 +151,7 @@ export async function friendlyError(err: unknown, connection?: Connection): Prom
     if (msg) return `${msg}.`;
   }
   if (/User rejected|rejected the request/i.test(text)) return "You declined the request in your wallet.";
-  if (/insufficient (funds|lamports)|0x1\b/i.test(text)) return "Not enough balance for this. Get test USDC or devnet SOL first.";
+  if (/insufficient (funds|lamports)|0x1\b/i.test(text)) return `Not enough balance for this. Get ${CASH} or devnet SOL on the Faucet page first.`;
   if (/AccountNotFound|could not find account/i.test(text)) return "Your wallet has no devnet SOL for fees yet.";
   if (/Blockhash not found|block height exceeded/i.test(text)) return "The network moved on before the transaction landed. Please try again.";
   return text.split("\n")[0].slice(0, 220);

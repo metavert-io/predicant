@@ -43,20 +43,94 @@ pub fn document() -> Value {
             "/v1/quote": get("Quote an order with the program's own clearing code", json!([q("market", "string"), q("side", "string"), q("action", "string"), q("shares", "integer"), q("budget", "integer")])),
             "/v1/positions/{owner}": get("Holdings, unclaimed orders and redeemable winnings", json!([path_param("owner")])),
             "/v1/feeds": get("Live Pyth prices", json!([])),
-            "/v1/tx/create-market": post("Create and fund a market", &["creator", "rule", "close_ts"], json!({"creator": s, "rule": {"type": "object"}, "close_ts": i, "params": {"type": "object"}, "collateral_mint": s})),
-            "/v1/tx/order": post("Place an order in the open batch", &["owner", "market", "side"], json!({"owner": s, "market": s, "side": {"enum": ["yes", "no"]}, "action": {"enum": ["buy", "sell"]}, "shares": i, "budget": i, "limit": i, "slippage_bps": i})),
+            "/v1/trades": {"get": {
+                "summary": "Recent trades, newest first: one row per order, placed then filled or refunded",
+                "description": "Rows appear when an order is placed (status placed) and change when its batch clears (filled at the batch's price for its side, or refunded when left out) and when it is delivered (exact amount and fee). The same rows arrive live as `trade` messages on /v1/stream. Rebuilt from the chain when the gateway starts.",
+                "parameters": [
+                    {"name": "limit", "in": "query", "required": false, "schema": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200}},
+                    {"name": "before", "in": "query", "required": false, "schema": s, "description": "Cursor: the `next` value of the previous page (a trade id)"},
+                    {"name": "market", "in": "query", "required": false, "schema": s, "description": "Only this market"}
+                ],
+                "responses": {
+                    "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {
+                        "slot": i, "now": i,
+                        "trades": {"type": "array", "items": {"$ref": "#/components/schemas/Trade"}},
+                        "next": {"type": ["string", "null"], "description": "Cursor for the next (older) page; null at the end"},
+                        "summary": {"type": "object", "properties": {"trades_1h": i, "volume_24h": i, "traders_24h": i}}
+                    }}}}},
+                    "400": {"description": "Unknown cursor or bad market address"}
+                }
+            }},
+            "/v1/markets/{address}/explainer": {
+                "get": {"summary": "Neutral plain-language description of a market (AI-written, decides nothing), if one was written", "parameters": [path_param("address")], "responses": {"200": {"description": "OK", "content": {"application/json": {}}}}},
+                "post": {"summary": "Ask for the description to be written (needs a gateway with an AI key)", "parameters": [path_param("address")], "responses": {"200": {"description": "Already up to date"}, "202": {"description": "Being written"}, "501": {"description": "No AI configured"}}}
+            },
+            "/v1/witnesses": get("Registered web witnesses", json!([])),
+            "/v1/witnesses/{address}": get("One witness by its 0x address", json!([path_param("address")])),
+            "/v1/sources": get("Integrity records of web sources (one per host)", json!([])),
+            "/v1/sources/{host}": get("One web source's integrity record", json!([path_param("host")])),
+            "/v1/stats": {"get": {
+                "summary": "Pilot metrics, split into the gateway's known demo/bot/operator keys (ours) and everyone else (others)",
+                "description": "Market lifecycles and INVALID rate, close-to-settlement and close-to-first-payout times, challenges and disputes, batch fills and refunds by reason, execution cost against the price before each batch, witness readings, FETCH_FAILED share and reading-to-post latency, and per-host source success rates. Computed from indexed program events and cached accounts. Known keys come from PREDICANT_KNOWN_KEYS / PREDICANT_KNOWN_KEYS_FILE (default none).",
+                "parameters": [],
+                "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stats"}}}}}
+            }},
+            "/v1/tx/create-market": post("Create and fund a market", &["creator", "rule", "close_ts"], json!({"creator": s, "rule": {"type": "object", "description": "{kind: pyth_price | web_proof, ...} (token_balance and token_supply are retired); pyth_price takes feed (SOL/USD | BTC/USD) or feed_id, mint (optional, defaults to the feed's token), test ({type: level, cmp, level} | {type: move, bps} | {type: range, low, high}; prices as decimal text), witnesses, threshold, max_conf_bps, max_delay_secs, and returns only the create transaction (then check-volume, open-price, open); web_proof takes url, check (the shape rule.check has in a MarketView: text_contains needs marker; json needs guard when mode is final_result), witnesses (0x addresses), threshold, max_age_secs, grace_secs, mode (final_result | before_deadline), observe_after"}, "close_ts": i, "params": {"type": "object", "description": "b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee"}, "collateral_mint": s})),
+            "/v1/tx/check-volume": post("Price markets, step 2 of 4: the gateway asks the market's witnesses for the token's 24-hour volume and returns a check_volume transaction with n − f readings showing at least $50M", &["submitter", "market"], json!({"submitter": s, "market": s})),
+            "/v1/tx/open-price": post("Price markets, step 3 of 4: witnesses' prices and a fresh Pyth reading; returns a record_open_price transaction (send at once: the reading must be ≤ 60 s old when it lands)", &["submitter", "market"], json!({"submitter": s, "market": s, "price_update": s})),
+            "/v1/tx/open": post("Open a created market (price markets: step 4 of 4, within 10 minutes of the checks); the creator signs and funds it", &["submitter", "market"], json!({"submitter": {"type": "string", "description": "The market's creator"}, "market": s})),
+            "/v1/tx/order": post("Place an order in the open batch", &["owner", "market", "side"], json!({"owner": s, "market": s, "side": {"enum": ["yes", "no"]}, "action": {"enum": ["buy", "sell"]}, "shares": i, "budget": {"type": "integer", "description": "Total to spend on a buy, the market's placement fee (order_fee) included"}, "limit": i, "slippage_bps": i})),
             "/v1/tx/claim": post("Deliver a cleared order", &["payer", "market", "batch_id", "index"], json!({"payer": s, "market": s, "batch_id": i, "index": i})),
             "/v1/tx/sets": post("Mint or redeem complete sets", &["owner", "market", "amount", "mint"], json!({"owner": s, "market": s, "amount": i, "mint": {"type": "boolean"}})),
             "/v1/tx/observe": post("Post the deciding reading", &["observer", "market"], json!({"observer": s, "market": s, "price_update": s})),
             "/v1/tx/settle": post("Settle a market", &["settler", "market"], json!({"settler": s, "market": s})),
             "/v1/tx/redeem": post("Redeem all holdings in a settled market", &["owner", "market"], json!({"owner": s, "market": s})),
-            "/v1/tx/bond": post("Propose or dispute a question market's outcome", &["poster", "market", "choice"], json!({"poster": s, "market": s, "choice": {"enum": ["yes", "no", "invalid"]}})),
-            "/v1/faucet": {"post": {"summary": "Devnet only: receive 1,000 test USDC", "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"owner": s}}}}}, "responses": {"200": {"description": "Sent"}}}},
+            "/v1/faucet": {"post": {"summary": "Devnet only: receive 100 pUSDC (Predicant's devnet test dollar), once per wallet per hour", "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"owner": s}}}}}, "responses": {"200": {"description": "Sent"}, "429": {"description": "This wallet claimed within the last hour"}}}},
+            "/v1/pnl/{owner}": {"get": {"summary": "A wallet's gain or loss: value of shares held now plus collateral received, minus collateral spent (base units)", "parameters": [{"name": "owner", "in": "path", "required": true, "schema": s}], "responses": {"200": {"description": "value, cost, received, pnl, pnl_pct, markets[]"}}}},
+            "/v1/faucet/{owner}": {"get": {"summary": "The faucet's terms and when this wallet may claim next", "parameters": [{"name": "owner", "in": "path", "required": true, "schema": s}], "responses": {"200": {"description": "enabled, symbol, mint, amount, every_secs, next_claim_at (null = now), now"}}}},
             "/v1/premium/history/{address}": {"get": {"summary": "Paid (x402 V2): full fill-by-fill history", "parameters": [path_param("address")], "responses": {"200": {"description": "History"}, "402": {"description": "Payment required; see the PAYMENT-REQUIRED header"}}}},
-            "/v1/stream": {"get": {"summary": "WebSocket stream of market changes and program events", "responses": {"101": {"description": "Switching protocols"}}}},
+            "/v1/stream": {"get": {"summary": "WebSocket stream of market changes, program events and trade rows ({type: trade, market, slot, ts, trade: Trade})", "responses": {"101": {"description": "Switching protocols"}}}},
             "/mcp": {"post": {"summary": "Model Context Protocol endpoint for AI agents (JSON-RPC)", "responses": {"200": {"description": "JSON-RPC response"}}}}
         },
-        "components": {"schemas": {"Unsigned": {"type": "object", "properties": {
+        "components": {"schemas": {
+            "Trade": {"type": "object", "properties": {
+                "id": {"type": "string", "description": "market:batch_id:index"},
+                "market": s, "title": {"type": ["string", "null"]}, "kind": {"type": ["string", "null"], "description": "The market's rule kind"},
+                "batch_id": i, "index": i, "trader": {"type": "string", "description": "The order's owner"},
+                "side": {"enum": ["yes", "no"]}, "action": {"enum": ["buy", "sell"]}, "shares": i,
+                "price": {"type": ["number", "null"], "description": "Per share, the batch's price for this side (filled only)"},
+                "amount": {"type": ["integer", "null"], "description": "Collateral paid (buy) or received before fee (sell); 0 when refunded"},
+                "fee": {"type": ["integer", "null"], "description": "Known once delivered"},
+                "status": {"enum": ["placed", "filled", "refunded"]},
+                "slot": i, "ts": {"type": ["integer", "null"]}, "signature": {"type": "string", "description": "The placing transaction"},
+                "updated_slot": i
+            }},
+            "Warning": {"type": "object", "properties": {
+                "code": {"type": "string", "description": "Stable code, e.g. no_fault_tolerance (docs/MARKET-POLICY.md lists them)"},
+                "severity": {"enum": ["info", "caution", "serious"]},
+                "text": {"type": "string", "description": "Plain-language explanation"}
+            }},
+            "Dist": {"type": "object", "properties": {"n": i, "mean": {"type": ["number", "null"]}, "median": {"type": ["number", "null"]}, "p90": {"type": ["number", "null"]}, "max": {"type": ["number", "null"]}}},
+            "StatsSection": {"type": "object", "properties": {
+                "markets": {"type": "object", "description": "created, opened, trading, awaiting_result, settled, yes, no, invalid, invalid_rate"},
+                "settlement": {"type": "object", "description": "close_to_settle_secs, close_to_first_payout_secs, settle_to_first_payout_secs (Dist)"},
+                "disputes": {"type": "object", "description": "web_challenges, price_readings_replaced, retractions"},
+                "batches": {"type": "object", "description": "cleared, with_fills, orders_filled, orders_left_out, whole_batch_refunds {result, stale, limit}"},
+                "orders": {"type": "object", "description": "placed, delivered, filled, refunded, refunds_by_reason {limit, result, stale, cap: null}, fill_rate, unique_traders, volume"},
+                "execution": {"type": "object", "description": "fills_measured, cost_vs_pre_batch_price_bps, fee_bps, limit_headroom_bps (Dist)"},
+                "witnesses": {"type": "object", "description": "readings_paid, by_result, fetch_failed_share, claim_signatures, challenge_signatures, reading_to_post_secs (Dist), per_witness"},
+                "sources": {"type": "array", "items": {"type": "object", "description": "host, readings, readable, malformed, fetch_failed, success_rate"}}
+            }},
+            "Stats": {"type": "object", "properties": {
+                "slot": i, "generated_ts": i, "known_keys": i, "split": s,
+                "share_ours": {"type": "object", "description": "markets, orders, volume, witness_readings: ours as a share of all"},
+                "ours": {"$ref": "#/components/schemas/StatsSection"},
+                "others": {"$ref": "#/components/schemas/StatsSection"},
+                "all": {"$ref": "#/components/schemas/StatsSection"},
+                "network": {"type": "object", "description": "source_records (on-chain per-host counters), source_disagreements, witness_slashings, registered_witnesses"},
+                "notes": {"type": "array", "items": s}
+            }},
+            "Unsigned": {"type": "object", "properties": {
             "transactions": {"type": "array", "items": {"type": "string", "description": "base64 legacy transaction with empty signatures"}},
             "transaction": {"type": "string"},
             "message": {"type": "string", "description": "What the transaction does, in words"}

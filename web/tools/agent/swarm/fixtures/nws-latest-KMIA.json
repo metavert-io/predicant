@@ -1,0 +1,10 @@
+{
+ "properties": {
+  "timestamp": "2026-12-02T23:50:00+00:00",
+  "temperature": {
+   "unitCode": "wmoUnit:degC",
+   "value": 26,
+   "qualityControl": "V"
+  }
+ }
+}

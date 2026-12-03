@@ -1,0 +1,90 @@
+{
+ "header": {
+  "id": "401937106",
+  "competitions": [
+   {
+    "date": "2026-12-08T01:00Z",
+    "status": {
+     "type": {
+      "id": "1",
+      "name": "STATUS_SCHEDULED",
+      "state": "pre",
+      "completed": false,
+      "description": "Scheduled",
+      "detail": "Mon, December 7th at 8:00 PM EST",
+      "shortDetail": "12/7 - 8:00 PM EST"
+     }
+    },
+    "competitors": [
+     {
+      "homeAway": "home",
+      "winner": null,
+      "team": {
+       "id": "3",
+       "abbreviation": "NO",
+       "displayName": "New Orleans Pelicans"
+      },
+      "record": [
+       {
+        "type": "total",
+        "summary": "7-15",
+        "displayValue": "7-15"
+       },
+       {
+        "type": "home",
+        "summary": "4-8",
+        "displayValue": "4-8"
+       },
+       {
+        "type": "vsconf",
+        "summary": "6-12",
+        "displayValue": "6-12"
+       }
+      ]
+     },
+     {
+      "homeAway": "away",
+      "winner": null,
+      "team": {
+       "id": "9",
+       "abbreviation": "GS",
+       "displayName": "Golden State Warriors"
+      },
+      "record": [
+       {
+        "type": "total",
+        "summary": "11-10",
+        "displayValue": "11-10"
+       },
+       {
+        "type": "road",
+        "summary": "2-8",
+        "displayValue": "2-8"
+       },
+       {
+        "type": "vsconf",
+        "summary": "8-10",
+        "displayValue": "8-10"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "pickcenter": [],
+ "predictor": {
+  "header": "Matchup Predictor",
+  "homeTeam": {
+   "id": "3",
+   "gameProjection": "44.9",
+   "teamChanceLoss": "55.1"
+  },
+  "awayTeam": {
+   "id": "9",
+   "gameProjection": "55.1",
+   "teamChanceLoss": "44.9"
+  }
+ },
+ "winprobability": []
+}

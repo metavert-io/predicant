@@ -168,7 +168,7 @@ async function main() {
     print(
       res.simulated
         ? `Dry run: the order would go through (${res.units ?? "?"} compute units). Nothing was sent.`
-        : `Order placed for the owner's wallet: buy ${side.toUpperCase()} spending at most ${fmt(limit, decimals)}.\nTransaction: ${res.signature}\nIt fills when the batch clears; a keeper delivers the shares to the wallet.`,
+        : `Order placed for the owner's wallet: buy ${side.toUpperCase()} spending at most ${fmt(limit, decimals)} plus the market's placement fee (burned).\nTransaction: ${res.signature}\nIt fills when the batch clears; a keeper delivers the shares to the wallet.`,
       { ...res, wallet: m.wallet.toBase58(), market, side, limit, shares, built: via },
     );
     return;

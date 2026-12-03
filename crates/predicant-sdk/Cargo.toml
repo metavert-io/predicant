@@ -17,6 +17,7 @@ hex = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["time"] }
+futures = "0.3"
 base64 = "0.22"
 bs58 = "0.5"
 thiserror = "2"
@@ -26,8 +27,13 @@ solana-hash = "4"
 solana-message = { version = "4", features = ["wincode"] }
 solana-keypair = "3"
 solana-signer = "3"
+k256 = { version = "0.13", features = ["ecdsa"] }
+sha3 = "0.10"
+unicode-normalization = "0.1"
+encoding_rs = "0.8"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 litesvm = "0.15.0"
 solana-transaction = "4"
 solana-account = "4"

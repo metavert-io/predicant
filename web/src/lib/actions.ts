@@ -1,6 +1,7 @@
 /** Every write the app can make, described as data. Both sources turn these into transactions. */
 import type { EventSpec } from "./eventspec";
 import type { MarketView } from "./types";
+import { CASH } from "./cash";
 
 export interface CreateParams {
   b: bigint;
@@ -10,6 +11,18 @@ export interface CreateParams {
   challengeSlots: number;
   keeperBounty: bigint;
   maxVault: bigint;
+  /** Web-proof markets: paid once to each listed witness (n × witness_fee funded at opening); 0 otherwise. */
+  witnessFee: bigint;
+  /** Paid to whoever clears a batch with a fill, from `clearReserve` (clearReward ≤ clearReserve). */
+  clearReward: bigint;
+  clearReserve: bigint;
+  /** Non-refundable fee every order pays when placed; burned when its batch clears. */
+  orderFee: bigint;
+}
+
+/** What the creator deposits at opening: subsidy + keeper bounty + witness budget + clearing reserve. */
+export function upfrontCost(subsidy: bigint, p: Pick<CreateParams, "keeperBounty" | "witnessFee" | "clearReserve">, witnesses: number): bigint {
+  return subsidy + p.keeperBounty + p.witnessFee * BigInt(witnesses) + p.clearReserve;
 }
 
 export type Action =
@@ -19,12 +32,13 @@ export type Action =
   | { type: "observe"; observer: string; market: MarketView }
   | { type: "settle"; settler: string; market: MarketView }
   | { type: "redeem"; owner: string; market: MarketView; yes: bigint; no: bigint }
-  | { type: "bond"; poster: string; market: MarketView; round: number; choice: "yes" | "no" | "invalid"; amount: bigint }
-  | { type: "commit"; voter: string; market: MarketView; commitment: Uint8Array; stake: bigint; choice: "yes" | "no" | "invalid" }
-  | { type: "reveal"; voter: string; market: MarketView; choice: "yes" | "no" | "invalid"; salt: Uint8Array }
-  | { type: "claimBond"; payer: string; market: MarketView; round: number; owner: string }
-  | { type: "claimVote"; payer: string; market: MarketView; owner: string }
-  | { type: "create"; creator: string; spec: EventSpec; params: CreateParams; collateralMint: string };
+  | { type: "create"; creator: string; spec: EventSpec; params: CreateParams; collateralMint: string }
+  /** Price markets, step 2 of 4: witnesses show the token's 24-hour volume meets the minimum. Anyone may send it. */
+  | { type: "check_volume"; submitter: string; market: MarketView }
+  /** Price markets, step 3 of 4: a fresh Pyth price, with witness prices that agree, becomes the opening price. */
+  | { type: "open_price"; submitter: string; market: MarketView }
+  /** Open (fund) a created market; price markets: step 4 of 4. The creator signs. */
+  | { type: "open"; creator: string; market: MarketView };
 
 /** What the action does, in words, for the wallet step and the activity line. */
 export function describe(a: Action): string {
@@ -34,26 +48,21 @@ export function describe(a: Action): string {
     case "claim":
       return `Deliver order ${a.index + 1} of batch #${a.batchId}`;
     case "sets":
-      return a.mint ? `Turn ${Number(a.amount) / 1e6} USDC into YES + NO pairs` : `Turn ${Number(a.amount) / 1e6} YES + NO pairs back into USDC`;
+      return a.mint ? `Turn ${Number(a.amount) / 1e6} ${CASH} into YES + NO pairs` : `Turn ${Number(a.amount) / 1e6} YES + NO pairs back into ${CASH}`;
     case "observe":
       return "Post the deciding reading";
     case "settle":
       return "Settle the market";
     case "redeem":
-      return "Redeem outcome tokens for USDC";
-    case "bond":
-      return a.round === 0 ? `Propose ${a.choice.toUpperCase()}` : `Dispute with ${a.choice.toUpperCase()}`;
-    case "commit":
-      return "Commit a sealed vote";
-    case "reveal":
-      return "Reveal your vote";
-    case "claimBond":
-      return "Collect a bond payout";
-    case "claimVote":
-      return "Collect a vote payout";
+      return `Redeem outcome tokens for ${CASH}`;
     case "create":
-      return "Create and fund the market";
+      return a.spec.rule.kind === "pyth_price" ? "Create the price market (step 1 of 4)" : "Create and fund the market";
+    case "check_volume":
+      return "Post the witnesses' volume check (step 2 of 4)";
+    case "open_price":
+      return "Record the opening price (step 3 of 4)";
+    case "open":
+      return "Open and fund the market";
   }
 }
 
-export const OUTCOME_NUM = { yes: 1, no: 2, invalid: 3 } as const;

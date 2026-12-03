@@ -1,5 +1,7 @@
 /** Every Predicant address, derived locally (same seeds as crates/predicant-sdk/src/pda.rs). */
+import { sha256 } from "@noble/hashes/sha2";
 import { PublicKey } from "@solana/web3.js";
+import { addressBytes } from "./eventspec";
 import { ATA_PROGRAM, PROGRAM_ID, TOKEN_2022_PROGRAM } from "./constants";
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -36,12 +38,28 @@ export function batchPda(market: PublicKey, id: bigint | number): PublicKey {
   return find([enc("batch"), market.toBytes(), u64le(id)]);
 }
 
-export function bondPda(market: PublicKey, round: number): PublicKey {
-  return find([enc("bond"), market.toBytes(), Uint8Array.of(round)]);
+/** A web-proof market's evidence record. */
+export const webProofPda = byMarket("webproof");
+export const priceReadingsPda = byMarket("readings");
+
+/** A registered witness, by its 20-byte (Ethereum-style) address. */
+export function witnessPda(address: string | Uint8Array): PublicKey {
+  return find([enc("witness"), typeof address === "string" ? addressBytes(address) : address]);
 }
 
-export function votePda(market: PublicKey, voter: PublicKey): PublicKey {
-  return find([enc("vote"), market.toBytes(), voter.toBytes()]);
+/** Marks a listed witness as paid for a market: ["receipt", "witness-pay", market, address]. */
+export function witnessPayReceiptPda(market: PublicKey, address: string): PublicKey {
+  return find([enc("receipt"), enc("witness-pay"), market.toBytes(), addressBytes(address)]);
+}
+
+/** sha256 of a host, lowercased: what a web source's record is keyed by. */
+export function hostHash(host: string): Uint8Array {
+  return sha256(enc(host.toLowerCase()));
+}
+
+/** A web source's public observation record, one per host. */
+export function sourcePda(host: string): PublicKey {
+  return find([enc("source"), hostHash(host)]);
 }
 
 export function ata(owner: PublicKey, mint: PublicKey, tokenProgram: PublicKey): PublicKey {

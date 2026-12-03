@@ -4,21 +4,53 @@
  * so every page works the same whichever source is behind it.
  */
 
-export type RuleKind = "pyth_price" | "token_supply" | "token_balance" | "question";
+/**
+ * "question" markets are retired: none can be created and any that exist settle INVALID.
+ * Token supply and balance markets are retired too (a bundle could stage the value around
+ * the reading): none can be created; existing ones still display and settle.
+ */
+export type RuleKind = "pyth_price" | "token_supply" | "token_balance" | "web_proof" | "question";
+/** "proposed" and "voting" only ever appear on retired question markets. */
 export type MarketStatus = "trading" | "observed" | "proposed" | "voting" | "settled";
 export type Outcome = "none" | "yes" | "no" | "invalid";
-export type CmpName = "gte" | "gt" | "lte" | "lt";
+export type CmpName = "gte" | "gt" | "lte" | "lt" | "eq" | "ne";
+export type WebMode = "final_result" | "before_deadline";
 
+/**
+ * A price market's test (view::price_test_json). Prices are integers in the
+ * feed's exponent, as decimal text; the *_display fields are the same prices
+ * in the feed's units ("80.00").
+ */
+export type PriceTestJson =
+  | { type: "level"; cmp: CmpName; level: string; level_display?: string }
+  | { type: "move"; bps: number }
+  | { type: "range"; low: string; high: string; low_display?: string; high_display?: string };
+
+/** A price market's rule (view::rule_json for pyth_price). */
 export interface PythRuleView {
   feed_id: string;
   feed_symbol?: string;
   feed_account?: string;
-  cmp: CmpName;
-  threshold: number;
+  /** The token on Solana the market names (its volume and price are checked before opening). */
+  mint: string;
   expo: number;
-  threshold_display?: string;
+  test: PriceTestJson;
+  /** The test in words: "at or above 80.00", "at least 5.00% above its opening price". */
+  test_text?: string;
   max_conf_bps: number;
   max_delay_secs: number;
+  /** 0x witness addresses that checked volume and price before opening. */
+  witnesses: string[];
+  /** How many of them each check needs (n − f). */
+  threshold: number;
+  fault_tolerance?: number;
+  /**
+   * The fixed public sources the opening checks may read (any one is enough):
+   * 0 = CoinGecko's token price and 24-hour volume, 1 = GeckoTerminal's token endpoint.
+   */
+  volume_sources?: string[];
+  min_daily_volume_usd?: number;
+  max_price_gap_bps?: number;
 }
 export interface TokenRuleView {
   mint?: string;
@@ -26,12 +58,63 @@ export interface TokenRuleView {
   cmp: CmpName;
   threshold: number;
 }
+/** Retired question markets keep their text for display only. */
 export interface QuestionRuleView {
   text: string;
   source: string;
   proposal_bond: number;
+  retired: boolean;
 }
-export type RuleView = Partial<PythRuleView & TokenRuleView & QuestionRuleView> & Record<string, unknown>;
+
+/** Where a JSON check looks (view::select_json). */
+export type SelectJson = { type: "pointer"; pointer: string } | { type: "find"; array: string; key: string; key_value: string; field: string };
+/** How a JSON check tests the value. Literals (`value`, `equals`, `key_value`) are JSON text: "true", "\"Final\"", "3". */
+export type TestJson =
+  | { type: "equals"; value: string }
+  /** The number's whole part (rounded down) compared with an integer; any decimals. */
+  | { type: "floor"; cmp: CmpName; value: number | string }
+  | { type: "number"; cmp: CmpName; value: number | string; decimals: number; allow_string: boolean };
+/** A web check in the shape view::check_json produces (and /v1/tx/create-market accepts). */
+export type CheckJson =
+  | { type: "text_contains"; text: string; marker: string; visible: boolean; case_insensitive: boolean }
+  | { type: "json"; guard: { select: SelectJson; equals: string } | null; select: SelectJson; test: TestJson };
+
+/** One public source a web market reads (view::rule_json's `sources` items): where, and exactly what is checked there. */
+export interface SourceView {
+  url: string;
+  host: string;
+  check: CheckJson;
+  check_text: string;
+}
+
+export interface WebRuleView {
+  /** The first listed source (for clients that show one); `sources` lists all of them. */
+  url: string;
+  host: string;
+  check: CheckJson;
+  check_text: string;
+  /** Every listed source (1 to 3), each with its own check. Absent from views written before sources were lists. */
+  sources: SourceView[];
+  /**
+   * How many listed sources must each show the claimed result (n − f readings each):
+   * 1 = any one source, sources.length = every source agrees.
+   */
+  sources_needed: number;
+  /** 0x-prefixed witness addresses. */
+  witnesses: string[];
+  threshold: number;
+  max_age_secs: number;
+  grace_secs: number;
+  mode: WebMode;
+  /** Unix seconds: readings fetched before this never count (0 = from creation). */
+  observe_after: number;
+  /** f = n − k: how many listed witnesses may be faulty (n ≥ 3f + 1). */
+  fault_tolerance: number;
+  /** f + 1: opposite readings in the challenge window that make the market settle INVALID. */
+  challenge_threshold: number;
+}
+
+export type RuleView = Partial<PythRuleView & TokenRuleView & QuestionRuleView & WebRuleView> & Record<string, unknown>;
 
 export interface OpenBatchView {
   id: number;
@@ -47,25 +130,115 @@ export interface ObservationView {
   challenge_end_slot: number;
 }
 
-export interface QuestionStateView {
-  proposed_outcome: Outcome;
-  current_bond: number;
-  dispute_round: number;
-  challenge_end_slot: number;
-  vote_commit_end_slot: number;
-  vote_reveal_end_slot: number;
-  votes: { yes: number; no: number; invalid: number };
-  total_stake: number;
-  /** Direct mode (not in the gateway view): the vote tied, so every stake and bond is returned. */
-  tied?: boolean;
-  /** Direct mode: bonds posted on each outcome, for exact payouts. */
-  bond_totals?: { yes: number; no: number; invalid: number };
+/** One of a price market's three readings (close, +30 s, +60 s). */
+export interface PriceReadingView {
+  at: number;
+  posted: boolean;
+  canonical: boolean;
+  price: string;
+  price_display: string | null;
+  publish_time: number;
+  end_slot: number;
+  by: string | null;
 }
 
-/** A wallet's bonds and vote on a question market. */
-export interface StakesView {
-  bonds: Array<{ round: number; outcome: Outcome; amount: number; claimed: boolean }>;
-  vote: { stake: number; revealed: boolean; choice: Outcome; claimed: boolean } | null;
+export interface PriceReadingsView {
+  readings: PriceReadingView[];
+  /** Index of the median reading once all three are posted. */
+  median_index: number | null;
+}
+
+export type WebResultName = "holds" | "does_not_hold" | "malformed" | "fetch_failed" | "unknown";
+
+/** One witness's own fetch, as recorded with the evidence. */
+export interface SightingView {
+  witness: string;
+  fetched_at: number;
+  http_status: number;
+  content_sha256: string;
+  extracted: string;
+  /** r ‖ s ‖ v, hex. Not in the gateway's view; read from the record on chain (or the demo fixtures). */
+  signature?: string;
+}
+
+/** One listed source's readings in a claim (state::SourceEvidence). */
+export interface SourceEvidenceView {
+  /** Index into the rule's `sources`. */
+  source: number;
+  /** n − f readings of the claimed result from this source. */
+  sightings: SightingView[];
+}
+
+/** The evidence posted on a web-proof market (WebProofRecord), as GET /v1/markets/{a} shows it. */
+export interface EvidenceView {
+  claim: WebResultName;
+  claim_outcome: "yes" | "no";
+  /** The first posted source's readings (the gateway's view keeps this field; `evidence` has every source). */
+  sightings: SightingView[];
+  /** Readings per source, in the order posted. Absent from views written before sources were lists. */
+  evidence?: SourceEvidenceView[];
+  /** Enough sources (sources_needed) have shown the claim; the challenge window runs from then. */
+  complete?: boolean;
+  /** Which listed source the challenge's readings came from (null when not challenged). */
+  challenge_source?: number | null;
+  posted_by: string;
+  posted_slot: number;
+  posted_ts: number;
+  /** f + 1 listed witnesses' readings contradicted the claim in its challenge window: the market settles INVALID. */
+  challenged: boolean;
+  challenger: string | null;
+  challenged_ts: number;
+  challenge_sightings: SightingView[];
+  /** What settlement will be (the gateway adds it; derived otherwise). "waiting for more sources" until enough sources showed the claim. */
+  settles?: "yes" | "no" | "invalid" | "waiting for more sources";
+}
+
+/** Whether a listed witness has been paid its fee for a market (receipt ["receipt", "witness-pay", market, address]). */
+export interface WitnessPaymentView {
+  address: string;
+  receipt: string;
+  paid: boolean;
+}
+
+/** A registered witness (GET /v1/witnesses). */
+export interface WitnessView {
+  address: string;
+  account: string;
+  operator: string;
+  name: string;
+  endpoint: string;
+  stake: number;
+  registered_slot: number;
+  unbond_at_slot: number;
+  slashed: boolean;
+  attestations: number;
+  last_attested_slot: number;
+  active: boolean;
+  /** Direct reads only: until when markets may still need this witness. */
+  obligations_until?: number;
+  /** Direct reads only: the furthest ahead (seconds) its operator lets a new market tie up its stake. */
+  max_obligation_secs?: number;
+}
+
+/** A web source's public observation history (GET /v1/sources), one per host. */
+export interface WebSourceView {
+  host: string;
+  account: string;
+  proofs: number;
+  sightings: { holds: number; does_not_hold: number; malformed: number; fetch_failed: number };
+  disagreements: number;
+  retractions: number;
+  first_seen_slot: number;
+  last_seen_slot: number;
+}
+
+/** GET /v1/markets/{a}/explainer: a neutral AI-written description. It decides nothing. */
+export interface ExplainerView {
+  market: string;
+  note: { description: string; sources: Array<{ url: string; title?: string }>; model: string; created_ts: number } | null;
+  stale: boolean;
+  generating: boolean;
+  available: boolean;
 }
 
 export interface MarketView {
@@ -76,7 +249,11 @@ export interface MarketView {
   rule_kind: RuleKind;
   rule: RuleView;
   rule_text: string;
+  /** The rule as a deterministic listing of exactly what code checks (view::rule_symbolic). */
+  rule_symbolic?: string;
   close_ts: number;
+  /** The last moment an order is accepted (program: Market::trading_end); absent from older gateways. */
+  trading_end?: number;
   created_ts: number;
   status: MarketStatus;
   outcome: Outcome;
@@ -99,7 +276,12 @@ export interface MarketView {
   next_batch_id: number;
   next_to_clear: number;
   observation: ObservationView | null;
-  question: QuestionStateView | null;
+  /** Web-proof markets, in a market detail: the posted evidence (null until someone posts it). */
+  evidence?: EvidenceView | null;
+  /** Price markets: the readings posted so far (null before the first). */
+  price_readings?: PriceReadingsView | null;
+  /** A retired question market (settles INVALID after close). */
+  retired?: boolean;
   slot: number;
   /**
    * Not in docs/API.md v1 (optional): the LMSR quantities as decimal strings.
@@ -108,12 +290,43 @@ export interface MarketView {
    */
   q_yes?: string;
   q_no?: string;
-  /** The vault cap for question markets (null when uncapped). */
+  /** The vault cap (null when uncapped). */
   max_vault?: number | null;
   /** The collateral's token program (classic SPL Token). */
   collateral_program?: string;
   /** False while create_market has run but open_market has not. */
   opened?: boolean;
+  /**
+   * Fields appended to the Market account by the witness-pay and placement-fee
+   * change. Not in the gateway's market view (v1); read from chain when absent.
+   */
+  /** Paid once to each listed witness for a timely signed reading (web-proof markets). */
+  witness_fee?: number;
+  /** Witness payments not yet made. */
+  witness_budget?: number;
+  /** Paid to whoever clears a batch with a fill, while the reserve lasts. */
+  clear_reward?: number;
+  /** Clearing rewards not yet paid. */
+  clear_budget?: number;
+  /** Non-refundable fee every order pays when placed; burned when its batch clears. */
+  order_fee?: number;
+  /** Web markets: earliest fetch time among the evidence's readings; batches that took orders at or after it are refunded. */
+  obs_first_fetched?: number;
+  /** Price markets: when witnesses showed the token's 24-hour volume meets the minimum (0 = not yet). */
+  volume_checked_ts?: number;
+  /** Price markets: the verified Pyth price recorded before opening, in the feed's exponent (as text; "0" = not yet). */
+  open_price?: string;
+  /** The opening price in the feed's units ("79.90"); null until recorded. */
+  open_price_display?: string | null;
+  /** Publish time of that Pyth reading (0 = not yet). */
+  open_publish_time?: number;
+  /**
+   * Gateway only: plain-language warnings about the market's design (view::market_view).
+   * The app computes the same list itself (lib/warnings.ts) whatever the source.
+   */
+  warnings?: Array<{ code: string; severity: "info" | "caution" | "serious"; text: string }>;
+  /** Which optional inputs the gateway's warnings used. */
+  warnings_basis?: { witness_records: boolean; stake_value: boolean };
 }
 
 export type OrderStateName = "pending" | "filled" | "excluded" | "claimed";
@@ -204,9 +417,60 @@ export interface PortfolioView {
   unclaimed: Array<{ market: string; title: string; batch_id: number; order: OrderView; price: number | null }>;
 }
 
+/** One order as a trade row (GET /v1/trades, `trade` on /v1/stream). */
+export type TradeStatus = "placed" | "filled" | "refunded";
+
+export interface TradeView {
+  /** `market:batch_id:index`: stable, and the paging cursor. */
+  id: string;
+  market: string;
+  title: string | null;
+  kind: RuleKind | null;
+  batch_id: number;
+  index: number;
+  trader: string;
+  side: "yes" | "no";
+  action: "buy" | "sell";
+  shares: number;
+  /** Per share, the batch's price for this side (filled only). */
+  price: number | null;
+  /** Collateral paid (buy) or received before fee (sell); 0 when refunded, null until known. */
+  amount: number | null;
+  fee: number | null;
+  status: TradeStatus;
+  /** Where the order was placed. */
+  slot: number;
+  ts: number | null;
+  signature: string;
+  /** Slot of the latest change. */
+  updated_slot: number;
+}
+
+export interface TradeSummary {
+  trades_1h: number;
+  volume_24h: number;
+  traders_24h: number;
+}
+
+export interface TradesPage {
+  slot: number;
+  /** The chain's clock when answered (unix seconds). */
+  now: number;
+  trades: TradeView[];
+  /** Cursor for the next, older page; null at the end. */
+  next: string | null;
+  summary: TradeSummary;
+}
+
+export interface TradesQuery {
+  market?: string;
+  limit?: number;
+  before?: string;
+}
+
 /** Messages on /v1/stream. */
 export interface StreamMessage {
-  type: "market" | "batch_cleared" | "order_placed" | "observed" | "settled";
+  type: "market" | "batch_cleared" | "order_placed" | "observed" | "web_proven" | "settled" | "explainer_ready" | "trade";
   market: string;
   slot: number;
   [k: string]: unknown;
@@ -216,4 +480,28 @@ export interface MarketFilter {
   status?: "open" | "settled" | "";
   kind?: RuleKind | "";
   q?: string;
+}
+
+/** GET /v1/faucet/{owner}: the faucet's terms and when this wallet may claim next. */
+export interface FaucetStatus {
+  enabled: boolean;
+  symbol: string;
+  mint: string | null;
+  /** Base units per claim. */
+  amount: number;
+  every_secs: number;
+  /** Unix seconds; null when the wallet may claim now. */
+  next_claim_at: number | null;
+  now: number;
+}
+
+/** GET /v1/pnl/{owner}: a wallet's gain or loss, in collateral base units. */
+export interface PnlView {
+  value: number;
+  cost: number;
+  received: number;
+  pnl: number;
+  /** pnl ÷ cost; null before anything was spent. */
+  pnl_pct: number | null;
+  markets: Array<{ market: string; title: string; status: string; yes: number; no: number; value: number; cost: number; received: number; pnl: number }>;
 }

@@ -1,0 +1,109 @@
+{
+  "dates": [
+    {
+      "date": "2026-09-27",
+      "games": [
+        {
+          "gamePk": 822679,
+          "status": {
+            "abstractGameState": "Final",
+            "detailedState": "Final"
+          },
+          "teams": {
+            "away": {
+              "team": {
+                "id": 121,
+                "name": "New York Mets"
+              },
+              "score": 4,
+              "isWinner": false
+            },
+            "home": {
+              "team": {
+                "id": 120,
+                "name": "Washington Nationals"
+              },
+              "score": 6,
+              "isWinner": true
+            }
+          }
+        },
+        {
+          "gamePk": 823408,
+          "status": {
+            "abstractGameState": "Final",
+            "detailedState": "Final"
+          },
+          "teams": {
+            "away": {
+              "team": {
+                "id": 139,
+                "name": "Tampa Bay Rays"
+              },
+              "score": 3,
+              "isWinner": false
+            },
+            "home": {
+              "team": {
+                "id": 143,
+                "name": "Philadelphia Phillies"
+              },
+              "score": 7,
+              "isWinner": true
+            }
+          }
+        },
+        {
+          "gamePk": 824705,
+          "status": {
+            "abstractGameState": "Final",
+            "detailedState": "Final"
+          },
+          "teams": {
+            "away": {
+              "team": {
+                "id": 112,
+                "name": "Chicago Cubs"
+              },
+              "score": 6,
+              "isWinner": true
+            },
+            "home": {
+              "team": {
+                "id": 111,
+                "name": "Boston Red Sox"
+              },
+              "score": 2,
+              "isWinner": false
+            }
+          }
+        },
+        {
+          "gamePk": 824948,
+          "status": {
+            "abstractGameState": "Final",
+            "detailedState": "Final"
+          },
+          "teams": {
+            "away": {
+              "team": {
+                "id": 117,
+                "name": "Houston Astros"
+              },
+              "score": 9,
+              "isWinner": true
+            },
+            "home": {
+              "team": {
+                "id": 133,
+                "name": "Athletics"
+              },
+              "score": 0,
+              "isWinner": false
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

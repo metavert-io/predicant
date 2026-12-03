@@ -2,7 +2,7 @@ import { ArrowSquareOut, Info } from "@phosphor-icons/react";
 import { ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { explorerUrl } from "../lib/config";
 import { useSlot } from "../lib/data";
-import { duration, pct, relative, shortAddr, slotsToSeconds } from "../lib/format";
+import { duration, relative, shortAddr, slotsToSeconds } from "../lib/format";
 import type { HistoryPoint, MarketView } from "../lib/types";
 
 export function StatusBadge({ m }: { m: MarketView }) {
@@ -10,14 +10,14 @@ export function StatusBadge({ m }: { m: MarketView }) {
   const [text, color] =
     m.status === "settled"
       ? [m.outcome === "invalid" ? "Settled: invalid" : `Settled: ${m.outcome.toUpperCase()}`, m.outcome === "yes" ? "var(--yes)" : m.outcome === "no" ? "var(--no)" : "var(--p-accent)"]
-      : m.status === "voting"
-        ? ["In a vote", "var(--p-accent)"]
-        : m.status === "proposed"
-          ? ["Outcome proposed", "var(--p-accent)"]
-          : m.status === "observed"
-            ? ["Reading posted", "var(--p-accent)"]
-            : closed
-              ? ["Closed, awaiting result", "var(--p-accent)"]
+      : m.rule_kind === "question"
+        ? [closed ? "Retired: settles INVALID" : "Retired question", "var(--p-accent)"]
+        : m.status === "observed"
+          ? [m.rule_kind === "web_proof" ? (m.evidence?.challenged ? "Evidence challenged" : "Evidence posted") : "Reading posted", "var(--p-accent)"]
+          : closed
+            ? ["Closed, awaiting result", "var(--p-accent)"]
+            : m.opened === false
+              ? ["Opening: checks in progress", "var(--p-accent)"]
               : ["Trading", "var(--yes)"];
   return (
     <span className="inline-flex items-center gap-1.5 text-[13px] font-medium" style={{ color }}>
@@ -91,7 +91,8 @@ export function closesLine(m: MarketView): string {
 }
 
 /**
- * YES probability over time (one point per cleared batch). A single series, so
+ * The YES market price over time (one point per cleared batch). It is a
+ * price, not a probability: INVALID pays 0.50 per token. A single series, so
  * no legend; the last value is labelled at the end of the line.
  */
 export function PriceChart({ points, current, height = 220 }: { points: HistoryPoint[]; current: number; height?: number }) {
@@ -145,7 +146,7 @@ export function PriceChart({ points, current, height = 220 }: { points: HistoryP
         className="block w-full"
         style={{ height: "auto", aspectRatio: `${W} / ${H}` }}
         role="img"
-        aria-label={`YES probability over the last ${n} batches, from ${pct(first)} to ${pct(last)}`}
+        aria-label={`YES market price over the last ${n} batches, from ${(first * 100).toFixed(1)}¢ to ${(last * 100).toFixed(1)}¢`}
         onMouseLeave={() => setHover(null)}
         onMouseMove={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
@@ -164,7 +165,7 @@ export function PriceChart({ points, current, height = 220 }: { points: HistoryP
           <g key={g}>
             <line x1={padL} x2={W - padR} y1={y(g)} y2={y(g)} stroke="rgb(255 255 255 / 0.08)" strokeDasharray={g === 0.5 ? "0" : "2 4"} />
             <text x={padL - 8} y={y(g) + 4} textAnchor="end" fontSize="12" fill="var(--p-muted)" fontFamily="var(--font-mono)">
-              {Math.round(g * 100)}%
+              {Math.round(g * 100)}¢
             </text>
           </g>
         ))}
@@ -175,7 +176,7 @@ export function PriceChart({ points, current, height = 220 }: { points: HistoryP
             <line x1={x(at)} x2={x(at)} y1={padT} y2={yBase} stroke="rgb(255 255 255 / 0.18)" opacity={hover === null ? 0 : 1} />
             <circle cx={x(at)} cy={y(series[at])} r="4.5" fill="var(--p-accent)" stroke="var(--p-bg)" strokeWidth="2" />
             <text x={Math.min(x(at) + 10, W - padR + 8)} y={y(series[at]) + 4} fontSize="13" fill="var(--p-ink)" fontFamily="var(--font-mono)">
-              {pct(series[at], 1)}
+              {(series[at] * 100).toFixed(1)}¢
             </text>
           </>
         )}

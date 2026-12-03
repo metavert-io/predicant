@@ -76,6 +76,20 @@ pub struct Observed {
     pub replaced: bool,
 }
 
+/// One of a price market's three readings (close, +30 s, +60 s) was posted.
+#[event]
+#[derive(Debug, Clone)]
+pub struct PriceReadingPosted {
+    pub market: Pubkey,
+    pub slot_index: u8,
+    pub price: i64,
+    pub publish_time: i64,
+    pub canonical: bool,
+    pub by: Pubkey,
+    pub end_slot: u64,
+    pub replaced: bool,
+}
+
 #[event]
 #[derive(Debug, Clone)]
 pub struct Settled {
@@ -108,19 +122,95 @@ pub struct SetsMinted {
 
 #[event]
 #[derive(Debug, Clone)]
-pub struct Proposed {
-    pub market: Pubkey,
-    pub by: Pubkey,
-    pub outcome: u8,
-    pub bond: u64,
-    pub round: u8,
-    pub challenge_end_slot: u64,
+pub struct WitnessRegistered {
+    pub witness: Pubkey,
+    pub address: [u8; 20],
+    pub operator: Pubkey,
+    pub stake: u64,
 }
 
 #[event]
 #[derive(Debug, Clone)]
-pub struct VotingStarted {
+pub struct WitnessSlashed {
+    pub witness: Pubkey,
+    pub address: [u8; 20],
+    pub reporter: Pubkey,
+    pub reward: u64,
+    pub burned: u64,
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct WebProven {
     pub market: Pubkey,
-    pub commit_end_slot: u64,
-    pub reveal_end_slot: u64,
+    /// Which listed source this evidence read.
+    pub source: u8,
+    pub url: String,
+    pub fetched_at: i64,
+    pub content_sha256: [u8; 32],
+    pub extracted: String,
+    pub signers: Vec<[u8; 20]>,
+    pub by: Pubkey,
+    /// Enough sources have now shown the claim; the challenge window started.
+    pub complete: bool,
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct SourceReported {
+    pub source: Pubkey,
+    pub host: String,
+    pub witness: [u8; 20],
+    pub result: u8,
+    pub fetched_at: i64,
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct SourceDisagreement {
+    pub source: Pubkey,
+    pub host: String,
+    pub witness_a: [u8; 20],
+    pub witness_b: [u8; 20],
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct SourceRetraction {
+    pub source: Pubkey,
+    pub host: String,
+    pub market: Pubkey,
+    pub witness: [u8; 20],
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct WebChallenged {
+    pub market: Pubkey,
+    pub challenger: Pubkey,
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct WitnessPaid {
+    pub market: Pubkey,
+    pub address: [u8; 20],
+    pub result: u8,
+    pub amount: u64,
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct VolumeChecked {
+    pub market: Pubkey,
+    pub mint: Pubkey,
+    pub checked_ts: i64,
+}
+
+#[event]
+#[derive(Debug, Clone)]
+pub struct OpenPriceRecorded {
+    pub market: Pubkey,
+    pub price: i64,
+    pub publish_time: i64,
 }

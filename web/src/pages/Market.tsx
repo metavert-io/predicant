@@ -1,20 +1,26 @@
+import { PriceFacts, PriceOpening } from "../components/PriceMarket";
 import { ArrowLeft, Timer, UsersThree } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { closesLine, ErrorNote, Hint, PriceChart, Skeleton, Stat, StatusBadge, YesNoBar } from "../components/bits";
 import { OrderTicket } from "../components/OrderTicket";
+import { RecentTrades } from "../components/Trades";
 import { ClaimList, CompleteSets, HowItSettles, SettlePanel } from "../components/Resolution";
+import { WarningsPanel } from "../components/Warnings";
+import { EvidencePanel, RulesAsCode, SettleExamples, SourcesPanel, TrustPanel } from "../components/WebProof";
+import { marketTradingEnd } from "../lib/constants";
 import { useLoad, useSlot } from "../lib/data";
-import { cents, duration, pct, slotsToSeconds, usd, usdCompact, utcDate } from "../lib/format";
+import { cents, duration, slotsToSeconds, usd, usdCompact, utcDate } from "../lib/format";
 import { worstCaseLoss } from "../lib/lmsr";
 import { headline, KIND_LABEL } from "../lib/render";
 import type { BatchView, MarketView, PortfolioView } from "../lib/types";
 import { useActor } from "../lib/wallet";
+import { CASH } from "../lib/cash";
 
 function OpenBatch({ m, batches }: { m: MarketView; batches: BatchView[] }) {
   const slot = useSlot(200);
   const open = m.open_batch;
-  const closed = m.close_ts <= Date.now() / 1000 || m.status !== "trading";
+  const closed = marketTradingEnd(m) <= Date.now() / 1000 || m.status !== "trading";
   if (closed) return null;
   const left = open ? open.close_slot - slot : 0;
   const live = open && left > 0;
@@ -43,7 +49,7 @@ function OpenBatch({ m, batches }: { m: MarketView; batches: BatchView[] }) {
           <p className="mt-3 text-[15px] text-soft">
             <span className="num text-ink">{open!.orders}</span> order{open!.orders === 1 ? "" : "s"} so far ({yes} YES, {no} NO) · closes at slot{" "}
             <span className="num">{open!.close_slot.toLocaleString("en-US")}</span>, about <span className="num">{left}</span> slots from now. Then anyone can clear it and every
-            order on a side fills at one price.
+            YES order fills at one price and every NO order at one minus it.
           </p>
         </>
       ) : open ? (
@@ -64,7 +70,7 @@ function RecentBatches({ batches }: { batches: BatchView[] }) {
     <section className="card p-5 sm:p-6" aria-labelledby="batches">
       <h2 id="batches" className="flex items-center gap-2 text-[24px]">
         <UsersThree size={22} aria-hidden /> Recent batches
-        <Hint>Each row is one batch. Everyone buying or selling YES in it paid the YES price shown, and the same for NO.</Hint>
+        <Hint>Each row is one batch. Every YES order in it filled at the YES price shown and every NO order at the NO price (one minus it, rounded in the market's favour).</Hint>
       </h2>
       <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-[420px] text-left text-[15px]">
@@ -107,6 +113,7 @@ function RecentBatches({ batches }: { batches: BatchView[] }) {
 
 export function MarketPage() {
   const { address = "" } = useParams();
+  const slot = useSlot(1000);
   const actor = useActor();
   const detail = useLoad((s) => s.getMarket(address), [address], { market: address });
   const history = useLoad((s) => s.history(address), [address], { market: address });
@@ -177,20 +184,23 @@ export function MarketPage() {
 
       <div className="mt-8 grid items-start gap-6 lg:grid-cols-12">
         <div className="grid min-w-0 grid-cols-1 gap-6 lg:col-span-8">
-          <section className="card min-w-0 p-5 sm:p-6" aria-label="Probability">
+          <section className="card min-w-0 p-5 sm:p-6" aria-label="Market price">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <p className="label">{settled ? "Last price before settlement" : "Chance of YES, from the last cleared batch"}</p>
+                <p className="label">{settled ? "Last YES market price before settlement" : "YES market price, from the last cleared batch"}</p>
                 <p className="mt-1 flex items-baseline gap-3">
                   <span ref={priceRef} className="num rounded-sm px-1 text-[56px] leading-none sm:text-[72px]">
-                    {pct(m.price_yes)}
+                    {cents(m.price_yes)}
                   </span>
                   {history.data && history.data.length > 1 && (
                     <span className="num text-[16px]" style={{ color: change >= 0 ? "var(--yes)" : "var(--no)" }}>
                       {change >= 0 ? "+" : "−"}
-                      {Math.abs(change * 100).toFixed(1)} pts
+                      {Math.abs(change * 100).toFixed(1)}¢
                     </span>
                   )}
+                </p>
+                <p className="mt-2 max-w-[46ch] text-[13px] leading-snug text-muted">
+                  Pays 1 if YES, 0 if NO, 0.50 if INVALID, so the price reflects P(YES) + ½·P(INVALID).
                 </p>
               </div>
               <div className="grid min-w-[220px] gap-2">
@@ -203,15 +213,36 @@ export function MarketPage() {
             </div>
             <div className="mt-5">{history.data ? <PriceChart points={history.data} current={m.price_yes} /> : <Skeleton className="h-[200px]" />}</div>
             <div className="mt-5 grid grid-cols-2 gap-5 border-t border-line pt-5 sm:grid-cols-4">
-              <Stat label="Traded" value={`${usdCompact(m.volume)} USDC`} sub={`${m.trades} fills`} />
-              <Stat label="Liquidity (b)" value={`${usdCompact(m.b)} USDC`} sub="Depth of the market maker" />
-              <Stat label="Creator's most loss" value={`${usd(worstCaseLoss(m.b, m.initial_price_bps / 10_000))} USDC`} sub="Fixed before it opened" />
+              <Stat label="Traded" value={`${usdCompact(m.volume)} ${CASH}`} sub={`${m.trades} fills`} />
+              <Stat label="Liquidity (b)" value={`${usdCompact(m.b)} ${CASH}`} sub="Depth of the market maker" />
+              <Stat label="Creator's most loss" value={`${usd(worstCaseLoss(m.b, m.initial_price_bps / 10_000))} ${CASH}`} sub="Fixed before it opened" />
               <Stat label="Batch length" value={`${m.batch_slots} slots`} sub={`About ${duration(slotsToSeconds(m.batch_slots))}`} />
             </div>
           </section>
           {!wide && trade}
+          <RecentTrades market={m.address} />
           <OpenBatch m={m} batches={batches} />
+          {m.rule_kind === "pyth_price" && m.opened === false && (
+            <section className="card p-5 sm:p-6" aria-labelledby="opening">
+              <h2 id="opening" className="text-[24px]">
+                Not open yet
+              </h2>
+              <p className="mt-2 text-[15px] text-soft">
+                A price market opens once its witnesses show the token trades enough and a fresh opening price is recorded. Anyone can run those checks; the creator then opens it.
+              </p>
+              <div className="mt-4">
+                <PriceOpening address={m.address} onOpened={reload} />
+              </div>
+            </section>
+          )}
+          {m.rule_kind === "pyth_price" && <PriceFacts m={m} />}
+          {m.rule_kind === "web_proof" && <SourcesPanel m={m} />}
+          {m.rule_kind === "web_proof" && <EvidencePanel m={m} slot={slot} />}
+          <WarningsPanel m={m} />
+          {m.rule_kind === "web_proof" && <TrustPanel m={m} />}
           <HowItSettles m={m} />
+          <RulesAsCode m={m} />
+          {m.rule_kind === "web_proof" && <SettleExamples m={m} />}
           <RecentBatches batches={batches} />
         </div>
         {wide && trade}
@@ -243,7 +274,7 @@ function TradeColumn({ m, batches, pos, holdings, usdc, unclaimed, reload }: {
                 <span className="text-muted"> · </span>
                 <span style={{ color: "var(--no)" }}>{(pos.no / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 })} NO</span>
               </p>
-              <p className="mt-1 text-[14px] text-muted">Worth about {usd(pos.yes * m.price_yes + pos.no * (1 - m.price_yes))} USDC at today's price.</p>
+              <p className="mt-1 text-[14px] text-muted">Worth about {usd(pos.yes * m.price_yes + pos.no * (1 - m.price_yes))} {CASH} at today's price.</p>
             </div>
           )}
           <CompleteSets m={m} position={holdings} onDone={reload} />

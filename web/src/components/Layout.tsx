@@ -1,20 +1,42 @@
-import { Drop, List, SignOut, Wallet, X } from "@phosphor-icons/react";
+import { Drop, List, SignOut, TrendDown, TrendUp, Wallet, X } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { config, explorerUrl } from "../lib/config";
 import { PROGRAM_ID } from "../lib/constants";
-import { useData } from "../lib/data";
-import { shortAddr } from "../lib/format";
+import { shortAddr, signedPct, signedUsd, solAmount as solText, usd } from "../lib/format";
+import { useBalances } from "../lib/balances";
+import { CASH, HAS_FAUCET } from "../lib/cash";
 import { useActor } from "../lib/wallet";
 import { useDialog } from "./Dialog";
 import { SourceSwitch } from "./SourceSwitch";
+import { WelcomeModal } from "./Welcome";
+import { scrollToSection } from "../lib/scroll";
 
 const NAV = [
   ["/", "Markets"],
+  ["/live", "Live"],
   ["/create", "Create"],
+  ["/witnesses", "Witnesses"],
+  ["/sources", "Sources"],
   ["/portfolio", "Portfolio"],
   ["/agents", "API"],
+  ["/whitepaper", "White paper"],
+  ...(HAS_FAUCET ? ([["/faucet", "Faucet"]] as const) : []),
 ] as const;
+
+/** Links that leave the app open in a new tab. */
+const EXT = { target: "_blank", rel: "noopener noreferrer" } as const;
+
+/** A nav label; Live carries a small pulsing dot. */
+function NavLabel({ to, label }: { to: string; label: string }) {
+  if (to !== "/live") return <>{label}</>;
+  return (
+    <>
+      <span className="live-dot live-dot--sm mr-1.5 inline-block align-middle" aria-hidden />
+      {label}
+    </>
+  );
+}
 
 function Logo() {
   return (
@@ -33,35 +55,89 @@ function ClusterPill() {
   );
 }
 
-export function FaucetButton({ className = "btn btn--secondary btn--sm" }: { className?: string }) {
-  const { faucet } = useData();
+/** The connected wallet's SOL and pUSDC, each a link to the faucet page. */
+function BalancesLine({ className = "" }: { className?: string }) {
   const actor = useActor();
-  const { toast } = useDialog();
-  const [busy, setBusy] = useState(false);
-  if (!faucet || !actor.address || config.cluster === "mainnet-beta") return null;
+  const { sol: lamports, cash } = useBalances();
+  if (!actor.address) return null;
+  const item = (value: string, unit: string, empty: boolean) => {
+    const body = (
+      <>
+        <span className="num" style={empty ? { color: "var(--p-accent)" } : undefined}>
+          {value}
+        </span>{" "}
+        {unit}
+      </>
+    );
+    return HAS_FAUCET ? (
+      <Link to="/faucet" className="text-soft no-underline hover:text-ink" title={`${unit}: get more on the Faucet page`}>
+        {body}
+      </Link>
+    ) : (
+      <span className="text-soft">{body}</span>
+    );
+  };
   return (
-    <button
-      type="button"
-      className={className}
-      disabled={busy}
-      onClick={async () => {
-        setBusy(true);
-        try {
-          await faucet(actor.address!);
-          toast({ title: "1,000 test USDC sent", body: "Devnet only. It has no value.", tone: "ok" });
-        } catch (e) {
-          toast({ title: "The faucet did not send", body: e instanceof Error ? e.message : String(e), tone: "error" });
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <Drop size={16} aria-hidden /> {busy ? "Sending…" : "Get test USDC"}
-    </button>
+    <div className={`flex items-center gap-2 text-[12px] leading-none ${className}`} aria-label="Wallet balances">
+      {item(lamports === null ? "…" : solText(lamports), "SOL", lamports === 0)}
+      <span className="text-muted" aria-hidden>
+        ·
+      </span>
+      {item(cash === null ? "…" : usd(cash), CASH, cash === 0)}
+    </div>
   );
 }
 
-function WalletButton() {
+/** Header: what the wallet's positions are worth and how it has done overall, linking to Portfolio. */
+function PortfolioStat() {
+  const actor = useActor();
+  const { pnl } = useBalances();
+  if (!actor.address || !pnl || (pnl.cost === 0 && pnl.value === 0 && pnl.received === 0)) return null;
+  const up = pnl.pnl > 0;
+  const down = pnl.pnl < 0;
+  const color = up ? "var(--yes)" : down ? "var(--no)" : "var(--soft)";
+  return (
+    <Link
+      to="/portfolio"
+      className="hidden flex-col items-end gap-1.5 text-right no-underline lg:flex"
+      title="Positions at today's prices. The change is everything you got back plus what you hold now, minus everything you spent, fees included."
+    >
+      <span className="text-[12px] leading-none text-muted">
+        Positions <span className="num text-ink">{usd(pnl.value)}</span> {CASH}
+      </span>
+      <span className="num flex items-center gap-1 text-[13px] leading-none" style={{ color }}>
+        {up ? <TrendUp size={14} aria-hidden /> : down ? <TrendDown size={14} aria-hidden /> : null}
+        {signedUsd(pnl.pnl)}
+        {pnl.pnl_pct !== null && <span>({signedPct(pnl.pnl_pct)})</span>}
+      </span>
+    </Link>
+  );
+}
+
+/** On every page but the faucet's: a wallet with no SOL or no pUSDC is pointed at the faucet. */
+function EmptyWalletBanner() {
+  const actor = useActor();
+  const { sol: lamports, cash } = useBalances();
+  const loc = useLocation();
+  if (!HAS_FAUCET || !actor.address || loc.pathname === "/faucet") return null;
+  const missing = [lamports === 0 ? "devnet SOL" : null, cash === 0 ? CASH : null].filter(Boolean);
+  if (missing.length === 0) return null;
+  return (
+    <div className="border-b border-line" style={{ background: "color-mix(in oklab, var(--p-accent) 10%, var(--p-bg))" }} role="status">
+      <div className="wrap flex flex-wrap items-center gap-x-4 gap-y-2 py-3 text-[15px]">
+        <Drop size={18} aria-hidden style={{ color: "var(--p-accent)" }} />
+        <span>
+          Your wallet has no {missing.join(" and no ")} yet, so it can't trade.
+        </span>
+        <Link to="/faucet" className="btn btn--primary btn--sm ml-auto">
+          Go to the Faucet
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function WalletButton({ compact = false }: { compact?: boolean }) {
   const actor = useActor();
   const { confirm } = useDialog();
   if (!actor.address) {
@@ -74,7 +150,7 @@ function WalletButton() {
   return (
     <button
       type="button"
-      className="btn btn--secondary"
+      className={`btn btn--secondary${compact ? " btn--sm" : ""}`}
       title={actor.address}
       onClick={async () => {
         if (actor.demo) return;
@@ -101,31 +177,42 @@ export function Layout() {
     <div className="flex min-h-screen flex-col">
       <header className="fixed inset-x-0 top-0 z-20 h-[72px] border-b border-line max-sm:h-[56px]" style={{ background: "var(--p-bg)" }}>
         <div className="wrap flex h-full items-center gap-6">
-          <a href="#top" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:rounded-sm focus:bg-accent focus:px-3 focus:py-2 focus:text-ground">
+          <a
+            href="#/"
+            onClick={(e) => {
+              e.preventDefault();
+              const main = document.getElementById("top");
+              main?.focus();
+              scrollToSection("top", false);
+            }}
+            className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:rounded-sm focus:bg-accent focus:px-3 focus:py-2 focus:text-ground">
             Skip to content
           </a>
           <Logo />
           <ClusterPill />
-          <nav className="ml-4 hidden items-center gap-7 lg:flex" aria-label="Main">
+          <nav className="ml-4 hidden items-center gap-7 xl:flex" aria-label="Main">
             {NAV.map(([to, label]) => (
               <NavLink key={to} to={to} end={to === "/"} className="navlink">
-                {label}
+                <NavLabel to={to} label={label} />
               </NavLink>
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-3">
-            <div className="hidden md:block">
+            {/* With the full nav showing (xl and up) the data-source switch drops its label to make room. */}
+            <div className="hidden md:block xl:hidden">
               <SourceSwitch compact={false} />
             </div>
             <div className="hidden xl:block">
-              <FaucetButton />
+              <SourceSwitch compact />
             </div>
-            <div className="hidden sm:block">
-              <WalletButton />
+            <PortfolioStat />
+            <div className="hidden flex-col items-end gap-1.5 sm:flex">
+              <WalletButton compact />
+              <BalancesLine />
             </div>
             <button
               type="button"
-              className="btn btn--secondary h-11 w-11 px-0 lg:hidden"
+              className="btn btn--secondary h-11 w-11 px-0 xl:hidden"
               aria-label={menu ? "Close menu" : "Open menu"}
               aria-expanded={menu}
               onClick={() => setMenu((m) => !m)}
@@ -137,23 +224,25 @@ export function Layout() {
       </header>
 
       {menu && (
-        <div className="fixed inset-0 top-[56px] z-20 overflow-y-auto sm:top-[72px] lg:hidden" style={{ background: "var(--p-bg)" }}>
+        <div className="fixed inset-0 top-[56px] z-20 overflow-y-auto sm:top-[72px] xl:hidden" style={{ background: "var(--p-bg)" }}>
           <nav className="wrap grid py-4" aria-label="Main">
             {NAV.map(([to, label]) => (
               <NavLink key={to} to={to} end={to === "/"} className="flex h-14 items-center border-b border-line text-[20px] text-ink no-underline">
-                {label}
+                <NavLabel to={to} label={label} />
               </NavLink>
             ))}
             <div className="mt-6 grid gap-3">
               <SourceSwitch />
-              <FaucetButton className="btn btn--secondary btn--block" />
               <WalletButton />
+              <BalancesLine className="justify-center text-[15px]" />
             </div>
           </nav>
         </div>
       )}
 
-      <main id="top" className="flex-1 pt-[72px] max-sm:pt-[56px]">
+      <main id="top" tabIndex={-1} className="flex-1 outline-none pt-[72px] max-sm:pt-[56px]">
+        <EmptyWalletBanner />
+        <WelcomeModal />
         <Outlet />
       </main>
 
@@ -162,13 +251,13 @@ export function Layout() {
           <div className="md:col-span-5">
             <Logo />
             <p className="mt-4 max-w-[46ch] text-soft">
-              An open prediction-market protocol on Solana. Outcomes are settled by on-chain code; the program has no admin key.
+              A decentralized prediction-market protocol on Solana. Outcomes are settled by on-chain code; the program has no admin key.
             </p>
           </div>
           <div className="md:col-span-3 md:col-start-7">
             <h3 className="text-[16px] text-muted">Use it</h3>
             <ul className="mt-3 grid gap-2">
-              {NAV.map(([to, label]) => (
+              {NAV.filter(([to]) => to !== "/whitepaper").map(([to, label]) => (
                 <li key={to}>
                   <Link className="link" to={to}>
                     {label === "API" ? "Agents and API" : label}
@@ -180,6 +269,11 @@ export function Layout() {
           <div className="md:col-span-3">
             <h3 className="text-[16px] text-muted">Check it</h3>
             <ul className="mt-3 grid gap-2">
+              <li>
+                <Link className="link" to="/whitepaper">
+                  White paper
+                </Link>
+              </li>
               <li>
                 <a className="link" href="https://github.com/metavert-io/predicant" target="_blank" rel="noreferrer">
                   Source code
@@ -195,12 +289,44 @@ export function Layout() {
                   Security policy
                 </a>
               </li>
+              <li>
+                <Link className="link" to="/policy">
+                  Which markets we list
+                </Link>
+              </li>
+              <li>
+                <Link className="link" to="/pilot">
+                  Pilot stats
+                </Link>
+              </li>
             </ul>
           </div>
         </div>
-        <div className="wrap flex flex-wrap items-center justify-between gap-3 border-t border-line py-5 text-[13px] text-muted">
-          <span>Predicant · 2026 · MIT licence</span>
-          <span>{config.mock ? "Demo data. Nothing on this page touches Solana." : `Hackathon build on ${config.cluster}. Unaudited. Test USDC has no value.`}</span>
+        <div className="wrap flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-line py-5 text-[13px] text-muted">
+          <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <li>
+              <a className="link text-soft" href="https://metavert.io" {...EXT}>
+                © 2026 Metavert LLC
+              </a>
+            </li>
+            <li>
+              <a className="link text-soft" href="https://metavert.io/privacy-policy" {...EXT}>
+                Privacy policy
+              </a>
+            </li>
+            <li>
+              <a className="link text-soft" href="https://metavert.io/terms-of-service" {...EXT}>
+                Terms of service
+              </a>
+            </li>
+            <li>
+              <Link className="link text-soft" to="/disclaimer">
+                Disclaimer
+              </Link>
+            </li>
+            <li>MIT licence</li>
+          </ul>
+          <span>{config.mock ? "Demo data. Nothing on this page touches Solana." : `Hackathon build on ${config.cluster}. Unaudited. ${CASH} and devnet SOL have no value.`}</span>
         </div>
       </footer>
     </div>
