@@ -191,7 +191,7 @@ enum Cmd {
         /// Annualised volatility used for fair value.
         #[arg(long, default_value_t = 0.6)]
         vol: f64,
-        /// Minimum edge (probability points) before trading.
+        /// Minimum edge (probability points per share, after trading and placement fees) before trading.
         #[arg(long, default_value_t = 0.03)]
         edge: f64,
         /// Most collateral per order.
@@ -199,6 +199,22 @@ enum Cmd {
         max_spend: f64,
         #[arg(long, default_value_t = 4000)]
         interval_ms: u64,
+        /// Trade only markets from these creators (or these markets), besides its own
+        /// (repeatable, or comma-separated in PREDICANT_MM_CREATORS).
+        #[arg(long = "creator", env = "PREDICANT_MM_CREATORS", value_delimiter = ',')]
+        creators: Vec<String>,
+        /// Most placement fee paid per order.
+        #[arg(long, default_value_t = 0.05)]
+        max_order_fee: f64,
+        /// Highest trading fee paid, in basis points.
+        #[arg(long, default_value_t = 200)]
+        max_fee_bps: u16,
+        /// Oldest Pyth price traded on, in seconds.
+        #[arg(long, default_value_t = 60)]
+        max_price_age_secs: i64,
+        /// Most held in one market, valued at the market's price.
+        #[arg(long, default_value_t = 50.0)]
+        max_exposure: f64,
     },
     /// Devnet test USDC: create the mint (`init`) or mint to an address.
     Faucet {
@@ -1360,11 +1376,19 @@ async fn main() -> Result<()> {
                 tokio::time::sleep(Duration::from_millis(interval_ms)).await;
             }
         }
-        Cmd::Mm { vol, edge, max_spend, interval_ms } => {
+        Cmd::Mm { vol, edge, max_spend, interval_ms, creators, max_order_fee, max_fee_bps, max_price_age_secs, max_exposure } => {
             let kp = c.signer()?;
+            let guards = bots::MmGuards {
+                allow: bots::Allowlist::new(kp.pubkey(), &creators).map_err(|e| anyhow!("--creator: {e}"))?,
+                collateral: parse_pubkey(c.collateral.as_deref().unwrap_or(PUSDC_MINT)).map_err(|e| anyhow!(e))?,
+                max_order_fee,
+                max_fee_bps,
+                max_price_age: max_price_age_secs,
+                max_exposure,
+            };
             eprintln!("market maker {} (vol {vol}, edge {edge})", kp.pubkey());
             loop {
-                if let Err(e) = mm_pass(&c, &kp, vol, edge, max_spend).await {
+                if let Err(e) = mm_pass(&c, &kp, vol, edge, max_spend, &guards).await {
                     eprintln!("mm pass failed: {e:#}");
                 }
                 tokio::time::sleep(Duration::from_millis(interval_ms)).await;
@@ -2136,17 +2160,26 @@ fn erf(x: f64) -> f64 {
     if x >= 0.0 { y } else { -y }
 }
 
-async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64) -> Result<()> {
+/// One market-maker pass over the price markets it trusts (see `bots::MmGuards`).
+async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64, g: &bots::MmGuards) -> Result<()> {
     let (slot, now) = c.clock().await?;
     for (key, m) in client::markets(&c.rpc).await? {
         if !m.opened || m.status != status::TRADING || now >= m.close_ts - 5 {
             continue;
         }
-        let Rule::PythPrice { test, expo, .. } = m.rule.clone() else { continue };
+        let Rule::PythPrice { test, expo, max_conf_bps, .. } = m.rule.clone() else { continue };
         let Some(acct) = client::pyth_account_for(&m.rule) else { continue };
         let Some(a) = c.rpc.account(&acct).await? else { continue };
         let Ok(r) = predicant::pyth::parse_price_update(&a.data) else { continue };
         if r.expo != expo || r.price <= 0 {
+            continue;
+        }
+        if let Some(why) = bots::mm_refuses(g, &key, &m, r.publish_time, now) {
+            tracing::debug!(market = %key, why, "skipped");
+            continue;
+        }
+        // A price the market itself would find too uncertain isn't one to trade on.
+        if (r.conf as u128) * 10_000 > (max_conf_bps as u128) * (r.price as u128) {
             continue;
         }
         let s = r.price as f64;
@@ -2194,6 +2227,15 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64) -> 
         let after = if sd == side::YES { q.price_yes_after } else { 1.0 - q.price_yes_after };
         let fair_side = if sd == side::YES { fair } else { 1.0 - fair };
         if after > fair_side {
+            continue;
+        }
+        // The fees are part of the price: trade only if fair value still beats it by `edge` a share.
+        if !bots::worth_it(q.shares, fair_side, q.amount, q.fee, m.order_fee, edge) {
+            continue;
+        }
+        let yes = client::token_balance(&c.rpc, &pda::outcome_ata(&kp.pubkey(), &m.yes_mint)).await?;
+        let no = client::token_balance(&c.rpc, &pda::outcome_ata(&kp.pubkey(), &m.no_mint)).await?;
+        if !bots::within_exposure(yes, no, market_p, q.suggested_limit + m.order_fee, units(g.max_exposure, m.collateral_decimals)) {
             continue;
         }
         let kk = MarketKeys::from_market(key, &m);

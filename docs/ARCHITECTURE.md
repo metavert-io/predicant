@@ -279,6 +279,23 @@ stablecoin.
   accounts (`--max-sol-per-pass`, `--max-sol-per-hour`,
   `--max-rent-sol-per-hour`).
 
+### The market-maker bot
+
+`predicant mm` trades price markets toward a fair value from Pyth and a
+lognormal model. Anyone can create a market with fees aimed at it, so it
+trades only where that can't drain it:
+
+- markets created by itself or by keys it is given (`--creator`, or
+  `PREDICANT_MM_CREATORS`), in its own collateral;
+- a placement fee of at most 0.05 and a trading fee of at most 200 bps
+  (`--max-order-fee`, `--max-fee-bps`);
+- a Pyth price at most 60 s old (`--max-price-age-secs`) whose confidence the
+  market would accept;
+- only when fair value beats the price by the edge (default 0.03 a share)
+  after the trading fee and the placement fee;
+- at most 50 held in one market, valued at the market's price
+  (`--max-exposure`).
+
 ## The gateway is optional
 
 `predicant-gateway`:

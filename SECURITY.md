@@ -41,3 +41,6 @@ more detail in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   work the program pays it for, except in markets it sponsors, never pays
   for someone else's account without being paid back, and stops at a
   per-pass and per-hour budget.
+- The market-maker bot trades only markets from creators it is given, with
+  capped fees, fresh Pyth prices, an edge that counts the fees, and a cap on
+  what it holds in each market.

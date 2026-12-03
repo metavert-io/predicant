@@ -5,6 +5,8 @@
 //!   slow witness on one market can't hold up settlement on the others.
 //! - It spends its own SOL only when the program pays it back for the work,
 //!   unless the market is one it sponsors, and never past its budgets.
+//! - The market maker trades only markets from creators it trusts, counts
+//!   the fees in its edge, refuses stale prices and caps what it holds.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -200,6 +202,59 @@ impl Allowlist {
     }
 }
 
+// ---------------------------------------------------------------- market maker
+
+/// What the market maker refuses.
+#[derive(Clone, Debug)]
+pub struct MmGuards {
+    /// Only markets from these creators (or these markets).
+    pub allow: Allowlist,
+    /// Only markets in this collateral.
+    pub collateral: Pubkey,
+    /// The most placement fee it pays per order, in whole collateral units.
+    pub max_order_fee: f64,
+    /// The highest trading fee it pays.
+    pub max_fee_bps: u16,
+    /// The oldest Pyth price it trades on, in seconds.
+    pub max_price_age: i64,
+    /// The most it holds in one market, valued at the market's price, in whole units.
+    pub max_exposure: f64,
+}
+
+/// Why the market maker leaves a market alone, if it does.
+pub fn mm_refuses(g: &MmGuards, key: &Pubkey, m: &predicant_sdk::Market, publish_time: i64, now: i64) -> Option<&'static str> {
+    let scale = 10f64.powi(m.collateral_decimals as i32);
+    if !g.allow.covers(key, &m.creator) {
+        Some("its creator isn't on the list")
+    } else if m.collateral_mint != g.collateral {
+        Some("another collateral")
+    } else if m.order_fee as f64 > g.max_order_fee * scale {
+        Some("placement fee too high")
+    } else if m.fee_rate_bps() > g.max_fee_bps {
+        Some("trading fee too high")
+    } else if now - publish_time > g.max_price_age {
+        Some("Pyth price too old")
+    } else {
+        None
+    }
+}
+
+/// Whether buying `shares` (base units, each paying one collateral base unit
+/// if it wins) at `amount` plus trading fee `fee` plus placement fee
+/// `order_fee` is expected to beat fair value by at least `edge` per share.
+pub fn worth_it(shares: u64, fair_side: f64, amount: u64, fee: u64, order_fee: u64, edge: f64) -> bool {
+    let expected = shares as f64 * fair_side;
+    let cost = amount as f64 + fee as f64 + order_fee as f64;
+    expected - cost >= edge * shares as f64
+}
+
+/// Whether holding `yes` and `no` shares (valued at `price_yes`) plus a new
+/// order costing `new_cost` stays within `cap` (all in base units).
+pub fn within_exposure(yes: u64, no: u64, price_yes: f64, new_cost: u64, cap: u64) -> bool {
+    let held = yes as f64 * price_yes + no as f64 * (1.0 - price_yes);
+    held + new_cost as f64 <= cap as f64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +364,60 @@ mod tests {
         assert_eq!(reward_lamports(1_000_000, 6, true, Some(200.0)), 5_000_000);
         assert_eq!(reward_lamports(1_000_000, 6, false, Some(200.0)), 0, "not a dollar token");
         assert_eq!(reward_lamports(1_000_000, 6, true, None), 0, "no SOL price");
+    }
+
+    fn market(creator: Pubkey, collateral: Pubkey) -> predicant_sdk::Market {
+        use anchor_lang::{AnchorDeserialize, Space};
+        let zeros = vec![0u8; predicant_sdk::Market::INIT_SPACE + 64];
+        let mut m = predicant_sdk::Market::deserialize(&mut &zeros[..]).unwrap();
+        m.creator = creator;
+        m.collateral_mint = collateral;
+        m.collateral_decimals = 6;
+        m.order_fee = 10_000;
+        m.fee_bps = 100;
+        m
+    }
+
+    #[test]
+    fn mm_trades_only_trusted_cheap_fresh_markets() {
+        let (me, friend, stranger, usdc) = (Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique());
+        let g = MmGuards {
+            allow: Allowlist::new(me, &[friend.to_string()]).unwrap(),
+            collateral: usdc,
+            max_order_fee: 0.05,
+            max_fee_bps: 200,
+            max_price_age: 60,
+            max_exposure: 50.0,
+        };
+        let key = Pubkey::new_unique();
+        assert_eq!(mm_refuses(&g, &key, &market(me, usdc), 1_000, 1_010), None);
+        assert_eq!(mm_refuses(&g, &key, &market(friend, usdc), 1_000, 1_010), None);
+        assert_eq!(mm_refuses(&g, &key, &market(stranger, usdc), 1_000, 1_010), Some("its creator isn't on the list"));
+        assert_eq!(mm_refuses(&g, &key, &market(me, Pubkey::new_unique()), 1_000, 1_010), Some("another collateral"));
+        let mut m = market(me, usdc);
+        m.order_fee = 2_500_000; // half of a 5-unit order
+        assert_eq!(mm_refuses(&g, &key, &m, 1_000, 1_010), Some("placement fee too high"));
+        let mut m = market(me, usdc);
+        m.fee_bps = 700;
+        assert_eq!(mm_refuses(&g, &key, &m, 1_000, 1_010), Some("trading fee too high"));
+        assert_eq!(mm_refuses(&g, &key, &market(me, usdc), 1_000, 1_061), Some("Pyth price too old"));
+    }
+
+    #[test]
+    fn mm_skips_trades_whose_fees_eat_the_edge() {
+        // 10 shares at 0.50 with fair value 0.55: a 0.05 gap, above a 0.03 edge.
+        let (shares, amount) = (10_000_000, 5_000_000);
+        assert!(worth_it(shares, 0.55, amount, 0, 0, 0.03), "no fees: worth it");
+        assert!(!worth_it(shares, 0.55, amount, 50_000, 200_000, 0.03), "1% trading fee and a 0.20 placement fee leave 0.025 a share");
+        assert!(!worth_it(shares, 0.55, amount, 0, 2_500_000, 0.03), "a placement fee of half the order");
+    }
+
+    #[test]
+    fn mm_caps_what_it_holds_in_one_market() {
+        let cap = 50_000_000;
+        assert!(within_exposure(0, 0, 0.5, 5_000_000, cap));
+        assert!(within_exposure(80_000_000, 0, 0.5, 5_000_000, cap), "40 held + 5");
+        assert!(!within_exposure(100_000_000, 0, 0.5, 1_000_000, cap), "50 held already");
+        assert!(!within_exposure(0, 60_000_000, 0.2, 5_000_000, cap), "NO valued at 0.8");
     }
 }
