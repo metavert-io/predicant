@@ -120,6 +120,8 @@ There are two rule types. A price rule names a token that trades on Solana (its 
 
 Each market also names its collateral, the token it is funded and paid out in. Any standard SPL token works, because the protocol has no reason to care, but the reference app creates markets in USDC (on devnet, a test dollar called pUSDC), and it warns you when a market is settled in anything that isn't a known dollar stablecoin, since a payout in a volatile token can gain or lose value by itself.
 
+A creator can also give a market up to three tags—short lowercase words like `nba` or `playoffs`—in the same transaction or later, once. They live in a small account of their own beside the market, with fixed slots so any client can ask the chain for every market carrying a tag. They help people find markets and nothing more: no rule reads them, and the program only checks their form, not whether they fit the question.
+
 ### 4.2 Pricing
 
 The market maker is Hanson's LMSR [17]:

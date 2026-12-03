@@ -111,6 +111,8 @@ sources (space-separated).
   // Plain-language warnings about the market's design, most serious first (docs/MARKET-POLICY.md lists every code)
   "warnings": [{ "code": "no_fault_tolerance", "severity": "info" | "caution" | "serious", "text": "All 3 listed witnesses have to sign, ..." }],
   "warnings_basis": { "witness_records": true, "stake_value": true },   // which optional inputs the warnings used
+  // The creator's tags (MarketTags account): 1–3 lowercase words, fixed once set; [] when untagged
+  "tags": ["nba", "playoffs"],
   "slot": 412345000
 }
 
@@ -140,8 +142,9 @@ sources (space-separated).
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/v1/health` | `{ ok, cluster, program_id, rpc_slot, indexed_slot, version, mongo: bool }` |
-| GET | `/v1/markets?status=&kind=&q=&limit=` | `{ slot, markets: [MarketView] }` (newest first) |
+| GET | `/v1/health` | `{ ok, cluster, program_id, rpc_slot, indexed_slot, version, mongo: bool, tags_supported: bool \| null }` (`tags_supported`: whether the deployed program takes `tag_market`; null until checked) |
+| GET | `/v1/markets?status=&kind=&q=&tag=&limit=` | `{ slot, markets: [MarketView] }` (newest first). `tag` keeps markets carrying it; it is normalized as the program does (`NBA` finds `nba`), and an invalid tag is a 400 |
+| GET | `/v1/tags` | `{ slot, tags: [{ tag, markets, open }], tags_supported }` every tag in use, most used first (`open`: markets not settled) |
 | GET | `/v1/markets/{address}` | `{ slot, market: MarketView, batches: [BatchView] (latest 10) }` |
 | GET | `/v1/markets/{address}/history` | `{ slot, points: [{ slot, ts, price_yes, volume }] }` (one per cleared batch) |
 | GET | `/v1/markets/{address}/integrity` | `{ unique_traders, volume, top1_share, top5_share, hhi, self_cross_volume, round_trip_shares, flags: [{kind, words, …}], top_traders }` from delivered orders |
@@ -269,7 +272,8 @@ answer 422 with each witness's reading.
 
 | Path | Body | Extra |
 |---|---|---|
-| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee }, collateral_mint? }`. Kinds: `pyth_price` and `web_proof` (`token_balance` and `token_supply` are retired). `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs?, mode?: "final_result" \| "before_deadline", observe_after? }` with `check` in the shape `rule.check` has in a MarketView: `text_contains` needs a `marker` (text that must be on the page for a reading to count), and a `json` check needs a `guard` (the page saying the result is final) when `mode` is `final_result`, whose `observe_after` defaults to `close_ts` (trading stops before it); `challenge_slots` defaults to 600 (the program's minimum) for them, and `order_fee` must be at least 0.01 of the collateral. `pyth_price` rules take `{ feed: "SOL/USD" \| "BTC/USD" (or feed_id), mint?, test, witnesses: ["0x…"], threshold?, max_conf_bps?, max_delay_secs? }`: `mint` defaults to the feed's token (wrapped SOL, cbBTC); `test` is `{type: "level", cmp, level}`, `{type: "move", bps}` or `{type: "range", low, high}` with prices as decimal text in the feed's units ("180.25"); `threshold` defaults to the one tolerating the most faulty witnesses (n ≥ 3f + 1, f = n − k, k ≤ 4); on devnet only SOL/USD and BTC/USD have fresh Pyth accounts | `market, event_id, title, warnings` (what an interface would warn about this market); price markets also `next` (the three remaining steps) |
+| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee }, collateral_mint? }`. Kinds: `pyth_price` and `web_proof` (`token_balance` and `token_supply` are retired). `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs?, mode?: "final_result" \| "before_deadline", observe_after? }` with `check` in the shape `rule.check` has in a MarketView: `text_contains` needs a `marker` (text that must be on the page for a reading to count), and a `json` check needs a `guard` (the page saying the result is final) when `mode` is `final_result`, whose `observe_after` defaults to `close_ts` (trading stops before it); `challenge_slots` defaults to 600 (the program's minimum) for them, and `order_fee` must be at least 0.01 of the collateral. `pyth_price` rules take `{ feed: "SOL/USD" \| "BTC/USD" (or feed_id), mint?, test, witnesses: ["0x…"], threshold?, max_conf_bps?, max_delay_secs? }`: `mint` defaults to the feed's token (wrapped SOL, cbBTC); `test` is `{type: "level", cmp, level}`, `{type: "move", bps}` or `{type: "range", low, high}` with prices as decimal text in the feed's units ("180.25"); `threshold` defaults to the one tolerating the most faulty witnesses (n ≥ 3f + 1, f = n − k, k ≤ 4); on devnet only SOL/USD and BTC/USD have fresh Pyth accounts. `tags?`: 1–3 tags, checked like `tag-market` and added as a `tag_market` instruction in the create transaction (or in its own transaction right after it when both don't fit) | `market, event_id, title, warnings` (what an interface would warn about this market); price markets also `next` (the three remaining steps); with `tags`: `tags` (normalized), or `tags: []` and `tags_skipped` (why) when the deployed program doesn't take tags yet, so the market is still created |
+| POST `/v1/tx/tag-market` | `{ creator, market, tags: ["NBA", "playoffs"], payer? }`: the market's creator tags it once. Tags are lowercased; each is 1–24 letters, digits and hyphens, with no hyphen at either end and no two in a row; 1–3 distinct tags. The creator signs, and so does `payer` (default: the creator), who pays the tags account's rent. 400 if the market is already tagged or the deployed program doesn't take tags | `market, tags, tags_account` |
 | POST `/v1/tx/check-volume` | `{ submitter, market }` (an unopened price market; the creator signs) | `readings` (each witness's answer), `source` |
 | POST `/v1/tx/open-price` | `{ submitter, market, price_update? }` (the creator signs; default: the feed's sponsored Pyth account) | `readings, price_update, pyth_price, pyth_price_display, pyth_publish_time` |
 | POST `/v1/tx/open` | `{ submitter, market }` (the market's creator; any created market that isn't open) | `market` |
@@ -283,9 +287,32 @@ answer 422 with each witness's reading.
 | GET `/v1/pnl/{owner}` | A wallet's gain or loss from the chain's records: shares held now (wallet + filled, unclaimed) at the current price or settled payout, plus collateral received (sells, sets, redemptions), minus collateral spent (buys with fees, sets, placement fees) | `value`, `cost`, `received`, `pnl`, `pnl_pct`, `markets[]` (base units) |
 | GET `/v1/faucet/{owner}` | The faucet's terms and when this wallet may claim next | `enabled`, `symbol`, `mint`, `amount`, `every_secs`, `next_claim_at` (null = now), `now` |
 
+## Badges
+
+Non-transferable Token-2022 badges minted by the separate `predicant-badges`
+program (how it works and what each kind of proof trusts:
+[BUILDING-ON-PREDICANT.md](BUILDING-ON-PREDICANT.md)).
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/v1/badges/{owner}` | `{ owner, program_id, attester, attested_available, claimable, owned, badges: [Badge] }`. `attested_available` is false when this gateway has no attester key or the badge program's config names another one (only Called It, Market Maker and Witness can then be minted) |
+| POST | `/v1/tx/claim-badge` | Body `{ owner, badge, tier? }` (`badge` by slug, e.g. `regular`, or id; `tier` `bronze` \| `silver` \| `gold` for Regular and High Roller). An unsigned claim: `{ transaction, transactions, blockhash, message, owner, badge, badge_id, tier, program_id, mint, proof_accounts }`, plus for attested badges `evidence: { signatures, hash }`, `expiry` (10 minutes) and `attester`. 400 with a sentence when the badge isn't earned, was already minted, or this gateway can't vouch for it |
+
+`Badge`: `{ id, slug, name, tier: null | "bronze" | "silver" | "gold", proof: "on-chain" | "attested", description, image, metadata, progress: { current, target, unit, text }, eligible, state: "locked" | "claimable" | "owned" | "burned", mint, token_account, receipt, evidence: [signature] }`. One entry per badge and tier (18 in all).
+
+The claim transaction holds a compute limit, for attested badges the ed25519
+check carrying the gateway's voucher, and the claim. Check it before signing:
+`predicant_badges::txcheck::check_claim` (Rust) or `checkClaimTx` in
+`web/src/lib/badges.ts` refuse anything else. Burning needs no gateway: it is the
+Token-2022 program's burn (amount 1) and close-account on the wallet's badge
+account, signed by the wallet.
+
+CLI: `predicant badges [--owner]`, `predicant badges claim <badge> [--tier]`,
+`predicant badges burn <badge> [--tier] --yes`, each with `--json`.
+
 ## Streams
 
-`GET /v1/stream` (WebSocket). Messages: `{ "type": "market" | "batch_cleared" | "order_placed" | "order_claimed" | "observed" | "web_proven" | "settled" | "redeemed" | "sets" | "market_created" | "web_challenged" | "witness_paid" | "source_retraction" | "explainer_ready", "market": "base58", "slot": n, "ts": unix | null, ...payload }`, plus `witness_registered`, `witness_slashed` and `source_disagreement` (no `market`).
+`GET /v1/stream` (WebSocket). Messages: `{ "type": "market" | "batch_cleared" | "order_placed" | "order_claimed" | "observed" | "web_proven" | "settled" | "redeemed" | "sets" | "market_created" | "market_tagged" | "web_challenged" | "witness_paid" | "source_retraction" | "explainer_ready", "market": "base58", "slot": n, "ts": unix | null, ...payload }`, plus `witness_registered`, `witness_slashed` and `source_disagreement` (no `market`).
 
 `trade` messages carry one trade row each time it is placed or changes:
 `{ "type": "trade", "market": "base58", "slot": n (of the change), "ts": unix | null, "trade": Trade }`.
@@ -294,9 +321,9 @@ A client keeps rows by `trade.id` and replaces a row with each newer message for
 ## Agents
 
 `POST /mcp` is a Model Context Protocol server (streamable HTTP, JSON responses). Tools:
-`find_markets`, `describe_market`, `quote`, `build_order`, `build_create_market`, `build_check_volume`,
-`build_record_open_price`, `build_open_market`, `build_settle`,
-`witnesses`, `web_sources`, `positions`, `recent_trades`, `live_prices`, `pilot_stats`. Build tools return unsigned transactions; agents sign with their own keys.
+`find_markets` (filters: status, kind, query, tag), `describe_market`, `quote`, `build_order`, `build_create_market` (optional `tags`), `build_check_volume`,
+`build_record_open_price`, `build_open_market`, `build_settle`, `build_tag_market`,
+`witnesses`, `web_sources`, `positions`, `recent_trades`, `live_prices`, `pilot_stats`, `badges`, `build_claim_badge`. Build tools return unsigned transactions; agents sign with their own keys.
 
 Much of what the tools return was written by someone else: market titles, rule
 text, URLs and checks (the market's creator), witness names and endpoints (their

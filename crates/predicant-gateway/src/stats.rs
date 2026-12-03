@@ -627,7 +627,7 @@ mod tests {
     }
 
     fn ev(slot: u64, ts: i64, e: Event) -> Indexed {
-        Indexed { slot, ts: Some(ts), event: e }
+        Indexed { slot, ts: Some(ts), event: e, signature: String::new() }
     }
 
     fn witness(a: u8, operator: Pubkey) -> Witness {

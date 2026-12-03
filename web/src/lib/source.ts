@@ -69,5 +69,6 @@ export function applyFilter(markets: MarketView[], f: MarketFilter): MarketView[
     .filter((m) => (f.status === "open" ? m.status !== "settled" : f.status === "settled" ? m.status === "settled" : true))
     .filter((m) => (f.kind ? m.rule_kind === f.kind : true))
     .filter((m) => (q ? `${m.title} ${m.rule_text}`.toLowerCase().includes(q) : true))
+    .filter((m) => (f.tag ? (m.tags ?? []).includes(f.tag) : true))
     .sort((a, b) => b.created_ts - a.created_ts);
 }

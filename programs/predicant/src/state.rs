@@ -478,6 +478,73 @@ impl Receipt {
     pub const SEED: &'static [u8] = b"receipt";
 }
 
+/// One tag slot: the tag's length, then its bytes zero-padded to 24. An
+/// empty slot has length 0.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, PartialEq, Eq, Debug, InitSpace)]
+pub struct TagSlot {
+    pub len: u8,
+    pub bytes: [u8; crate::tags::MAX_TAG_LEN],
+}
+
+/// A market's tags, set once by its creator (`tag_market`). Every slot sits at
+/// a fixed offset, so anyone can find a tag's markets with a memcmp filter on
+/// `[len, bytes…]` at `MarketTags::slot_offset(i)` for i = 0, 1, 2.
+///
+/// Layout (116 bytes): discriminator 0..8, market 8..40, slot i at 40 + 25·i
+/// (length byte, then 24 bytes), bump at 115.
+#[account]
+#[derive(InitSpace)]
+pub struct MarketTags {
+    pub market: Pubkey,
+    pub tags: [TagSlot; crate::tags::MAX_TAGS],
+    pub bump: u8,
+}
+
+impl MarketTags {
+    pub const SEED: &'static [u8] = b"tags";
+    /// Byte offset of the market's address in the account.
+    pub const MARKET_OFFSET: usize = 8;
+    /// Byte offset of slot 0 (its length byte).
+    pub const SLOTS_OFFSET: usize = 40;
+    pub const SLOT_LEN: usize = 1 + crate::tags::MAX_TAG_LEN;
+    /// Account size, discriminator included.
+    pub const LEN: usize = 8 + Self::INIT_SPACE;
+
+    /// Byte offset of slot `i`'s length byte; its tag bytes follow.
+    pub const fn slot_offset(i: usize) -> usize {
+        Self::SLOTS_OFFSET + i * Self::SLOT_LEN
+    }
+
+    /// The memcmp bytes that match `tag` (already normalized) in any slot.
+    pub fn memcmp_bytes(tag: &str) -> Vec<u8> {
+        let mut v = Vec::with_capacity(1 + tag.len());
+        v.push(tag.len() as u8);
+        v.extend_from_slice(tag.as_bytes());
+        v
+    }
+
+    /// Normalized tags (at most `MAX_TAGS`) into slots, empty slots last.
+    pub fn slots_from(tags: &[String]) -> [TagSlot; crate::tags::MAX_TAGS] {
+        let mut slots = [TagSlot::default(); crate::tags::MAX_TAGS];
+        for (slot, t) in slots.iter_mut().zip(tags) {
+            let b = t.as_bytes();
+            let n = b.len().min(crate::tags::MAX_TAG_LEN);
+            slot.len = n as u8;
+            slot.bytes[..n].copy_from_slice(&b[..n]);
+        }
+        slots
+    }
+
+    /// The tags as strings, in the creator's order (empty slots skipped).
+    pub fn tag_strings(&self) -> Vec<String> {
+        self.tags
+            .iter()
+            .filter(|s| s.len > 0)
+            .map(|s| String::from_utf8_lossy(&s.bytes[..(s.len as usize).min(crate::tags::MAX_TAG_LEN)]).into_owned())
+            .collect()
+    }
+}
+
 /// Host of an https URL, lowercased: what a WebSource is keyed by.
 /// The host of an https URL, lowercased. Refuses anything a URL parser could
 /// read differently: credentials (`@`), backslashes, ports other than 443,

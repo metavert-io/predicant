@@ -7595,6 +7595,323 @@
     "mask": 2,
     "price_yes_e12": 597441856735
   },
+  "tags": {
+    "account_len": 116,
+    "lists": [
+      {
+        "input": [],
+        "result": {
+          "error": "count"
+        }
+      },
+      {
+        "input": [
+          "nba"
+        ],
+        "result": {
+          "tags": [
+            "nba"
+          ]
+        }
+      },
+      {
+        "input": [
+          "NBA",
+          "Playoffs"
+        ],
+        "result": {
+          "tags": [
+            "nba",
+            "playoffs"
+          ]
+        }
+      },
+      {
+        "input": [
+          "a",
+          "b",
+          "c"
+        ],
+        "result": {
+          "tags": [
+            "a",
+            "b",
+            "c"
+          ]
+        }
+      },
+      {
+        "input": [
+          "a",
+          "b",
+          "c",
+          "d"
+        ],
+        "result": {
+          "error": "count"
+        }
+      },
+      {
+        "input": [
+          "NBA",
+          "nba"
+        ],
+        "result": {
+          "error": "duplicate"
+        }
+      },
+      {
+        "input": [
+          "nba",
+          "x y"
+        ],
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": [
+          "x y",
+          "a",
+          "a"
+        ],
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": [
+          "a",
+          "A",
+          "x y"
+        ],
+        "result": {
+          "error": "duplicate"
+        }
+      },
+      {
+        "input": [
+          "one",
+          "two",
+          ""
+        ],
+        "result": {
+          "error": "length"
+        }
+      }
+    ],
+    "max_tag_len": 24,
+    "max_tags": 3,
+    "one": [
+      {
+        "input": "nba",
+        "result": {
+          "tag": "nba"
+        }
+      },
+      {
+        "input": "NBA",
+        "result": {
+          "tag": "nba"
+        }
+      },
+      {
+        "input": "Sol-Price-2027",
+        "result": {
+          "tag": "sol-price-2027"
+        }
+      },
+      {
+        "input": "a",
+        "result": {
+          "tag": "a"
+        }
+      },
+      {
+        "input": "0",
+        "result": {
+          "tag": "0"
+        }
+      },
+      {
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxx",
+        "result": {
+          "tag": "xxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      {
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxx",
+        "result": {
+          "error": "length"
+        }
+      },
+      {
+        "input": "",
+        "result": {
+          "error": "length"
+        }
+      },
+      {
+        "input": " nba",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "nba ",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "nba playoffs",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "nba_playoffs",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "café",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "ÉTÉ",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "ＮＢＡ",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "İ",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "ß",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "a.b",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "nba!",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "-nba",
+        "result": {
+          "error": "hyphen"
+        }
+      },
+      {
+        "input": "nba-",
+        "result": {
+          "error": "hyphen"
+        }
+      },
+      {
+        "input": "nba--finals",
+        "result": {
+          "error": "hyphen"
+        }
+      },
+      {
+        "input": "-",
+        "result": {
+          "error": "hyphen"
+        }
+      },
+      {
+        "input": "--",
+        "result": {
+          "error": "hyphen"
+        }
+      },
+      {
+        "input": "a-b-c",
+        "result": {
+          "tag": "a-b-c"
+        }
+      },
+      {
+        "input": "a--!",
+        "result": {
+          "error": "hyphen"
+        }
+      },
+      {
+        "input": "!--",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "é-",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "2027",
+        "result": {
+          "tag": "2027"
+        }
+      },
+      {
+        "input": "q4-earnings",
+        "result": {
+          "tag": "q4-earnings"
+        }
+      },
+      {
+        "input": "\u0000",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "tab\t",
+        "result": {
+          "error": "character"
+        }
+      },
+      {
+        "input": "ééééééééééééé",
+        "result": {
+          "error": "length"
+        }
+      }
+    ],
+    "pda": {
+      "market": "3qbR1eZRqXUWroWKKYhbDmR3FfqTHfqSU8zZSxtANzYh",
+      "tags": "Hdc5wLiTtA1wTJboQK7s1vWYZEmeEQL55xjW2ge2N64P"
+    },
+    "slot_offsets": [
+      40,
+      65,
+      90
+    ]
+  },
   "thresholds": [
     {
       "challenge": 1,

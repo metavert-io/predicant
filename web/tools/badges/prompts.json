@@ -1,0 +1,22 @@
+{
+  "model": "gpt-image-2.6-flare",
+  "size": "1024x1024",
+  "quality": "medium",
+  "style": "A single circular hard-enamel pin medallion, seen straight on and centred, filling most of the square, on a fully transparent background. Polished antique-gold metal rim and raised gold cloisonné lines ({accent}). Enamel fields in deep warm black ({bg}) and dark umber ({surface}), with small touches of mint green ({yes}) and soft coral ({no}) only where the motif needs them, and warm grey ({muted}) for shading. One bold, simple emblem in the centre that still reads at 64 pixels. Crisp edges, a soft studio highlight across the enamel, a premium collectible look. No text, no letters, no numbers, no words, no outer frame or ribbon, no drop shadow, nothing outside the circle.",
+  "badges": {
+    "called-it": "an arrow striking the exact centre of a bullseye, the bullseye's centre in mint green",
+    "market-maker": "a balance scale held perfectly level, one pan mint green and the other soft coral",
+    "witness": "a calm open eye set inside a small shield",
+    "first-prediction": "a single young seedling with two leaves pushing up from the soil",
+    "regular": "a ticket punched with a neat row of round holes",
+    "high-roller": "a tall, slightly leaning stack of gold coins",
+    "long-shot": "an arrow in flight towards a tiny, distant star",
+    "sure-thing": "a heavy ship's anchor",
+    "hat-trick": "a top hat with three small stars rising out of it",
+    "polymath": "three small emblems arranged in a triangle: a ball, a rain cloud and a coin",
+    "early-bird": "a small songbird perched on a branch in front of a rising sun",
+    "contrarian": "one mint-green arrow pointing up between several coral arrows pointing down",
+    "keeper": "a large antique key with an ornate bow",
+    "settler": "a magnifying glass resting over an unrolled scroll"
+  }
+}

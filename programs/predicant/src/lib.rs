@@ -21,6 +21,7 @@ pub mod instructions;
 pub mod lmsr;
 pub mod pyth;
 pub mod state;
+pub mod tags;
 pub mod util;
 
 use instructions::*;
@@ -202,6 +203,12 @@ pub mod predicant {
         sightings: Vec<state::Sighting>,
     ) -> Result<()> {
         source::report_retraction(ctx, host_hash, source_index, sightings)
+    }
+
+    /// The market's creator attaches 1–3 tags (lowercased; letters, digits and
+    /// single hyphens; 1–24 characters each). Once only, in any status.
+    pub fn tag_market(ctx: Context<TagMarket>, tags: Vec<String>) -> Result<()> {
+        tag::tag_market(ctx, tags)
     }
 
     /// Creator takes fees, and after settlement any collateral beyond what winners can claim.

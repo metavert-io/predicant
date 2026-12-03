@@ -21,6 +21,7 @@ fn tools() -> Value {
             "status": {"type": "string", "enum": ["open", "trading", "observed", "settled"]},
             "kind": {"type": "string", "enum": ["pyth_price", "token_balance", "token_supply", "web_proof"]},
             "query": {"type": "string", "description": "Words to find in the title"},
+            "tag": {"type": "string", "description": "Only markets carrying this tag (case-insensitive, e.g. nba). Each market lists its creator's tags in tags; GET /v1/tags lists every tag in use"},
             "limit": {"type": "integer", "default": 20}}}},
         {"name": "describe_market", "description": "Everything about one market: the rule in words and as code checks it (rule_symbolic); price markets also carry the token mint (rule.mint), when witnesses showed its volume qualifies (volume_checked_ts) and the opening price (open_price, open_price_display, open_publish_time); plain-language warnings about its design (warnings: code, severity info|caution|serious, text), price, open batch, recent batches and observation. Web-proof markets also include the posted evidence: claim, witness sightings, bonds, any challenge and re-check.",
          "inputSchema": {"type": "object", "required": ["market"], "properties": {"market": {"type": "string", "description": "Market address"}}}},
@@ -38,7 +39,12 @@ fn tools() -> Value {
         {"name": "build_create_market", "description": "Unsigned transactions (send in order) that create a market. Rule kinds: pyth_price {feed:'SOL/USD'|'BTC/USD' (or feed_id), mint (optional: the token on Solana; defaults to the feed's, e.g. wrapped SOL), test: {type:'level', cmp:'gte'|'lt', level:'180.25'} | {type:'move', bps: 500 (at least +5% from the opening price; -500 = at least 5% down)} | {type:'range', low:'170', high:'190'} (low ≤ price < high), witnesses: ['0x…', 1-5], threshold, max_conf_bps, max_delay_secs} or web_proof {url (https), check, witnesses: ['0x…' registered witness addresses, 1-5], threshold, max_age_secs (30-600, default 300), grace_secs (60-604800, default 86400), mode, observe_after}. (token_balance and token_supply markets are retired: the program refuses them.) mode is 'final_result' (default: YES/NO from a reading taken after close, once the page shows the final result) or 'before_deadline' (YES as soon as the check holds before close, NO if it never did). observe_after (unix seconds, default 0) is the earliest moment a reading counts; before_deadline needs it before close_ts. check is {type:'text_contains', text, marker, visible, case_insensitive} where marker (required, 1-64 bytes) is text that must be on the page for a reading to count, so an error or bot-check page never reads as 'the text isn't there'; or {type:'json', guard, select, test} with select {type:'pointer', pointer} | {type:'find', array, key, key_value, field}, test {type:'equals', value} | {type:'number', cmp, value, decimals, allow_string}, and guard {select, equals} saying the result is final (e.g. a status field equal to 'Final'), required when mode is final_result and optional for before_deadline. cmp is gte, gt, lte, lt, eq or ne. A pyth_price market is created in four steps: this tool returns only the create transaction; then build_check_volume (witnesses show the token trades at least $50M a day), build_record_open_price (a fresh Pyth price, which witnesses' prices must agree with, becomes the opening price) and build_open_market (the creator funds it), each within 10 minutes of the checks.",
          "inputSchema": {"type": "object", "required": ["creator", "rule", "close_ts"], "properties": {
             "creator": {"type": "string"}, "rule": {"type": "object"}, "close_ts": {"type": "integer", "description": "Unix seconds"},
-            "params": {"type": "object", "description": "All optional, in base units where amounts: b (liquidity), initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee (web_proof only, paid to the witnesses), clear_reward (paid to whoever clears a batch; at most clear_reserve and at most order_fee), clear_reserve (the creator's deposit that funds clear rewards), order_fee (non-refundable fee charged on every order placed)"}}}},
+            "params": {"type": "object", "description": "All optional, in base units where amounts: b (liquidity), initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee (web_proof only, paid to the witnesses), clear_reward (paid to whoever clears a batch; at most clear_reserve and at most order_fee), clear_reserve (the creator's deposit that funds clear rewards), order_fee (non-refundable fee charged on every order placed)"},
+            "tags": {"type": "array", "items": {"type": "string"}, "description": "Optional 1-3 tags (lowercased; letters, digits and single hyphens; 1-24 characters each), added in the create transaction and fixed once set"}}}},
+        {"name": "build_tag_market", "description": "Unsigned transaction that tags a market with 1-3 short words (lowercased; letters, digits and single hyphens; 1-24 characters each). Only the market's creator can, and only once: tags can't change.",
+         "inputSchema": {"type": "object", "required": ["creator", "market", "tags"], "properties": {
+            "creator": {"type": "string", "description": "The market's creator (signs)"}, "market": {"type": "string"},
+            "tags": {"type": "array", "items": {"type": "string"}}, "payer": {"type": "string", "description": "Optional: who pays the tags account's rent (default the creator; signs)"}}}},
         {"name": "build_check_volume", "description": "Price markets, step 2 of 4: the gateway asks the market's witnesses for the token's 24-hour volume (CoinGecko, read by each witness) and returns an unsigned check_volume transaction carrying n − f readings that show at least $50,000,000. Anyone may sign it (submitter). Send within a few minutes.",
          "inputSchema": {"type": "object", "required": ["submitter", "market"], "properties": {"submitter": {"type": "string"}, "market": {"type": "string"}}}},
         {"name": "build_record_open_price", "description": "Price markets, step 3 of 4: the gateway asks the witnesses for the token's price, reads the feed's Pyth account and returns an unsigned record_open_price transaction: the Pyth price becomes the market's opening price, with n − f witness prices within 2% of it. Send at once (the Pyth reading must be at most 60 s old when it lands).",
@@ -58,6 +64,12 @@ fn tools() -> Value {
             "market": {"type": "string", "description": "Market address (default: all markets)"},
             "limit": {"type": "integer", "default": 25, "description": "1-200"},
             "before": {"type": "string", "description": "Cursor: the next value of the previous page"}}}},
+        {"name": "badges", "description": "A wallet's Predicant badges: every badge with what it asks for, progress (e.g. 7 / 10 orders), and state locked, claimable, owned or burned. Badges are non-transferable Token-2022 tokens from the predicant-badges program; Called It, Market Maker and Witness are proven by Predicant's accounts, the rest by a voucher this gateway signs from indexed events (evidence lists the transaction signatures).",
+         "inputSchema": {"type": "object", "required": ["owner"], "properties": {"owner": {"type": "string"}}}},
+        {"name": "build_claim_badge", "description": "Unsigned transaction that mints one earned badge to the owner (who signs and pays the fee and a little rent). Attested badges carry the gateway's voucher in an ed25519 instruction, valid for 10 minutes. Check it contains only ComputeBudget, ed25519 and predicant-badges instructions before signing.",
+         "inputSchema": {"type": "object", "required": ["owner", "badge"], "properties": {
+            "owner": {"type": "string"}, "badge": {"type": "string", "description": "Badge slug, e.g. regular, called-it"},
+            "tier": {"type": "string", "enum": ["bronze", "silver", "gold"], "description": "Tiered badges only (regular, high-roller)"}}}},
         {"name": "live_prices", "description": "Live Pyth prices for the feeds markets can settle on.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "pilot_stats", "description": "Pilot metrics from indexed chain activity: market lifecycles (created, settled YES/NO/INVALID, INVALID rate), time from close to settlement and to first payout, challenges and disputes, batch fills and refunds by reason, execution cost against the price before each batch, witness readings (FETCH_FAILED share, latency) and source success rates. Every figure is split into 'ours' (the gateway's known demo, bot and operator keys) and 'others', so test activity isn't reported as organic.",
@@ -75,7 +87,7 @@ fn u(a: &Value, k: &str) -> Option<u64> {
 async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
     let r = match name {
         "find_markets" => {
-            let q = serde_json::from_value(json!({"status": s(a, "status"), "kind": s(a, "kind"), "q": s(a, "query"), "limit": u(a, "limit").unwrap_or(20)})).map_err(|e| e.to_string())?;
+            let q = serde_json::from_value(json!({"status": s(a, "status"), "kind": s(a, "kind"), "q": s(a, "query"), "tag": s(a, "tag"), "limit": u(a, "limit").unwrap_or(20)})).map_err(|e| e.to_string())?;
             api::list_markets(State(st.clone()), Query(q)).await
         }
         "describe_market" => api::get_market(State(st.clone()), axum::extract::Path(s(a, "market").ok_or("market is required")?)).await,
@@ -89,6 +101,7 @@ async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
         "build_record_open_price" => api::build_open_price(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
         "build_open_market" => api::build_open(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
         "build_settle" => api::build_settle(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
+        "build_tag_market" => crate::tags::build_tag_market(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
         "witnesses" => match s(a, "address") {
             Some(addr) => api::get_witness(State(st.clone()), axum::extract::Path(addr)).await,
             None => api::witnesses(State(st.clone())).await,
@@ -99,6 +112,8 @@ async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
         },
         "positions" => api::positions(State(st.clone()), axum::extract::Path(s(a, "owner").ok_or("owner is required")?)).await,
         "live_prices" => api::feeds_live(State(st.clone())).await,
+        "badges" => crate::badges::get(State(st.clone()), axum::extract::Path(s(a, "owner").ok_or("owner is required")?)).await,
+        "build_claim_badge" => crate::badges::build_claim(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
         "recent_trades" => {
             let q = crate::trades::TradesQ { limit: Some(u(a, "limit").unwrap_or(25) as usize), before: s(a, "before"), market: s(a, "market") };
             crate::trades::list(State(st.clone()), Query(q)).await
@@ -116,7 +131,7 @@ async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
 fn tool_class(name: &str) -> Class {
     match name {
         "build_check_volume" | "build_record_open_price" => Class::Costly,
-        "describe_market" | "quote" | "positions" | "live_prices" | "pilot_stats" => Class::Heavy,
+        "describe_market" | "quote" | "positions" | "badges" | "live_prices" | "pilot_stats" => Class::Heavy,
         n if n.starts_with("build_") => Class::Heavy,
         _ => Class::General,
     }
@@ -254,6 +269,14 @@ mod tests {
 
     fn call_req(tool: &str, args: Value) -> Json<Value> {
         Json(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}))
+    }
+
+    #[test]
+    fn badge_and_tag_tools_draw_from_the_stricter_bucket() {
+        assert_eq!(tool_class("badges"), Class::Heavy);
+        assert_eq!(tool_class("build_claim_badge"), Class::Heavy);
+        assert_eq!(tool_class("build_tag_market"), Class::Heavy);
+        assert_eq!(tool_class("find_markets"), Class::General);
     }
 
     #[tokio::test]

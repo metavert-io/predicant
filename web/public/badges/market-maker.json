@@ -1,0 +1,34 @@
+{
+  "name": "Predicant Market Maker",
+  "symbol": "PBADGE",
+  "description": "Create a market that settled YES or NO. A Predicant badge: it stays in the wallet that earned it and can't be sold or sent on.",
+  "image": "https://predicant.metavert.io/badges/market-maker.png",
+  "external_url": "https://predicant.metavert.io/#/rewards",
+  "attributes": [
+    {
+      "trait_type": "Badge",
+      "value": "Market Maker"
+    },
+    {
+      "trait_type": "Tier",
+      "value": "None"
+    },
+    {
+      "trait_type": "Proof",
+      "value": "On-chain"
+    },
+    {
+      "trait_type": "Transferable",
+      "value": "No"
+    }
+  ],
+  "properties": {
+    "category": "image",
+    "files": [
+      {
+        "uri": "https://predicant.metavert.io/badges/market-maker.png",
+        "type": "image/png"
+      }
+    ]
+  }
+}

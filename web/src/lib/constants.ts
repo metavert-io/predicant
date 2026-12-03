@@ -14,6 +14,7 @@ export const DISCRIMINATORS = {
   witness: [104, 26, 157, 218, 145, 21, 83, 28],
   webSource: [219, 12, 190, 186, 92, 111, 46, 19],
   webProofRecord: [191, 78, 134, 59, 157, 171, 103, 214],
+  marketTags: [220, 175, 74, 138, 242, 187, 125, 99],
 } as const;
 
 /** sha256("account:PriceUpdateV2")[..8] */

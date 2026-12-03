@@ -63,6 +63,9 @@ Each warning has a stable code, a level and a sentence in plain words. The level
 - **Never featured**: the market at the top of the home page is chosen only from the default list.
 - **Every market page** shows its warnings in a "Before you trade" panel next to "Who this market
   trusts", whatever list it came from. A link to a hidden market still works.
+- **Tags** filter the same list: a tag never brings back a market hidden by the rule above. Tags are
+  the creator's own labels, set once with the market; the app shows them as they are and doesn't
+  check them against the rule, rank by them or warn about them.
 
 **On devnet** the reference app lists every market, warnings shown on each card. The demo
 witnesses there are all run by one operator, so every web market carries the serious

@@ -176,6 +176,7 @@ export class MockSource implements DataSource {
       observation: opts.observation ?? null,
       retired: opts.retired,
       max_vault: opts.max_vault ?? null,
+      tags: opts.tags ?? [],
       slot,
     };
     view.rule_symbolic = ruleSymbolic(kind, rule, spec.closeTs, view.created_ts);
@@ -219,7 +220,7 @@ export class MockSource implements DataSource {
 
     // 1. SOL/USD price market, mid-trading, with an open batch.
     const a = solRule("gte", 150, at21(4));
-    const m1 = this.make("sol-150", a.spec, a.rule, { b: 500 * U, bps: 4500, walk: 0.035, points: 64, seed: 11 });
+    const m1 = this.make("sol-150", a.spec, a.rule, { b: 500 * U, bps: 4500, walk: 0.035, points: 64, seed: 11, tags: ["sol", "crypto"] });
     qualified(m1.view, 146.37);
     this.markets.set(m1.view.address, m1);
     this.openBatch(m1, [
@@ -254,6 +255,7 @@ export class MockSource implements DataSource {
       drift: -0.004,
       points: 48,
       seed: 5,
+      tags: ["sol", "crypto"],
       status: "settled",
       outcome: "no",
       observation: { value: 13_752_310_000, value_display: "137.5231", publish_time: now - 2 * 86_400 + 1, by: KEEPER, challenge_end_slot: this.currentSlot() - 400_000 },
@@ -401,7 +403,7 @@ export class MockSource implements DataSource {
       { ...espnTemplate({ sport: "basketball", league: "nba", event: "401705123", team: "BOS" }), observeAfter: tipoff + 9_000 },
       [0, 1, 2, 3],
       tipoff,
-      { b: 300 * U, bps: 5500, walk: 0.04, points: 34, seed: 41 },
+      { b: 300 * U, bps: 5500, walk: 0.04, points: 34, seed: 41, tags: ["nba", "basketball"] },
     );
     this.notes.set(
       w1.m.view.address,
@@ -413,6 +415,7 @@ export class MockSource implements DataSource {
 
     // 2. An MLB game, 3 of 3 (every witness must sign): evidence posted three minutes ago, challenge window still open.
     const w2 = this.webMarket("mlb-home", { ...mlbTemplate({ gamePk: "778412", side: "home" }), observeAfter: now - 3 * hour }, [0, 1, 2], now - 4 * hour, {
+      tags: ["mlb", "baseball"],
       b: 250 * U,
       bps: 5000,
       walk: 0.05,

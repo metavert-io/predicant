@@ -13,6 +13,7 @@ import { useLoad, useSlot } from "../lib/data";
 import { cents, duration, slotsToSeconds, usd, usdCompact, utcDate } from "../lib/format";
 import { worstCaseLoss } from "../lib/lmsr";
 import { headline, KIND_LABEL } from "../lib/render";
+import { TagChips } from "../components/Tags";
 import type { BatchView, MarketView, PortfolioView } from "../lib/types";
 import { useActor } from "../lib/wallet";
 import { CASH } from "../lib/cash";
@@ -180,6 +181,7 @@ export function MarketPage() {
           </span>
         </div>
         <h1 className="mt-3 text-[30px] leading-[1.12] sm:text-[44px]">{headline(m)}</h1>
+        <TagChips tags={m.tags} className="mt-4" />
       </header>
 
       <div className="mt-8 grid items-start gap-6 lg:grid-cols-12">

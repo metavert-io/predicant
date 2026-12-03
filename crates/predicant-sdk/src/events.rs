@@ -21,6 +21,7 @@ pub enum Event {
     WitnessPaid(ev::WitnessPaid),
     SourceDisagreement(ev::SourceDisagreement),
     SourceRetraction(ev::SourceRetraction),
+    MarketTagged(ev::MarketTagged),
 }
 
 fn decode<T: AnchorDeserialize + Discriminator>(data: &[u8]) -> Option<T> {
@@ -47,6 +48,7 @@ pub fn decode_event(data: &[u8]) -> Option<Event> {
         .or_else(|| decode::<ev::WitnessPaid>(data).map(Event::WitnessPaid))
         .or_else(|| decode::<ev::SourceDisagreement>(data).map(Event::SourceDisagreement))
         .or_else(|| decode::<ev::SourceRetraction>(data).map(Event::SourceRetraction))
+        .or_else(|| decode::<ev::MarketTagged>(data).map(Event::MarketTagged))
 }
 
 /// Every Predicant event in a transaction's logs, in order. Only "Program

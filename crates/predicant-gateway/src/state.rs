@@ -81,6 +81,10 @@ pub struct Cache {
     pub registry_loaded: bool,
     /// One row per order, placed → filled / refunded (/v1/trades, `trade` on the stream).
     pub trades: crate::trades::TradeBook,
+    /// Each tagged market's tags (MarketTags accounts and MarketTagged events).
+    pub tags: HashMap<Pubkey, Vec<String>>,
+    /// Whether the deployed program takes tag_market (None until checked).
+    pub tags_supported: Option<bool>,
 }
 
 /// One program event as indexed: when it happened.
@@ -89,12 +93,19 @@ pub struct Indexed {
     pub slot: u64,
     pub ts: Option<i64>,
     pub event: Event,
+    /// The transaction it came from (badge evidence cites it).
+    pub signature: String,
 }
 
 impl Cache {
     /// The batch of a market still collecting orders at `slot`.
     pub fn open_batch(&self, k: &Pubkey) -> Option<&Batch> {
         self.batches.get(k).and_then(|v| v.iter().find(|(_, b)| b.status == 0 && self.slot < b.close_slot).map(|(_, b)| b))
+    }
+
+    /// A market's tags, lowercase, in its creator's order; empty when untagged.
+    pub fn market_tags(&self, k: &Pubkey) -> &[String] {
+        self.tags.get(k).map(Vec::as_slice).unwrap_or(&[])
     }
 
     /// A market's public view, with warnings from the cached registry and SOL price.
@@ -107,6 +118,7 @@ impl Cache {
         };
         let mut v = view::market_view_with(k, m, vault, self.open_batch(k), slot, &ctx);
         add_price_opening(&mut v, m);
+        view::set_tags(&mut v, self.market_tags(k));
         v
     }
 }

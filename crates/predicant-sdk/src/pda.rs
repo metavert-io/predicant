@@ -56,6 +56,11 @@ pub fn price_readings(market: &Pubkey) -> Pubkey {
     by_market(b"readings", market)
 }
 
+/// A market's tags (set once by its creator; absent until then).
+pub fn market_tags(market: &Pubkey) -> Pubkey {
+    by_market(b"tags", market)
+}
+
 pub fn web_proof(market: &Pubkey) -> Pubkey {
     by_market(b"webproof", market)
 }

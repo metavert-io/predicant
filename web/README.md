@@ -174,7 +174,8 @@ handing surplus SOL back, and one turn of the loop.
 
 `src/lib/rust-vectors.json` comes from `tools/rust-vectors`, a small Rust program that calls the
 program's own `EventSpec::event_id`, `lmsr`, `clearing` (including `clearing::fee`), witness
-statement digests and signature recovery, and the SDK's `render::title`, `render::rule_text`,
+statement digests and signature recovery, the tag normalizer and the `MarketTags` layout, and the
+SDK's `render::title`, `render::rule_text`,
 `view::rule_symbolic` and `view::rule_json`, so the TypeScript ports are checked against the code
 that runs on-chain and the text the CLI prints:
 
@@ -189,7 +190,7 @@ cd web/tools/rust-vectors && cargo run --release -q > ../../src/lib/rust-vectors
 PREDICANT_WRITE_VECTORS=1 cargo test -p predicant-sdk --lib warnings
 ```
 
-After changing the program, run `anchor build` and copy `target/idl/predicant.json` and
+After changing the program, run `anchor build` and copy `target/idl/predicant.json` (and `predicant_badges.json`, for the Rewards page) and
 `target/types/predicant.ts` into `src/idl/`.
 
 ## Design

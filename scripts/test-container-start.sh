@@ -27,7 +27,7 @@ EOF
 docker build -q -t "$tag" "$ctx" >/dev/null
 docker run -d --name "$tag" \
   -e PREDICANT_WITNESS_KEYS=WITNESS-SECRET -e SWARM_SEED=SWARM-SECRET -e KEEPER_KEYPAIR=KEEPER-SECRET \
-  -e MM_KEYPAIR=MM-SECRET -e FAUCET_KEYPAIR=FAUCET-SECRET -e ANTHROPIC_API_KEY=GATEWAY-SECRET \
+  -e MM_KEYPAIR=MM-SECRET -e FAUCET_KEYPAIR=FAUCET-SECRET -e PREDICANT_BADGE_ATTESTER_KEYPAIR=ATTESTER-SECRET -e ANTHROPIC_API_KEY=GATEWAY-SECRET \
   -e MONGODB_URI=MONGO-SECRET -e PREDICANT_RPC=http://rpc.example -e WARP_ENABLE=1 \
   -e PREDICANT_KEEPER_SPONSORS=Sponsor1 -e PREDICANT_MM_CREATORS=Creator1 "$tag" >/dev/null
 sleep 3
@@ -71,6 +71,7 @@ done
 # The keeper's key file is its own; the gateway gets the faucet key file.
 docker exec -u keeper "$tag" sh -c 'cat /tmp/tmp.*/keeper.json 2>/dev/null' | grep -q KEEPER-SECRET && echo "ok   keeper reads its own key" || { echo "FAIL keeper can't read its key"; fail=1; }
 docker exec -u gateway "$tag" sh -c 'cat /tmp/tmp.*/faucet.json 2>/dev/null' | grep -q FAUCET-SECRET && echo "ok   gateway reads the faucet key" || { echo "FAIL gateway can't read the faucet key"; fail=1; }
+docker exec -u gateway "$tag" sh -c 'cat /tmp/tmp.*/badge-attester.json 2>/dev/null' | grep -q ATTESTER-SECRET && echo "ok   gateway reads the badge attester key" || { echo "FAIL gateway can't read the badge attester key"; fail=1; }
 docker exec -u gateway "$tag" sh -c 'cat /tmp/tmp.*/known-keys.txt 2>/dev/null' | grep -q SwarmTreasury && echo "ok   gateway gets the swarm's addresses" || { echo "FAIL known keys missing"; fail=1; }
 # WARP: wireproxy runs as the witness user, and the witness is told to use it.
 docker exec -u witness "$tag" env -i sh -c 'for d in /proc/[0-9]*; do [ "$(tr "\0" " " < $d/cmdline 2>/dev/null)" = "sleep 100001 " ] && awk "/^Uid:/{print \$2}" $d/status; done' | grep -qx "$(docker exec "$tag" id -u witness)" \

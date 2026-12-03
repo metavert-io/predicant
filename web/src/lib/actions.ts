@@ -32,7 +32,8 @@ export type Action =
   | { type: "observe"; observer: string; market: MarketView }
   | { type: "settle"; settler: string; market: MarketView }
   | { type: "redeem"; owner: string; market: MarketView; yes: bigint; no: bigint }
-  | { type: "create"; creator: string; spec: EventSpec; params: CreateParams; collateralMint: string }
+  /** `tags`: 1–3 normalized tags, added with a tag_market instruction (only when the deployed program takes them). */
+  | { type: "create"; creator: string; spec: EventSpec; params: CreateParams; collateralMint: string; tags?: string[] }
   /** Price markets, step 2 of 4: witnesses show the token's 24-hour volume meets the minimum. Anyone may send it. */
   | { type: "check_volume"; submitter: string; market: MarketView }
   /** Price markets, step 3 of 4: a fresh Pyth price, with witness prices that agree, becomes the opening price. */

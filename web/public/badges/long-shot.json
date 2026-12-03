@@ -1,0 +1,34 @@
+{
+  "name": "Predicant Long Shot",
+  "symbol": "PBADGE",
+  "description": "Buy a side for under 20¢ that goes on to win. A Predicant badge: it stays in the wallet that earned it and can't be sold or sent on.",
+  "image": "https://predicant.metavert.io/badges/long-shot.png",
+  "external_url": "https://predicant.metavert.io/#/rewards",
+  "attributes": [
+    {
+      "trait_type": "Badge",
+      "value": "Long Shot"
+    },
+    {
+      "trait_type": "Tier",
+      "value": "None"
+    },
+    {
+      "trait_type": "Proof",
+      "value": "Attested"
+    },
+    {
+      "trait_type": "Transferable",
+      "value": "No"
+    }
+  ],
+  "properties": {
+    "category": "image",
+    "files": [
+      {
+        "uri": "https://predicant.metavert.io/badges/long-shot.png",
+        "type": "image/png"
+      }
+    ]
+  }
+}

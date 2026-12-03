@@ -2413,6 +2413,81 @@ export type Predicant = {
       ]
     },
     {
+      "name": "tagMarket",
+      "docs": [
+        "The market's creator attaches 1–3 tags (lowercased; letters, digits and",
+        "single hyphens; 1–24 characters each). Once only, in any status."
+      ],
+      "discriminator": [
+        160,
+        54,
+        31,
+        235,
+        164,
+        169,
+        80,
+        138
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "docs": [
+            "Pays the tags account's rent; may be the creator."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "creator",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "docs": [
+            "Checked in place by `market_creator` (owner, discriminator, creator)",
+            "instead of deserializing the whole market, which would cost most of",
+            "the instruction's compute."
+          ]
+        },
+        {
+          "name": "tags",
+          "docs": [
+            "`init`: a market is tagged once, and its tags never change."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  97,
+                  103,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "tags",
+          "type": {
+            "vec": "string"
+          }
+        }
+      ]
+    },
+    {
       "name": "updateWitness",
       "discriminator": [
         51,
@@ -2518,6 +2593,19 @@ export type Predicant = {
       ]
     },
     {
+      "name": "marketTags",
+      "discriminator": [
+        220,
+        175,
+        74,
+        138,
+        242,
+        187,
+        125,
+        99
+      ]
+    },
+    {
       "name": "priceReadings",
       "discriminator": [
         46,
@@ -2608,6 +2696,19 @@ export type Predicant = {
         84,
         6,
         58
+      ]
+    },
+    {
+      "name": "marketTagged",
+      "discriminator": [
+        158,
+        173,
+        32,
+        127,
+        107,
+        21,
+        232,
+        43
       ]
     },
     {
@@ -3177,6 +3278,31 @@ export type Predicant = {
       "code": 6068,
       "name": "notChallengeable",
       "msg": "a before-deadline YES can't be challenged: its readings already show the condition held at that moment"
+    },
+    {
+      "code": 6069,
+      "name": "badTagCount",
+      "msg": "a market takes 1 to 3 tags"
+    },
+    {
+      "code": 6070,
+      "name": "badTagLength",
+      "msg": "a tag is 1 to 24 characters"
+    },
+    {
+      "code": 6071,
+      "name": "badTagCharacter",
+      "msg": "a tag uses only letters, digits and hyphens"
+    },
+    {
+      "code": 6072,
+      "name": "badTagHyphen",
+      "msg": "a tag can't start or end with a hyphen or have two in a row"
+    },
+    {
+      "code": 6073,
+      "name": "duplicateTag",
+      "msg": "the same tag appears twice (tags are case-insensitive)"
     }
   ],
   "types": [
@@ -3962,6 +4088,64 @@ export type Predicant = {
               "creator either)."
             ],
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "marketTagged",
+      "docs": [
+        "A market's creator attached its tags (once; they can't change)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "tags",
+            "type": {
+              "vec": "string"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "marketTags",
+      "docs": [
+        "A market's tags, set once by its creator (`tag_market`). Every slot sits at",
+        "a fixed offset, so anyone can find a tag's markets with a memcmp filter on",
+        "`[len, bytes…]` at `MarketTags::slot_offset(i)` for i = 0, 1, 2.",
+        "",
+        "Layout (116 bytes): discriminator 0..8, market 8..40, slot i at 40 + 25·i",
+        "(length byte, then 24 bytes), bump at 115."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "tags",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "tagSlot"
+                  }
+                },
+                3
+              ]
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
           }
         ]
       }
@@ -4835,6 +5019,31 @@ export type Predicant = {
               "defined": {
                 "name": "webCheck"
               }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "tagSlot",
+      "docs": [
+        "One tag slot: the tag's length, then its bytes zero-padded to 24. An",
+        "empty slot has length 0."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "len",
+            "type": "u8"
+          },
+          {
+            "name": "bytes",
+            "type": {
+              "array": [
+                "u8",
+                24
+              ]
             }
           }
         ]
