@@ -123,7 +123,7 @@ def fig_trust():
         ("Public sources show it", ("named in the rule before trading",)),
         ("Witnesses fetch and sign", ("n ≥ 3f + 1; any f of them may lie",)),
         ("The program checks it all", ("every signature, threshold and time",)),
-        ("Shares pay 1, 0 or 0.5", ("0.5 each when the evidence fails",)),
+        ("Shares pay 1, 0 or their price", ("the closing price when evidence fails",)),
     ]
     for i, (h, s) in enumerate(right):
         b += labeled(rx, ry[i], colw, 50 if s else 50, h, s, stroke=ACCENT if i in (1, 2, 3) else STRONG)
@@ -145,7 +145,7 @@ def fig_lifecycle():
         ("Evidence", "The median of three Pyth readings, or n − f witness readings per source.", False, ACCENT),
         ("Challenge window", "f + 1 opposite readings around the claim void it.", False, ACCENT),
         ("Settle", "", False, STRONG),
-        ("Redeem", "Winning shares pay 1; after INVALID every share pays 0.5.", False, STRONG),
+        ("Redeem", "Winning shares pay 1; after INVALID each pays its closing price.", False, STRONG),
     ]
     x0, y0, step = 50, 82, 50
     b.append(f'<line x1="{x0}" y1="{y0}" x2="{x0}" y2="{y0 + step * (len(stages) - 1)}" stroke="{STRONG}" stroke-width="2"/>')
@@ -417,11 +417,11 @@ def fig_invalid():
         else:
             b.append(text(cx + pw / 2, y + 25, label, 13.5, c, "middle", 600))
         cx += pw
-    # YES token value bracket: all of YES + half of INVALID
-    vx2 = x + w * 0.65
+    # YES token value bracket: all of YES + the price's share of INVALID
+    vx2 = x + w * (0.60 / 0.90)
     b.append(f'<path d="M {x} {y + h + 10} L {x} {y + h + 18} L {vx2} {y + h + 18} L {vx2} {y + h + 10}" fill="none" stroke="{INK}" stroke-width="1.4"/>')
-    b.append(text(x + (vx2 - x) / 2, y + h + 40, "A YES token is worth P(YES) + ½ · P(INVALID) = 0.60 + 0.05 = 0.65", 14, INK, "middle", 600))
-    b.append(text(360, y + h + 66, "INVALID pays 0.5 for every YES and every NO token, so a price is a market price, not the probability of YES.", 13, MUTED, "middle"))
+    b.append(text(360, y + h + 40, "A YES token is worth P(YES) + p · P(INVALID), so p = 0.60 ÷ 0.90 ≈ 0.667", 14, INK, "middle", 600))
+    b.append(text(360, y + h + 66, "INVALID pays each token about its closing price p, so p is the chance of YES if the market resolves.", 13, MUTED, "middle"))
     svg("fig-invalid", 222,"What a YES price means when INVALID is possible", b)
 
 

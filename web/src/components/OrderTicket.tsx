@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { MAX_ORDER_SHARES, maxBuyLimit, minShares, quote, sharesForBudget } from "../lib/clearing";
 import { marketTradingEnd } from "../lib/constants";
 import { useSlot } from "../lib/data";
-import { cents, duration, parseAmount, shares as fmtShares, slotsToSeconds, usd } from "../lib/format";
+import { cents, duration, parseAmount, shares as fmtShares, slotsToSeconds, usd, utcDate } from "../lib/format";
 import { lmsrState, pendingOrders } from "../lib/orderplan";
 import type { BatchView, MarketView } from "../lib/types";
 import { WalletNetworkHint } from "./WalletNetworkHint";
@@ -148,11 +148,18 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
     return (
       <div className="card p-5" id="trade">
         <p className="text-[18px]">Orders have stopped</p>
-        <p className="mt-2 text-[15px] text-soft">
-          New orders stop {Math.max(0, m.close_ts - tradingEnd)} seconds before close (or before a result can be published, if that comes first), so the last batch
-          finishes before anyone could trade on a result that is already out. The market closes in{" "}
-          <span className="num text-ink">{Math.max(0, Math.ceil(m.close_ts - now))} s</span>.
-        </p>
+        {m.trading_end_ts && m.trading_end_ts < m.close_ts ? (
+          <p className="mt-2 text-[15px] text-soft">
+            Its creator stopped trading at {utcDate(m.trading_end_ts)}, before the event, so nobody trades on what they've already seen. The result is still read at close, in{" "}
+            <span className="num text-ink">{duration(Math.max(0, Math.ceil(m.close_ts - now)))}</span>.
+          </p>
+        ) : (
+          <p className="mt-2 text-[15px] text-soft">
+            New orders stop {Math.max(0, m.close_ts - tradingEnd)} seconds before close (or before a result can be published, if that comes first), so the last batch
+            finishes before anyone could trade on a result that is already out. The market closes in{" "}
+            <span className="num text-ink">{Math.max(0, Math.ceil(m.close_ts - now))} s</span>.
+          </p>
+        )}
       </div>
     );
   }

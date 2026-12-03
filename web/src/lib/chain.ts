@@ -5,6 +5,9 @@
  * every transaction client-side with the Anchor program client.
  */
 import { Program } from "@anchor-lang/core";
+import { invalidTerms, redeemable as redeemableAmount } from "./invalid";
+import { scheduleText, stakeCapView } from "./render";
+import { SOL_USD_ACCOUNT } from "./constants";
 // bn.js directly: under Node (the agent tool) the CommonJS build of @anchor-lang/core does not expose BN as a named export.
 import BN from "bn.js";
 import {
@@ -98,6 +101,10 @@ const ORDER_STATES = ["pending", "filled", "excluded", "claimed"] as const;
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Decoded = any;
 
+/** Token balance markets are gone: anyone can move tokens into an account around the reading. Existing ones still settle. */
+function retiredBalance(): never {
+  throw new Error("Token balance markets are retired; existing ones still trade and settle.");
+}
 const n = (x: BN | number | bigint | undefined | null): number => (x == null ? 0 : typeof x === "number" ? x : Number(x.toString()));
 const s = (x: BN | bigint): string => x.toString();
 const b64 = (bytes: readonly number[]) => Buffer.from(bytes).toString("base64");
@@ -327,11 +334,26 @@ export class ChainSource implements DataSource {
       rule_text: ruleText(kind, rule, closeTs),
       rule_symbolic: ruleSymbolic(kind, rule, closeTs, n(m.createdTs)),
       close_ts: closeTs,
-      trading_end: tradingEnd(closeTs, m.batchSlots, kind === "web_proof" && (rule as { mode?: string }).mode === "final_result" ? (rule as { observe_after?: number }).observe_after : undefined),
+      trading_end: tradingEnd(
+        closeTs,
+        m.batchSlots,
+        kind === "web_proof" && (rule as { mode?: string }).mode === "final_result" ? (rule as { observe_after?: number }).observe_after : undefined,
+        n(m.tradingEndTs ?? 0),
+      ),
+      trading_end_ts: n(m.tradingEndTs ?? 0) > 0 ? n(m.tradingEndTs) : null,
+      schedule_text: scheduleText(closeTs, n(m.tradingEndTs ?? 0)),
       created_ts: n(m.createdTs),
       status,
       outcome: OUTCOME_NAMES[m.outcome] ?? "none",
       price_yes: priceYes({ qYes, qNo, b }),
+      invalid: invalidTerms({
+        status,
+        outcome: OUTCOME_NAMES[m.outcome] ?? "none",
+        rule_kind: kind,
+        price_avg_ppm: Number(m.priceAvgPpm ?? 0),
+        price_avg_ts: n(m.priceAvgTs ?? 0),
+        invalid_yes_ppm: Number(m.invalidYesPpm ?? 0),
+      }),
       q_yes: s(m.qYes),
       q_no: s(m.qNo),
       b,
@@ -342,6 +364,7 @@ export class ChainSource implements DataSource {
       challenge_slots: m.challengeSlots,
       keeper_bounty: n(m.keeperBounty),
       max_vault: s(m.maxVault) === "18446744073709551615" ? null : n(m.maxVault),
+      stake_cap: stakeCapView(kind, rule, n(m.stakeCap ?? 0), n(m.quorumStake ?? 0), m.collateralDecimals),
       volume: n(m.volume),
       trades: n(m.trades),
       collateral_mint: m.collateralMint.toBase58(),
@@ -645,8 +668,7 @@ export class ChainSource implements DataSource {
     for (const m of markets) {
       const h = held.get(m.address);
       if (!h || (!h.yes && !h.no)) continue;
-      const redeemable =
-        m.status !== "settled" ? 0 : m.outcome === "yes" ? h.yes : m.outcome === "no" ? h.no : m.outcome === "invalid" ? Math.floor((h.yes + h.no) / 2) : 0;
+      const redeemable = redeemableAmount(m, h.yes, h.no);
       positions.push({ market: m.address, title: headline(m), yes: h.yes, no: h.no, status: m.status, outcome: m.outcome, redeemable });
     }
     let usdc = 0;
@@ -1169,7 +1191,7 @@ export class ChainSource implements DataSource {
             : r.kind === "token_supply"
               ? { tokenSupply: { mint: new PublicKey(r.mint), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()) } }
               : r.kind === "token_balance"
-                ? { tokenBalance: { account: new PublicKey(r.account), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()) } }
+                ? retiredBalance()
                 : {
                     webProof: {
                       sources: r.sources.map((x) => ({ url: x.url, check: checkTo(x.check) })),
@@ -1213,7 +1235,7 @@ export class ChainSource implements DataSource {
           })
           .remainingAccounts(witnessAccounts)
           .instruction();
-        const open = await this.openIx(creator, market, collateralMint, collateralProgram);
+        const open = await this.openIx(creator, market, collateralMint, collateralProgram, r.kind === "web_proof" ? r.witnesses : undefined);
         const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 });
         // Tags ride with create_market (atomically) when they fit, else right after it.
         const tag = a.tags?.length
@@ -1221,6 +1243,10 @@ export class ChainSource implements DataSource {
               .tagMarket(a.tags)
               .accountsStrict({ payer: creator, creator, market, tags: marketTagsPda(market), systemProgram: SYSTEM_PROGRAM })
               .instruction()
+          : null;
+        // An early end of trading is set before the market opens, with create_market.
+        const tradingEnd = a.tradingEndTs
+          ? await methods.setTradingEnd(new BN(a.tradingEndTs)).accountsStrict({ creator, market }).instruction()
           : null;
         const fits = (ixs: TransactionInstruction[]) => {
           const probe = new Transaction({ feePayer: creator, blockhash: PublicKey.default.toBase58(), lastValidBlockHeight: 0 }).add(...ixs);
@@ -1231,8 +1257,9 @@ export class ChainSource implements DataSource {
             return false;
           }
         };
-        const first = tag && fits([budget, create, tag]) ? [budget, create, tag] : [budget, create];
-        const tagAlone = tag && first.length === 2 ? [[tag]] : [];
+        const base = tradingEnd ? [budget, create, tradingEnd] : [budget, create];
+        const first = tag && fits([...base, tag]) ? [...base, tag] : base;
+        const tagAlone = tag && first.length === base.length ? [[tag]] : [];
         // A price market opens only after its witnesses' checks: create it alone.
         if (r.kind === "pyth_price") return [first, ...tagAlone];
         // The program re-checks this hash; a mismatch here would mean our borsh differs from the program's.
@@ -1246,7 +1273,8 @@ export class ChainSource implements DataSource {
         if (m.opened) throw new Error("This market is already open.");
         const creator = new PublicKey(a.creator);
         if (m.creator !== a.creator) throw new Error("Only the market's creator can open it.");
-        const ix = await this.openIx(creator, new PublicKey(m.address), new PublicKey(m.collateral_mint), new PublicKey(m.collateral_program ?? TOKEN_PROGRAM));
+        const webWitnesses = m.rule_kind === "web_proof" ? (m.rule as { witnesses?: string[] }).witnesses : undefined;
+        const ix = await this.openIx(creator, new PublicKey(m.address), new PublicKey(m.collateral_mint), new PublicKey(m.collateral_program ?? TOKEN_PROGRAM), webWitnesses);
         return [[ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix]];
       }
       case "check_volume":
@@ -1337,8 +1365,25 @@ export class ChainSource implements DataSource {
     return Number(Buffer.from(clock.data).readBigInt64LE(32));
   }
 
-  private async openIx(creator: PublicKey, market: PublicKey, collateralMint: PublicKey, collateralProgram: PublicKey): Promise<TransactionInstruction> {
+  /**
+   * open_market. A web-proof market also passes the SOL/USD price account and
+   * its listed witnesses (read-only, in order): the program caps its money at
+   * 20× the stake of its cheapest quorum (program: stake_cap).
+   */
+  private async openIx(
+    creator: PublicKey,
+    market: PublicKey,
+    collateralMint: PublicKey,
+    collateralProgram: PublicKey,
+    webWitnesses?: string[],
+  ): Promise<TransactionInstruction> {
     const methods = this.program.methods as Decoded;
+    const stakeAccounts = webWitnesses
+      ? [
+          { pubkey: new PublicKey(SOL_USD_ACCOUNT), isSigner: false, isWritable: false },
+          ...webWitnesses.map((w) => ({ pubkey: pda.witnessPda(w), isSigner: false, isWritable: false })),
+        ]
+      : [];
     return methods
       .openMarket()
       .accountsStrict({
@@ -1357,6 +1402,7 @@ export class ChainSource implements DataSource {
         outcomeProgram: TOKEN_2022_PROGRAM,
         systemProgram: SYSTEM_PROGRAM,
       })
+      .remainingAccounts(stakeAccounts)
       .instruction();
   }
 }

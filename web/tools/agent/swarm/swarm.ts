@@ -19,6 +19,7 @@ import { placeOrder } from "./orders";
 import { nextGap, pickAgent, Schedule } from "./pacing";
 import type { Persona } from "./personas";
 import { Activity, activityFrom, LOOKBACK_SECS, noteTrade, quietSecs, quietWeight, starving, TradeRow } from "./quiet";
+import { tickFailed, tickOk } from "./health";
 import { Rng, rngFrom, weightedIndex } from "./rng";
 import { affinity, AgentView, Decision, entryDecision, exitDecision, Holding, MarketSnap, opinion, Side } from "./strategy";
 import { ensureMandate, ensurePusdc, ensureSol, ensureWallet, mandateOf, ownerTidy, POLICY, returnExcessSol, setupCost, walletUsdc, WalletCtx } from "./wallets";
@@ -273,7 +274,13 @@ export class Swarm {
       const gap = nextGap(this.rng) * 1000;
       await sleep(gap, signal);
       if (signal?.aborted) break;
-      await this.tick().catch((e) => this.log(`tick: ${why(e)}`));
+      await this.tick().then(
+        () => tickOk(),
+        (e) => {
+          tickFailed(why(e));
+          this.log(`tick: ${why(e)}`);
+        },
+      );
       const t = this.now();
       if (t - lastTreasury > 10 * 60_000) {
         lastTreasury = t;

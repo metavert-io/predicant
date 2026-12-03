@@ -3,9 +3,10 @@ import { ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { useLoad, useSlot } from "../lib/data";
 import { cents, duration, fmtScaled, parseAmount, relative, shares as fmtShares, slotsToSeconds, usd, utcDate } from "../lib/format";
-import { priceTestWords, testOf } from "../lib/price";
+import { durationWords, INVALID_GRACE_SECS, priceTestWords, testOf } from "../lib/price";
 import { CMP_WORDS, feedName, sourceLine, tokenAmount, webRule } from "../lib/render";
 import type { MarketView, PortfolioView } from "../lib/types";
+import { invalidPaysWords } from "../lib/invalid";
 import { agreementLine, challengeWhen, evidenceBySource, evidenceComplete, fmtDuration, ruleSources, sourcesNeeded } from "../lib/webproof";
 import { ExplorerLink, Hint, SlotCountdown } from "./bits";
 import { FinalityTimer, useTx } from "./tx";
@@ -143,7 +144,7 @@ export function HowItSettles({ m }: { m: MarketView }) {
         </Row>
         <Row k="If there's no valid result">
           {m.rule_kind === "pyth_price"
-            ? `If no acceptable reading is posted within ${m.rule.max_delay_secs} seconds of close (plus a 10-minute grace period to post one), the market settles INVALID.`
+            ? `If no acceptable reading is posted within ${m.rule.max_delay_secs} seconds of close (plus a grace period of ${durationWords(INVALID_GRACE_SECS)} to post one), the market settles INVALID.`
             : m.rule_kind === "web_proof"
               ? `If no readable evidence arrives by ${fmtDuration(webRule(m.rule).grace_secs)} after close (the site was down, or the page changed shape)${
                   ruleSources(webRule(m.rule)).length > 1 ? `, or fewer than ${sourcesNeeded(webRule(m.rule))} sources show the claim by then` : ""
@@ -151,7 +152,7 @@ export function HowItSettles({ m }: { m: MarketView }) {
               : m.rule_kind === "question"
                 ? "Always: a retired question market settles INVALID."
                 : "Token readings never fail, so this market always settles YES or NO."}{" "}
-          INVALID pays every YES and NO token half a {CASH}.
+          {m.invalid?.text ?? "If it settles INVALID, every YES and NO token redeems for half."}
         </Row>
         <Row k="Keys">
           No one holds a key that changes the outcome or overrides the rule. The rule was fixed when the market was created and is hashed into its event id; the program has no
@@ -215,7 +216,7 @@ function WebSettle({ m, onDone }: { m: MarketView; onDone: () => void }) {
         <p className="mt-1 text-[20px]">{canInvalid ? "No evidence arrived" : "Waiting for witness evidence"}</p>
         <p className="mt-2 text-soft">
           {canInvalid ? (
-            "Nobody posted readable evidence in time. Anyone can settle the market INVALID: every token pays half."
+            `Nobody posted readable evidence in time. Anyone can settle the market INVALID: ${invalidPaysWords(m)}.`
           ) : (
             <>
               Keepers ask the listed witnesses and post their signed readings. Evidence can be posted for <TsCountdown until={grace} />; after that the market settles INVALID.
@@ -239,7 +240,7 @@ function WebSettle({ m, onDone }: { m: MarketView; onDone: () => void }) {
         </p>
         <p className="mt-2 text-soft">
           {late ? (
-            "Not enough sources showed the claim before the evidence deadline. Anyone can settle the market INVALID: every token pays half."
+            `Not enough sources showed the claim before the evidence deadline. Anyone can settle the market INVALID: ${invalidPaysWords(m)}.`
           ) : (
             <>
               Trading has stopped. {need - shown} more source{need - shown === 1 ? "" : "s"} must show it within <TsCountdown until={grace} />; the challenge window starts then. If
@@ -274,7 +275,7 @@ function WebSettle({ m, onDone }: { m: MarketView; onDone: () => void }) {
             </>
           )
         ) : e.challenged ? (
-          "The challenge stands: anyone can settle now, and every token pays 0.50."
+          `The challenge stands: anyone can settle now as INVALID: ${invalidPaysWords(m)}.`
         ) : (
           `No challenge arrived. Anyone can settle now: ${e.claim_outcome.toUpperCase()}.`
         )}
@@ -369,8 +370,8 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
   const allPosted = !!rd && rd.readings.every((r) => r.posted);
   // A price market waits for all three readings and every one of their windows.
   const windowOpen = rd ? !allPosted || rd.readings.some((r) => !r.canonical && slot < r.end_slot) : obs ? slot < obs.challenge_end_slot : false;
-  // The program allows INVALID only after the reading window plus a 600 s grace period to post one.
-  const invalidAt = m.rule_kind === "pyth_price" ? m.close_ts + Number(m.rule.max_delay_secs) + 600 : Infinity;
+  // The program allows INVALID only after the reading window plus its grace period (INVALID_GRACE_SECS) to post one.
+  const invalidAt = m.rule_kind === "pyth_price" ? m.close_ts + Number(m.rule.max_delay_secs) + INVALID_GRACE_SECS : Infinity;
   const canInvalid = (!obs || (!!rd && !allPosted)) && now > invalidAt;
   const lastWindow = rd ? Math.max(...rd.readings.filter((r) => r.posted && !r.canonical).map((r) => r.end_slot), 0) : 0;
   const value = obs

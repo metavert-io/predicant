@@ -38,6 +38,29 @@ fn witness(h: &mut H, seed: u8) -> W {
     witness_with_horizon(h, seed, 0)
 }
 
+/// A witness registered with `stake` lamports.
+fn witness_staked(h: &mut H, seed: u8, stake: u64) -> W {
+    let key = SigningKey::from_slice(&[seed; 32]).unwrap();
+    let addr = address_of(key.verifying_key());
+    let operator = h.user(0);
+    let proof = registration_proof(&key, &operator.pubkey());
+    h.ok(&[ix::register_witness(&operator.pubkey(), addr, proof, &format!("Witness {seed}"), "https://w.example/attest", stake, 0)], &operator, &[]);
+    W { key, addr, operator }
+}
+
+/// Mark a witness slashed in place (as if an equivocation had been reported).
+fn mark_slashed(h: &mut H, w: &W) {
+    use anchor_lang::{AccountDeserialize, AccountSerialize};
+    let key = pda::witness(&w.addr);
+    let mut acct = h.svm.get_account(&key).unwrap();
+    let mut wit = predicant::state::Witness::try_deserialize(&mut &acct.data[..]).unwrap();
+    wit.slashed = true;
+    let mut buf = Vec::new();
+    wit.try_serialize(&mut buf).unwrap();
+    acct.data[..buf.len()].copy_from_slice(&buf);
+    h.svm.set_account(key, acct).unwrap();
+}
+
 fn witnesses(h: &mut H, n: u8) -> Vec<W> {
     (1..=n).map(|i| witness(h, i)).collect()
 }
@@ -811,4 +834,117 @@ fn when_every_source_must_agree_one_alone_settles_nothing() {
     h.set_time(close + 2 + GRACE as i64);
     settle_web(&mut h, &j, &keeper, &keeper.pubkey());
     assert_eq!(h.market(&j.market).outcome, outcome::INVALID);
+}
+
+// ------------------------------------------------------------ the stake cap
+
+/// The harness's SOL/USD price, less its confidence, as open_market values it.
+fn harness_sol_floor() -> u64 {
+    (SOL_USD_E8 - SOL_USD_E8 / 2_000) as u64
+}
+
+fn params_capped(max_vault: u64) -> MarketParams {
+    MarketParams { max_vault, ..params() }
+}
+
+#[test]
+fn a_web_market_holds_at_most_twenty_times_its_cheapest_quorums_stake() {
+    let mut h = H::new();
+    // 0.2, 0.5, 1 and 3 SOL; three must sign, so the cheapest quorum is the three lowest.
+    let ws = [witness_staked(&mut h, 1, 200_000_000), witness_staked(&mut h, 2, 500_000_000), witness_staked(&mut h, 3, SOL), witness_staked(&mut h, 4, 3 * SOL)];
+    let creator = h.user(1_000 * USDC);
+    let usdc = h.usdc;
+    let open = |h: &mut H, seed: i64, max_vault: u64| {
+        let s = spec(&refs(&ws), 3, NOW + 3_600 + seed, WebMode::BeforeDeadline);
+        let (m, ixs) = ix::create_and_open(&creator.pubkey(), &s, &params_capped(max_vault), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+        h.ok(&ixs, &creator, &[]);
+        h.market(&m)
+    };
+    let quorum = 1_700_000_000;
+    let cap = predicant::stake_cap::cap(quorum, harness_sol_floor(), 6);
+    // 20 × 1.7 SOL × $149.925 = $5,097.45.
+    assert_eq!(cap, 5_097_450_000);
+    // No vault cap of its own: the stake cap becomes it.
+    let m = open(&mut h, 0, 0);
+    assert_eq!((m.quorum_stake, m.stake_cap, m.max_vault), (quorum, cap, cap));
+    // One above the stake cap is clamped to it.
+    let m = open(&mut h, 1, 1_000_000 * USDC);
+    assert_eq!(m.max_vault, cap);
+    // One below it is kept.
+    let m = open(&mut h, 2, 200 * USDC);
+    assert_eq!((m.stake_cap, m.max_vault), (cap, 200 * USDC));
+}
+
+#[test]
+fn a_web_market_at_its_stake_cap_takes_no_more_buys() {
+    let mut h = H::new();
+    // One witness at the minimum stake: 20 × 0.1 SOL × $149.925 = $299.85.
+    let w = witness_staked(&mut h, 1, 100_000_000);
+    let creator = h.user(1_000 * USDC);
+    let alice = h.user(1_000 * USDC);
+    let k = create(&mut h, &creator, spec(&[&w], 1, NOW + 3_600, WebMode::BeforeDeadline));
+    let m = h.market(&k.market);
+    assert_eq!(m.max_vault, 299_850_000);
+    // Room left: the cap less the subsidy already in the vault.
+    let room = m.max_vault - m.vault_tracked;
+    h.fails_with(&[ix::place_order(&k, &alice.pubkey(), 0, predicant_sdk::side::YES, true, 300 * USDC, room + 1)], &alice, &[], "SecurityBudgetFull");
+    h.ok(&[ix::place_order(&k, &alice.pubkey(), 0, predicant_sdk::side::YES, true, 300 * USDC, room)], &alice, &[]);
+    h.fails_with(&[ix::place_order(&k, &alice.pubkey(), 0, predicant_sdk::side::NO, true, USDC, 1)], &alice, &[], "SecurityBudgetFull");
+}
+
+#[test]
+fn only_witnesses_that_can_attest_count_toward_the_quorum() {
+    let mut h = H::new();
+    let ws = [witness_staked(&mut h, 1, 200_000_000), witness_staked(&mut h, 2, 500_000_000), witness_staked(&mut h, 3, SOL), witness_staked(&mut h, 4, 3 * SOL)];
+    let creator = h.user(1_000 * USDC);
+    let usdc = h.usdc;
+    let s = spec(&refs(&ws), 3, NOW + 3_600, WebMode::BeforeDeadline);
+    let (m, ixs) = ix::create_and_open(&creator.pubkey(), &s, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.ok(&ixs[..1], &creator, &[]);
+    // The lowest-staked witness is slashed after creation: the quorum is the other three.
+    mark_slashed(&mut h, &ws[0]);
+    h.ok(&ixs[1..], &creator, &[]);
+    assert_eq!(h.market(&m).quorum_stake, 500_000_000 + SOL + 3 * SOL);
+
+    // Two of four slashed: three signatures can never be found, so it doesn't open.
+    let s = spec(&refs(&ws[1..]), 3, NOW + 3_601, WebMode::BeforeDeadline);
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &s, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.ok(&ixs[..1], &creator, &[]);
+    mark_slashed(&mut h, &ws[1]);
+    h.fails_with(&ixs[1..], &creator, &[], "StakeQuorumMissing");
+}
+
+#[test]
+fn opening_a_web_market_needs_a_fresh_sol_price_and_its_witnesses() {
+    let mut h = H::new();
+    let w = witness_staked(&mut h, 1, 100_000_000);
+    let creator = h.user(1_000 * USDC);
+    let usdc = h.usdc;
+    let s = spec(&[&w], 1, NOW + 3_600, WebMode::BeforeDeadline);
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &s, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.ok(&ixs[..1], &creator, &[]);
+    // Without the price and witness accounts.
+    let mut bare = ixs[1].clone();
+    bare.accounts.truncate(bare.accounts.len() - 2);
+    h.fails_with(&[bare], &creator, &[], "StakeAccountsMissing");
+    // The witness where the price belongs.
+    let mut swapped = ixs[1].clone();
+    let n = swapped.accounts.len();
+    swapped.accounts.swap(n - 1, n - 2);
+    h.fails_with(&[swapped], &creator, &[], "BadPriceUpdate");
+    // Another witness in place of the listed one.
+    let mut other = ixs[1].clone();
+    other.accounts[n - 1].pubkey = pda::witness(&[9; 20]);
+    h.fails_with(&[other], &creator, &[], "StakeAccountsMissing");
+    // A price more than 10 minutes old.
+    h.sol_usd = None;
+    h.set_time(NOW + 601);
+    h.fails_with(&ixs[1..], &creator, &[], "StakePriceStale");
+    // At $1 a SOL, 20 × 0.1 SOL is $2: less than the subsidy, so no order could ever fit.
+    h.sol_usd = Some(100_000_000);
+    h.refresh_sol_usd();
+    h.fails_with(&ixs[1..], &creator, &[], "StakeTooSmall");
+    h.sol_usd = Some(SOL_USD_E8);
+    h.refresh_sol_usd();
+    h.ok(&ixs[1..], &creator, &[]);
 }

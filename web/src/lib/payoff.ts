@@ -191,7 +191,13 @@ export interface MarketBacking {
   quorumUsd: number | null;
   /** Money in the market now, in dollars (null when its collateral isn't the app's dollar). */
   moneyUsd: number | null;
-  /** quorumUsd / moneyUsd (null when either is unknown or the market is empty). */
+  /**
+   * The most the market may hold, in dollars: its stake cap (stake_cap, 20× the
+   * cheapest quorum's stake when it opened; collateral counted at $1 a unit).
+   * Null for markets opened before the cap.
+   */
+  capUsd: number | null;
+  /** quorumUsd / capUsd when the market has a cap, else quorumUsd / moneyUsd (null when unknown or empty). */
   ratio: number | null;
 }
 
@@ -216,8 +222,11 @@ export function marketBacking(m: MarketView, registry: WitnessView[], solUsd: nu
   const usd = (sol: number) => (solUsd != null ? sol * solUsd : null);
   const quorumUsd = usd(quorumSol);
   const moneyUsd = m.collateral_mint === cashMint ? (m.vault_balance ?? 0) / 10 ** m.collateral_decimals : null;
-  const ratio = quorumUsd != null && moneyUsd != null && moneyUsd > 0 ? quorumUsd / moneyUsd : null;
-  return { listed: listed.length, registered: found.length, threshold, stakeSol, stakeUsd: usd(stakeSol), quorumSol, quorumUsd, moneyUsd, ratio };
+  // With a stake cap the ratio is against what the market can hold, not what it holds now.
+  const capUsd = m.stake_cap?.cap ? m.stake_cap.cap / 10 ** m.collateral_decimals : null;
+  const against = capUsd ?? moneyUsd;
+  const ratio = quorumUsd != null && against != null && against > 0 ? quorumUsd / against : null;
+  return { listed: listed.length, registered: found.length, threshold, stakeSol, stakeUsd: usd(stakeSol), quorumSol, quorumUsd, moneyUsd, capUsd, ratio };
 }
 
 /**

@@ -14,6 +14,8 @@ import type { MarketFilter, MarketView, RuleKind } from "../lib/types";
 import { listedByDefault, marketWarnings, WarningView } from "../lib/warnings";
 import { scrollToSection } from "../lib/scroll";
 import { CASH } from "../lib/cash";
+import { marketTradingEnd } from "../lib/constants";
+import { settledInvalidWords } from "../lib/invalid";
 
 /** Settled markets listed before "Show all". */
 const SETTLED_FIRST = 6;
@@ -67,7 +69,7 @@ function MarketCard({ m, warnings, tag }: { m: MarketView; warnings: WarningView
       <div className="mt-auto pt-5">
         {settled ? (
           <p className="text-[15px] text-soft">
-            {m.outcome === "invalid" ? "Settled INVALID: every token pays half." : `${m.outcome.toUpperCase()} won. Winning tokens pay 1 ${CASH} each.`}
+            {m.outcome === "invalid" ? `Settled INVALID: ${settledInvalidWords(m)}.` : `${m.outcome.toUpperCase()} won. Winning tokens pay 1 ${CASH} each.`}
           </p>
         ) : (
           <>
@@ -217,7 +219,7 @@ export function MarketsPage() {
 
   const featured = useMemo(() => {
     const list = (all.data?.markets ?? []).filter((m) => config.cluster !== "mainnet-beta" || listedByDefault(warningsOf(m)));
-    return list.filter((m) => m.status === "trading" && m.close_ts > Date.now() / 1000).sort((a, b) => (b.open_batch ? 1 : 0) - (a.open_batch ? 1 : 0) || b.volume - a.volume)[0];
+    return list.filter((m) => m.status === "trading" && marketTradingEnd(m) > Date.now() / 1000).sort((a, b) => (b.open_batch ? 1 : 0) - (a.open_batch ? 1 : 0) || b.volume - a.volume)[0];
   }, [all.data, warningsOf]);
   const openCount = (all.data?.markets ?? []).filter((m) => m.status !== "settled").length;
   // Tags in use, most markets first: the tag filter's choices.
@@ -430,7 +432,7 @@ export function MarketsPage() {
                     <h3 id="settled-h" className="flex items-baseline gap-3 text-[26px]">
                       Settled <span className="num text-[17px] text-muted">{sections.settled.length}</span>
                     </h3>
-                    <p className="text-[14px] text-muted">Latest first. A winning token pays 1 {CASH}; INVALID pays half to every token.</p>
+                    <p className="text-[14px] text-muted">Latest first. A winning token pays 1 {CASH}; INVALID pays each YES token the market's averaged closing price and each NO token the rest (half each in older markets).</p>
                   </div>
                   <ul className="card mt-4">
                     {settledShown.map((m, i) => (

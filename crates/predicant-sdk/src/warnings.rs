@@ -287,7 +287,7 @@ pub fn warnings(s: &Subject, ctx: &Context) -> Vec<Warning> {
                     "no_fault_tolerance",
                     Severity::Serious,
                     format!(
-                        "All {n} listed witnesses have to sign, so there is no room for a faulty one: any single witness can stall the market or void it (every token then pays half)."
+                        "All {n} listed witnesses have to sign, so there is no room for a faulty one: any single witness can stall the market or void it (INVALID: nobody wins)."
                     ),
                 );
             }
@@ -305,7 +305,7 @@ pub fn warnings(s: &Subject, ctx: &Context) -> Vec<Warning> {
                             "one_controller_can_void",
                             Severity::Caution,
                             format!(
-                                "{biggest} of the {n} witnesses share one operator or one server. That is enough to void the market (every token then pays half) or stall it, though not to choose the outcome."
+                                "{biggest} of the {n} witnesses share one operator or one server. That is enough to void the market (INVALID: nobody wins) or stall it, though not to choose the outcome."
                             ),
                         );
                     }
@@ -415,7 +415,7 @@ pub fn warnings(s: &Subject, ctx: &Context) -> Vec<Warning> {
                     "short_grace",
                     Severity::Info,
                     format!(
-                        "If the page can't be read for {} after close, the market settles INVALID and every token pays half.",
+                        "If the page can't be read for {} after close, the market settles INVALID and nobody wins.",
                         crate::render::fmt_duration(*grace_secs as i64)
                     ),
                 );

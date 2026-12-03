@@ -38,7 +38,7 @@ Each warning has a stable code, a level and a sentence in plain words. The level
 | `witness_slashed` | serious | A listed witness was caught signing contradictory readings. Its readings no longer count, leaving fewer witnesses to settle the market. |
 | `one_controller_can_void` | caution | One operator or server runs more than f of the witnesses: enough to void the market (f + 1 opposite readings) or stall it by staying silent, not enough to choose the outcome. |
 | `witness_unregistered` | caution | A listed witness is no longer in the registry. |
-| `small_witness_stake` | caution | The stake of the cheapest set of witnesses that could settle the market is worth less than the market holds (vault balance or the creator's subsidy, whichever is larger). Uses the SOL/USD price from Pyth and assumes the collateral is a dollar stablecoin; skipped without a price. Stake is only lost for signing contradictory readings, so even a large stake is a deterrent, not insurance. |
+| `small_witness_stake` | caution | The stake of the cheapest set of witnesses that could settle the market is worth less than the market holds (vault balance or the creator's subsidy, whichever is larger). Uses the SOL/USD price from Pyth and assumes the collateral is a dollar stablecoin; skipped without a price. Stake is only lost for signing contradictory readings, so even a large stake is a deterrent, not insurance. The program separately caps every web market at 20× that same stake when it opens (`stake_cap`), so this caution shows long before the cap is reached. |
 | `text_check` | caution | Decided by looking for words on a page rather than a value in a data feed. Wording and layout change more often than APIs. |
 | `short_match_text` | caution | The text it looks for is under four characters and could appear by accident. |
 | `before_deadline` | caution | YES if the page shows the result at any moment before close. A page that is edited, briefly wrong or changed back can still settle it YES, and a YES claim can't be challenged. |
@@ -76,8 +76,8 @@ mainnet.
 
 These kinds of market stay out of the default list, as far as the chain lets the app tell:
 
-- **Outcomes a participant can control.** A wallet balance or a token supply, which its owner or
-  issuer can move around the reading. A web page that the creator or a trader runs can't be detected
+- **Outcomes a participant can control.** A token supply, which its issuer can move around the
+  reading. A web page that the creator or a trader runs can't be detected
   from the chain: judge the source yourself.
 - **Panels with no room for a faulty witness** (f = 0), a single witness, or a panel where one
   operator or one server runs enough witnesses to settle.
@@ -88,7 +88,9 @@ These are listed with a caution rather than hidden, because they are weaker but 
 party:
 
 - **Sources that can change**: words on a page, or "YES if the page ever shows it before close".
-- **Short windows** to contradict evidence, and witness stakes small next to the market.
+- **Short windows** to contradict evidence, and witness stakes small next to the market. (The
+  program never lets a web market hold more than 20 times its cheapest quorum's stake; the app
+  shows that cap on the market and warns long before it.)
 - **Loose price rules**: wide confidence, late readings, feeds the app doesn't know.
 
 ## What warnings can't see
@@ -99,6 +101,10 @@ Warnings only use what is on chain and in the witness registry. They can't tell:
   their own game, an author on their own release date);
 - whether a source's owner can edit a page after the fact, or how widely a price feed's underlying
   asset trades;
+- whether trading stops early enough. A market that trades until its reading lets people who
+  already know the answer trade against the creator's liquidity. Creators can stop trading earlier
+  than close (`trading_end_ts`); the market page then shows both times, and the app treats the
+  market as closed from the earlier one.
 - whether different operator keys belong to the same person. Shared keys and shared servers are
   detected; separate keys on separate servers run by one person are not.
 

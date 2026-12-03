@@ -177,7 +177,7 @@ enum Cmd {
     Feeds,
     /// Run a keeper: clear batches, deliver orders, post readings, settle. Earns fees and bounties.
     Keeper {
-        #[arg(long, default_value_t = 1000)]
+        #[arg(long, default_value_t = 3000)]
         interval_ms: u64,
         /// Run one pass and exit.
         #[arg(long)]
@@ -208,7 +208,7 @@ enum Cmd {
         /// Most collateral per order.
         #[arg(long, default_value_t = 5.0)]
         max_spend: f64,
-        #[arg(long, default_value_t = 4000)]
+        #[arg(long, default_value_t = 30000)]
         interval_ms: u64,
         /// Trade only markets from these creators (or these markets), besides its own
         /// (repeatable, or comma-separated in PREDICANT_MM_CREATORS).
@@ -398,6 +398,12 @@ struct CreateParams {
     /// Close time: RFC 3339, unix seconds, or relative like +10m, +2h, +3d.
     #[arg(long, global = true, default_value = "+1h")]
     at: String,
+    /// Stop trading before close: RFC 3339, unix seconds, +2h (from now) or
+    /// -1h (before close). For a game, its start; for a price, a while before
+    /// the reading. Most of what a market maker loses goes to traders who know
+    /// more just before the result. Default: trading runs to close.
+    #[arg(long, global = true, allow_hyphen_values = true)]
+    trading_end: Option<String>,
     /// Liquidity (LMSR b) in collateral units.
     #[arg(long, global = true, default_value_t = 100.0)]
     liquidity: f64,
@@ -759,6 +765,18 @@ fn parse_time(s: &str, now: i64) -> Result<i64> {
     Ok(chrono::DateTime::parse_from_rfc3339(s).context("close time")?.timestamp())
 }
 
+/// `--trading-end`: like `parse_time`, plus `-1h` meaning that long before close.
+fn parse_trading_end(s: &str, now: i64, close_ts: i64) -> Result<i64> {
+    let t = match s.strip_prefix('-') {
+        Some(rel) => close_ts - (parse_time(&format!("+{rel}"), 0)?),
+        None => parse_time(s, now)?,
+    };
+    if t <= now || t > close_ts {
+        bail!("--trading-end must be after now and no later than the close time");
+    }
+    Ok(t)
+}
+
 fn sent_json(s: &tx::Sent) -> Value {
     json!({ "signature": s.signature, "processed_ms": s.processed_ms, "confirmed_ms": s.confirmed_ms })
 }
@@ -1096,16 +1114,23 @@ async fn main() -> Result<()> {
             c.out(
                 || {
                     let mut s = format!(
-                        "{}\nYES {:.1}%   status {}   outcome {}\n\n{}\n\nCloses {} ({}).",
+                        "{}\nYES {:.1}%   status {}   outcome {}\n\n{} {}\n\nCloses {} ({}).",
                         render::market_title(&m),
                         predicant_sdk::price_yes(&m) * 100.0,
                         status_name(m.status),
                         outcome_name(m.outcome),
                         render::rule_text(&m.rule, m.close_ts),
+                        match render::schedule_text(&m) {
+                            Some(t) => format!("{t} {}", render::invalid_text(&m)),
+                            None => render::invalid_text(&m),
+                        },
                         render::fmt_time(m.close_ts),
                         if now >= m.close_ts { "closed".to_string() } else { format!("in {} s", m.close_ts - now) }
                     );
                     s += &price_open_words(&m);
+                    if let Some(t) = render::stake_cap_text(&m) {
+                        s += &format!("\n{t}");
+                    }
                     if !tags.is_empty() {
                         s += &format!("\nTags: {}", tags_words(&tags));
                     }
@@ -1128,6 +1153,7 @@ async fn main() -> Result<()> {
             let kp = c.signer()?;
             let (_, now) = c.clock().await?;
             let close_ts = parse_time(&p.at, now)?;
+            let trading_end_ts = p.trading_end.as_deref().map(|s| parse_trading_end(s, now, close_ts)).transpose()?;
             let collateral = parse_pubkey(c.collateral.as_deref().ok_or_else(|| anyhow!("set --collateral (devnet test USDC mint)"))?)
                 .map_err(|e| anyhow!(e))?;
             let cmint = c.rpc.account(&collateral).await?.ok_or_else(|| anyhow!("collateral mint not found"))?;
@@ -1257,6 +1283,11 @@ async fn main() -> Result<()> {
             let tag_ix = (!tags.is_empty()).then(|| ix::tag_market(&kp.pubkey(), &kp.pubkey(), &market, &tags));
             let tag_with_create = tag_ix.as_ref().is_some_and(|t| fits_one_tx(&[create.clone(), t.clone()], &kp.pubkey()));
             let mut first = vec![create];
+            // An early end of trading must be set before the market opens: with the create step.
+            if let Some(t) = trading_end_ts {
+                first.push(ix::set_trading_end(&kp.pubkey(), &market, t));
+            }
+            let tag_with_create = tag_with_create && fits_one_tx(&[first.clone(), tag_ix.clone().into_iter().collect()].concat(), &kp.pubkey());
             if tag_with_create {
                 first.extend(tag_ix.clone());
             }
@@ -1447,7 +1478,7 @@ async fn main() -> Result<()> {
             } else if matches!(m.rule, Rule::PythPrice { .. }) {
                 client::price_settle_ixs(&c.rpc, &k, &m, &me)
                     .await?
-                    .ok_or_else(|| anyhow!("not yet: a price market settles once all three readings (close, +30 s, +60 s) are posted and final, or INVALID if one is still missing {} s after its window", predicant::instructions::resolve::INVALID_GRACE_SECS))?
+                    .ok_or_else(|| anyhow!("not yet: a price market settles once all three readings (close, +30 s, +60 s) are posted and final, or INVALID if one is still missing {} after its window", predicant_sdk::render::duration_words(predicant::instructions::resolve::INVALID_GRACE_SECS)))?
             } else {
                 let owner = if m.has_observation { m.obs_by } else { me };
                 vec![ix::create_ata_idempotent(&me, &owner, &k.collateral_mint, &k.collateral_program), ix::settle(&k, &me, &owner)]
@@ -1610,9 +1641,14 @@ async fn main() -> Result<()> {
                 backoff: Default::default(),
                 noted_budget: Default::default(),
             };
+            predicant_sdk::health::spawn_writer("keeper", Some(kp.pubkey().to_string()));
             loop {
-                if let Err(e) = keeper_pass(&c, &kp, &state).await {
-                    eprintln!("keeper pass failed: {e:#}");
+                match keeper_pass(&c, &kp, &state).await {
+                    Ok(()) => predicant_sdk::health::pass_ok(),
+                    Err(e) => {
+                        eprintln!("keeper pass failed: {e:#}");
+                        predicant_sdk::health::pass_failed(&format!("{e:#}"));
+                    }
                 }
                 if once {
                     break;
@@ -1631,9 +1667,14 @@ async fn main() -> Result<()> {
                 max_exposure,
             };
             eprintln!("market maker {} (vol {vol}, edge {edge})", kp.pubkey());
+            predicant_sdk::health::spawn_writer("market-maker", Some(kp.pubkey().to_string()));
             loop {
-                if let Err(e) = mm_pass(&c, &kp, vol, edge, max_spend, &guards).await {
-                    eprintln!("mm pass failed: {e:#}");
+                match mm_pass(&c, &kp, vol, edge, max_spend, &guards).await {
+                    Ok(()) => predicant_sdk::health::pass_ok(),
+                    Err(e) => {
+                        eprintln!("mm pass failed: {e:#}");
+                        predicant_sdk::health::pass_failed(&format!("{e:#}"));
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(interval_ms)).await;
             }
@@ -2311,19 +2352,26 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, s
 /// web evidence, where witnesses can be slow. A market whose web work keeps
 /// running out of time waits longer before its next try and goes last.
 async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<()> {
-    let (slot, now) = c.clock().await?;
+    // Two RPC calls for the whole pass: every market and batch in one scan, and
+    // the clock with the SOL price in one read. (A scan per market made a pass
+    // cost about as many calls as there were markets.)
+    let snap = client::snapshot(&c.rpc).await?;
+    let feed = client::sol_feed_account();
+    let ((slot, now), extra) = client::clock_and(&c.rpc, feed.as_slice()).await?;
+    // Rewards are paid in collateral and costs in SOL.
+    let sol_usd = extra.first().cloned().flatten().and_then(|a| client::sol_price_from(&a.data));
     // Never opened (a price market that never qualified, or one still being
     // opened): nothing to clear, observe, settle or pay.
-    let markets: HashMap<Pubkey, Market> = client::markets(&c.rpc).await?.into_iter().filter(|(_, m)| m.opened).collect();
-    // Rewards are paid in collateral and costs in SOL.
-    let sol_usd = client::sol_price(&c.rpc).await;
+    let markets: HashMap<Pubkey, Market> = snap.markets.iter().filter(|(_, m)| m.opened).map(|(k, m)| (*k, m.clone())).collect();
+    let batches = &snap.batches;
     locked(&st.budget).start_pass();
     st.noted_budget.store(false, std::sync::atomic::Ordering::Relaxed);
 
     let keys: Vec<Pubkey> = markets.keys().copied().collect();
     let chain = bots::bounded(keys, bots::KEEPER_CONCURRENCY, bots::CHAIN_DEADLINE, |key| {
         let m = &markets[&key];
-        async move { keeper_chain(c, kp, st, &key, m, slot, now, sol_usd).await }
+        let b = batches.get(&key).map(Vec::as_slice).unwrap_or(&[]);
+        async move { keeper_chain(c, kp, st, &key, m, b, slot, now, sol_usd).await }
     })
     .await;
     for (key, finished) in chain {
@@ -2365,9 +2413,19 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<()> {
 /// Everything a keeper can do for one market on chain right now, that pays
 /// for itself or is in a sponsored market, within the budget.
 #[allow(clippy::too_many_arguments)]
-async fn keeper_chain(c: &Ctx, kp: &Keypair, st: &KeeperState, key: &Pubkey, m: &Market, slot: u64, now: i64, sol_usd: Option<f64>) {
+async fn keeper_chain(
+    c: &Ctx,
+    kp: &Keypair,
+    st: &KeeperState,
+    key: &Pubkey,
+    m: &Market,
+    batches: &[(Pubkey, predicant_sdk::Batch)],
+    slot: u64,
+    now: i64,
+    sol_usd: Option<f64>,
+) {
     let terms = Terms::of(st, key, m, sol_usd);
-    let actions = match client::keeper_actions(&c.rpc, &kp.pubkey(), key, m, slot, now).await {
+    let actions = match client::keeper_actions(&c.rpc, &kp.pubkey(), key, m, batches, slot, now).await {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{}  reading the market: {e}", &key.to_string()[..8]);
@@ -2406,15 +2464,34 @@ fn erf(x: f64) -> f64 {
 
 /// One market-maker pass over the price markets it trusts (see `bots::MmGuards`).
 async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64, g: &bots::MmGuards) -> Result<()> {
-    let (slot, now) = c.clock().await?;
-    for (key, m) in client::markets(&c.rpc).await? {
-        if !m.opened || m.status != status::TRADING || now >= m.close_ts - 5 {
+    // Two RPC calls a pass: one scan for every market and batch, one read for the
+    // clock and the Pyth feeds the markets use.
+    let snap = client::snapshot(&c.rpc).await?;
+    let now_guess = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let markets: Vec<(Pubkey, Market)> = snap
+        .markets
+        .iter()
+        .cloned()
+        // The chain clock is read below; the local one only skips markets far past close.
+        .filter(|(_, m)| m.opened && m.status == status::TRADING && now_guess < m.close_ts + 60 && matches!(m.rule, Rule::PythPrice { .. }))
+        .collect();
+    if markets.is_empty() {
+        return Ok(());
+    }
+    let mut feeds: Vec<Pubkey> = markets.iter().filter_map(|(_, m)| client::pyth_account_for(&m.rule)).collect();
+    feeds.sort();
+    feeds.dedup();
+    let ((slot, now), got) = client::clock_and(&c.rpc, &feeds).await?;
+    let feed_data: HashMap<Pubkey, Vec<u8>> = feeds.iter().copied().zip(got).filter_map(|(k, a)| a.map(|a| (k, a.data))).collect();
+    let batches = &snap.batches;
+    for (key, m) in markets {
+        if now >= m.close_ts - 5 {
             continue;
         }
         let Rule::PythPrice { test, expo, max_conf_bps, .. } = m.rule.clone() else { continue };
         let Some(acct) = client::pyth_account_for(&m.rule) else { continue };
-        let Some(a) = c.rpc.account(&acct).await? else { continue };
-        let Ok(r) = predicant::pyth::parse_price_update(&a.data) else { continue };
+        let Some(data) = feed_data.get(&acct) else { continue };
+        let Ok(r) = predicant::pyth::parse_price_update(data) else { continue };
         if r.expo != expo || r.price <= 0 {
             continue;
         }
@@ -2449,11 +2526,16 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64, g: 
             PriceTest::Range { low, high } => (p_above(low as f64) - p_above(high as f64)).max(0.0),
         };
         // Wait while any of our orders is still in an uncleared batch.
-        let pending = client::batches(&c.rpc, &key).await?;
+        let pending = batches.get(&key).map(Vec::as_slice).unwrap_or(&[]);
         if pending.iter().any(|(_, b)| b.status == predicant_sdk::batch_status::OPEN && b.orders.iter().any(|o| o.owner == kp.pubkey())) {
             continue;
         }
-        let open = client::open_batch(&c.rpc, &key, &m, slot).await?;
+        // The batch collecting orders now, from the same scan (see `client::open_batch`).
+        let open = if m.open_batch_live && slot < m.open_batch_close_slot && m.next_batch_id > 0 {
+            pending.iter().find(|(_, b)| b.id == m.next_batch_id - 1).map(|(_, b)| b.clone())
+        } else {
+            None
+        };
         // The price the market will be at once orders already waiting clear.
         let market_p = match open.as_ref() {
             Some(b) if !b.orders.is_empty() => {

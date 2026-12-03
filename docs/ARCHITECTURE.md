@@ -48,7 +48,8 @@ the rule doesn't do.
 |---|---|
 | `PythPrice` | A token that trades on Solana (its mint), priced by a Pyth feed. Three questions about the price at close: above/below a level, a move of at least ±X% from the opening price, or within a range [low, high). Decided by the median of three Pyth readings, each the feed's first update at or after close, close + 30 s and close + 60 s, verified on-chain by the Pyth receiver program. A reading whose previous update was before its time is final at once; otherwise an earlier update can replace it during that reading's own challenge window, which never restarts. The feed must be paired with the mint in the program's `PRICE_FEEDS` table. Readings with a wide confidence band are refused. Before opening, the market's witnesses must show the token trades at least $50M a day and that its price agrees with Pyth (see below). |
 | `WebProof` | Public web data (JSON or page text) from 1–3 listed sources, each with its own check, read by the market's listed witnesses: n witnesses tolerating f faulty ones (n ≥ 3f + 1). A claim needs n − f signed readings on each of `sources_needed` sources (posted source by source; the challenge window starts once enough agree); f + 1 opposite readings on any listed source in the challenge window settle INVALID (see below for what each mode accepts). The creator vouches for the sources' independence; the market shows every source, its check and its on-chain record. |
-| `TokenBalance`, `TokenSupply` | Retired for new markets: a balance or supply can be staged around the reading inside one bundle. |
+| `TokenBalance` | Retired for good: anyone can send tokens into an account, so a bundle can stage a balance around the reading. Kept in the enum only so existing markets still settle. |
+| `TokenSupply` | Retired for new markets: whoever controls the mint can stage the supply around the reading inside one bundle. |
 | `Question` | Retired: markets decided by votes. Existing ones settle INVALID. |
 
 Outcome tokens are Token-2022 mints owned by the market, with on-chain metadata
@@ -136,14 +137,45 @@ Every order pays a small non-refundable placement fee (at least 0.01), burned at
 clearing, so filling a batch's 32 places with orders that can never fill isn't
 free. Orders stop at `trading_end` (`state::trading_end`, shown in the API): the
 end of trading minus a 15 s halt and one batch length, assumed at 0.5 s a slot,
-so no batch straddles it. Trading ends at close, or for a `FinalResult` web
-market at `observe_after` if earlier, since from then the result may already be
-published. A batch still collecting when the deciding evidence or reading was
+so no batch straddles it. Trading ends at close, at the creator's `trading_end_ts`
+if set and earlier, or for a `FinalResult` web market at `observe_after` if
+earlier, since from then the result may already be published.
+
+`trading_end_ts` (appended to `Market`; 0 means trading runs to close) is set by
+`set_trading_end(trading_end_ts)`, signed by the creator, after `create_market`
+and before `open_market`: the app, CLI and gateway put it in the create
+transaction. It must be after `created_ts`, at or before `close_ts`, and leave at
+least the minimum trading time; once the market opens it can't change. It moves
+only trading: complete sets, observation, evidence, the grace period and
+settlement are still keyed on `close_ts`. The INVALID price average
+(`Market::update_price_avg`) folds in time only up to the effective end of
+trading, so a market whose trading stopped early is valued at the prices it
+actually traded at. Older markets read the field from their account's slack as 0. A batch still collecting when the deciding evidence or reading was
 fetched is refunded whole, so nobody can trade on a result already seen; for web
 evidence that moment is the (f + 1)-th earliest fetch of the claim's readings
 (`supported_fetch_time`), so one faulty witness can't backdate it. A batch nobody
 clears within 1,500 slots (about five minutes) of closing can be cleared by
 anyone with every order refunded, so a market can never be stuck.
+
+A web-proof market's vault cap also comes from its witnesses' stake
+(`stake_cap.rs`). `open_market` takes, as remaining accounts, Pyth's SOL/USD
+`PriceUpdateV2` (the sponsored account `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`,
+the same on devnet and mainnet) and each listed witness in order. It requires the
+SOL/USD feed id and exponent, a publish time within 10 minutes and a confidence
+interval within 5% of the price, and values the stake at price − confidence. The
+quorum is the `threshold` lowest stakes among the listed witnesses that can
+attest (`Witness::can_attest`; fewer than `threshold`: `StakeQuorumMissing`), and
+the cap is `STAKE_CAP_MULTIPLE` (20) × that stake in dollars, at $1 a collateral
+unit, rounded down. `max_vault` is clamped to it (unlimited or above becomes the
+cap; below stays), and a cap at or below the subsidy refuses to open
+(`StakeTooSmall`), since no order could fit. The market stores `quorum_stake`
+(lamports) and `stake_cap` (collateral units; 0 for price markets and older
+markets). The stake can't leave while the market may need it: `create_market`
+already raised each witness's `obligations_until` past close, grace and the
+challenge window, and `withdraw_stake` waits for that and the unbonding period.
+Slashing can still take it, and one witness's stake backs every market that
+lists it; the cap is per market, not a reservation. It's an honesty device, not
+insurance: nothing from stake reaches traders.
 
 The vault cap counts what the market's own instructions put in the vault
 (`vault_tracked`, market version 2), not the vault's token balance, so tokens
@@ -165,7 +197,8 @@ There is no admin key, no oracle committee, no vote and no resolver role.
   inside the window (`max_delay_secs` ≥ 90), and that its confidence is
   within bounds. One update may fill several readings. The poster of the
   median reading earns the keeper bounty. If a reading never arrives, the
-  market settles INVALID (every token redeems for half), but only after a
+  market settles INVALID (each token redeems for its averaged closing price;
+  see below), but only after a
   grace period, so an in-time reading can always be posted first.
 - **Qualifying a price market.** A program can't see trading volume, so before a
   price market opens, n − f of its listed witnesses (n ≥ 3f + 1) show, from a source
@@ -531,8 +564,16 @@ of proof and what each trusts.
   false claim or void a market; signed fetch times are the witness's own
   assertion. On devnet the demo witnesses are run by one operator on one
   server.
-- **INVALID pays half.** Anyone holding cheap losing tokens gains if a market
-  goes INVALID; the market page says so.
+- **INVALID pays the closing price.** Each YES token redeems for the market's
+  YES price averaged over time up to the end of trading (`invalid.rs`:
+  avg ← avg + (spot − avg) · Δt / (Δt + τ) at every batch clear, τ = 3,600 s,
+  stored as parts per million in `price_avg_ppm` / `price_avg_ts` and fixed in
+  `invalid_yes_ppm` at settlement), each NO token for the rest. Paying half,
+  as earlier versions did, let holders of cheap tokens profit from voiding a
+  market. Redemptions round down and the creator's reserve rounds up;
+  p · Y + (1 − p) · N ≤ max(Y, N), so the vault covers it at any p. Markets
+  opened before the rule (`price_avg_ts` = 0) and retired question markets
+  still pay half.
 - **Visible order flow.** Pending orders are public until their batch clears;
   someone can join the same batch and exit in the next one. Batches remove
   speed advantages, not information advantages; commit-reveal or encrypted

@@ -24,6 +24,7 @@ import { devnetRefusal, RpcIO, swarmDisabled } from "./io";
 import { addressLines, checkSeed } from "./keys";
 import { HttpMcp } from "./mcp";
 import { checkPersonas, PERSONAS } from "./personas";
+import { startWriter } from "./health";
 import { Swarm } from "./swarm";
 
 const HELP = `swarm — Predicant devnet test agents (never production)
@@ -61,6 +62,7 @@ async function main() {
   const gatewayUrl = (typeof flags.gateway === "string" ? flags.gateway : (env.SWARM_GATEWAY_URL ?? "http://127.0.0.1:4881")).replace(/\/+$/, "");
   const rpcUrl = typeof flags.rpc === "string" ? flags.rpc : (env.SWARM_RPC_URL ?? env.PREDICANT_RPC ?? "https://api.devnet.solana.com");
   const io = new RpcIO(rpcUrl);
+  if (cmd === "run") startWriter("swarm");
 
   // The gateway may still be starting (the container starts it after the swarm): wait for it.
   type Health = { cluster?: string; collateral_mint?: string | null };

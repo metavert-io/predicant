@@ -292,8 +292,9 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
              first update published at or after close, {gap1} seconds after and {gap2} seconds after. Each must be \
              verified on-chain by the Pyth receiver program, published no later than {delay} seconds after close, and \
              have a confidence interval no wider than {conf:.2}% of the price. Anyone may post a reading; if all three \
-             haven't been posted {grace} minutes after that window, the market settles INVALID and every YES and NO \
-             token redeems for half. Before it opened, {k} of its {n} listed witnesses \
+             haven't been posted {grace} after that window, the market settles INVALID: nobody wins, each YES \
+             token redeems for the market's own YES price averaged over the hours before trading ended, and each NO \
+             token for the rest. Before it opened, {k} of its {n} listed witnesses \
              showed that the token (Solana mint {mint}) traded at least ${min} in the previous day and that its price \
              agreed with the feed to within {gap}%; the opening price is the verified Pyth reading recorded then.",
             feed = feed_name(feed_id),
@@ -301,7 +302,7 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             delay = max_delay_secs,
             gap1 = crate::PRICE_SPACING_SECS,
             gap2 = 2 * crate::PRICE_SPACING_SECS,
-            grace = predicant::instructions::resolve::INVALID_GRACE_SECS / 60,
+            grace = crate::render::duration_words(predicant::instructions::resolve::INVALID_GRACE_SECS),
             conf = *max_conf_bps as f64 / 100.0,
             k = threshold,
             n = witnesses.len(),
@@ -394,11 +395,82 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             format!(
                 "{when_evidence} Readings must be posted within {max_age_secs} seconds of being fetched. {tolerance} \
                  {challenge_rule} If no readable evidence arrives in time (for example the site was down), the market settles \
-                 INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed \
+                 INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours \
+                 before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed \
                  witnesses' signatures. Witnesses: {list}."
             )
         }
     }
+}
+
+/// When a market whose creator stops trading early stops, and when its result
+/// is read; None when trading runs to close.
+pub fn schedule_text(m: &Market) -> Option<String> {
+    (m.trading_end_ts > 0 && m.trading_end_ts < m.close_ts).then(|| {
+        format!(
+            "Trading stops at {}, before the result is read at {} (orders close a few seconds earlier).",
+            fmt_time(m.trading_end_ts),
+            fmt_time(m.close_ts)
+        )
+    })
+}
+
+/// Collateral base units as dollars, rounded down to the cent ("$5,097.45"),
+/// taking a unit of collateral as $1.
+pub fn fmt_dollars(units: u64, decimals: u8) -> String {
+    let scale = 10u128.pow(decimals as u32);
+    let cents = (units as u128 * 100 / scale) as u64;
+    let whole = (cents / 100).to_string();
+    let mut grouped = String::new();
+    for (i, ch) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    format!("${grouped}.{:02}", cents % 100)
+}
+
+/// The most a web-proof market can hold because of its witnesses' stake
+/// (`predicant::stake_cap`), in one sentence; None for other markets and web
+/// markets opened before the cap.
+pub fn stake_cap_text(m: &Market) -> Option<String> {
+    let Rule::WebProof { threshold, .. } = &m.rule else { return None };
+    (m.stake_cap > 0).then(|| {
+        format!(
+            "This market can hold at most {}: {}× its witnesses' stake (the {} least-staked who can settle it put up {} SOL, valued when it opened). \
+             The stake makes a false result costly for them; it isn't insurance and doesn't repay traders.",
+            fmt_dollars(m.stake_cap, m.collateral_decimals),
+            predicant::stake_cap::STAKE_CAP_MULTIPLE,
+            threshold,
+            fmt_sol(m.quorum_stake),
+        )
+    })
+}
+
+fn fmt_sol(lamports: u64) -> String {
+    let s = format!("{:.4}", lamports as f64 / 1e9);
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// What INVALID pays in this market, in one sentence. Markets opened before
+/// the closing-price rule (and retired question markets) pay half.
+pub fn invalid_text(m: &Market) -> String {
+    use predicant::state::{outcome, status};
+    let ppm = predicant::invalid::PPM as f64;
+    if m.status == status::SETTLED && m.outcome == outcome::INVALID {
+        let y = m.invalid_yes_ppm() as f64 / ppm;
+        return format!("It settled INVALID: each YES token redeems for {y:.4} and each NO token for {:.4}.", 1.0 - y);
+    }
+    if m.price_avg_ts == 0 || matches!(m.rule, Rule::Question { .. }) {
+        return "If it settles INVALID, every YES and NO token redeems for half.".into();
+    }
+    format!(
+        "If it settles INVALID, nobody wins: each YES token redeems for the market's own YES price averaged over the \
+         hours before trading ended (a price has to hold for about an hour to count fully), and each NO token for the \
+         rest. The average so far is {:.4}.",
+        m.price_avg_ppm as f64 / ppm
+    )
 }
 
 pub fn market_title(m: &Market) -> String {
@@ -489,6 +561,17 @@ mod tests {
     }
 
     #[test]
+    fn formats_dollars_and_sol() {
+        assert_eq!(fmt_dollars(5_097_450_000, 6), "$5,097.45");
+        assert_eq!(fmt_dollars(299_859_999, 6), "$299.85");
+        assert_eq!(fmt_dollars(1_000_000_000_000, 6), "$1,000,000.00");
+        assert_eq!(fmt_dollars(5, 0), "$5.00");
+        assert_eq!(fmt_sol(1_700_000_000), "1.7");
+        assert_eq!(fmt_sol(100_000_000), "0.1");
+        assert_eq!(fmt_sol(3_000_000_000), "3");
+    }
+
+    #[test]
     fn price_rule_text_names_the_median_of_three_readings() {
         let feed = crate::feeds::by_symbol("SOL/USD").unwrap();
         let rule = Rule::PythPrice {
@@ -504,7 +587,7 @@ mod tests {
         let text = rule_text(&rule, 1_800_000_000);
         assert!(text.contains("judged by the median of three Pyth readings"), "{text}");
         assert!(text.contains("30 seconds after and 60 seconds after"), "{text}");
-        assert!(text.contains("10 minutes after that window"), "{text}");
+        assert!(text.contains("24 hours after that window"), "{text}");
         assert!(!text.contains("earliest wins"), "{text}");
     }
 }
@@ -521,4 +604,11 @@ pub fn fmt_duration(secs: i64) -> String {
     } else {
         plural(secs, "second")
     }
+}
+
+/// "24 hours", "90 minutes", "45 seconds": a whole number of the largest unit
+/// that fits (the rule text's wording; `web/src/lib/render.ts` matches it).
+pub fn duration_words(secs: i64) -> String {
+    let (n, unit) = if secs % 3600 == 0 { (secs / 3600, "hour") } else if secs % 60 == 0 { (secs / 60, "minute") } else { (secs, "second") };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }

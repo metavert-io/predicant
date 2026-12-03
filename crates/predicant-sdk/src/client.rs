@@ -100,6 +100,80 @@ pub async fn batches(rpc: &Rpc, market: &Pubkey) -> Result<Vec<(Pubkey, Batch)>,
     Ok(out)
 }
 
+/// Every market and batch account, from one scan of all the program's accounts.
+/// Paid RPC plans bill per call, so bots and the gateway take this once a pass
+/// instead of one scan for markets, one for batches and one per market.
+#[derive(Default)]
+pub struct Snapshot {
+    /// Newest first, like `markets`.
+    pub markets: Vec<(Pubkey, Market)>,
+    /// By market, sorted by batch id, like `batches`.
+    pub batches: std::collections::HashMap<Pubkey, Vec<(Pubkey, Batch)>>,
+    /// Every account the program owns (witnesses, web proofs, tags, ...), undecoded.
+    pub accounts: Vec<(Pubkey, crate::rpc::AccountData)>,
+}
+
+impl Snapshot {
+    pub fn from_accounts(accounts: Vec<(Pubkey, crate::rpc::AccountData)>) -> Self {
+        let mut s = Snapshot::default();
+        for (k, a) in &accounts {
+            if let Some(m) = crate::decode_market(&a.data) {
+                s.markets.push((*k, m));
+            } else if let Some(b) = crate::decode_batch(&a.data) {
+                s.batches.entry(b.market).or_default().push((*k, b));
+            }
+        }
+        s.markets.sort_by_key(|(_, m)| std::cmp::Reverse(m.created_slot));
+        for v in s.batches.values_mut() {
+            v.sort_by_key(|(_, b)| b.id);
+        }
+        s.accounts = accounts;
+        s
+    }
+
+    /// A market's batches (empty when it has none on chain).
+    pub fn batches_of(&self, market: &Pubkey) -> &[(Pubkey, Batch)] {
+        self.batches.get(market).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// The undecoded accounts whose data starts with `discriminator`.
+    pub fn with_discriminator<'a>(&'a self, discriminator: &'a [u8]) -> impl Iterator<Item = &'a (Pubkey, crate::rpc::AccountData)> + 'a {
+        self.accounts.iter().filter(move |(_, a)| a.data.starts_with(discriminator))
+    }
+}
+
+pub async fn snapshot(rpc: &Rpc) -> Result<Snapshot, RpcError> {
+    Ok(Snapshot::from_accounts(rpc.program_accounts(&PROGRAM_ID, &[]).await?))
+}
+
+pub const CLOCK_SYSVAR: Pubkey = anchor_lang::pubkey!("SysvarC1ock11111111111111111111111111111111");
+
+/// The chain clock (slot, unix time) and `keys`, in as few calls as
+/// `getMultipleAccounts` allows (one for up to 99 keys).
+pub async fn clock_and(rpc: &Rpc, keys: &[Pubkey]) -> Result<((u64, i64), Vec<Option<crate::rpc::AccountData>>), RpcError> {
+    let mut all = vec![CLOCK_SYSVAR];
+    all.extend_from_slice(keys);
+    let mut got = Vec::with_capacity(all.len());
+    for chunk in all.chunks(100) {
+        got.extend(rpc.multiple_accounts(chunk).await?);
+    }
+    let clock = got.remove(0).filter(|a| a.data.len() >= 40).ok_or_else(|| RpcError::Decode("no clock".into()))?;
+    let slot = u64::from_le_bytes(clock.data[0..8].try_into().unwrap());
+    let ts = i64::from_le_bytes(clock.data[32..40].try_into().unwrap());
+    Ok(((slot, ts), got))
+}
+
+/// The SOL/USD price in a Pyth price-update account's data.
+pub fn sol_price_from(data: &[u8]) -> Option<f64> {
+    let r = predicant::pyth::parse_price_update(data).ok()?;
+    Some(r.price as f64 * 10f64.powi(r.expo))
+}
+
+/// The SOL/USD feed account `sol_price` reads.
+pub fn sol_feed_account() -> Option<Pubkey> {
+    feeds::by_symbol("SOL/USD").map(|f| f.account())
+}
+
 /// The batch currently collecting orders, if any.
 pub async fn open_batch(rpc: &Rpc, market_key: &Pubkey, m: &Market, slot: u64) -> Result<Option<Batch>, RpcError> {
     if m.open_batch_live && slot < m.open_batch_close_slot && m.next_batch_id > 0 {
@@ -162,6 +236,7 @@ pub async fn keeper_actions(
     keeper: &Pubkey,
     market_key: &Pubkey,
     m: &Market,
+    batches: &[(Pubkey, Batch)],
     slot: u64,
     now: i64,
 ) -> Result<Vec<KeeperAction>, RpcError> {
@@ -172,8 +247,7 @@ pub async fn keeper_actions(
     }
 
     // 1. Clear the next batch if its window has passed, then push its claims.
-    for (bkey, b) in batches(rpc, market_key).await? {
-        let _ = bkey;
+    for (_, b) in batches {
         if b.status == batch_status::OPEN && b.id == m.next_to_clear && slot >= b.close_slot {
             let (_, c) = clearing::find_mask(&m.lmsr(), &b.orders, m.fee_rate_bps());
             out.push(KeeperAction {

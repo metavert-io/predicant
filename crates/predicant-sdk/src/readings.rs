@@ -118,6 +118,7 @@ mod tests {
         assert_eq!(settle_state(&m, Some(&r), 1_200, 5), PriceSettle::Median { price: 200, bounty_owner: z });
         r.anchors[2].posted = false;
         assert_eq!(settle_state(&m, Some(&r), 1_500, 5), PriceSettle::Wait);
-        assert_eq!(settle_state(&m, Some(&r), 1_000 + 120 + 601, 5), PriceSettle::Invalid);
+        assert_eq!(settle_state(&m, Some(&r), 1_000 + 120 + predicant::instructions::resolve::INVALID_GRACE_SECS + 1, 5), PriceSettle::Invalid);
+        assert_eq!(settle_state(&m, Some(&r), 1_000 + 120 + predicant::instructions::resolve::INVALID_GRACE_SECS, 5), PriceSettle::Wait);
     }
 }

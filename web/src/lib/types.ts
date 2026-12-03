@@ -288,6 +288,20 @@ export interface ExplainerView {
   available: boolean;
 }
 
+/** What INVALID pays (SDK view::invalid_json). */
+export interface InvalidTerms {
+  /** "closing_average": each YES token pays the market's YES price averaged up to the end of trading, each NO token the rest; "half": every token pays 0.5 (markets opened before that rule, retired questions). */
+  terms: "closing_average" | "half";
+  /** The average so far (as of price_avg_ts); null under "half". */
+  price_avg: number | null;
+  price_avg_ts: number | null;
+  /** Fixed once the market settles INVALID (always 0.5 under "half"). */
+  yes_pays: number | null;
+  no_pays: number | null;
+  /** One plain sentence. */
+  text: string;
+}
+
 export interface MarketView {
   address: string;
   event_id: string;
@@ -301,6 +315,12 @@ export interface MarketView {
   close_ts: number;
   /** The last moment an order is accepted (program: Market::trading_end); absent from older gateways. */
   trading_end?: number;
+  /** The creator's own end of trading before close (null or absent: trading runs to close). Readings and settlement stay at close. */
+  trading_end_ts?: number | null;
+  /** "Trading stops at …, before the result is read at …" when trading_end_ts is set (render::schedule_text). */
+  schedule_text?: string | null;
+  /** What INVALID pays; absent from older gateways (then half). */
+  invalid?: InvalidTerms;
   created_ts: number;
   status: MarketStatus;
   outcome: Outcome;
@@ -339,6 +359,8 @@ export interface MarketView {
   q_no?: string;
   /** The vault cap (null when uncapped). */
   max_vault?: number | null;
+  /** Web-proof markets: the most they may hold, 20× their cheapest quorum's stake (null for others and older markets). */
+  stake_cap?: StakeCapView | null;
   /** The collateral's token program (classic SPL Token). */
   collateral_program?: string;
   /** False while create_market has run but open_market has not. */
@@ -618,4 +640,14 @@ export interface PnlView {
   /** pnl ÷ cost; null before anything was spent. */
   pnl_pct: number | null;
   markets: Array<{ market: string; title: string; status: string; yes: number; no: number; value: number; cost: number; received: number; pnl: number }>;
+}
+
+/** view::stake_cap_json: a web-proof market's cap from its witnesses' stake, fixed when it opened. */
+export interface StakeCapView {
+  multiple: number;
+  /** The combined stake of the `threshold` least-staked witnesses that could attest, in lamports. */
+  quorum_stake_lamports: number;
+  /** The most collateral (base units, taken at $1 a unit) the market may hold. */
+  cap: number;
+  text: string | null;
 }

@@ -25,7 +25,14 @@ pub struct H {
     pub svm: LiteSVM,
     pub mint_authority: Keypair,
     pub usdc: Pubkey,
+    /// SOL/USD (10⁻⁸ USD) kept fresh at Pyth's sponsored account whenever the
+    /// clock moves, so web markets can value their witnesses' stake at
+    /// opening. None: leave the account alone.
+    pub sol_usd: Option<i64>,
 }
+
+/// The SOL/USD price the harness keeps fresh by default: $150.
+pub const SOL_USD_E8: i64 = 150 * 100_000_000;
 
 impl H {
     pub fn new() -> H {
@@ -35,7 +42,7 @@ impl H {
         svm.add_program(PROGRAM_ID, &bytes).unwrap();
         let mint_authority = Keypair::new();
         svm.airdrop(&mint_authority.pubkey(), 100 * SOL).unwrap();
-        let mut h = H { svm, mint_authority, usdc: Pubkey::default() };
+        let mut h = H { svm, mint_authority, usdc: Pubkey::default(), sol_usd: Some(SOL_USD_E8) };
         h.set_time(NOW);
         h.warp(1_000);
         h.usdc = h.create_mint(6);
@@ -46,6 +53,16 @@ impl H {
         let mut clock: Clock = self.svm.get_sysvar();
         clock.unix_timestamp = ts;
         self.svm.set_sysvar(&clock);
+        self.refresh_sol_usd();
+    }
+
+    /// Publish `sol_usd` at Pyth's SOL/USD account, as of now.
+    pub fn refresh_sol_usd(&mut self) {
+        if let Some(price) = self.sol_usd {
+            let now = self.now();
+            let feed_id = predicant_sdk::feeds::by_symbol("SOL/USD").unwrap().id();
+            self.set_pyth(&ix::sol_usd_account(), PriceReading { feed_id, price, conf: (price / 2_000) as u64, expo: -8, publish_time: now, prev_publish_time: now - 1 });
+        }
     }
 
     pub fn now(&self) -> i64 {
@@ -255,12 +272,28 @@ impl H {
     /// Create a market and open it. Price markets go through the volume check
     /// and the opening price first (at `open_price`, SOL/USD by default).
     pub fn open_market(&mut self, creator: &Keypair, spec: &predicant_sdk::EventSpec, p: &predicant_sdk::MarketParams, open_price: i64) -> ix::MarketKeys {
+        self.open_market_with(creator, spec, p, open_price, None)
+    }
+
+    /// `open_market`, with the creator's early end of trading set in the create step.
+    pub fn open_market_with(
+        &mut self,
+        creator: &Keypair,
+        spec: &predicant_sdk::EventSpec,
+        p: &predicant_sdk::MarketParams,
+        open_price: i64,
+        trading_end_ts: Option<i64>,
+    ) -> ix::MarketKeys {
         let usdc = self.usdc;
-        let (market, ixs) = ix::create_and_open(&creator.pubkey(), spec, p, &usdc, &TOKEN_PROGRAM);
+        let (market, mut ixs) = ix::create_and_open(&creator.pubkey(), spec, p, &usdc, &TOKEN_PROGRAM);
+        if let Some(t) = trading_end_ts {
+            ixs.insert(1, ix::set_trading_end(&creator.pubkey(), &market, t));
+        }
         if let predicant_sdk::Rule::PythPrice { mint, feed_id, .. } = &spec.rule {
             let mint = *mint;
             let feed_id = *feed_id;
-            self.ok(&ixs[..1], creator, &[]);
+            let n = if trading_end_ts.is_some() { 2 } else { 1 };
+            self.ok(&ixs[..n], creator, &[]);
             self.ensure_price_witness();
             let now = self.now();
             let w = [price_witness_addr()];
@@ -270,7 +303,7 @@ impl H {
             self.set_pyth(&feed_account, PriceReading { feed_id, price: open_price, conf: 1_000_000, expo: -8, publish_time: now - 5, prev_publish_time: now - 6 });
             let px = price_sighting(&mint, false, now - 20, &price_text(open_price), predicant_sdk::web_result::HOLDS);
             self.ok(&[ix::record_open_price(&market, &creator.pubkey(), &feed_account, 0, vec![px], &w)], creator, &[]);
-            self.ok(&ixs[1..], creator, &[]);
+            self.ok(&ixs[n..], creator, &[]);
         } else {
             self.ok(&ixs, creator, &[]);
         }

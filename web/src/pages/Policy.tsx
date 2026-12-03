@@ -6,7 +6,7 @@ import type { Severity } from "../lib/warnings";
 /** Every warning code, its level and what it means (docs/MARKET-POLICY.md has the same list). */
 const GUIDE: Array<[string, Severity | "serious or caution", string]> = [
   ["retired_question", "serious", "A retired market decided by votes. It settles INVALID after close."],
-  ["controllable_outcome", "serious", "A wallet balance or token supply: whoever controls the account or the token can set the number just before the reading."],
+  ["controllable_outcome", "serious", "A token supply: whoever controls the token can mint or burn just before the reading."],
   ["single_witness", "serious", "One witness decides alone."],
   ["no_fault_tolerance", "serious", "Every listed witness has to sign, so any one of them can stall or void the market."],
   ["one_controller_decides", "serious", "Enough witnesses to settle the market share one operator or one server."],
@@ -64,7 +64,7 @@ export function PolicyPage() {
         <div className="card p-5 sm:p-6">
           <h2 className="text-[24px]">Not promoted</h2>
           <ul className="mt-3 grid list-disc gap-2 pl-5 text-[16px] leading-relaxed text-soft">
-            <li>Outcomes a participant can control: a wallet balance, a token's supply, a page the creator runs.</li>
+            <li>Outcomes a participant can control: a token's supply, a page the creator runs.</li>
             <li>Panels with no room for a faulty witness, or where one operator or server runs enough witnesses to settle.</li>
             <li>Markets whose creator runs enough of the witnesses to settle them.</li>
             <li>Retired kinds that can only settle INVALID.</li>

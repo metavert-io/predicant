@@ -94,7 +94,14 @@ pub struct TxLogs {
 pub struct Rpc {
     http: reqwest::Client,
     url: String,
+    /// Whether the endpoint has `getProgramAccountsV2` (Helius): unknown until
+    /// first tried. Shared by clones.
+    gpa_v2: std::sync::Arc<std::sync::atomic::AtomicU8>,
 }
+
+const V2_UNKNOWN: u8 = 0;
+const V2_YES: u8 = 1;
+const V2_NO: u8 = 2;
 
 impl Rpc {
     pub fn new(url: &str) -> Self {
@@ -104,6 +111,7 @@ impl Rpc {
                 .build()
                 .expect("http client"),
             url: url.to_string(),
+            gpa_v2: Default::default(),
         }
     }
 
@@ -128,6 +136,7 @@ impl Rpc {
     /// Relays a raw JSON-RPC body (for `/api/rpc`) and returns the upstream
     /// status and body unchanged.
     pub async fn forward(&self, body: Vec<u8>) -> Result<(u16, Vec<u8>), RpcError> {
+        crate::health::record_call("relayed");
         let resp = self
             .http
             .post(&self.url)
@@ -142,6 +151,7 @@ impl Rpc {
     }
 
     async fn call_once(&self, body: &Value) -> Result<Value, RpcError> {
+        crate::health::record_call(body.get("method").and_then(|m| m.as_str()).unwrap_or("?"));
         let resp = self
             .http
             .post(&self.url)
@@ -151,6 +161,7 @@ impl Rpc {
             .map_err(|e| RpcError::Transport(e.without_url().to_string()))?;
         let status = resp.status();
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            crate::health::record_limited();
             return Err(RpcError::RateLimited { retry_after: retry_after(resp.headers()) });
         }
         if status.is_server_error() {
@@ -159,6 +170,7 @@ impl Rpc {
         let v: Value = resp.json().await.map_err(|e| RpcError::Transport(format!("{status}: {}", e.without_url())))?;
         if let Some(err) = v.get("error") {
             if err.get("code").and_then(|c| c.as_i64()) == Some(429) {
+                crate::health::record_limited();
                 return Err(RpcError::RateLimited { retry_after: None });
             }
             let logs = err
@@ -240,15 +252,31 @@ impl Rpc {
     }
 
     /// `getProgramAccounts` with memcmp filters given as (offset, bytes).
+    /// Uses the paginated `getProgramAccountsV2` where the endpoint has it
+    /// (Helius bills it at a tenth of the classic call), else the classic call.
     pub async fn program_accounts(
         &self,
         program: &Pubkey,
         memcmp: &[(usize, Vec<u8>)],
     ) -> Result<Vec<(Pubkey, AccountData)>, RpcError> {
+        use std::sync::atomic::Ordering;
         let filters: Vec<Value> = memcmp
             .iter()
             .map(|(offset, bytes)| json!({"memcmp": {"offset": offset, "bytes": bs58::encode(bytes).into_string()}}))
             .collect();
+        if self.gpa_v2.load(Ordering::Relaxed) != V2_NO {
+            match self.program_accounts_v2(program, &filters).await {
+                Ok(out) => {
+                    self.gpa_v2.store(V2_YES, Ordering::Relaxed);
+                    return Ok(out);
+                }
+                // Only a missing method means "no V2 here"; any other error is real.
+                Err(RpcError::Rpc { code: -32601, .. }) if self.gpa_v2.load(Ordering::Relaxed) == V2_UNKNOWN => {
+                    self.gpa_v2.store(V2_NO, Ordering::Relaxed);
+                }
+                Err(e) => return Err(e),
+            }
+        }
         let r = self
             .call(
                 "getProgramAccounts",
@@ -256,6 +284,28 @@ impl Rpc {
             )
             .await?;
         let arr = r.as_array().ok_or(RpcError::Decode(r.to_string()))?;
+        Self::program_account_items(arr)
+    }
+
+    async fn program_accounts_v2(&self, program: &Pubkey, filters: &[Value]) -> Result<Vec<(Pubkey, AccountData)>, RpcError> {
+        let mut out = vec![];
+        let mut page: Option<String> = None;
+        loop {
+            let mut opts = json!({"encoding": "base64", "commitment": "confirmed", "filters": filters, "limit": 10_000});
+            if let Some(k) = &page {
+                opts["paginationKey"] = json!(k);
+            }
+            let r = self.call("getProgramAccountsV2", json!([program.to_string(), opts])).await?;
+            let arr = r.get("accounts").and_then(|a| a.as_array()).ok_or(RpcError::Decode(r.to_string()))?;
+            out.extend(Self::program_account_items(arr)?);
+            match r.get("paginationKey").and_then(|k| k.as_str()) {
+                Some(k) if !arr.is_empty() && page.as_deref() != Some(k) => page = Some(k.to_string()),
+                _ => return Ok(out),
+            }
+        }
+    }
+
+    fn program_account_items(arr: &[Value]) -> Result<Vec<(Pubkey, AccountData)>, RpcError> {
         let mut out = vec![];
         for item in arr {
             let key = item.get("pubkey").and_then(|p| p.as_str()).ok_or(RpcError::Decode(item.to_string()))?;

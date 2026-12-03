@@ -1111,7 +1111,10 @@ export type Predicant = {
     {
       "name": "openMarket",
       "docs": [
-        "Create the market's token accounts and fund its subsidy and keeper bounty."
+        "Create the market's token accounts and fund its subsidy and keeper bounty.",
+        "Web-proof markets pass the SOL/USD price account and their listed",
+        "witnesses as remaining accounts: the market's money is capped at 20",
+        "times its cheapest quorum's stake (see `stake_cap`)."
       ],
       "discriminator": [
         116,
@@ -2004,6 +2007,42 @@ export type Predicant = {
         }
       ],
       "args": []
+    },
+    {
+      "name": "setTradingEnd",
+      "docs": [
+        "Before opening, the creator may stop trading before close",
+        "(`trading_end_ts`, created < it <= close; 0 = at close)."
+      ],
+      "discriminator": [
+        40,
+        30,
+        211,
+        183,
+        150,
+        245,
+        215,
+        39
+      ],
+      "accounts": [
+        {
+          "name": "creator",
+          "signer": true,
+          "relations": [
+            "market"
+          ]
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "tradingEndTs",
+          "type": "i64"
+        }
+      ]
     },
     {
       "name": "sets",
@@ -3303,6 +3342,26 @@ export type Predicant = {
       "code": 6073,
       "name": "duplicateTag",
       "msg": "the same tag appears twice (tags are case-insensitive)"
+    },
+    {
+      "code": 6074,
+      "name": "stakePriceStale",
+      "msg": "a web market opens with a SOL/USD price published in the last 10 minutes, to value its witnesses' stake"
+    },
+    {
+      "code": 6075,
+      "name": "stakeAccountsMissing",
+      "msg": "a web market opens with the SOL/USD price account and its listed witnesses, in order"
+    },
+    {
+      "code": 6076,
+      "name": "stakeQuorumMissing",
+      "msg": "fewer of the listed witnesses can attest than the market needs to settle"
+    },
+    {
+      "code": 6077,
+      "name": "stakeTooSmall",
+      "msg": "the listed witnesses' stake is too small for this market's liquidity: at 20 times their stake it couldn't take a single order"
     }
   ],
   "types": [
@@ -3952,6 +4011,57 @@ export type Predicant = {
               "Version 2 markets: collateral the vault took in through the market's",
               "own instructions (opening subsidy, cleared batches, complete sets), so",
               "a transfer straight into the vault can't use up the vault cap."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "priceAvgPpm",
+            "docs": [
+              "The YES price averaged over time up to the end of trading (parts per",
+              "million; see `invalid`), and the moment it was last brought up to date.",
+              "0 = a market opened before the average existed: INVALID pays half."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "priceAvgTs",
+            "type": "i64"
+          },
+          {
+            "name": "invalidYesPpm",
+            "docs": [
+              "Settled INVALID: what each YES token pays (parts per million; each NO",
+              "token pays the rest). Read through `invalid_yes_ppm()`."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "tradingEndTs",
+            "docs": [
+              "When trading stops, if the creator set it earlier than close (0 = at",
+              "close, as for every market before this field). Only trading moves:",
+              "readings, evidence windows, grace periods and settlement stay keyed",
+              "on `close_ts`. Set before opening (`set_trading_end`); see `trading_end`."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "quorumStake",
+            "docs": [
+              "Web-proof markets: the combined stake (lamports) of the `threshold`",
+              "lowest-staked listed witnesses that could attest when the market",
+              "opened, the cheapest quorum to corrupt (0 for other markets and",
+              "markets opened before the cap)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "stakeCap",
+            "docs": [
+              "The most collateral the market may hold because of that stake:",
+              "`stake_cap::STAKE_CAP_MULTIPLE` × the quorum's stake in dollars, at",
+              "$1 a collateral unit (0 = no stake cap). `max_vault` was clamped to it",
+              "at opening. An honesty device, not insurance."
             ],
             "type": "u64"
           }

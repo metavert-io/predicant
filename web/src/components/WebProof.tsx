@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { useData, useLoad } from "../lib/data";
 import { duration, relative, shortAddr, slotsToSeconds, usd, utcDate } from "../lib/format";
 import { ruleSymbolic, webRule } from "../lib/render";
+import { invalidPaysWords } from "../lib/invalid";
 import type { EvidenceView, MarketView, SightingView, SourceEvidenceView, SourceView, WebSourceView, WitnessView } from "../lib/types";
 import { config } from "../lib/config";
 import { MAX_EXTRACTED_BYTES, STATEMENT_VERSION } from "../lib/eventspec";
@@ -235,10 +236,10 @@ function phase(m: MarketView, e: EvidenceView, slot: number, now: number): { tit
       body: open ? (
         <>
           {e.challenge_sightings.length} listed witnesses signed the opposite{challengedOn} {challengeWhen(r.mode)}. Anyone can settle once the window ends in{" "}
-          <TsCountdown until={now + slotsToSeconds(end - slot)} />; every token then pays 0.50.
+          <TsCountdown until={now + slotsToSeconds(end - slot)} />; it then settles INVALID: {invalidPaysWords(m)}.
         </>
       ) : (
-        `${e.challenge_sightings.length} listed witnesses signed the opposite${challengedOn} ${challengeWhen(r.mode)}. Anyone can settle now; every token pays 0.50.`
+        `${e.challenge_sightings.length} listed witnesses signed the opposite${challengedOn} ${challengeWhen(r.mode)}. Anyone can settle now as INVALID: ${invalidPaysWords(m)}.`
       ),
       cmd: open ? undefined : `predicant settle ${m.address}`,
     };
@@ -249,7 +250,7 @@ function phase(m: MarketView, e: EvidenceView, slot: number, now: number): { tit
     return {
       title: `${claim} shown on ${shown} of ${need} sources needed`,
       body: late ? (
-        `Too few sources showed the claim before the evidence deadline (${utcDate(deadline)}). Anyone can settle the market INVALID now; every token pays 0.50.`
+        `Too few sources showed the claim before the evidence deadline (${utcDate(deadline)}). Anyone can settle the market INVALID now: ${invalidPaysWords(m)}.`
       ) : (
         <>
           Trading has stopped. The challenge window starts once {need} sources have each shown {claim}; readings from the others can be posted for{" "}
