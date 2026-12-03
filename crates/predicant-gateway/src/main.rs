@@ -134,7 +134,7 @@ async fn main() -> anyhow::Result<()> {
             let fee_payer = x402_fee_payer.map(|p| predicant_sdk::tx::load_keypair(&p)).transpose().map_err(|e| anyhow::anyhow!(e))?;
             let pay_to = x402_pay_to.as_deref().map(Pubkey::from_str).transpose()?;
             let cfg = Config { cluster: cli.cluster, collateral_mint, x402_pay_to: pay_to, x402_price, known };
-            let x402 = pay_to.map(|_| x402::X402 { fee_payer, used: tokio::sync::Mutex::new(Default::default()) });
+            let x402 = pay_to.map(|_| x402::X402::new(fee_payer));
             let mut state = AppState::new(cfg, Rpc::new(&cli.rpc), db, 1024, faucet, x402);
             // On Fly.io the proxy sets Fly-Client-IP; elsewhere only a configured header is trusted.
             let ip_header = client_ip_header.or_else(|| std::env::var("FLY_APP_NAME").ok().map(|_| "fly-client-ip".to_string()));

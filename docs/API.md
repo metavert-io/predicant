@@ -289,3 +289,23 @@ Without payment it answers `402 Payment Required` with x402 V2 payment requireme
 (Solana, USDC). Retry with the `PAYMENT-SIGNATURE` header carrying a signed payment
 transaction. Everything a trader needs stays free; payment only buys bulk data from
 a gateway operator.
+
+A payment buys one resource once:
+
+- Each 402 carries a fresh nonce in `accepts[0].extra`: `nonce`, the same text as
+  `memo`, `memoProgram` (SPL Memo) and `nonceMaxAgeSeconds` (300). The nonce is
+  signed by the gateway for that one resource.
+- The payment transaction holds exactly one `TransferChecked` of `amount` to
+  `payTo`'s token account, exactly one Memo instruction whose data is `memo`, and
+  at most a capped compute budget. Nothing else.
+- The gateway refuses a nonce for another resource or older than 300 s, and
+  records every payment signature it accepts (in MongoDB when configured, else in
+  memory), so a payment is served once. A retry while it confirms must come from
+  the same client.
+- It simulates the transaction (signatures checked) before sending it, takes one
+  payment per payer at a time and four at once (429 with `Retry-After`), and
+  rate-limits payment attempts per client (see Rate limits).
+
+Gateways that share one payment address can share nonces by setting the same
+`PREDICANT_X402_NONCE_KEY` (a secret, set from the environment); otherwise each
+process picks a random key at start.

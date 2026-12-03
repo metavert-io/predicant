@@ -90,6 +90,11 @@ impl ClientKey {
         }
     }
 
+    /// The address (IPv6: the /64's first address), as text.
+    pub fn label(&self) -> String {
+        self.0.to_string()
+    }
+
     /// Shared by clients that arrive while every slot is taken, and by
     /// requests whose address is unknown.
     const OVERFLOW: ClientKey = ClientKey(IpAddr::V6(Ipv6Addr::UNSPECIFIED));

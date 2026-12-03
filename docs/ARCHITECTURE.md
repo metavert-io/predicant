@@ -320,7 +320,9 @@ app falls back to reading Solana directly when no gateway answers.
 An operator may sell bulk data (every fill) with **x402 V2** on Solana,
 self-facilitated. The gateway only co-signs a transaction that transfers the
 exact price in USDC from someone else's account to the operator, with a capped
-compute budget.
+compute budget and a memo carrying a nonce the gateway issued for that one
+resource a few minutes earlier. It simulates the payment before sending it and
+records each payment signature, so one payment buys one resource once.
 
 ## Agent mandates
 
