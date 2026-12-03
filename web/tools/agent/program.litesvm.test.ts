@@ -12,6 +12,7 @@ import { ComputeBudgetProgram, Connection, Keypair, LAMPORTS_PER_SOL, PublicKey,
 import BN from "bn.js";
 import { FailedTransactionMetadata, LiteSVM } from "litesvm";
 import { existsSync } from "node:fs";
+import { requireBuilt } from "./require-built";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "@noble/hashes/sha2";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -27,7 +28,7 @@ import { espnTemplate, signDigest, witnessAddressOf } from "../../src/lib/webpro
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const PREDICANT_SO = process.env.PREDICANT_SO ?? here("../../../target/deploy/predicant.so");
-const ready = existsSync(PREDICANT_SO);
+const ready = requireBuilt(existsSync(PREDICANT_SO), PREDICANT_SO);
 const USDC = 1_000_000n;
 const addr = (k: PublicKey) => address(k.toBase58());
 
