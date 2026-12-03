@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Turn the generated medallions (tools/badges/base/<slug>.png) into the
+ * Turn the generated medallions (tools/badges/base/<slug>.png, made by
+ * generate.mjs and not kept in the repo; the composed images are) into the
  * served badge images and their token metadata:
  *   public/badges/<stem>.png   512x512, the medallion inside its frame:
  *                              bronze, silver or gold for a tier, a thin

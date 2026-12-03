@@ -19,3 +19,7 @@ deploy.sh
 deploy.env
 cli-dist/*.tar.gz
 cli-dist/*.sha256
+
+# Badge art sources (large; kept outside the repo) and the generation cost log
+web/tools/badges/base/
+web/tools/badges/spend.json
