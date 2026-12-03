@@ -16,7 +16,7 @@ import { GatewayError, gatewayHealth, GatewaySource } from "./gateway";
 import { mockSource, MockSource } from "./mock";
 import { SendProgress, Signer, signAndSend, TxTiming } from "./send";
 import type { DataSource, SourceKind } from "./source";
-import type { FaucetStatus, HealthView, PnlView, StreamMessage, TradesPage, TradesQuery } from "./types";
+import type { FaucetStatus, HealthView, PnlView, StreamMessage, TradesPage, TradesQuery, WalletBalances } from "./types";
 
 export type Preference = "auto" | "gateway" | "chain";
 export type GatewayState = "none" | "checking" | "up" | "down";
@@ -40,6 +40,8 @@ interface DataApi {
   faucetStatus: ((owner: string) => Promise<FaucetStatus>) | null;
   /** A wallet's gain or loss (needs the gateway's records; null without it). */
   pnl: ((owner: string) => Promise<PnlView>) | null;
+  /** A wallet's SOL and pUSDC from the gateway (null when reading Solana directly or in the demo). */
+  balances: ((owner: string) => Promise<WalletBalances>) | null;
   /** Recent trades on every market or one (needs the gateway's records, or demo data; null otherwise). */
   trades: ((q: TradesQuery) => Promise<TradesPage>) | null;
   /** Subscribe to live updates from whichever source is active. */
@@ -225,6 +227,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [mock, gatewaySrc, gateway]);
 
   const pnl = useMemo(() => (!mock && gatewaySrc && gateway === "up" ? (owner: string) => gatewaySrc.pnl(owner) : null), [mock, gatewaySrc, gateway]);
+  const balances = useMemo(() => (!mock && kind === "gateway" && gatewaySrc ? (owner: string) => gatewaySrc.balances(owner) : null), [mock, gatewaySrc, kind]);
 
   const trades = useMemo(() => {
     if (mock) return (q: TradesQuery) => mock.trades(q);
@@ -258,6 +261,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     faucet,
     faucetStatus,
     pnl,
+    balances,
     trades,
     onStream,
     epoch,

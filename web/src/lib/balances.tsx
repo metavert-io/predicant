@@ -1,6 +1,7 @@
 /**
  * The connected wallet's devnet SOL and pUSDC, shared by the header, the
- * empty-wallet banner and the faucet page. One RPC call per refresh.
+ * empty-wallet banner and the faucet page. One call per refresh: to the gateway
+ * when it's the source (it reads with its own RPC), else to Solana RPC directly.
  */
 import { PublicKey } from "@solana/web3.js";
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -34,7 +35,7 @@ function tokenAmount(data: Uint8Array): number {
 }
 
 export function BalancesProvider({ children }: { children: ReactNode }) {
-  const { chain, read, kind, pnl: pnlOf } = useData();
+  const { chain, read, kind, pnl: pnlOf, balances: fromGateway } = useData();
   const actor = useActor();
   const owner = actor.address;
   const [state, setState] = useState<{ owner: string | null; sol: number | null; cash: number | null; pnl: PnlView | null }>({ owner: null, sol: null, cash: null, pnl: null });
@@ -51,17 +52,23 @@ export function BalancesProvider({ children }: { children: ReactNode }) {
         sol = 2_000_000_000;
         cash = p.usdc;
       } else {
-        const me = new PublicKey(owner);
-        const [acct, ata] = await chain.connection.getMultipleAccountsInfo([me, pda.ata(me, new PublicKey(CASH_MINT), TOKEN_PROGRAM)]);
-        sol = acct?.lamports ?? 0;
-        cash = ata ? tokenAmount(ata.data) : 0;
+        const viaGateway = fromGateway ? await fromGateway(owner).catch(() => null) : null;
+        if (viaGateway) {
+          sol = viaGateway.sol;
+          cash = viaGateway.usdc;
+        } else {
+          const me = new PublicKey(owner);
+          const [acct, ata] = await chain.connection.getMultipleAccountsInfo([me, pda.ata(me, new PublicKey(CASH_MINT), TOKEN_PROGRAM)]);
+          sol = acct?.lamports ?? 0;
+          cash = ata ? tokenAmount(ata.data) : 0;
+        }
       }
       const pnl = pnlOf ? await pnlOf(owner).catch(() => null) : null;
       if (mine === seq.current) setState({ owner, sol, cash, pnl });
     } catch {
       /* keep the last reading; the next poll tries again */
     }
-  }, [owner, chain, read, kind, pnlOf]);
+  }, [owner, chain, read, kind, pnlOf, fromGateway]);
 
   useEffect(() => {
     if (!owner) return;

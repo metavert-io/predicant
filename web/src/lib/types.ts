@@ -536,6 +536,13 @@ export interface FaucetStatus {
 }
 
 /** GET /v1/pnl/{owner}: a wallet's gain or loss, in collateral base units. */
+/** `GET /v1/balances/{owner}`: lamports and pUSDC base units; 0 for an account that doesn't exist yet. */
+export interface WalletBalances {
+  owner: string;
+  sol: number;
+  usdc: number;
+}
+
 export interface PnlView {
   value: number;
   cost: number;

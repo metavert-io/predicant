@@ -73,6 +73,7 @@ fn base() -> Value {
             "/v1/events/{event_id}": get("All markets on one event", json!([path_param("event_id")])),
             "/v1/quote": get("Quote an order with the program's own clearing code", json!([q("market", "string"), q("side", "string"), q("action", "string"), q("shares", "integer"), q("budget", "integer")])),
             "/v1/positions/{owner}": get("Holdings, pending and undelivered orders, and redeemable winnings", json!([path_param("owner")])),
+            "/v1/balances/{owner}": get("A wallet's SOL (lamports) and pUSDC (base units), read with the gateway's RPC", json!([path_param("owner")])),
             "/v1/feeds": get("Live Pyth prices", json!([])),
             "/v1/trades": {"get": {
                 "summary": "Recent trades, newest first: one row per order, placed then filled or refunded",
