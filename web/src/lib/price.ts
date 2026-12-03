@@ -26,6 +26,10 @@ export const MAX_PRICE_GAP_BPS = 200;
 export const OPEN_PRICE_MAX_AGE_SECS = 60;
 /** web::CLOCK_SKEW_SECS */
 export const CLOCK_SKEW_SECS = 30;
+/** A price market reads the feed at close, +30 s and +60 s (state::PRICE_SPACING_SECS). */
+export const PRICE_SPACING_SECS = 30;
+/** After the reading window, how long readings may still be posted before INVALID (resolve::INVALID_GRACE_SECS). */
+export const INVALID_GRACE_SECS = 600;
 
 /** price::PRICE_SOURCES: how many fixed public sources the opening checks may read (any one is enough). */
 export const PRICE_SOURCES = 2;

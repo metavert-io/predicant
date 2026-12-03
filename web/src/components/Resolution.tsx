@@ -101,10 +101,12 @@ export function HowItSettles({ m }: { m: MarketView }) {
       <dl className="mt-4">
         <Row k="Follows from">{sourceLine(m)}</Row>
         {m.rule_kind === "pyth_price" && (
-          <Row k="The reading that counts">
-            The first {feedName(m.rule)} reading published at or after {utcDate(m.close_ts)}: YES if it is {priceTestWords(testOf(m.rule), Number(m.rule.expo ?? 0))}
-            {testOf(m.rule).type === "move" && m.open_price_display ? ` (the opening price was $${m.open_price_display})` : ""}. A reading posted later can be replaced by an
-            earlier one for {duration(challengeSecs)}; earliest wins. Readings with a confidence band wider than {(Number(m.rule.max_conf_bps) / 100).toFixed(2)}% are refused.
+          <Row k="The readings that count">
+            The median of three {feedName(m.rule)} readings: the feed's first update at or after {utcDate(m.close_ts)}, 30 seconds after and 60 seconds after. YES if
+            the median is {priceTestWords(testOf(m.rule), Number(m.rule.expo ?? 0))}
+            {testOf(m.rule).type === "move" && m.open_price_display ? ` (the opening price was $${m.open_price_display})` : ""}. A reading that isn't provably the first
+            after its time can be replaced by an earlier one for {duration(challengeSecs)}. Readings with a confidence band wider than{" "}
+            {(Number(m.rule.max_conf_bps) / 100).toFixed(2)}% are refused.
           </Row>
         )}
         {(m.rule_kind === "token_balance" || m.rule_kind === "token_supply") && (

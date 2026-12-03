@@ -7,7 +7,7 @@ import { config } from "./config";
 import { feedById } from "./constants";
 import { fmtScaled, shortAddr } from "./format";
 import type { CmpName, MarketView, RuleKind, RuleView, SourceView, WebRuleView } from "./types";
-import { bpsPercent, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceTestSymbol, priceTestWords, pythRule, testOf } from "./price";
+import { bpsPercent, INVALID_GRACE_SECS, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceTestSymbol, priceTestWords, PRICE_SPACING_SECS, pythRule, testOf } from "./price";
 import { CMP_SYMBOL, CMP_WORDS, checkShort, fmtTimeUtc, hostOf, recognize, ruleSources, sourcesNeeded, webRuleSymbolic, webRuleText, webTitle } from "./webproof";
 
 export { CMP_SYMBOL, CMP_WORDS, fmtTimeUtc };
@@ -67,11 +67,12 @@ export function ruleText(kind: RuleKind, rule: RuleView, closeTs: number): strin
     case "pyth_price": {
       const p = pythRule(rule);
       return (
-        `YES if the ${feedName(rule)} price is ${priceTestWords(testOf(rule), expoOf(rule))} in the first Pyth reading published at or after ${when}. ` +
-        `The reading must be verified on-chain by the Pyth receiver program, published no later than ${rule.max_delay_secs} seconds ` +
-        `after close, and have a confidence interval no wider than ${bpsPercent(Number(rule.max_conf_bps))}% of the price. If several readings are ` +
-        `posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles ` +
-        `INVALID and every YES and NO token redeems for half. Before it opened, ${p.threshold} of its ${(p.witnesses ?? []).length} listed witnesses ` +
+        `YES if the ${feedName(rule)} price is ${priceTestWords(testOf(rule), expoOf(rule))} at ${when}, judged by the median of three Pyth readings: the feed's ` +
+        `first update published at or after close, ${PRICE_SPACING_SECS} seconds after and ${2 * PRICE_SPACING_SECS} seconds after. Each must be ` +
+        `verified on-chain by the Pyth receiver program, published no later than ${rule.max_delay_secs} seconds after close, and ` +
+        `have a confidence interval no wider than ${bpsPercent(Number(rule.max_conf_bps))}% of the price. Anyone may post a reading; if all three ` +
+        `haven't been posted ${INVALID_GRACE_SECS / 60} minutes after that window, the market settles INVALID and every YES and NO ` +
+        `token redeems for half. Before it opened, ${p.threshold} of its ${(p.witnesses ?? []).length} listed witnesses ` +
         `showed that the token (Solana mint ${p.mint}) traded at least $${MIN_DAILY_VOLUME_USD} in the previous day and that its price ` +
         `agreed with the feed to within ${MAX_PRICE_GAP_BPS / 100}%; the opening price is the verified Pyth reading recorded then.`
       );

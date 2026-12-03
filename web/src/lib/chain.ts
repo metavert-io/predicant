@@ -43,6 +43,7 @@ import {
   OPEN_PRICE_MAX_AGE_SECS,
   PRICE_SOURCE_NAMES,
   PRICE_SOURCES,
+  PRICE_SPACING_SECS,
   PriceReading,
   priceCheck,
   priceEvidence,
@@ -184,8 +185,8 @@ export function parsePriceUpdate(data: Uint8Array): { feedId: string; price: big
   return { feedId, price, conf, expo, publishTime, prevPublishTime };
 }
 
-/** A price market's reading times: close, +30 s, +60 s (state::PRICE_SPACING_SECS). */
-export const PRICE_SPACING_SECS = 30;
+/** A price market's reading times: close, +30 s, +60 s. */
+export { PRICE_SPACING_SECS };
 
 /**
  * The reading slots a Pyth update can fill now (as the program checks them):

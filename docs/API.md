@@ -34,7 +34,7 @@ Prices are floats in [0, 1].
   //    "witnesses":["0x…"],"threshold":3,"fault_tolerance":1,
   //    "volume_source":"https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=<mint>&vs_currencies=usd&include_24hr_vol=true",
   //    "min_daily_volume_usd":50000000,"max_price_gap_bps":200}
-  "rule_text": "YES if the SOL/USD price is at or above 80.00 in the first Pyth reading ...",
+  "rule_text": "YES if the SOL/USD price is at or above 80.00 at 2026-12-05 21:00:00 UTC, judged by the median of three Pyth readings ...",
   "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\n...",   // exactly what code checks
   "close_ts": 1796000000,
   "trading_end": 1795999980,   // orders are refused from here: close (or a final-result market's observe_after) − 15 s − one batch

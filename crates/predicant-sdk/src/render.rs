@@ -206,16 +206,20 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
     let when = fmt_time(close_ts);
     match rule {
         Rule::PythPrice { feed_id, test, expo, mint, max_conf_bps, max_delay_secs, witnesses, threshold } => format!(
-            "YES if the {feed} price is {words} in the first Pyth reading published at or after {when}. \
-             The reading must be verified on-chain by the Pyth receiver program, published no later than {delay} seconds \
-             after close, and have a confidence interval no wider than {conf:.2}% of the price. If several readings are \
-             posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles \
-             INVALID and every YES and NO token redeems for half. Before it opened, {k} of its {n} listed witnesses \
+            "YES if the {feed} price is {words} at {when}, judged by the median of three Pyth readings: the feed's \
+             first update published at or after close, {gap1} seconds after and {gap2} seconds after. Each must be \
+             verified on-chain by the Pyth receiver program, published no later than {delay} seconds after close, and \
+             have a confidence interval no wider than {conf:.2}% of the price. Anyone may post a reading; if all three \
+             haven't been posted {grace} minutes after that window, the market settles INVALID and every YES and NO \
+             token redeems for half. Before it opened, {k} of its {n} listed witnesses \
              showed that the token (Solana mint {mint}) traded at least ${min} in the previous day and that its price \
              agreed with the feed to within {gap}%; the opening price is the verified Pyth reading recorded then.",
             feed = feed_name(feed_id),
             words = price_test_words(test, *expo),
             delay = max_delay_secs,
+            gap1 = crate::PRICE_SPACING_SECS,
+            gap2 = 2 * crate::PRICE_SPACING_SECS,
+            grace = predicant::instructions::resolve::INVALID_GRACE_SECS / 60,
             conf = *max_conf_bps as f64 / 100.0,
             k = threshold,
             n = witnesses.len(),
