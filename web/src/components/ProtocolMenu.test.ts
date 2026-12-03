@@ -13,7 +13,7 @@ let router: ReturnType<typeof createMemoryRouter>;
 
 async function mount(at = "/") {
   const page = createElement("div", null, createElement(ProtocolMenu), createElement("button", { id: "outside" }, "Elsewhere"));
-  router = createMemoryRouter(["/", "/whitepaper", "/agents", "/sources", "/witnesses"].map((path) => ({ path, element: page })), { initialEntries: [at] });
+  router = createMemoryRouter(["/", "/whitepaper", "/agents", "/build", "/sources", "/witnesses"].map((path) => ({ path, element: page })), { initialEntries: [at] });
   await act(async () => root.render(createElement(RouterProvider, { router })));
 }
 
@@ -33,7 +33,7 @@ afterEach(async () => {
 });
 
 describe("the header's Protocol menu", () => {
-  it("opens on click with the four links and closes on a second click", async () => {
+  it("opens on click with the five links and closes on a second click", async () => {
     await mount();
     expect(button().getAttribute("aria-expanded")).toBe("false");
     expect(items()).toHaveLength(0);
@@ -42,6 +42,7 @@ describe("the header's Protocol menu", () => {
     expect(items().map((a) => a.textContent)).toEqual([
       expect.stringContaining("White paper"),
       expect.stringContaining("API"),
+      expect.stringContaining("Build on Predicant"),
       expect.stringContaining("Sources"),
       expect.stringContaining("Witnesses"),
     ]);
@@ -58,11 +59,11 @@ describe("the header's Protocol menu", () => {
     await key(items()[0], "ArrowDown");
     expect(document.activeElement).toBe(items()[1]);
     await key(items()[1], "End");
-    expect(document.activeElement).toBe(items()[3]);
-    await key(items()[3], "ArrowDown");
+    expect(document.activeElement).toBe(items()[4]);
+    await key(items()[4], "ArrowDown");
     expect(document.activeElement).toBe(items()[0]);
     await key(items()[0], "ArrowUp");
-    expect(document.activeElement).toBe(items()[3]);
+    expect(document.activeElement).toBe(items()[4]);
     await key(document.activeElement!, "Escape");
     expect(items()).toHaveLength(0);
     expect(document.activeElement).toBe(button());
@@ -72,7 +73,7 @@ describe("the header's Protocol menu", () => {
     await mount();
     button().focus();
     await key(button(), "ArrowUp");
-    expect(document.activeElement).toBe(items()[3]);
+    expect(document.activeElement).toBe(items()[4]);
   });
 
   it("closes on a tap outside and on a page change", async () => {
@@ -81,7 +82,7 @@ describe("the header's Protocol menu", () => {
     await act(async () => void document.getElementById("outside")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
     expect(items()).toHaveLength(0);
     await act(async () => button().click());
-    expect(items()).toHaveLength(4);
+    expect(items()).toHaveLength(5);
     await act(async () => void router.navigate("/sources"));
     expect(items()).toHaveLength(0);
   });
@@ -90,7 +91,7 @@ describe("the header's Protocol menu", () => {
     await mount("/witnesses");
     expect(button().getAttribute("aria-current")).toBe("true");
     await act(async () => button().click());
-    expect(items().map((a) => a.getAttribute("aria-current"))).toEqual([null, null, null, "page"]);
+    expect(items().map((a) => a.getAttribute("aria-current"))).toEqual([null, null, null, null, "page"]);
   });
 
   it("is not marked on other pages", async () => {
