@@ -100,8 +100,8 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             "YES if the {feed} price is {words} {price} in the first Pyth reading published at or after {when}. \
              The reading must be verified on-chain by the Pyth receiver program, published no later than {delay} seconds \
              after close, and have a confidence interval no wider than {conf:.2}% of the price. If several readings are \
-             posted, the one published earliest wins. If no acceptable reading is posted in time, the market settles \
-             INVALID and every YES and NO token redeems for half.",
+             posted, the one published earliest wins. Anyone may post a reading; if none acceptable has been posted 10 \
+             minutes after that window, the market settles INVALID and every YES and NO token redeems for half.",
             feed = feed_name(feed_id),
             words = cmp_words(*cmp),
             price = fmt_scaled(*threshold as i128, *expo),
