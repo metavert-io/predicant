@@ -33,6 +33,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clap::Parser;
+use futures::future::{BoxFuture, FutureExt};
 use k256::ecdsa::SigningKey;
 use predicant_sdk::check::{evaluate, MAX_BODY_BYTES};
 use predicant_sdk::{view, web_result, witness, WebCheck, WebStatement};
@@ -78,6 +79,17 @@ struct App {
     /// The last fetch time per host (politeness: at most one per second).
     host_last: Mutex<HashMap<String, Arc<Mutex<tokio::time::Instant>>>>,
     global: Semaphore,
+    /// How pages are fetched (the real fetcher, or a stand-in in tests).
+    fetcher: Fetcher,
+}
+
+/// Fetch a URL, directly or through a proxy.
+type Fetcher = Arc<dyn Fn(String, Option<String>) -> BoxFuture<'static, Result<fetch::Fetched, fetch::FetchError>> + Send + Sync>;
+
+fn real_fetcher() -> Fetcher {
+    Arc::new(|url, proxy| {
+        async move { fetch::fetch(&url, MAX_BODY_BYTES, Duration::from_secs(15), proxy.as_deref()).await }.boxed()
+    })
 }
 
 #[derive(Deserialize)]
@@ -206,30 +218,36 @@ async fn identity(State(app): State<Arc<App>>, Path(i): Path<usize>) -> (StatusC
 }
 
 async fn attest_first(State(app): State<Arc<App>>, Json(req): Json<AttestReq>) -> (StatusCode, Json<Value>) {
-    attest_with(app, 1, req).await
+    let (status, v) = attest_with(app, 1, req).await;
+    (status, Json(v))
 }
 
 async fn attest(State(app): State<Arc<App>>, Path(i): Path<usize>, Json(req): Json<AttestReq>) -> (StatusCode, Json<Value>) {
-    attest_with(app, i, req).await
+    let (status, v) = attest_with(app, i, req).await;
+    (status, Json(v))
 }
 
-async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode, Json<Value>) {
+fn refuse(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Value) {
+    (status, json!({"error": msg.into()}))
+}
+
+async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode, Value) {
     let Some(signer) = index.checked_sub(1).and_then(|i| app.signers.get(i)) else {
-        return err(StatusCode::NOT_FOUND, "no such witness");
+        return refuse(StatusCode::NOT_FOUND, "no such witness");
     };
     let check: WebCheck = match view::check_from_json(&req.check) {
         Ok(c) => c,
-        Err(e) => return err(StatusCode::BAD_REQUEST, format!("check: {e}")),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, format!("check: {e}")),
     };
     if req.url.len() > 200 {
-        return err(StatusCode::BAD_REQUEST, "url longer than 200 bytes");
+        return refuse(StatusCode::BAD_REQUEST, "url longer than 200 bytes");
     }
     let host = match fetch::check_url(&req.url) {
         Ok((_, h)) => h,
-        Err(fetch::FetchError::Refused(m) | fetch::FetchError::Failed(m)) => return err(StatusCode::BAD_REQUEST, m),
+        Err(fetch::FetchError::Refused(m) | fetch::FetchError::Failed(m)) => return refuse(StatusCode::BAD_REQUEST, m),
     };
     let Ok(_permit) = app.global.acquire().await else {
-        return err(StatusCode::SERVICE_UNAVAILABLE, "shutting down");
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, "shutting down");
     };
 
     // Politeness: at most one fetch per second per host.
@@ -254,15 +272,16 @@ async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode
     };
     let slot_lock = signer.last_second.lock().await.entry(digest).or_insert_with(|| Arc::new(Mutex::new(0))).clone();
     let mut last = slot_lock.lock().await;
-    let Some(mut fetched_at) = second_after(*last).await else {
-        return err(StatusCode::SERVICE_UNAVAILABLE, "the clock went backwards; try again shortly");
-    };
-    *last = fetched_at;
+    // Start in a later second than the last one signed for this URL and
+    // check: the answer then finishes in a later second too.
+    if second_after(*last).await.is_none() {
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, "the clock went backwards; try again shortly");
+    }
 
     let attempt = |proxy: Option<String>| {
-        let url = req.url.clone();
+        let fut = (app.fetcher)(req.url.clone(), proxy);
         async move {
-            match fetch::fetch(&url, MAX_BODY_BYTES, Duration::from_secs(15), proxy.as_deref()).await {
+            match fut.await {
                 Ok(f) => Ok((f.status, f.content_type, f.body, None)),
                 Err(fetch::FetchError::Refused(m)) => Err(m),
                 Err(fetch::FetchError::Failed(m)) => Ok((0u16, None, Vec::new(), Some(m))),
@@ -272,24 +291,28 @@ async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode
     let mut via = "direct";
     let (mut status, mut content_type, mut body, mut failure) = match attempt(None).await {
         Ok(r) => r,
-        Err(m) => return err(StatusCode::BAD_REQUEST, m),
+        Err(m) => return refuse(StatusCode::BAD_REQUEST, m),
     };
+    // The statement is dated when the answer finished arriving, never when
+    // the request started: a source that holds its answer back can't get
+    // later content signed with an earlier time.
+    let mut fetched_at = now_secs();
     // Blocked or unreachable from here: try once more by the fallback route.
-    // Only the attempt that is signed counts, and the retry gets its own
-    // second: wait for the clock to reach it first, so the signed time is
-    // never ahead of when the page was actually fetched.
+    // Only the attempt that is signed counts, dated when it finished.
     if (failure.is_some() || fetch::looks_blocked(status)) && app.fallback_proxy.is_some() {
-        if let Some(t) = second_after(fetched_at).await {
-            if let Ok(r) = attempt(app.fallback_proxy.clone()).await {
-                if r.3.is_none() {
-                    (status, content_type, body, failure) = r;
-                    fetched_at = t;
-                    *last = fetched_at;
-                    via = "fallback";
-                }
+        if let Ok(r) = attempt(app.fallback_proxy.clone()).await {
+            if r.3.is_none() {
+                (status, content_type, body, failure) = r;
+                fetched_at = now_secs();
+                via = "fallback";
             }
         }
     }
+    if fetched_at <= *last {
+        // Only if the wall clock went backwards during the fetch.
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, "the clock went backwards; try again shortly");
+    }
+    *last = fetched_at;
     // Checking a 2 MB page is CPU work: keep it off the async workers.
     let eval_check = check.clone();
     let evaluated = tokio::task::spawn_blocking(move || {
@@ -304,7 +327,7 @@ async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode
     let Ok((outcome, content_sha256)) = evaluated else {
         drop(last);
         tracing::error!(witness = index, host, "check engine failed");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "the check could not be applied");
+        return refuse(StatusCode::INTERNAL_SERVER_ERROR, "the check could not be applied");
     };
     let statement = WebStatement {
         version: 2,
@@ -321,7 +344,7 @@ async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode
     tracing::info!(witness = index, host, fetched_at, status, result = outcome.result, "attested");
     (
         StatusCode::OK,
-        Json(json!({
+        json!({
             "address": witness::address_hex(&signer.address),
             "via": via,
             "result": result_name(outcome.result),
@@ -337,7 +360,7 @@ async fn attest_with(app: Arc<App>, index: usize, req: AttestReq) -> (StatusCode
                 "result": outcome.result,
             },
             "signature": format!("0x{}", hex::encode(signature)),
-        })),
+        }),
     )
 }
 
@@ -390,6 +413,7 @@ async fn main() -> Result<()> {
         fallback_proxy: cli.fallback_proxy.filter(|p| p.starts_with("socks5://")),
         host_last: Mutex::new(HashMap::new()),
         global: Semaphore::new(16),
+        fetcher: real_fetcher(),
     });
     {
         let app = app.clone();
@@ -419,6 +443,10 @@ mod tests {
     use super::*;
 
     fn app_with_one_signer() -> App {
+        app_with(slow_page(Duration::ZERO, Arc::default()))
+    }
+
+    fn app_with(fetcher: Fetcher) -> App {
         let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
         let address = witness::address_of(key.verifying_key());
         App {
@@ -427,7 +455,61 @@ mod tests {
             fallback_proxy: None,
             host_last: Mutex::new(HashMap::new()),
             global: Semaphore::new(1),
+            fetcher,
         }
+    }
+
+    /// A stand-in fetcher: answers "hello" after `delay`, counting calls.
+    fn slow_page(delay: Duration, calls: Arc<std::sync::atomic::AtomicUsize>) -> Fetcher {
+        Arc::new(move |_url, _proxy| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move {
+                tokio::time::sleep(delay).await;
+                Ok(fetch::Fetched { status: 200, content_type: Some("text/plain".into()), body: b"hello".to_vec() })
+            }
+            .boxed()
+        })
+    }
+
+    fn req(url: &str) -> AttestReq {
+        let check = WebCheck::TextContains { text: "hello".into(), marker: "hello".into(), visible: false, case_insensitive: false };
+        AttestReq { url: url.into(), check: view::check_json(&check) }
+    }
+
+    #[tokio::test]
+    async fn fetched_at_is_when_the_answer_finished() {
+        let app = Arc::new(app_with(slow_page(Duration::from_millis(2_100), Arc::default())));
+        let started = now_secs();
+        let (status, v) = attest_with(app.clone(), 1, req("https://slow.example.org/page")).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        let t = v["statement"]["fetched_at"].as_i64().unwrap();
+        assert!(t >= started + 2, "signed {t}, request started {started}: the time must be when the answer arrived");
+        assert!(t <= now_secs(), "never ahead of the clock");
+        // The signature covers that time.
+        let statement = WebStatement {
+            version: 2,
+            url: "https://slow.example.org/page".into(),
+            check: view::check_from_json(&req("x").check).unwrap(),
+            fetched_at: t,
+            http_status: 200,
+            content_sha256: Sha256::digest(b"hello").into(),
+            extracted: v["statement"]["extracted"].as_str().unwrap().into(),
+            result: v["statement"]["result"].as_u64().unwrap() as u8,
+        };
+        let sig: [u8; 65] = hex::decode(v["signature"].as_str().unwrap().trim_start_matches("0x")).unwrap().try_into().unwrap();
+        assert_eq!(witness::recover(&witness::statement_digest(&statement), &sig), Some(app.signers[0].address));
+    }
+
+    #[tokio::test]
+    async fn one_url_and_check_never_share_a_signed_second() {
+        let app = Arc::new(app_with_one_signer());
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let (status, v) = attest_with(app.clone(), 1, req("https://fast.example.org/page")).await;
+            assert_eq!(status, StatusCode::OK, "{v}");
+            seen.push(v["statement"]["fetched_at"].as_i64().unwrap());
+        }
+        assert!(seen.windows(2).all(|w| w[1] > w[0]), "{seen:?}");
     }
 
     #[tokio::test]

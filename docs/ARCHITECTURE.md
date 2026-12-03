@@ -203,6 +203,20 @@ An operator can point at a witness by another address
 on the same machine. That address is the operator's own setting, so plain http
 is allowed and it isn't checked; the other rules still apply.
 
+## The witness service
+
+`predicant-witness` fetches a page, applies the market's check and signs what
+it saw. It fetches by the rules above (at most 2 MB a page, 15 s, then one
+retry by a fallback route if the page looks blocked).
+
+- **Signed time.** A statement's `fetched_at` is the second the signed answer
+  finished arriving, not when the request started. A source that holds its
+  answer back can't have later content dated earlier, so a slow answer can't
+  become before-close evidence.
+- **One statement per second.** Requests for one URL and check wait their
+  turn, and each starts in a later second than the last statement signed for
+  them, so no two statements share a URL, check and second.
+
 ## Keepers
 
 Clearing batches, delivering orders, posting readings and evidence,
