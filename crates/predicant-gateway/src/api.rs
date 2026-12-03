@@ -234,39 +234,61 @@ fn source_view(k: &Pubkey, s: &WebSource) -> Value {
     })
 }
 
-/// Every registered witness (active or not), by registration.
+/// Every registered witness (active or not), by registration. Served from the
+/// indexer's copy of the registry (refreshed about every 30 s); straight from
+/// RPC only until the first refresh.
 pub async fn witnesses(State(st): State<Shared>) -> R {
-    let mut rows: Vec<(Pubkey, Witness)> = st
-        .rpc
-        .program_accounts(&predicant_sdk::PROGRAM_ID, &[(0, Witness::DISCRIMINATOR.to_vec())])
-        .await?
-        .into_iter()
-        .filter_map(|(k, a)| predicant_sdk::decode_witness(&a.data).map(|w| (k, w)))
-        .collect();
+    let (cached, slot) = {
+        let c = st.cache.read().await;
+        (c.registry_loaded.then(|| c.witnesses.iter().map(|w| (pda::witness(&w.address), w.clone())).collect::<Vec<_>>()), c.slot)
+    };
+    let mut rows: Vec<(Pubkey, Witness)> = match cached {
+        Some(rows) => rows,
+        None => st
+            .rpc
+            .program_accounts(&predicant_sdk::PROGRAM_ID, &[(0, Witness::DISCRIMINATOR.to_vec())])
+            .await?
+            .into_iter()
+            .filter_map(|(k, a)| predicant_sdk::decode_witness(&a.data).map(|w| (k, w)))
+            .collect(),
+    };
     rows.sort_by_key(|(_, w)| w.registered_slot);
-    let slot = st.cache.read().await.slot;
     Ok(Json(json!({"slot": slot, "witnesses": rows.iter().map(|(k, w)| witness_view(k, w)).collect::<Vec<_>>()})))
 }
 
+/// One witness: from the indexed registry, else read from chain (just registered).
 pub async fn get_witness(State(st): State<Shared>, Path(addr): Path<String>) -> R {
     let a = witness::parse_address(&addr).map_err(bad)?;
     let k = pda::witness(&a);
-    let w = st.rpc.account(&k).await?.and_then(|a| predicant_sdk::decode_witness(&a.data)).ok_or_else(|| not_found("no such witness"))?;
-    let slot = st.cache.read().await.slot;
+    let (cached, slot) = {
+        let c = st.cache.read().await;
+        (c.witnesses.iter().find(|w| w.address == a).cloned(), c.slot)
+    };
+    let w = match cached {
+        Some(w) => w,
+        None => st.rpc.account(&k).await?.and_then(|a| predicant_sdk::decode_witness(&a.data)).ok_or_else(|| not_found("no such witness"))?,
+    };
     Ok(Json(json!({"slot": slot, "witness": witness_view(&k, &w)})))
 }
 
-/// Integrity records of every web source seen in evidence, most proofs first.
+/// Integrity records of every web source seen in evidence, most proofs first
+/// (from the indexed registry, like /v1/witnesses).
 pub async fn sources(State(st): State<Shared>) -> R {
-    let mut rows: Vec<(Pubkey, WebSource)> = st
-        .rpc
-        .program_accounts(&predicant_sdk::PROGRAM_ID, &[(0, WebSource::DISCRIMINATOR.to_vec())])
-        .await?
-        .into_iter()
-        .filter_map(|(k, a)| decode_source(&a.data).map(|s| (k, s)))
-        .collect();
+    let (cached, slot) = {
+        let c = st.cache.read().await;
+        (c.registry_loaded.then(|| c.sources.iter().map(|s| (pda::web_source(&s.host), s.clone())).collect::<Vec<_>>()), c.slot)
+    };
+    let mut rows: Vec<(Pubkey, WebSource)> = match cached {
+        Some(rows) => rows,
+        None => st
+            .rpc
+            .program_accounts(&predicant_sdk::PROGRAM_ID, &[(0, WebSource::DISCRIMINATOR.to_vec())])
+            .await?
+            .into_iter()
+            .filter_map(|(k, a)| decode_source(&a.data).map(|s| (k, s)))
+            .collect(),
+    };
     rows.sort_by(|(_, a), (_, b)| b.proofs.cmp(&a.proofs).then_with(|| a.host.cmp(&b.host)));
-    let slot = st.cache.read().await.slot;
     Ok(Json(json!({"slot": slot, "sources": rows.iter().map(|(k, s)| source_view(k, s)).collect::<Vec<_>>()})))
 }
 
@@ -276,8 +298,14 @@ pub async fn get_source(State(st): State<Shared>, Path(host): Path<String>) -> R
         return Err(bad("give a host name, e.g. statsapi.mlb.com"));
     }
     let k = pda::web_source(&host);
-    let s = st.rpc.account(&k).await?.and_then(|a| decode_source(&a.data)).ok_or_else(|| not_found("no record for that host yet"))?;
-    let slot = st.cache.read().await.slot;
+    let (cached, slot) = {
+        let c = st.cache.read().await;
+        (c.sources.iter().find(|s| s.host == host).cloned(), c.slot)
+    };
+    let s = match cached {
+        Some(s) => s,
+        None => st.rpc.account(&k).await?.and_then(|a| decode_source(&a.data)).ok_or_else(|| not_found("no record for that host yet"))?,
+    };
     Ok(Json(json!({"slot": slot, "source": source_view(&k, &s)})))
 }
 
@@ -1481,5 +1509,43 @@ mod tests {
         let v = witness_view(&Pubkey::new_unique(), &w);
         assert_eq!(v["obligations_until"], 1_796_100_000);
         assert_eq!(v["max_obligation_secs"], 5_184_000);
+    }
+
+    #[tokio::test]
+    async fn serves_witnesses_and_sources_from_the_index_without_rpc() {
+        // The test state's RPC address has nothing listening: any RPC call would fail with 502.
+        let st = crate::state::AppState::for_tests();
+        let w = Witness {
+            address: [9; 20],
+            operator: Pubkey::new_unique(),
+            bump: 255,
+            name: "w9".into(),
+            endpoint: "https://w9.example".into(),
+            stake: 1,
+            registered_slot: 5,
+            unbond_at_slot: 0,
+            slashed: false,
+            attestations: 0,
+            last_attested_slot: 0,
+            obligations_until: 0,
+            max_obligation_secs: 0,
+        };
+        let s = WebSource { host: "statsapi.mlb.com".into(), bump: 255, proofs: 3, sightings: [0; 5], disagreements: 0, retractions: 0, first_seen_slot: 1, last_seen_slot: 2 };
+        {
+            let mut c = st.cache.write().await;
+            c.witnesses = vec![w];
+            c.sources = vec![s];
+            c.registry_loaded = true;
+        }
+        let v = witnesses(State(st.clone())).await.ok().unwrap().0;
+        assert_eq!(v["witnesses"][0]["name"], "w9");
+        assert_eq!(v["witnesses"][0]["account"], pda::witness(&[9; 20]).to_string());
+        let v = sources(State(st.clone())).await.ok().unwrap().0;
+        assert_eq!(v["sources"][0]["host"], "statsapi.mlb.com");
+        assert_eq!(v["sources"][0]["account"], pda::web_source("statsapi.mlb.com").to_string());
+        assert!(get_witness(State(st.clone()), Path(witness::address_hex(&[9; 20]))).await.is_ok());
+        assert!(get_source(State(st.clone()), Path("statsapi.mlb.com".into())).await.is_ok());
+        // Not in the index: only then is the chain asked (and here it can't answer).
+        assert!(get_source(State(st), Path("other.example".into())).await.is_err());
     }
 }

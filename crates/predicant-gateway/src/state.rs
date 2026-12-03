@@ -138,6 +138,36 @@ pub struct AppState {
     pub started: Instant,
     pub x402: Option<crate::x402::X402>,
     pub explainer: crate::explainer::Explainer,
+    /// Per-client rate limits and WebSocket caps.
+    pub limits: crate::limits::Limits,
+    /// The last /v1/stats answer and when it was computed.
+    pub stats_memo: Mutex<Option<(Instant, serde_json::Value)>>,
 }
 
 pub type Shared = Arc<AppState>;
+
+impl AppState {
+    pub fn new(cfg: Config, rpc: Rpc, db: Option<mongodb::Database>, stream_capacity: usize, faucet: Option<Keypair>, x402: Option<crate::x402::X402>) -> AppState {
+        AppState {
+            cfg,
+            rpc,
+            db,
+            cache: RwLock::new(Cache::default()),
+            stream: broadcast::channel(stream_capacity).0,
+            faucet,
+            faucet_last: Mutex::new(HashMap::new()),
+            started: Instant::now(),
+            x402,
+            explainer: Default::default(),
+            limits: Default::default(),
+            stats_memo: Mutex::new(None),
+        }
+    }
+
+    /// State for tests: devnet config, no MongoDB, and an RPC address nothing listens on.
+    #[cfg(test)]
+    pub fn for_tests() -> Shared {
+        let cfg = Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default() };
+        Arc::new(AppState::new(cfg, Rpc::new("http://127.0.0.1:9"), None, 16, None, None))
+    }
+}

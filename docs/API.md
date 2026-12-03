@@ -13,6 +13,30 @@ Write endpoints never take private keys. They return an **unsigned** transaction
 Amounts are integers in base units (the collateral mint's decimals, 6 for USDC).
 Prices are floats in [0, 1].
 
+## Rate limits
+
+Every client (an IP address; an IPv6 address counts as its /64) has a token
+bucket per kind of route. Past it the gateway answers `429 Too Many Requests`
+with a `Retry-After` header (seconds) and `{ error, retry_after }`.
+
+| Routes | Burst | Refill |
+|---|---|---|
+| Everything else (lists, history, explainer reads, trades, the stream, `/mcp`) | 240 | 8 a second |
+| Reads and builds that go to Solana RPC: `GET /v1/markets/{address}`, `/v1/quote`, `/v1/positions/{owner}`, `/v1/pnl/{owner}`, `/v1/feeds`, `/v1/stats`, `/v1/witnesses/{address}`, `/v1/sources/{host}`, `POST /v1/tx/*`, and the MCP tools that do the same | 60 | 1 a second |
+| Requests that spend something: `POST /v1/faucet`, `/v1/tx/check-volume`, `/v1/tx/open-price`, `POST /v1/markets/{address}/explainer`, `/witness/{n}/attest` | 20 | 1 every 5 s |
+| x402 payment attempts (`/v1/premium/*`) | 5 | 1 every 10 s |
+
+`/v1/stream` takes at most 16 open connections per client and 1,024 in all
+(429, or 503 when full, both with `Retry-After`). Requests from the gateway's
+own machine (loopback) are not rate limited. Behind a proxy the client's
+address is read from the header the proxy sets: `Fly-Client-IP` on Fly.io, or
+the header named by `PREDICANT_CLIENT_IP_HEADER`. Without one, the socket
+address is used and any such header is ignored.
+
+`/v1/witnesses`, `/v1/sources` and their single-item routes are served from the
+indexer's copy of the registry, refreshed about every 30 seconds. `/v1/stats`
+is recomputed at most every 5 seconds.
+
 ## Types
 
 ```jsonc

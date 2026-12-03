@@ -7,32 +7,28 @@ mod api;
 mod explainer;
 mod indexer;
 mod integrity;
+mod limits;
 mod mcp;
 mod openapi;
 mod state;
 mod stats;
+mod stream;
 mod trades;
 mod x402;
 
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::Instant;
 
 use anchor_lang::prelude::Pubkey;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
-use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clap::{Parser, Subcommand};
 use predicant_sdk::rpc::Rpc;
-use tokio::sync::{broadcast, Mutex, RwLock};
 use tower_http::cors::CorsLayer;
 
-use state::{AppState, Cache, Config, Shared};
+use state::{AppState, Config, Shared};
 
 #[derive(Parser)]
 #[command(name = "predicant-gateway", version, about = "Optional, replaceable gateway for the Predicant protocol")]
@@ -82,31 +78,13 @@ enum Cmd {
         /// Serve a built web app from this folder at /.
         #[arg(long, env = "PREDICANT_WEB_DIR")]
         web_dir: Option<PathBuf>,
+        /// Header a trusted proxy puts the client's address in (rate limits are per client).
+        /// Defaults to Fly-Client-IP on Fly.io; otherwise the socket address is used.
+        #[arg(long, env = "PREDICANT_CLIENT_IP_HEADER")]
+        client_ip_header: Option<String>,
     },
     /// Drop the MongoDB cache and rebuild it from the chain.
     Reindex,
-}
-
-async fn stream(ws: WebSocketUpgrade, State(st): State<Shared>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| relay(socket, st.stream.subscribe()))
-}
-
-async fn relay(mut socket: WebSocket, mut rx: broadcast::Receiver<String>) {
-    let hello = serde_json::json!({"type": "hello", "program_id": predicant_sdk::PROGRAM_ID.to_string()}).to_string();
-    if socket.send(Message::Text(hello.into())).await.is_err() {
-        return;
-    }
-    loop {
-        match rx.recv().await {
-            Ok(msg) => {
-                if socket.send(Message::Text(msg.into())).await.is_err() {
-                    return;
-                }
-            }
-            Err(broadcast::error::RecvError::Lagged(_)) => continue,
-            Err(_) => return,
-        }
-    }
 }
 
 async fn openapi_doc() -> Json<serde_json::Value> {
@@ -137,18 +115,8 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.cmd {
         Cmd::Reindex => {
-            let st = Arc::new(AppState {
-                cfg: Config { cluster: cli.cluster, collateral_mint, x402_pay_to: None, x402_price: 0, known },
-                rpc: Rpc::new(&cli.rpc),
-                db: db.clone(),
-                cache: RwLock::new(Cache::default()),
-                stream: broadcast::channel(16).0,
-                faucet: None,
-                faucet_last: Mutex::new(HashMap::new()),
-                started: Instant::now(),
-                x402: None,
-                explainer: Default::default(),
-            });
+            let cfg = Config { cluster: cli.cluster, collateral_mint, x402_pay_to: None, x402_price: 0, known };
+            let st = Arc::new(AppState::new(cfg, Rpc::new(&cli.rpc), db.clone(), 16, None, None));
             if let Some(db) = &db {
                 for c in ["markets", "history", "events"] {
                     db.collection::<mongodb::bson::Document>(c).drop().await?;
@@ -158,22 +126,17 @@ async fn main() -> anyhow::Result<()> {
             let n = indexer::ingest_transactions(&st, true).await?;
             println!("Rebuilt from chain: {} markets, {n} events.", st.cache.read().await.markets.len());
         }
-        Cmd::Serve { bind, faucet_keypair, x402_pay_to, x402_price, x402_fee_payer, web_dir } => {
+        Cmd::Serve { bind, faucet_keypair, x402_pay_to, x402_price, x402_fee_payer, web_dir, client_ip_header } => {
             let faucet = faucet_keypair.map(|p| predicant_sdk::tx::load_keypair(&p)).transpose().map_err(|e| anyhow::anyhow!(e))?;
             let fee_payer = x402_fee_payer.map(|p| predicant_sdk::tx::load_keypair(&p)).transpose().map_err(|e| anyhow::anyhow!(e))?;
             let pay_to = x402_pay_to.as_deref().map(Pubkey::from_str).transpose()?;
-            let st: Shared = Arc::new(AppState {
-                cfg: Config { cluster: cli.cluster, collateral_mint, x402_pay_to: pay_to, x402_price, known },
-                rpc: Rpc::new(&cli.rpc),
-                db,
-                cache: RwLock::new(Cache::default()),
-                stream: broadcast::channel(1024).0,
-                faucet,
-                faucet_last: Mutex::new(HashMap::new()),
-                started: Instant::now(),
-                x402: pay_to.map(|_| x402::X402 { fee_payer, used: Mutex::new(Default::default()) }),
-                explainer: Default::default(),
-            });
+            let cfg = Config { cluster: cli.cluster, collateral_mint, x402_pay_to: pay_to, x402_price, known };
+            let x402 = pay_to.map(|_| x402::X402 { fee_payer, used: tokio::sync::Mutex::new(Default::default()) });
+            let mut state = AppState::new(cfg, Rpc::new(&cli.rpc), db, 1024, faucet, x402);
+            // On Fly.io the proxy sets Fly-Client-IP; elsewhere only a configured header is trusted.
+            let ip_header = client_ip_header.or_else(|| std::env::var("FLY_APP_NAME").ok().map(|_| "fly-client-ip".to_string()));
+            state.limits = limits::Limits::new(ip_header.map(|h| axum::http::HeaderName::try_from(h.trim().to_ascii_lowercase())).transpose()?);
+            let st: Shared = Arc::new(state);
             let loaded = indexer::load_from_mongo(&st).await.unwrap_or(0);
             if let Err(e) = indexer::refresh_registry(&st).await {
                 tracing::warn!("initial registry refresh failed: {e:#}");
@@ -219,11 +182,12 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/faucet", post(api::faucet))
                 .route("/v1/faucet/{owner}", get(api::faucet_status))
                 .route("/v1/premium/history/{address}", get(x402::premium_history))
-                .route("/v1/stream", get(stream))
+                .route("/v1/stream", get(stream::stream))
                 .route("/mcp", post(mcp::handle))
                 .route("/openapi.json", get(openapi_doc))
                 .route("/witness/{index}/identity", get(witness_identity))
                 .route("/witness/{index}/attest", post(witness_attest))
+                .layer(axum::middleware::from_fn_with_state(st.clone(), limits::admit))
                 .layer(CorsLayer::permissive().expose_headers([
                     axum::http::HeaderName::from_static("payment-required"),
                     axum::http::HeaderName::from_static("payment-response"),

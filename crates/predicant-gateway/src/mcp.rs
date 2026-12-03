@@ -9,6 +9,7 @@ use axum::Json;
 use serde_json::{json, Value};
 
 use crate::api;
+use crate::limits::{Class, Client};
 use crate::state::Shared;
 
 const PROTOCOL: &str = "2025-06-18";
@@ -111,13 +112,23 @@ async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
     }
 }
 
+/// The rate-limit bucket a tool call draws from (the same as its REST route's).
+fn tool_class(name: &str) -> Class {
+    match name {
+        "build_check_volume" | "build_record_open_price" => Class::Costly,
+        "describe_market" | "quote" | "positions" | "live_prices" | "pilot_stats" => Class::Heavy,
+        n if n.starts_with("build_") => Class::Heavy,
+        _ => Class::General,
+    }
+}
+
 impl api::ApiError {
     pub fn into_response_message(self) -> String {
         self.message()
     }
 }
 
-pub async fn handle(State(st): State<Shared>, Json(req): Json<Value>) -> Response {
+pub async fn handle(State(st): State<Shared>, client: Client, Json(req): Json<Value>) -> Response {
     let id = req.get("id").cloned();
     let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
     let Some(id) = id else {
@@ -136,6 +147,12 @@ pub async fn handle(State(st): State<Shared>, Json(req): Json<Value>) -> Respons
         "tools/call" => {
             let name = req.pointer("/params/name").and_then(|v| v.as_str()).unwrap_or("");
             let args = req.pointer("/params/arguments").cloned().unwrap_or(json!({}));
+            // The request already paid the general bucket; tools that go to RPC or witnesses pay theirs too.
+            if tool_class(name) != Class::General {
+                if let Err(refused) = st.limits.charge(client, tool_class(name)) {
+                    return refused;
+                }
+            }
             Ok(match call(&st, name, &args).await {
                 Ok(v) => json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap()}], "structuredContent": v, "isError": false}),
                 Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
@@ -148,4 +165,35 @@ pub async fn handle(State(st): State<Shared>, Json(req): Json<Value>) -> Respons
         Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e}),
     };
     Json(body).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::limits::HEAVY;
+    use crate::state::AppState;
+
+    fn call_req(tool: &str, args: Value) -> Json<Value> {
+        Json(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}))
+    }
+
+    #[tokio::test]
+    async fn mcp_tools_that_reach_rpc_draw_from_the_stricter_bucket() {
+        let st = AppState::for_tests();
+        let outside = Client::at("203.0.113.20");
+        // An invalid owner fails before any RPC call; the bucket is still charged.
+        for _ in 0..HEAVY.burst as usize {
+            let r = handle(State(st.clone()), outside, call_req("positions", json!({"owner": "x"}))).await;
+            assert_eq!(r.status(), StatusCode::OK);
+        }
+        let r = handle(State(st.clone()), outside, call_req("positions", json!({"owner": "x"}))).await;
+        assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(r.headers().contains_key("retry-after"));
+        // Cheap tools still answer, and the local swarm is never limited.
+        assert_eq!(handle(State(st.clone()), outside, call_req("find_markets", json!({}))).await.status(), StatusCode::OK);
+        for _ in 0..(HEAVY.burst as usize * 2) {
+            let r = handle(State(st.clone()), Client::at("127.0.0.1"), call_req("positions", json!({"owner": "x"}))).await;
+            assert_eq!(r.status(), StatusCode::OK);
+        }
+    }
 }

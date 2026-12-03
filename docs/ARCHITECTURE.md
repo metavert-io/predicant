@@ -306,6 +306,12 @@ trades only where that can't drain it:
   document;
 - builds unsigned transactions.
 
+Its API is public and unauthenticated, so it admits work per client: a token
+bucket per IP address for each kind of route (stricter for routes that reach
+Solana RPC, witnesses or paid services), caps on open WebSocket connections,
+and lists served from the index instead of fresh RPC scans. Requests from its
+own machine, such as the devnet agent swarm, are not limited.
+
 It never holds user keys. Events are accepted only from the Predicant program's
 own invocation frames, so another program in the same transaction can't forge
 history. `predicant-gateway reindex` rebuilds the cache from the chain. The web
