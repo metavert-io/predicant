@@ -343,6 +343,26 @@ mod tests {
         assert_eq!(fmt_scaled(7_236_595_163, -8), "72.36595163");
         assert_eq!(fmt_scaled(-150, -2), "-1.50");
     }
+
+    #[test]
+    fn price_rule_text_names_the_median_of_three_readings() {
+        let feed = crate::feeds::by_symbol("SOL/USD").unwrap();
+        let rule = Rule::PythPrice {
+            feed_id: feed.id(),
+            expo: -8,
+            mint: feed.mint(),
+            test: crate::PriceTest::Level { cmp: Cmp::Gte, level: 8_000_000_000 },
+            max_conf_bps: 100,
+            max_delay_secs: 120,
+            witnesses: vec![[1; 20], [2; 20], [3; 20], [4; 20]],
+            threshold: 3,
+        };
+        let text = rule_text(&rule, 1_800_000_000);
+        assert!(text.contains("judged by the median of three Pyth readings"), "{text}");
+        assert!(text.contains("30 seconds after and 60 seconds after"), "{text}");
+        assert!(text.contains("10 minutes after that window"), "{text}");
+        assert!(!text.contains("earliest wins"), "{text}");
+    }
 }
 
 /// 3600 → "1 hour", 90 → "90 seconds", 172800 → "2 days".
