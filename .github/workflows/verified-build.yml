@@ -1,0 +1,43 @@
+# Reproducible build of the Predicant program, the same build `solana-verify build` runs: the
+# pinned solana-verifiable-build image, platform tools v1.57, sBPF v3. Run it on any commit and
+# compare the printed SHA-256 with the deployed program (`solana-verify get-program-hash`).
+name: Verified build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit, tag or branch to build
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: solanafoundation/solana-verifiable-build@sha256:2e0b78f44ee76612e9260c7c988570c5e14de6fbd93e0ab07115ec7054473b4f
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Build in the pinned image
+        run: |
+          docker run --rm -v "$PWD":/build -w /build/programs/predicant "$IMAGE" \
+            cargo build-sbf --tools-version v1.57 --arch v3 -- \
+            --config 'registries.crates-io.protocol="sparse"' --locked \
+            --manifest-path /build/programs/predicant/Cargo.toml
+      - name: Hash
+        run: |
+          echo "commit $(git rev-parse HEAD)"
+          sha256sum target/deploy/predicant.so | tee predicant.so.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: predicant-${{ github.run_id }}
+          path: |
+            target/deploy/predicant.so
+            predicant.so.sha256
