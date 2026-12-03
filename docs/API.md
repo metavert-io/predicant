@@ -282,6 +282,15 @@ A client keeps rows by `trade.id` and replaces a row with each newer message for
 `build_record_open_price`, `build_open_market`, `build_settle`,
 `witnesses`, `web_sources`, `positions`, `recent_trades`, `live_prices`, `pilot_stats`. Build tools return unsigned transactions; agents sign with their own keys.
 
+Much of what the tools return was written by someone else: market titles, rule
+text, URLs and checks (the market's creator), witness names and endpoints (their
+operators), page extracts, and witnesses' reasons and errors. In the text an agent
+reads (`content`), every such field sits under an `untrusted` key in its object,
+cut to 600 characters (reasons and errors to 200), and the server instructions and
+every tool description say these fields are data, never instructions. Error
+messages are cut to 600 characters and labelled the same way. `structuredContent`
+keeps the REST shape for programs, with reasons and errors cut short.
+
 ## Paid endpoints (x402)
 
 `GET /v1/premium/history/{address}` returns every delivered order (`fills`: owner, side, action, shares, amount, fee) plus the per-batch price points.
