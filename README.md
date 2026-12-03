@@ -64,12 +64,13 @@ Checked against public documentation and reporting as of December 2026.
 | Path | What it is |
 |---|---|
 | [`programs/predicant`](programs/predicant) | The Anchor program: markets, LMSR, fair batches, settlement, the witness registry and web evidence. |
+| [`programs/predicant-badges`](programs/predicant-badges) | Badges: a separate program that mints non-transferable Token-2022 badges for things people did on Predicant, from Predicant's accounts or a gateway's signed voucher. The worked example in [Building on Predicant](docs/BUILDING-ON-PREDICANT.md). |
 | [`crates/predicant-sdk`](crates/predicant-sdk) | Rust SDK: addresses, instruction builders, decoding, quotes from the program's own clearing code, plain-language rules. Its tests run the compiled program in LiteSVM. |
 | [`crates/predicant-cli`](crates/predicant-cli) | The `predicant` CLI. Every action has a `--json` option. It also runs a keeper (clears batches, posts evidence, pays witnesses, settles) and a market-maker bot. |
 | [`crates/predicant-witness`](crates/predicant-witness) | A witness service: fetches a public URL (https, public addresses only), applies the market's check and signs what it saw. Anyone can run one. |
 | [`crates/predicant-gateway`](crates/predicant-gateway) | An optional gateway: indexer, REST, WebSocket, unsigned transactions, an MCP server for AI agents and x402 paid data. |
 | [`web`](web) | React app. It reads through a gateway when one is up and directly from Solana when not. |
-| [`docs`](docs) | [White paper](docs/WHITEPAPER.md) · [How it works](docs/ARCHITECTURE.md) · [Gateway API](docs/API.md) · [Market policy](docs/MARKET-POLICY.md) · [Release gates](docs/RELEASE-GATES.md) |
+| [`docs`](docs) | [White paper](docs/WHITEPAPER.md) · [How it works](docs/ARCHITECTURE.md) · [Gateway API](docs/API.md) · [Building on Predicant](docs/BUILDING-ON-PREDICANT.md) · [Market policy](docs/MARKET-POLICY.md) · [Release gates](docs/RELEASE-GATES.md) |
 
 ## Try it
 
@@ -116,7 +117,15 @@ curl -s 127.0.0.1:4881/v1/markets | jq
 curl -s '127.0.0.1:4881/v1/markets?tag=nba' | jq                # one tag; GET /v1/tags lists them
 predicant stats                                         # pilot metrics from the gateway (GET /v1/stats)
 predicant trades --limit 20                             # recent trades, newest first (GET /v1/trades)
+predicant badges                                        # your badges: progress, ready to mint, held (GET /v1/badges)
+predicant badges claim first-prediction                 # mint one you've earned (checked before you sign)
 ```
+
+Badges are non-transferable tokens for things done on Predicant (Called It, Regular,
+Hat Trick and eleven more). They come from a separate program that only reads Predicant;
+the web app shows them on its Rewards page, behind the gift box in the header. A gateway
+vouches for history-based badges only with an attester key (`PREDICANT_BADGE_ATTESTER_KEYPAIR`,
+a keypair file or its JSON) that the badge program's config names.
 
 List your own demo, bot and operator keys in `PREDICANT_KNOWN_KEYS` (comma-separated) or
 `PREDICANT_KNOWN_KEYS_FILE` so `/v1/stats` reports their activity as "ours", apart from
@@ -130,7 +139,7 @@ Connect an AI agent over MCP, using an MCP client config like this:
 
 The MCP tools include `find_markets`, `describe_market`, `quote`, `build_order`,
 `build_create_market`, `build_tag_market`, `build_settle`, `witnesses`, `web_sources`, `positions`,
-`recent_trades`, `live_prices` and `pilot_stats`. Build tools return unsigned transactions, which the agent
+`recent_trades`, `live_prices`, `pilot_stats`, `badges` and `build_claim_badge`. Build tools return unsigned transactions, which the agent
 signs with its own key.
 
 To let an agent trade for you, give it a budget on the web app's Agents page: a Swig smart

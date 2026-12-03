@@ -287,6 +287,29 @@ answer 422 with each witness's reading.
 | GET `/v1/pnl/{owner}` | A wallet's gain or loss from the chain's records: shares held now (wallet + filled, unclaimed) at the current price or settled payout, plus collateral received (sells, sets, redemptions), minus collateral spent (buys with fees, sets, placement fees) | `value`, `cost`, `received`, `pnl`, `pnl_pct`, `markets[]` (base units) |
 | GET `/v1/faucet/{owner}` | The faucet's terms and when this wallet may claim next | `enabled`, `symbol`, `mint`, `amount`, `every_secs`, `next_claim_at` (null = now), `now` |
 
+## Badges
+
+Non-transferable Token-2022 badges minted by the separate `predicant-badges`
+program (how it works and what each kind of proof trusts:
+[BUILDING-ON-PREDICANT.md](BUILDING-ON-PREDICANT.md)).
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/v1/badges/{owner}` | `{ owner, program_id, attester, attested_available, claimable, owned, badges: [Badge] }`. `attested_available` is false when this gateway has no attester key or the badge program's config names another one (only Called It, Market Maker and Witness can then be minted) |
+| POST | `/v1/tx/claim-badge` | Body `{ owner, badge, tier? }` (`badge` by slug, e.g. `regular`, or id; `tier` `bronze` \| `silver` \| `gold` for Regular and High Roller). An unsigned claim: `{ transaction, transactions, blockhash, message, owner, badge, badge_id, tier, program_id, mint, proof_accounts }`, plus for attested badges `evidence: { signatures, hash }`, `expiry` (10 minutes) and `attester`. 400 with a sentence when the badge isn't earned, was already minted, or this gateway can't vouch for it |
+
+`Badge`: `{ id, slug, name, tier: null | "bronze" | "silver" | "gold", proof: "on-chain" | "attested", description, image, metadata, progress: { current, target, unit, text }, eligible, state: "locked" | "claimable" | "owned" | "burned", mint, token_account, receipt, evidence: [signature] }`. One entry per badge and tier (18 in all).
+
+The claim transaction holds a compute limit, for attested badges the ed25519
+check carrying the gateway's voucher, and the claim. Check it before signing:
+`predicant_badges::txcheck::check_claim` (Rust) or `checkClaimTx` in
+`web/src/lib/badges.ts` refuse anything else. Burning needs no gateway: it is the
+Token-2022 program's burn (amount 1) and close-account on the wallet's badge
+account, signed by the wallet.
+
+CLI: `predicant badges [--owner]`, `predicant badges claim <badge> [--tier]`,
+`predicant badges burn <badge> [--tier] --yes`, each with `--json`.
+
 ## Streams
 
 `GET /v1/stream` (WebSocket). Messages: `{ "type": "market" | "batch_cleared" | "order_placed" | "order_claimed" | "observed" | "web_proven" | "settled" | "redeemed" | "sets" | "market_created" | "market_tagged" | "web_challenged" | "witness_paid" | "source_retraction" | "explainer_ready", "market": "base58", "slot": n, "ts": unix | null, ...payload }`, plus `witness_registered`, `witness_slashed` and `source_disagreement` (no `market`).
@@ -300,7 +323,7 @@ A client keeps rows by `trade.id` and replaces a row with each newer message for
 `POST /mcp` is a Model Context Protocol server (streamable HTTP, JSON responses). Tools:
 `find_markets` (filters: status, kind, query, tag), `describe_market`, `quote`, `build_order`, `build_create_market` (optional `tags`), `build_check_volume`,
 `build_record_open_price`, `build_open_market`, `build_settle`, `build_tag_market`,
-`witnesses`, `web_sources`, `positions`, `recent_trades`, `live_prices`, `pilot_stats`. Build tools return unsigned transactions; agents sign with their own keys.
+`witnesses`, `web_sources`, `positions`, `recent_trades`, `live_prices`, `pilot_stats`, `badges`, `build_claim_badge`. Build tools return unsigned transactions; agents sign with their own keys.
 
 Much of what the tools return was written by someone else: market titles, rule
 text, URLs and checks (the market's creator), witness names and endpoints (their

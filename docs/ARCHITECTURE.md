@@ -457,6 +457,30 @@ npm run swarm -- run --dry-run          # decide and build orders through the ga
 npm run swarm -- status --json          # balances, mandates, last trades
 ```
 
+## Badges: a program built on Predicant
+
+`programs/predicant-badges` is a separate program that mints non-transferable
+Token-2022 badges for things people did on Predicant. It only reads
+Predicant's accounts and never invokes Predicant, so it can't touch its funds
+or state, and Predicant knows nothing about it.
+
+- **On-chain proofs** (Called It, Market Maker, Witness): the claim passes
+  Predicant accounts; the badge program checks Predicant owns them, decodes
+  them and checks what they say.
+- **Attested proofs** (the other eleven): the gateway computes progress from
+  indexed events and trade rows, and signs a voucher (badge, tier, wallet, a
+  hash of the transaction signatures it rests on, an expiry) that the claim
+  checks through the ed25519 precompile and the instructions sysvar. The
+  attester key is set by the badge program's upgrade authority; it is the
+  badge program's only administrator, and it administers nothing in Predicant.
+- A claim must stand alone in its transaction (top level, only compute budget,
+  the badge program and the voucher check), so nothing can lend a wallet
+  tokens around it. Each wallet gets each badge (and tier) once; the owner can
+  burn it with the token program, and burning is final.
+
+[BUILDING-ON-PREDICANT.md](BUILDING-ON-PREDICANT.md) walks through both kinds
+of proof and what each trusts.
+
 ## Solana features used
 
 | Feature | Where |
@@ -464,6 +488,8 @@ npm run swarm -- status --json          # balances, mandates, last trades
 | Alpenglow finality (mainnet since 2026-10-21) | The CLI and web app measure how long each transaction takes to be processed, confirmed and finalized. |
 | 200 ms slots | Batch windows are counted in slots (10 slots ≈ 2 s). |
 | Token-2022 metadata | YES/NO tokens carry their own on-chain metadata, with no extra metadata program. |
+| Token-2022 NonTransferable | Badges stay in the wallet that earned them. |
+| ed25519 precompile + instructions sysvar | Attested badges: the claim checks the gateway's voucher signature. |
 | Pyth pull oracle (receiver program) | Verified price readings, checked on-chain. |
 | `secp256k1_recover` syscall | Verifies witness signatures (Ethereum-style addresses). |
 | Anchor 1.x | Program and IDL. LiteSVM runs every test against the compiled program. |
