@@ -1,0 +1,74 @@
+# Cross-language contracts: the committed Rust/TypeScript vectors are current
+# (web/tools/rust-vectors is outside the workspace, so test.yml doesn't run it),
+# the app's ports match them, and the gateway's routes, docs and JSON snapshots
+# agree (also part of test.yml's full run; here as their own check).
+name: Contracts
+
+on:
+  pull_request:
+    paths:
+      - "programs/**"
+      - "crates/**"
+      - "web/src/**"
+      - "web/tools/rust-vectors/**"
+      - "docs/API.md"
+      - ".github/workflows/contracts.yml"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contracts-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  vectors:
+    name: vectors
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: web/tools/rust-vectors
+          shared-key: vectors
+      - name: The committed vectors are what the Rust code prints now
+        working-directory: web/tools/rust-vectors
+        run: cargo test --release
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: The app's ports match them, and the gateway snapshots match the app's types
+        working-directory: web
+        run: |
+          npm ci
+          npx vitest run src/lib/protocol.test.ts src/lib/wire.test.ts src/lib/tags.test.ts src/lib/contract.test.ts
+
+  gateway-contract:
+    name: gateway-contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: workspace
+      - name: Routes, docs, snapshots and the indexer replay
+        run: cargo test -p predicant-gateway contract

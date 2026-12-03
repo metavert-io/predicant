@@ -1,0 +1,410 @@
+{
+  "owner": "EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW",
+  "program_id": "Cq5reR36nhGtJf1NX2DiUQhszozDLDNsmeoMerP9mdAq",
+  "attester": null,
+  "attested_available": false,
+  "claimable": 0,
+  "owned": 0,
+  "badges": [
+    {
+      "id": 1,
+      "slug": "called-it",
+      "name": "Called It",
+      "tier": null,
+      "proof": "on-chain",
+      "description": "Hold winning shares of a market that settled YES or NO. Claim it before you cash them in.",
+      "image": "/badges/called-it.png",
+      "metadata": "/badges/called-it.json",
+      "progress": {
+        "current": 0,
+        "target": 1,
+        "unit": "markets",
+        "text": "0 / 1 markets"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "FdTzBv67Z3iygrM8DRP3H1jc8VZqdDTiRetnFQ1VVewm",
+      "token_account": "8b9Q8dSkeQHwzY2mx4JoNiKXM3DYdBMdtukBjp36Bked",
+      "receipt": "FgsHhv9sRQXyxwrc595cH4DkbHXFZXXw9zVrzJs1g8Vx",
+      "evidence": []
+    },
+    {
+      "id": 2,
+      "slug": "market-maker",
+      "name": "Market Maker",
+      "tier": null,
+      "proof": "on-chain",
+      "description": "Create a market that settled YES or NO.",
+      "image": "/badges/market-maker.png",
+      "metadata": "/badges/market-maker.json",
+      "progress": {
+        "current": 0,
+        "target": 1,
+        "unit": "markets",
+        "text": "0 / 1 markets"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "D2e7GKV4S6crV7gKEnRDaxQJmcB3vfDmb6HC2bgVCrKT",
+      "token_account": "6Cbz5ieW4f691hLXyakvC2vCXcesqSHM3rw4MeChRRgX",
+      "receipt": "2oahrUojajZZVDmj8pfoM6XtNFXETKgr1tAfasAebyGy",
+      "evidence": []
+    },
+    {
+      "id": 3,
+      "slug": "witness",
+      "name": "Witness",
+      "tier": null,
+      "proof": "on-chain",
+      "description": "Run a registered witness that hasn't been slashed.",
+      "image": "/badges/witness.png",
+      "metadata": "/badges/witness.json",
+      "progress": {
+        "current": 0,
+        "target": 1,
+        "unit": "witnesses",
+        "text": "0 / 1 witnesses"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "FBBNriggB9Fe1DdpjGgwyhQFpuKs88SLCbyQj3LEWrBj",
+      "token_account": "ZzjR2V85832zSjDxiq4bQPN1iCoDLtgMk3r89t8h7Ya",
+      "receipt": "2Rd9VHUdVpoMBe5kTSCP4NWBEAjNZWxWp9Q4HfzoQ4Uc",
+      "evidence": []
+    },
+    {
+      "id": 4,
+      "slug": "first-prediction",
+      "name": "First Prediction",
+      "tier": null,
+      "proof": "attested",
+      "description": "Have your first order filled.",
+      "image": "/badges/first-prediction.png",
+      "metadata": "/badges/first-prediction.json",
+      "progress": {
+        "current": 1,
+        "target": 1,
+        "unit": "orders",
+        "text": "1 / 1 orders"
+      },
+      "eligible": true,
+      "state": "locked",
+      "mint": "Dx118bdML6jafMzUnoBayZBu25pxb1414ygnJ23FF5J3",
+      "token_account": "BvMj8T7pLF9RqvU2Qi7f2GdLCoQ5vRvKcw7KnegDxhi8",
+      "receipt": "DAGrfAsXNmyJ1vkCbH7Zeb5gobmHWsWTkAffKvDp44BX",
+      "evidence": [
+        "s04"
+      ]
+    },
+    {
+      "id": 5,
+      "slug": "regular",
+      "name": "Regular",
+      "tier": "bronze",
+      "proof": "attested",
+      "description": "Have 10, 50 or 250 orders filled.",
+      "image": "/badges/regular-bronze.png",
+      "metadata": "/badges/regular-bronze.json",
+      "progress": {
+        "current": 2,
+        "target": 10,
+        "unit": "orders",
+        "text": "2 / 10 orders"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "8RuiG4ZtjC3hZEj2WKcT5YDKNpY2GiJst8CHy9EHa9jr",
+      "token_account": "BsD8tVV8hZnfBcx15P7G3jTfnC8HWgDqxf4mkNSdBaGc",
+      "receipt": "2RPE7JWqsGkv2LFNC2d7T6MhgkQNNxnqFPPEXuu7JC8v",
+      "evidence": []
+    },
+    {
+      "id": 5,
+      "slug": "regular",
+      "name": "Regular",
+      "tier": "silver",
+      "proof": "attested",
+      "description": "Have 10, 50 or 250 orders filled.",
+      "image": "/badges/regular-silver.png",
+      "metadata": "/badges/regular-silver.json",
+      "progress": {
+        "current": 2,
+        "target": 50,
+        "unit": "orders",
+        "text": "2 / 50 orders"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "JgMh24FvekEJfgn1vutcVB6iCBBBhSrTrDM4UfY4Po2",
+      "token_account": "6J5vYRPm7WHzAiTNwt19SBPj5v2n44re8bLPrgxifMPq",
+      "receipt": "5qDRMJTwWxdXKo8BQshUY5RL35znCZy1KNuh8Teexypo",
+      "evidence": []
+    },
+    {
+      "id": 5,
+      "slug": "regular",
+      "name": "Regular",
+      "tier": "gold",
+      "proof": "attested",
+      "description": "Have 10, 50 or 250 orders filled.",
+      "image": "/badges/regular-gold.png",
+      "metadata": "/badges/regular-gold.json",
+      "progress": {
+        "current": 2,
+        "target": 250,
+        "unit": "orders",
+        "text": "2 / 250 orders"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "9nGJ94yMLQ9tVT2bzZwDWrTCHHwG7qdypqSHs4gS3fCM",
+      "token_account": "HF6x53Wy4EaiBUfMobUFyc15k2JMtpG51PGC3e1MTPy4",
+      "receipt": "BFw7Eu164uoHgy2BMBcwUKQ3gpsrPE9D9NRfimDU1YdR",
+      "evidence": []
+    },
+    {
+      "id": 6,
+      "slug": "high-roller",
+      "name": "High Roller",
+      "tier": "bronze",
+      "proof": "attested",
+      "description": "Trade $100, $1,000 or $10,000 in filled orders.",
+      "image": "/badges/high-roller-bronze.png",
+      "metadata": "/badges/high-roller-bronze.json",
+      "progress": {
+        "current": 6,
+        "target": 100,
+        "unit": "dollars",
+        "text": "$6 / $100"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "HgEBP5AjUeHmXiB2FnKSvW4PJH6SoZunegEK2BfP3gFU",
+      "token_account": "Hwy3hd3XG4B7kbeV3KSTBTRrf9rezDrLXgRYs72TwUFB",
+      "receipt": "7MPjMKWRVsHqKa2WM6pStjFppL8z6ArerSimL9yEJjJ3",
+      "evidence": []
+    },
+    {
+      "id": 6,
+      "slug": "high-roller",
+      "name": "High Roller",
+      "tier": "silver",
+      "proof": "attested",
+      "description": "Trade $100, $1,000 or $10,000 in filled orders.",
+      "image": "/badges/high-roller-silver.png",
+      "metadata": "/badges/high-roller-silver.json",
+      "progress": {
+        "current": 6,
+        "target": 1000,
+        "unit": "dollars",
+        "text": "$6 / $1,000"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "JGPa6GGmUdBfEUqLrpeEA9LwYa6JRafyFBTmsN5hwu4",
+      "token_account": "8hSrLk1779jhD25ZAdWVr3UEDLNxLcoQFsM5vdQMkPB2",
+      "receipt": "DKjzibogR17ByL3ogAMB3aenjQAqsAJPtE4wK99pG7qg",
+      "evidence": []
+    },
+    {
+      "id": 6,
+      "slug": "high-roller",
+      "name": "High Roller",
+      "tier": "gold",
+      "proof": "attested",
+      "description": "Trade $100, $1,000 or $10,000 in filled orders.",
+      "image": "/badges/high-roller-gold.png",
+      "metadata": "/badges/high-roller-gold.json",
+      "progress": {
+        "current": 6,
+        "target": 10000,
+        "unit": "dollars",
+        "text": "$6 / $10,000"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "2MhbXGENdjAGLhWRtEKeWgFbtfqAq4i4dBfrHkgieJbn",
+      "token_account": "4ocEW4VGY3mTND2GKxeB2ayhseaZrXSySS8xAYyjTMF6",
+      "receipt": "7ap3gR66U4KE42VMLiixWRLZv33phieAzYtKBXn85iRz",
+      "evidence": []
+    },
+    {
+      "id": 7,
+      "slug": "long-shot",
+      "name": "Long Shot",
+      "tier": null,
+      "proof": "attested",
+      "description": "Buy a side for under 20¢ that goes on to win.",
+      "image": "/badges/long-shot.png",
+      "metadata": "/badges/long-shot.json",
+      "progress": {
+        "current": 0,
+        "target": 1,
+        "unit": "wins",
+        "text": "0 / 1 wins"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "FcrjpDmBQ1HDFapHBUmuyxrBAH4vmhdJUCttnLnJBVZs",
+      "token_account": "9TyiWgFUUsq4YXYGKUdNqmKLUCGUfC7bCPiCAFxvd3b9",
+      "receipt": "HDLY4UC4wGV2AZQRdBn7K41FnJAFhADp9Fmb9ixUGgGU",
+      "evidence": []
+    },
+    {
+      "id": 12,
+      "slug": "contrarian",
+      "name": "Contrarian",
+      "tier": null,
+      "proof": "attested",
+      "description": "Bet against a 75% favourite and win.",
+      "image": "/badges/contrarian.png",
+      "metadata": "/badges/contrarian.json",
+      "progress": {
+        "current": 0,
+        "target": 1,
+        "unit": "wins",
+        "text": "0 / 1 wins"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "GPzEhaDqToTvNdSQmNRuZGPQ2fGryuCpLFkw5rxzczAo",
+      "token_account": "AELqcLBUKramhG8h1cBhc6tSVMGVJApJjMC6KedUUVed",
+      "receipt": "EayFUW3Z6LjethESzbWkwzMt1VZH7YegA6W2Tmw5whsk",
+      "evidence": []
+    },
+    {
+      "id": 8,
+      "slug": "sure-thing",
+      "name": "Sure Thing",
+      "tier": null,
+      "proof": "attested",
+      "description": "Win five markets where you bought above 80¢.",
+      "image": "/badges/sure-thing.png",
+      "metadata": "/badges/sure-thing.json",
+      "progress": {
+        "current": 0,
+        "target": 5,
+        "unit": "wins",
+        "text": "0 / 5 wins"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "EHwTF2KfnZDtUmYCgjPX6BewZRHcZqebL62Xz1eB2Tzg",
+      "token_account": "ExEopbG8eHbs9GjxYyQ4CkdnB1PGpZ95vSqRU4KBewuH",
+      "receipt": "3ThtqwcH5UpzprB3YD8VDsM7ozavsY1K8a4gUavVdueF",
+      "evidence": []
+    },
+    {
+      "id": 9,
+      "slug": "hat-trick",
+      "name": "Hat Trick",
+      "tier": null,
+      "proof": "attested",
+      "description": "Win three markets in a row.",
+      "image": "/badges/hat-trick.png",
+      "metadata": "/badges/hat-trick.json",
+      "progress": {
+        "current": 0,
+        "target": 3,
+        "unit": "in a row",
+        "text": "0 / 3 in a row"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "BHkpiuaPqgKY3StYYemefU6AGhbmWYQ1TVFfxbc2usjj",
+      "token_account": "41GCA6NmFJ3ah3JtSntF3gCZwG612LN7EQrDwpDfXxWx",
+      "receipt": "2YWwDD9TFUyCtRo3EddsbSL9jpkfoNdBzG6kEuPomTsH",
+      "evidence": []
+    },
+    {
+      "id": 10,
+      "slug": "polymath",
+      "name": "Polymath",
+      "tier": null,
+      "proof": "attested",
+      "description": "Trade on sports, weather and crypto markets.",
+      "image": "/badges/polymath.png",
+      "metadata": "/badges/polymath.json",
+      "progress": {
+        "current": 1,
+        "target": 3,
+        "unit": "kinds of market",
+        "text": "1 / 3 kinds of market"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "HHAXEU8SNnZD4T6TWgaUk3KCJvKsh5vPjd16kAUdbBH8",
+      "token_account": "3wGPQprdQT2zfS7guMzqYs6ifjpBH3Yo6KCXbpLZGk43",
+      "receipt": "EqUrkvt9XjLHzfQTW297QbmxSEaUFiRkadWqJT71wTox",
+      "evidence": []
+    },
+    {
+      "id": 11,
+      "slug": "early-bird",
+      "name": "Early Bird",
+      "tier": null,
+      "proof": "attested",
+      "description": "Be in the first batch to fill in a new market.",
+      "image": "/badges/early-bird.png",
+      "metadata": "/badges/early-bird.json",
+      "progress": {
+        "current": 1,
+        "target": 1,
+        "unit": "markets",
+        "text": "1 / 1 markets"
+      },
+      "eligible": true,
+      "state": "locked",
+      "mint": "9iAdbW4mXJet67xWWNBKuyFvHCCRAV38R5sDSQujJFD8",
+      "token_account": "DCsVcUP7wzVGAFyPm1ugQD9yVQXiRMNj5RNREUyj74k8",
+      "receipt": "E6XgmdCPxVqPWYwaJ3xsqCmsrB8FUXkcDnqNbE3QE2jE",
+      "evidence": [
+        "s04"
+      ]
+    },
+    {
+      "id": 13,
+      "slug": "keeper",
+      "name": "Keeper",
+      "tier": null,
+      "proof": "attested",
+      "description": "Clear a batch of orders.",
+      "image": "/badges/keeper.png",
+      "metadata": "/badges/keeper.json",
+      "progress": {
+        "current": 0,
+        "target": 1,
+        "unit": "batches",
+        "text": "0 / 1 batches"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "3QS2vEpnbWfDkG97aSByurG7KrXeaEBXdNQxQNQ4VzsE",
+      "token_account": "2Qp1vzB2cbJBB8123a55BW3HSYbzLBHHkkeoCAKHLFwZ",
+      "receipt": "ETpChFLb9EHqagcUA2UBB33B7ktdWLkRCeZLXfxuoye1",
+      "evidence": []
+    },
+    {
+      "id": 14,
+      "slug": "settler",
+      "name": "Settler",
+      "tier": null,
+      "proof": "attested",
+      "description": "Post the reading or evidence that decided a market.",
+      "image": "/badges/settler.png",
+      "metadata": "/badges/settler.json",
+      "progress": {
+        "current": 0,
+        "target": 1,
+        "unit": "markets",
+        "text": "0 / 1 markets"
+      },
+      "eligible": false,
+      "state": "locked",
+      "mint": "6hin6soku8tAxsVDePdgX8XSFUvV2v8kMBhUVZ59omJW",
+      "token_account": "FXEPaeEkYwYaszuBAJNsDJNakYfdGthqrfAqb2bBKSBv",
+      "receipt": "B5fZUr9pDs5R1Mxy8Vd3Qgi57kmZQuimXG75ycHPDgMM",
+      "evidence": []
+    }
+  ]
+}

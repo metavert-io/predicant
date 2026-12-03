@@ -6,6 +6,8 @@
 #![recursion_limit = "256"]
 
 mod api;
+#[cfg(test)]
+mod contract;
 mod badges;
 mod explainer;
 mod faucet;

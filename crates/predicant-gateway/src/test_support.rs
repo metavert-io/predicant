@@ -30,14 +30,22 @@ impl MockRpc {
         MockRpc { url, ..mock }
     }
 
+    /// Replace a method's answer from now on (as `start` takes them). A key
+    /// `"getTransaction:<signature>"` answers that one signature.
+    pub fn set(&self, method: &str, answer: Value) {
+        self.answers.lock().unwrap().insert(method.to_string(), answer);
+    }
+
     /// How many times `method` was called.
     pub fn count(&self, method: &str) -> usize {
         self.calls.lock().unwrap().iter().filter(|(m, _)| m == method).count()
     }
 }
 
-fn default_result(method: &str) -> Option<Value> {
+fn default_result(method: &str, params: &Value) -> Option<Value> {
     Some(match method {
+        // No such accounts: one null per address asked for.
+        "getMultipleAccounts" => json!({"context": {"slot": 1}, "value": vec![Value::Null; params[0].as_array().map_or(0, |a| a.len())]}),
         "getLatestBlockhash" => json!({"context": {"slot": 1}, "value": {"blockhash": "11111111111111111111111111111111", "lastValidBlockHeight": 100}}),
         "sendTransaction" => json!("mock-signature"),
         "getSignatureStatuses" => json!({"context": {"slot": 1}, "value": [{"slot": 1, "confirmations": null, "err": null, "confirmationStatus": "confirmed"}]}),
@@ -51,8 +59,13 @@ fn default_result(method: &str) -> Option<Value> {
 async fn answer(State(m): State<MockRpc>, Json(req): Json<Value>) -> Json<Value> {
     let method = req["method"].as_str().unwrap_or("").to_string();
     m.calls.lock().unwrap().push((method.clone(), req["params"].clone()));
-    let set = m.answers.lock().unwrap().get(&method).cloned();
-    Json(match set.or_else(|| default_result(&method)) {
+    let set = {
+        let answers = m.answers.lock().unwrap();
+        // A per-signature answer first (getTransaction), then the method's.
+        let by_param = req["params"][0].as_str().and_then(|p| answers.get(&format!("{method}:{p}")).cloned());
+        by_param.or_else(|| answers.get(&method).cloned())
+    };
+    Json(match set.or_else(|| default_result(&method, &req["params"])) {
         Some(v) if v.get("__error").is_some() => json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32002, "message": v["__error"]}}),
         Some(v) => json!({"jsonrpc": "2.0", "id": 1, "result": v}),
         None => json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": format!("mock has no {method}")}}),

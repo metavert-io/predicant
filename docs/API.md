@@ -349,6 +349,15 @@ CLI: `predicant history [--owner]` reads `/v1/history`. `predicant badges [--own
 `{ "type": "trade", "market": "base58", "slot": n (of the change), "ts": unix | null, "trade": Trade }`.
 A client keeps rows by `trade.id` and replaces a row with each newer message for the same id.
 
+## Hosted witnesses
+
+A gateway run beside a witness service (`PREDICANT_WITNESS_UPSTREAM`) hosts its witnesses: each registers `https://<gateway>/witness/<n>` as its endpoint, and the gateway forwards to witness `n` (numbered from 1), passing the caller's address on so the witness can limit each caller. Without an upstream both answer 404.
+
+| | | |
+|---|---|---|
+| GET | `/witness/{n}/identity` | `{ address, name, version, statement_domain, check_spec }` |
+| POST | `/witness/{n}/attest` | A signed reading of a market's source (body at most 16 KB); see crates/predicant-witness |
+
 ## Agents
 
 `POST /mcp` is a Model Context Protocol server (streamable HTTP, JSON responses). Tools:

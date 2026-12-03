@@ -6,7 +6,9 @@
  */
 import { BorshCoder, Idl } from "@anchor-lang/core";
 import BN from "bn.js";
-import { PublicKey } from "@solana/web3.js";
+import { Connection, PublicKey } from "@solana/web3.js";
+import type { CreateParams } from "./actions";
+import { createMarketArgs, newProgram } from "./chain";
 import { describe, expect, it } from "vitest";
 import idl from "../idl/predicant.json";
 import { E12, fee, findMask, MAX_ORDER_SHARES, maxBuyLimit, quote, sharesForBudget, sidePrice, PendingOrder } from "./clearing";
@@ -722,5 +724,41 @@ describe("batch quotes", () => {
     const one: PendingOrder = { side: SIDE.yes, isBuy: true, shares: 1_000_000n, limit: 1_000_000n };
     expect(quote(state, Array(31).fill(one), v.state_6200.fee_bps, "yes", "buy", 1_000_000n, 0) !== null).toBe(v.quote_31_pending_ok);
     expect(quote(state, Array(32).fill(one), 100, "yes", "buy", 1_000_000n, 0)).toBeNull();
+  });
+});
+
+describe("create_market through the app's Anchor coder", () => {
+  // The app hashes a spec with encodeEventSpec but sends it through the Anchor
+  // coder (createMarketArgs): both must give the bytes the Rust SDK sends.
+  it("encodes every spec and its params as the Rust SDK does", () => {
+    const program = newProgram(new Connection("http://127.0.0.1:9"));
+    const creates = v.wire.instructions.filter((x) => x.name === "create_market");
+    expect(creates.length).toBe(Object.keys(v.events).length);
+    for (const x of creates) {
+      const a = x.args as { case: string; event_id: string; params: Record<string, string | number> };
+      const spec = specs[a.case];
+      const p = a.params;
+      // The form's witness fee: createMarketArgs drops it for markets that have no witnesses to pay.
+      const params: CreateParams = {
+        b: BigInt(p.b),
+        initialPriceBps: Number(p.initial_price_bps),
+        feeBps: Number(p.fee_bps),
+        batchSlots: Number(p.batch_slots),
+        challengeSlots: Number(p.challenge_slots),
+        keeperBounty: BigInt(p.keeper_bounty),
+        maxVault: BigInt(p.max_vault),
+        witnessFee: 1_000_000n,
+        clearReward: BigInt(p.clear_reward),
+        clearReserve: BigInt(p.clear_reserve),
+        orderFee: BigInt(p.order_fee),
+      };
+      expect(eventIdHex(spec), a.case).toBe(a.event_id);
+      if (spec.rule.kind === "token_balance") {
+        expect(() => createMarketArgs(spec, params)).toThrow(/retired/);
+        continue;
+      }
+      const data = program.coder.instruction.encode("createMarket", { eventId: Array.from(hexToBytes(a.event_id)), ...createMarketArgs(spec, params) });
+      expect(bytesToHex(new Uint8Array(data)), a.case).toBe(x.data);
+    }
   });
 });
