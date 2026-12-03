@@ -1567,7 +1567,7 @@ fn web_scenario(n: usize, thr: u8, which: &str) -> WRow {
             row.truth = "in doubt";
             assert_eq!(w.outcome(), outcome::YES, "a challenge that lands after the window has no effect");
             row.locked = slots_text(end - w.h.market(&w.k.market).obs_slot);
-            row.next = "delaying the challenge by the window (300 slots) keeps the claim";
+            row.next = "delaying the challenge by the window (600 slots) keeps the claim";
         }
         _ => unreachable!("{which}"),
     }
@@ -1615,7 +1615,7 @@ fn g3_resolution_scenario_matrix() {
             rows.push(web_scenario(n, k, s));
         }
     }
-    print_wrows("G3.M web-proof scenarios (FinalResult mode, grace 3,600 s, challenge window 300 slots, bounty 1 USDC)", &rows);
+    print_wrows("G3.M web-proof scenarios (FinalResult mode, grace 3,600 s, challenge window 600 slots, bounty 1 USDC)", &rows);
 }
 
 #[test]
@@ -1724,7 +1724,7 @@ fn g3_timing_late_submission_stake_reuse_and_restart() {
     w.h.set_time(edge + 40);
     let i = w.challenge(&ch.pubkey(), web_result::DOES_NOT_HOLD, &[(0, edge - 5), (1, edge - 4)]);
     w.try_tx(i, &ch).unwrap();
-    println!("| claim posted at close + grace exactly | accepted; challenge still possible for 300 slots after it |");
+    println!("| claim posted at close + grace exactly | accepted; challenge still possible for 600 slots after it |");
 
     // BeforeDeadline: a YES reading fetched before close must be posted within max_age.
     let mut w = Web::new(4, 3, WebMode::BeforeDeadline);

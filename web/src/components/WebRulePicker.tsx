@@ -485,7 +485,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
             <span className="field__hint">
               {f === 0
                 ? `Every witness must sign: the market trusts all ${n}, and any one dissenting reading makes it INVALID.`
-                : `A claim needs n − f = ${k}; ${f + 1} witnesses who saw the opposite in the same minute make it INVALID.`}{" "}
+                : `A claim needs n − f = ${k}; ${f + 1} witnesses whose readings contradict it in the challenge window make it INVALID.`}{" "}
               n ≥ 3f + 1, at most 4 signatures per claim. Four witnesses tolerate one faulty.
             </span>
           </div>

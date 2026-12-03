@@ -41,9 +41,9 @@ Each warning has a stable code, a level and a sentence in plain words. The level
 | `small_witness_stake` | caution | The stake of the cheapest set of witnesses that could settle the market is worth less than the market holds (vault balance or the creator's subsidy, whichever is larger). Uses the SOL/USD price from Pyth and assumes the collateral is a dollar stablecoin; skipped without a price. Stake is only lost for signing contradictory readings, so even a large stake is a deterrent, not insurance. |
 | `text_check` | caution | Decided by looking for words on a page rather than a value in a data feed. Wording and layout change more often than APIs. |
 | `short_match_text` | caution | The text it looks for is under four characters and could appear by accident. |
-| `before_deadline` | caution | YES if the page shows the result at any moment before close. A page that is edited, briefly wrong or changed back can still settle it YES. |
+| `before_deadline` | caution | YES if the page shows the result at any moment before close. A page that is edited, briefly wrong or changed back can still settle it YES, and a YES claim can't be challenged. |
 | `no_observe_after` | caution (text) / info (JSON) | A final-result market that counts readings from the moment it opened. A text check then relies on its marker phrase only ever appearing on a final page; a JSON check on the page's own "final" flag. |
-| `short_challenge_window` | caution | Less than about 10 minutes (1,500 slots) to contradict posted evidence. |
+| `short_challenge_window` | caution | Less than about 10 minutes (3,000 slots at 200 ms) to contradict posted evidence. |
 | `short_grace` | info | Less than an hour after close for readable evidence: a short outage of the source makes it INVALID. |
 | `volume_check_no_tolerance` | caution | A price market whose volume-check panel has no fault tolerance (f = 0: one witness, or all n must sign), so the check that its token trades at least $50M a day rests on every listed witness. |
 | `unknown_feed` | caution | A Pyth feed this app doesn't recognise. |

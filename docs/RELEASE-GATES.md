@@ -24,7 +24,7 @@ opens at 0.50.
    fixed in f5f3217; test `g2_bug_every_full_batch_clears_within_compute`
    (was ignored, now passes). Before the fix, 3 of 9 full 32-order patterns
    in G2.C needed more than 1,400,000 compute units. Nobody could clear such
-   a batch until it went stale (1,500 slots after close, ~10 minutes); then
+   a batch until it went stale (1,500 slots after close, ~5 minutes); then
    every order was refunded, and batches behind it waited
    (`ClearOutOfOrder`). Root causes: each price evaluation allocated a fills
    vector and the program's 32 KB heap is never freed, so a long search ran
@@ -117,12 +117,12 @@ worse off beyond the clearing rewards of the attacker's extra batches; with
 the victim excluded, the attacker always loses.
 
 **The review's example (G1.0).** The program reproduces the idealized
-arithmetic to within 3 base units:
+arithmetic to within 3 base units once the attacker's two placement fees
+(0.01 each, the program's minimum) are added back:
 
 | run | attacker net | victim extra | victim fills | attacker SOL spent (lamports: tx fees + account rent) |
 |---|---|---|---|---|
 | review's idealized model (f64, no rounding) | +1.030235 | +1.064767 | yes | - |
-| program, no placement fee | +1.030232 | +1.064766 | yes | 34072240 |
 | program, placement fee 0.01 | +1.010232 | +1.064766 | yes | 34072240 |
 | program, placement fee 0.01, attacker also clears | +1.056560 | +1.064766 | yes | 34102240 |
 
@@ -330,15 +330,14 @@ exactly 32 placement fees (asserted); no clearing reward is paid.
 
 | placement fee | attacker collateral cost per batch | attacker SOL per batch (lamports, after closing the batch) | victim's order | clear compute units | clearing reward paid |
 |---|---|---|---|---|---|
-| 0.000000 | 0.000000 | 160000 | rejected: BatchFull | 251570 | 0.000000 |
-| 0.001000 | 0.032000 | 160000 | rejected: BatchFull | 252626 | 0.000000 |
-| 0.010000 | 0.320000 | 160000 | rejected: BatchFull | 249556 | 0.000000 |
-| 0.100000 | 3.200000 | 160000 | rejected: BatchFull | 261556 | 0.000000 |
+| 0.010000 | 0.320000 | 160000 | rejected: BatchFull | 243637 | 0.000000 |
+| 0.100000 | 3.200000 | 160000 | rejected: BatchFull | 240637 | 0.000000 |
 
-A creator may set the placement fee to 0, which makes stuffing cost only
-transaction fees. Sustained censorship costs 32 × placement fee per batch
-(1,800 batches an hour at 5-slot batches and 400 ms slots) only if the
-attacker wins every race to open a batch; that race is not simulated.
+The program requires a placement fee of at least 0.01 (a hundredth of a
+six-decimal token), so stuffing a batch always costs at least 0.32.
+Sustained censorship costs 32 × placement fee per batch (3,600 batches an
+hour at 5-slot batches and 200 ms slots) only if the attacker wins every
+race to open a batch; that race is not simulated.
 The equal-limit case in finding 2 is cheaper: one order at a victim's
 per-share limit takes that victim's tier out for one batch.
 
@@ -416,14 +415,14 @@ identical outcome, challenger and timing columns for every scenario.
 
 | n/k (f) | scenario | true result | outcome | challenger net | trading halt → settlement | who can act next |
 |---|---|---|---|---|---|---|
-| 4/3 (1) | trustworthy source | YES | YES | - | 300 slots after the claim (~120 s at 400 ms) | anyone settles; bounty to the claimant |
-| 4/3 (1) | honest contradiction (same minute) | YES | INVALID | +1.000000 USDC (bounty), −5000 lamports | 300 slots after the claim (~120 s at 400 ms) | anyone settles; bounty to the challenger |
-| 4/3 (1) | mutable source: flips for 30 s inside the minute, reverts | YES | INVALID | +1.000000 USDC (bounty), −5000 lamports | 300 slots after the claim (~120 s at 400 ms) | anyone settles; bounty to the challenger |
-| 4/3 (1) | mutable source: flips 120 s after the claim's readings | YES | YES | +0.000000 USDC, −5000 lamports | 300 slots after the claim (~120 s at 400 ms) | anyone settles; a later flip only counts as a retraction report (no effect on payout) |
+| 4/3 (1) | trustworthy source | YES | YES | - | 600 slots after the claim (~120 s at 200 ms) | anyone settles; bounty to the claimant |
+| 4/3 (1) | honest contradiction (same minute) | YES | INVALID | +1.000000 USDC (bounty), −5000 lamports | 600 slots after the claim (~120 s at 200 ms) | anyone settles; bounty to the challenger |
+| 4/3 (1) | mutable source: flips for 30 s inside the minute, reverts | YES | INVALID | +1.000000 USDC (bounty), −5000 lamports | 600 slots after the claim (~120 s at 200 ms) | anyone settles; bounty to the challenger |
+| 4/3 (1) | mutable source: flips 120 s after the claim's readings | YES | YES | +0.000000 USDC, −5000 lamports | 600 slots after the claim (~120 s at 200 ms) | anyone settles; a later flip only counts as a retraction report (no effect on payout) |
 | 4/3 (1) | source outage (every fetch fails) | unknown | INVALID | - | close − 15 s → close + grace (3600 s) | anyone settles INVALID and takes the bounty; witnesses paid for failed fetches |
 | 4/3 (1) | coordinated silence (nobody posts) | YES | INVALID | - | close − 15 s → close + grace (3600 s) | anyone settles INVALID and takes the bounty; creator reclaims witness budget a day later |
 | 4/3 (1) | claim censored until after close + grace | YES | INVALID | - | close − 15 s → close + grace (3600 s) | nobody can post evidence any more; anyone settles INVALID |
-| 4/3 (1) | challenge censored past the window | in doubt | YES | +0.000000 USDC, −5000 lamports | 300 slots after the claim (~120 s at 400 ms) | delaying the challenge by the window (300 slots) keeps the claim |
+| 4/3 (1) | challenge censored past the window | in doubt | YES | +0.000000 USDC, −5000 lamports | 600 slots after the claim (~120 s at 200 ms) | delaying the challenge by the window (600 slots) keeps the claim |
 
 Notes: challengers post no bond, so an honest challenger can't lose one to a
 source that flips and reverts (the review's Augur-style case); the cost is a
@@ -440,7 +439,7 @@ asserted).
 |---|---|
 | reading fetched at T, posted at T + 300 s | accepted |
 | reading fetched at T, posted at T + 301 s | refused (StatementTooOld); a fresh fetch is needed |
-| claim posted at close + grace exactly | accepted; challenge still possible for 300 slots after it |
+| claim posted at close + grace exactly | accepted; challenge still possible for 600 slots after it |
 | before-deadline YES fetched at close − 5 s, posted max_age + 1 s later | refused (StatementTooOld) |
 | same 4 witnesses (0.5 SOL stake each) listed by 10 markets; 3 colluders settle all 10 | all settled YES; stake unchanged; LP subsidies at risk 346.573620 USDC; poster earned 10.000000 USDC bounties |
 | witness with a 7-day horizon listed by a market closing in 30 days | refused (WitnessHorizon) |
@@ -463,7 +462,7 @@ limits how far ahead a stake can be committed.
   transactions, no leader censorship. Who wins a race to open a batch or to
   land the last order before a cutoff is decided by the test, not measured.
 - Slot and wall-clock times are set by the test. Durations in seconds assume
-  400 ms slots; real slot times vary.
+  200 ms slots (devnet, measured December 2026); real slot times vary.
 - SOL costs are LiteSVM's fixed signature fee (5,000 lamports) and rent; no
   priority fees. Attacker capital cost, outside positions, other traders'
   reactions and the attacker's inventory risk between batches are not

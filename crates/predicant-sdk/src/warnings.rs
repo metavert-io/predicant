@@ -396,7 +396,7 @@ pub fn warnings(s: &Subject, ctx: &Context) -> Vec<Warning> {
                 add(
                     "before_deadline",
                     Severity::Caution,
-                    "It settles YES if the page shows the result at any moment before close, even briefly. A page that is edited, wrong for a while or changed back can still settle it YES.".into(),
+                    "It settles YES if the page shows the result at any moment before close, even briefly. A page that is edited, wrong for a while or changed back can still settle it YES, and a YES claim can't be challenged.".into(),
                 );
             }
             if s.challenge_slots < SHORT_CHALLENGE_SLOTS {

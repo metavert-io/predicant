@@ -51,7 +51,7 @@ export function WitnessesPage() {
     <div className="wrap pb-8 pt-10">
       <PageHead icon={<UsersThree size={16} aria-hidden />} title="Witness registry">
         A witness is a key that fetches a public page, applies a market's check and signs what it saw. Anyone can run one. Each market lists the witnesses it trusts when it is
-        created and declares how many may be faulty: n witnesses tolerate f with n ≥ 3f + 1, a claim needs n − f signatures, and f + 1 opposite readings from the same minute
+        created and declares how many may be faulty: n witnesses tolerate f with n ≥ 3f + 1, a claim needs n − f signatures, and f + 1 opposite readings in its challenge window
         make it INVALID. A witness caught signing two different answers about the same fetch loses its whole stake: half to whoever reported it, half burned.
       </PageHead>
 

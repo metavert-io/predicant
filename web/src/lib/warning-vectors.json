@@ -607,7 +607,7 @@
         {
           "code": "before_deadline",
           "severity": "caution",
-          "text": "It settles YES if the page shows the result at any moment before close, even briefly. A page that is edited, wrong for a while or changed back can still settle it YES."
+          "text": "It settles YES if the page shows the result at any moment before close, even briefly. A page that is edited, wrong for a while or changed back can still settle it YES, and a YES claim can't be challenged."
         },
         {
           "code": "short_challenge_window",

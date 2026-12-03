@@ -223,7 +223,7 @@ export function marketWarnings(m: MarketView, ctx: WarningContext = {}): Warning
       add(
         "before_deadline",
         "caution",
-        "It settles YES if the page shows the result at any moment before close, even briefly. A page that is edited, wrong for a while or changed back can still settle it YES.",
+        "It settles YES if the page shows the result at any moment before close, even briefly. A page that is edited, wrong for a while or changed back can still settle it YES, and a YES claim can't be challenged.",
       );
     }
     if (m.challenge_slots < SHORT_CHALLENGE_SLOTS) {

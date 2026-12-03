@@ -715,7 +715,7 @@ export function TrustPanel({ m }: { m: MarketView }) {
           <dd className="num m-0 mt-1 text-[20px]" style={{ color: "var(--p-accent)" }}>
             f + 1 = {r.challenge_threshold}
           </dd>
-          <dd className="m-0 text-[13px] text-muted">opposite readings{ruleSources(r).length > 1 ? " on any listed source" : ""}, same minute → INVALID</dd>
+          <dd className="m-0 text-[13px] text-muted">opposite readings{ruleSources(r).length > 1 ? " on any listed source" : ""} in the challenge window → INVALID</dd>
         </div>
       </dl>
 

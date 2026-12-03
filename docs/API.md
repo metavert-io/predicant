@@ -37,12 +37,13 @@ Prices are floats in [0, 1].
   "rule_text": "YES if the SOL/USD price is at or above 80.00 in the first Pyth reading ...",
   "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\n...",   // exactly what code checks
   "close_ts": 1796000000,
+  "trading_end": 1795999980,   // orders are refused from here: close (or a final-result market's observe_after) − 15 s − one batch
   "created_ts": 1795990000,
   "status": "trading" | "observed" | "settled",
   "outcome": "none" | "yes" | "no" | "invalid",
   "price_yes": 0.62,
   "b": 100000000, "subsidy": 69314721, "initial_price_bps": 5000,
-  "fee_bps": 100, "batch_slots": 5, "challenge_slots": 150, "keeper_bounty": 2000000,
+  "fee_bps": 100, "batch_slots": 5, "challenge_slots": 600, "keeper_bounty": 2000000,
   "volume": 123000000, "trades": 14,
   "collateral_mint": "base58", "collateral_decimals": 6, "collateral_program": "base58",
   "q_yes": "decimal string", "q_no": "decimal string",   // LMSR state (with the opening offset), for exact local quotes
@@ -190,9 +191,9 @@ answer 422 with each witness's reading.
 
 | Path | Body | Extra |
 |---|---|---|
-| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee }, collateral_mint? }`. Kinds: `pyth_price` and `web_proof` (`token_balance` and `token_supply` are retired). `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs?, mode?: "final_result" \| "before_deadline", observe_after? }` with `check` in the shape `rule.check` has in a MarketView: `text_contains` needs a `marker` (text that must be on the page for a reading to count), and a `json` check needs a `guard` (the page saying the result is final) when `mode` is `final_result`; `challenge_slots` defaults to 300 for them. `pyth_price` rules take `{ feed: "SOL/USD" \| "BTC/USD" (or feed_id), mint?, test, witnesses: ["0x…"], threshold?, max_conf_bps?, max_delay_secs? }`: `mint` defaults to the feed's token (wrapped SOL, cbBTC); `test` is `{type: "level", cmp, level}`, `{type: "move", bps}` or `{type: "range", low, high}` with prices as decimal text in the feed's units ("180.25"); `threshold` defaults to the one tolerating the most faulty witnesses (n ≥ 3f + 1, f = n − k, k ≤ 4); on devnet only SOL/USD and BTC/USD have fresh Pyth accounts | `market, event_id, title, warnings` (what an interface would warn about this market); price markets also `next` (the three remaining steps) |
-| POST `/v1/tx/check-volume` | `{ submitter, market }` (an unopened price market; anyone may sign) | `readings` (each witness's answer), `source` |
-| POST `/v1/tx/open-price` | `{ submitter, market, price_update? }` (default: the feed's sponsored Pyth account) | `readings, price_update, pyth_price, pyth_price_display, pyth_publish_time` |
+| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee }, collateral_mint? }`. Kinds: `pyth_price` and `web_proof` (`token_balance` and `token_supply` are retired). `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs?, mode?: "final_result" \| "before_deadline", observe_after? }` with `check` in the shape `rule.check` has in a MarketView: `text_contains` needs a `marker` (text that must be on the page for a reading to count), and a `json` check needs a `guard` (the page saying the result is final) when `mode` is `final_result`, whose `observe_after` defaults to `close_ts` (trading stops before it); `challenge_slots` defaults to 600 (the program's minimum) for them, and `order_fee` must be at least 0.01 of the collateral. `pyth_price` rules take `{ feed: "SOL/USD" \| "BTC/USD" (or feed_id), mint?, test, witnesses: ["0x…"], threshold?, max_conf_bps?, max_delay_secs? }`: `mint` defaults to the feed's token (wrapped SOL, cbBTC); `test` is `{type: "level", cmp, level}`, `{type: "move", bps}` or `{type: "range", low, high}` with prices as decimal text in the feed's units ("180.25"); `threshold` defaults to the one tolerating the most faulty witnesses (n ≥ 3f + 1, f = n − k, k ≤ 4); on devnet only SOL/USD and BTC/USD have fresh Pyth accounts | `market, event_id, title, warnings` (what an interface would warn about this market); price markets also `next` (the three remaining steps) |
+| POST `/v1/tx/check-volume` | `{ submitter, market }` (an unopened price market; the creator signs) | `readings` (each witness's answer), `source` |
+| POST `/v1/tx/open-price` | `{ submitter, market, price_update? }` (the creator signs; default: the feed's sponsored Pyth account) | `readings, price_update, pyth_price, pyth_price_display, pyth_publish_time` |
 | POST `/v1/tx/open` | `{ submitter, market }` (the market's creator; any created market that isn't open) | `market` |
 | POST `/v1/tx/order` | `{ owner, market, side, action, shares? , budget?, limit?, slippage_bps? }`. Every order also pays the market's non-refundable `order_fee`; a `budget` includes it | `batch_id, quote, limit, order_fee, max_spend` |
 | POST `/v1/tx/claim` | `{ payer, market, batch_id, index }` | |

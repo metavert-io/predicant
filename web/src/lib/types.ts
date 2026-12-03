@@ -110,7 +110,7 @@ export interface WebRuleView {
   observe_after: number;
   /** f = n − k: how many listed witnesses may be faulty (n ≥ 3f + 1). */
   fault_tolerance: number;
-  /** f + 1: same-minute opposite readings that make the market settle INVALID. */
+  /** f + 1: opposite readings in the challenge window that make the market settle INVALID. */
   challenge_threshold: number;
 }
 
@@ -184,7 +184,7 @@ export interface EvidenceView {
   posted_by: string;
   posted_slot: number;
   posted_ts: number;
-  /** f + 1 listed witnesses saw the opposite within the same minute: the market settles INVALID. */
+  /** f + 1 listed witnesses' readings contradicted the claim in its challenge window: the market settles INVALID. */
   challenged: boolean;
   challenger: string | null;
   challenged_ts: number;

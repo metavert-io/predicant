@@ -4535,7 +4535,8 @@ export type Predicant = {
                   "How many listed sources must each show the claimed result (with",
                   "n − f readings each): 1 = any one source (another can stand in when",
                   "one is down), all = every source agrees. Any listed source showing",
-                  "the opposite (f + 1 readings, same minute) voids the claim."
+                  "the opposite (f + 1 readings in the challenge window; see",
+                  "`instructions::web::challenge_window`) voids the claim."
                 ],
                 "type": "u8"
               },
@@ -5163,7 +5164,7 @@ export type Predicant = {
           {
             "name": "disagreements",
             "docs": [
-              "Two registered witnesses, fetching within a minute, saw different things."
+              "Claims on this source that f + 1 listed witnesses contradicted."
             ],
             "type": "u64"
           },

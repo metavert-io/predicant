@@ -141,9 +141,9 @@ def fig_lifecycle():
         ("Create", "The creator funds the subsidy; the most it can lose is fixed now.", False, STRONG),
         ("Opening checks", "Price markets only: a listed feed, $50M a day, a plausible opening price.", True, ACCENT),
         ("Trading", "Orders collect in batches and clear at one price every few seconds.", False, STRONG),
-        ("Close", "Orders stop 15 seconds before; the rule's moment arrives.", False, STRONG),
+        ("Close", "Orders stop just before; the rule's moment arrives.", False, STRONG),
         ("Evidence", "The median of three Pyth readings, or n − f witness readings per source.", False, ACCENT),
-        ("Challenge window", "f + 1 opposite readings from the same minute void the claim.", False, ACCENT),
+        ("Challenge window", "f + 1 opposite readings around the claim void it.", False, ACCENT),
         ("Settle", "", False, STRONG),
         ("Redeem", "Winning shares pay 1; after INVALID every share pays 0.5.", False, STRONG),
     ]
@@ -208,7 +208,7 @@ def fig_batch():
     b.append(path("M 470 288 L 590 " + str(ry - 4), "m"))
     b += labeled(24, ry, 212, 64, "YES fills at p = 47¢", ("every YES order alike",), stroke=YES, head_color=YES)
     b += labeled(254, ry, 212, 64, "NO fills at 1 − p = 53¢", ("so a YES + NO pair costs 1",), stroke=NO, head_color=NO)
-    b += labeled(484, ry, 212, 64, "YES buy ≤ 45¢ left out", ("the price breaks its limit;", "refunded in full"), stroke=MUTED, head_color=SOFT, dash=True)
+    b += labeled(484, ry, 212, 64, "YES buy ≤ 45¢ left out", ("the price breaks its limit;", "refunded, less the placement fee"), stroke=MUTED, head_color=SOFT, dash=True)
     b.append(text(360, 428, "Who arrived first changes nothing, and the program, not the person clearing, decides who is left out.", 13, MUTED, "middle"))
     svg("fig-batch", 450, "One batch, one price: orders collected over a batch window clear together", b)
 
@@ -390,7 +390,7 @@ def fig_sources():
         40,
         by + 50,
         [
-            "f + 1 = 2 witnesses who saw the opposite on any listed source, within a minute of the claim: INVALID.",
+            "f + 1 = 2 witnesses who saw the opposite on any listed source, around the claim: INVALID.",
             "Not enough sources shown by the deadline: INVALID.",
             "A source that disagrees can't be outvoted, only shown.",
         ],

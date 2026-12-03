@@ -477,11 +477,11 @@ export class MockSource implements DataSource {
       w2b.m.view.address,
       "This market asks whether the away team won MLB game 778433, and it reads two sources: MLB's own Stats API and ESPN's game summary. " +
         "It settles YES only when 3 of the 4 listed witnesses sign that each source, once it marks the game final, shows the away team as the winner. " +
-        "If 2 witnesses see the opposite on either source within a minute of the claim's readings, or if ESPN never shows the result within 2 days after close, it settles INVALID and every token pays half.",
+        "If 2 witnesses see the opposite on either source around the claim, or if ESPN never shows the result within 2 days after close, it settles INVALID and every token pays half.",
     );
 
     // 3. A NOAA station reading before a deadline, 3 of 4: claimed YES, then 2 (f + 1) witnesses
-    // saw the opposite within the same minute, so it settles INVALID.
+    // saw the opposite around the claim, so it settles INVALID.
     const w3 = this.webMarket("noaa-knyc", noaaTemplate({ station: "KNYC", cmp: "gte", celsius: "30" }), [0, 1, 2, 3], now - 2 * hour, {
       b: 200 * U,
       bps: 3500,

@@ -38,7 +38,7 @@ A market is created from two things:
 - **Parameters** chosen by the creator: liquidity `b`, opening price, fee
   rate, batch length (≥ 5 slots), challenge window, keeper bounty, an optional
   vault cap, and for web markets a witness fee; plus a placement fee per order
-  and a clearing reward with its reserve.
+  (at least 0.01 of a six-decimal token) and a clearing reward with its reserve.
 
 The rule can't change after creation, and the plain-English description is
 generated from it, never typed by a person, so the words can't say something
@@ -47,7 +47,7 @@ the rule doesn't do.
 | Rule | Decided by |
 |---|---|
 | `PythPrice` | A token that trades on Solana (its mint), priced by a Pyth feed. Three questions about the price at close: above/below a level, a move of at least ±X% from the opening price, or within a range [low, high). Decided by the median of three Pyth readings, each the feed's first update at or after close, close + 30 s and close + 60 s, verified on-chain by the Pyth receiver program. A reading whose previous update was before its time is final at once; otherwise an earlier update can replace it during that reading's own challenge window, which never restarts. The feed must be paired with the mint in the program's `PRICE_FEEDS` table. Readings with a wide confidence band are refused. Before opening, the market's witnesses must show the token trades at least $50M a day and that its price agrees with Pyth (see below). |
-| `WebProof` | Public web data (JSON or page text) from 1–3 listed sources, each with its own check, read by the market's listed witnesses: n witnesses tolerating f faulty ones (n ≥ 3f + 1). A claim needs n − f signed readings on each of `sources_needed` sources (posted source by source; the challenge window starts once enough agree); f + 1 same-minute opposite readings on any listed source settle INVALID. The creator vouches for the sources' independence; the market shows every source, its check and its on-chain record. |
+| `WebProof` | Public web data (JSON or page text) from 1–3 listed sources, each with its own check, read by the market's listed witnesses: n witnesses tolerating f faulty ones (n ≥ 3f + 1). A claim needs n − f signed readings on each of `sources_needed` sources (posted source by source; the challenge window starts once enough agree); f + 1 opposite readings on any listed source in the challenge window settle INVALID (see below for what each mode accepts). The creator vouches for the sources' independence; the market shows every source, its check and its on-chain record. |
 | `TokenBalance`, `TokenSupply` | Retired for new markets: a balance or supply can be staged around the reading inside one bundle. |
 | `Question` | Retired: markets decided by votes. Existing ones settle INVALID. |
 
@@ -99,12 +99,22 @@ slots (at least 5, about 2 s), and then anyone may clear the batch. Clearing:
    order is refunded; if putting orders back runs out, the set found so far
    stands. The worst batches measured use about 1.25M of the 1.4M units.
 
-Every order pays a small non-refundable placement fee, burned at clearing, so
-filling a batch's 32 places with orders that can never fill isn't free. Orders stop 15 s
-before close. A batch still collecting when the deciding evidence or reading
-arrives is refunded whole, so nobody can trade in the same transaction as the
-result. A batch nobody clears within 1,500 slots of closing can be cleared by
+Every order pays a small non-refundable placement fee (at least 0.01), burned at
+clearing, so filling a batch's 32 places with orders that can never fill isn't
+free. Orders stop at `trading_end` (`state::trading_end`, shown in the API): the
+end of trading minus a 15 s halt and one batch length, assumed at 0.5 s a slot,
+so no batch straddles it. Trading ends at close, or for a `FinalResult` web
+market at `observe_after` if earlier, since from then the result may already be
+published. A batch still collecting when the deciding evidence or reading was
+fetched is refunded whole, so nobody can trade on a result already seen; for web
+evidence that moment is the (f + 1)-th earliest fetch of the claim's readings
+(`supported_fetch_time`), so one faulty witness can't backdate it. A batch nobody
+clears within 1,500 slots (about five minutes) of closing can be cleared by
 anyone with every order refunded, so a market can never be stuck.
+
+The vault cap counts what the market's own instructions put in the vault
+(`vault_tracked`, market version 2), not the vault's token balance, so tokens
+sent straight to the vault can't fill the cap and stop trading.
 
 `clearing.rs` is pure Rust shared by the program, the SDK and the gateway. A
 quote from the API is computed by the same code that will clear the order.
@@ -141,20 +151,30 @@ There is no admin key, no oracle committee, no vote and no resolver role.
     market can tie up their stake further ahead than they allow. A witness
     that signs two different statements about the same URL, check and second
     can be slashed by anyone (half to the reporter, half burned).
-  - *Evidence:* anyone posts n − f readings of one result, each signed by a
-    listed witness about its own fetch, inside the window the rule's mode
-    allows (`FinalResult`: any time from `observe_after` to close + grace, the
-    page must pass its guard or marker; `BeforeDeadline`: YES fetched before
-    close, NO fetched after close + max_age). Trading stops.
-  - *Challenge:* during the challenge window, f + 1 listed witnesses' opposite
-    readings from the same minute settle the market INVALID. At least one of
-    them is honest if at most f are faulty, so the claim is genuinely in doubt;
-    nobody forfeits anything.
+  - *Evidence:* anyone posts exactly n − f readings of one result, each signed
+    by a listed witness about its own fetch, inside the window the rule's mode
+    allows (`FinalResult`: any time from `observe_after` (required, after the
+    market opens) to close + grace, the page must pass its guard or marker;
+    `BeforeDeadline`: YES fetched before close, NO fetched after close + max_age,
+    with grace ≥ max_age + 5 minutes). Trading stops.
+  - *Challenge* (`web::challenge_window`): during the challenge window (at
+    least 600 slots), f + 1 listed witnesses' opposite readings settle the
+    market INVALID. Which readings count depends on the question:
+    `FinalResult` claims are contradicted by readings fetched from 60 s before
+    the claim's first reading to 60 s after the claim was posted;
+    `BeforeDeadline` NO claims by readings that saw the check hold before close;
+    a `BeforeDeadline` YES can't be challenged (`NotChallengeable`) and settles
+    at once, since a later or lagging reading doesn't make an earlier sighting
+    untrue. At least one of the f + 1 is honest if at most f are faulty, so the
+    claim is genuinely in doubt; nobody forfeits anything.
   - *Witness pay:* the creator funds n × witness fee at opening; each listed
     witness is paid once for a timely signed reading of any result (a failed
     fetch included), submitted by anyone, to its operator.
   - *Source records:* one account per host counts sightings, disagreements and
-    retractions, moved only by market evidence.
+    retractions, moved only by evidence from panels with f ≥ 1. A retraction
+    (`report_retraction`) needs f + 1 listed witnesses who later read the
+    opposite on a source that was in a settled-YES final-result claim, counted
+    once per market and source.
 - **Retired types.** Token-state and question markets can't be created; any
   existing ones still settle.
 
