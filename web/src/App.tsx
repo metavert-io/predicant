@@ -1,5 +1,6 @@
 import { createHashRouter, Link, RouterProvider, useRouteError } from "react-router";
 import { DialogProvider } from "./components/Dialog";
+import { MyPositionsProvider } from "./components/MyPosition";
 import { Layout } from "./components/Layout";
 import { BalancesProvider } from "./lib/balances";
 import { DataProvider } from "./lib/data";
@@ -93,7 +94,9 @@ export function App() {
         <DataProvider>
           <BalancesProvider>
             <BadgesProvider>
-              <RouterProvider router={router} />
+              <MyPositionsProvider>
+                <RouterProvider router={router} />
+              </MyPositionsProvider>
             </BadgesProvider>
           </BalancesProvider>
         </DataProvider>

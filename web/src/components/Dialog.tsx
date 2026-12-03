@@ -108,6 +108,8 @@ interface Toast {
   title: string;
   body?: ReactNode;
   tone?: "ok" | "error" | "info";
+  /** How long it stays, in ms (6 s by default). */
+  ms?: number;
 }
 
 interface DialogApi {
@@ -141,7 +143,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
   const toast = useCallback((t: Omit<Toast, "id">) => {
     const id = Date.now() + Math.random();
     setToasts((list) => [...list.slice(-2), { ...t, id }]);
-    setTimeout(() => setToasts((list) => list.filter((x) => x.id !== id)), 6000);
+    setTimeout(() => setToasts((list) => list.filter((x) => x.id !== id)), t.ms ?? 6000);
   }, []);
 
   const close = useCallback(

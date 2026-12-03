@@ -22,7 +22,7 @@ import { TradeProgressList } from "../components/TradeProgress";
 import { useBalances } from "../lib/balances";
 import type { BatchView, MarketView, PendingOrderEntry, PortfolioView } from "../lib/types";
 import { useActor } from "../lib/wallet";
-import { PositionBanner, useMyPositions } from "../components/MyPosition";
+import { PositionBanner, useMyPositions, usePortfolioUpdates } from "../components/MyPosition";
 import { CASH } from "../lib/cash";
 
 function OpenBatch({ m, batches }: { m: MarketView; batches: BatchView[] }) {
@@ -133,9 +133,9 @@ export function MarketPage() {
   const [tracked, setTracked] = useState<TrackedOrder[]>([]);
   const seen = useRef<Record<string, Seen>>({});
   const balances = useBalances();
-  // Cost and average price come from the gateway's records (no RPC); reread after each delivery.
-  const [histBump, setHistBump] = useState(0);
-  const myPositions = useMyPositions(histBump, 30_000);
+  // Cost and average price come from the gateway's records (no RPC); read again after each delivery.
+  const myPositions = useMyPositions();
+  const { refresh: refreshMine } = usePortfolioUpdates();
 
   const m = detail.data?.market;
   useEffect(() => {
@@ -169,7 +169,7 @@ export function MarketPage() {
     detail.reload();
     portfolio.reload();
     history.reload();
-    setHistBump((b) => b + 1);
+    refreshMine();
   };
   const onPlaced = (o: JustPlaced) => {
     const at = Date.now();

@@ -3,22 +3,156 @@
  * card, a note on each settled row, and a banner at the top of the market page.
  */
 import { CircleNotch, Wallet } from "@phosphor-icons/react";
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useData, useLoad } from "../lib/data";
+import { useDialog } from "./Dialog";
 import { cents, shares, signedPct, signedUsd, usd } from "../lib/format";
 import { CASH } from "../lib/cash";
-import { gainAt, holds, ifWins, MyPosition, positionsByMarket, worthAt } from "../lib/mypositions";
-import type { MarketView } from "../lib/types";
+import { gainAt, holds, ifWins, loadSeen, lostResults, MyPosition, newlySettled, portfolioUpdates, positionsByMarket, saveSeen, worthAt, type PortfolioUpdates } from "../lib/mypositions";
+import type { MarketView, PortfolioView } from "../lib/types";
 import { useActor } from "../lib/wallet";
 import { pnlColor, useWalletHistory } from "./PortfolioHistory";
 
+interface MyPositionsState {
+  /** From the wallet's history (cost, average price): undefined while loading, null with no wallet or gateway. */
+  byMarket: Map<string, MyPosition> | null | undefined;
+  /** What the Portfolio badge counts (from the history, or the on-chain positions without a gateway). */
+  updates: PortfolioUpdates | null;
+  /** Read again now (after a trade, a redemption). */
+  refresh(): void;
+  /** Mark the settled results that pay nothing as seen; returns the ones that were new. */
+  markResultsSeen(): string[];
+}
+
+const MyPositionsContext = createContext<MyPositionsState>({ byMarket: null, updates: null, refresh: () => {}, markResultsSeen: () => [] });
+
+/** The positions as the Portfolio badge needs them, from the on-chain positions (no gateway: no cost figures). */
+function fromPortfolio(view: PortfolioView): Map<string, MyPosition> {
+  return new Map(
+    view.positions.map((p) => [
+      p.market,
+      {
+        market: p.market,
+        title: p.title,
+        yes: p.yes,
+        no: p.no,
+        avg: { yes: null, no: null },
+        cost: 0,
+        received: 0,
+        result: p.status !== "settled" ? "open" : p.redeemable > 0 ? "won" : "lost",
+        status: p.status,
+        outcome: p.status === "settled" && p.outcome !== "none" ? p.outcome : null,
+        value: p.status === "settled" ? p.redeemable : 0,
+        pnl: 0,
+        estimated: true,
+      } satisfies MyPosition,
+    ]),
+  );
+}
+
 /**
- * The connected wallet's positions by market: undefined while loading, null with
- * no wallet or no gateway. Refreshed every 20 s (the gateway's records, no RPC).
+ * The connected wallet's positions, read once for the whole app: the market
+ * cards, the market page, the Portfolio badge and the settlement notices. With a
+ * gateway it reads /v1/history (its own records, no RPC) every 20 s, and again a
+ * moment after the stream reports a settlement in a market the wallet holds;
+ * without one, the on-chain positions once a minute.
  */
-export function useMyPositions(bump = 0, refreshMs = 20_000): Map<string, MyPosition> | null | undefined {
+export function MyPositionsProvider({ children }: { children: ReactNode }) {
   const actor = useActor();
-  const { data } = useWalletHistory(actor.address ?? null, bump, refreshMs);
-  if (!actor.address) return null;
-  return data === undefined ? undefined : data === null ? null : positionsByMarket(data);
+  const owner = actor.address ?? null;
+  const { walletHistory, onStream } = useData();
+  const { toast } = useDialog();
+  const [bump, setBump] = useState(0);
+  const history = useWalletHistory(owner, bump, 20_000);
+  const fallback = useLoad(owner && !walletHistory ? (s) => s.portfolio(owner) : null, [owner, !walletHistory], { refreshMs: 60_000 });
+
+  const byMarket = useMemo(() => (owner ? (history.data === undefined ? undefined : history.data === null ? null : positionsByMarket(history.data)) : null), [owner, history.data]);
+  const positions = useMemo(() => byMarket ?? (fallback.data ? fromPortfolio(fallback.data) : null), [byMarket, fallback.data]);
+
+  // Results seen on this device. The first time a wallet is seen, what has already settled counts as seen.
+  const [seen, setSeen] = useState<{ owner: string; set: Set<string> } | null>(null);
+  useEffect(() => {
+    if (!owner || !positions) return;
+    if (seen?.owner === owner) return;
+    const stored = loadSeen(owner);
+    const set = stored ?? new Set(lostResults(positions));
+    if (!stored) saveSeen(owner, set);
+    setSeen({ owner, set });
+  }, [owner, positions, seen]);
+  const seenSet = seen?.owner === owner ? seen.set : null;
+  const updates = useMemo(() => (positions && seenSet ? portfolioUpdates(positions, seenSet) : null), [positions, seenSet]);
+
+  // A settlement in a market this wallet holds: read again once the gateway has recorded it.
+  const held = useRef(new Set<string>());
+  held.current = new Set([...(positions?.values() ?? [])].filter((p) => holds(p) && p.status !== "settled").map((p) => p.market));
+  useEffect(
+    () =>
+      onStream((m) => {
+        if (m.type !== "settled" || !held.current.has(m.market)) return;
+        setTimeout(() => setBump((b) => b + 1), 1_500);
+      }),
+    [onStream],
+  );
+
+  // A notice when a market the wallet holds settles while the app is open.
+  const before = useRef<{ owner: string; map: Map<string, MyPosition> } | null>(null);
+  useEffect(() => {
+    if (!owner || !positions) return;
+    const prev = before.current;
+    before.current = { owner, map: positions };
+    if (!prev || prev.owner !== owner) return;
+    for (const p of newlySettled(prev.map, positions)) toast(settledNotice(p));
+  }, [owner, positions, toast]);
+
+  const refresh = useCallback(() => {
+    setBump((b) => b + 1);
+    fallback.reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fallback.reload]);
+  const markResultsSeen = useCallback(() => {
+    if (!owner || !positions || !seenSet) return [];
+    const fresh = lostResults(positions).filter((k) => !seenSet.has(k));
+    if (fresh.length) {
+      const next = new Set([...seenSet, ...fresh]);
+      saveSeen(owner, next);
+      setSeen({ owner, set: next });
+    }
+    return fresh;
+  }, [owner, positions, seenSet]);
+
+  const value = useMemo(() => ({ byMarket, updates, refresh, markResultsSeen }), [byMarket, updates, refresh, markResultsSeen]);
+  return <MyPositionsContext.Provider value={value}>{children}</MyPositionsContext.Provider>;
+}
+
+/** The connected wallet's positions by market (cost figures included): undefined while loading, null with no wallet or gateway. */
+export function useMyPositions(): Map<string, MyPosition> | null | undefined {
+  return useContext(MyPositionsContext).byMarket;
+}
+
+export function usePortfolioUpdates(): Pick<MyPositionsState, "updates" | "refresh" | "markResultsSeen"> {
+  const { updates, refresh, markResultsSeen } = useContext(MyPositionsContext);
+  return { updates, refresh, markResultsSeen };
+}
+
+/** The settlement notice: what the market settled as, and what it means for this wallet. */
+function settledNotice(p: MyPosition): { title: string; body: ReactNode; tone: "ok" | "info"; ms: number } {
+  const outcome = p.outcome === "invalid" ? "INVALID" : (p.outcome ?? "").toUpperCase();
+  const pays = holds(p) ? p.value : 0;
+  const line = pays > 0 ? `${p.outcome === "invalid" ? "Your shares pay back" : "You won"} ${usd(pays)} ${CASH}.` : p.estimated ? "Your shares there pay nothing." : `Your shares there pay nothing (${signedUsd(p.pnl)} in all).`;
+  return {
+    title: `Settled ${outcome}: ${p.title}`,
+    tone: pays > 0 ? "ok" : "info",
+    ms: 15_000,
+    body: (
+      <span>
+        {line}{" "}
+        {/* Toasts render outside the router: a plain hash link. */}
+        <a className="link" href="#/portfolio">
+          {pays > 0 ? "Redeem in your portfolio" : "See your portfolio"}
+        </a>
+      </span>
+    ),
+  };
 }
 
 /** "120 YES", "120 YES · 30 NO". */

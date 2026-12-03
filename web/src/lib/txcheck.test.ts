@@ -118,3 +118,31 @@ describe("market creation through a gateway", () => {
   it("a larger subsidy is refused", () => refused(create, tx([createIx(spec, { ...params, b: params.b * 10n })]), "different market settings"));
   it("a larger vault cap is refused", () => refused(create, tx([createIx(spec, { ...params, maxVault: params.maxVault + 1n })]), "different market settings"));
 });
+
+describe("redeeming several markets", () => {
+  const owner = Keypair.generate().publicKey;
+  const mk = () => ({ address: Keypair.generate().publicKey.toBase58() }) as MarketView;
+  const a = (m1: MarketView, m2: MarketView): Action => ({ type: "redeem_many", owner: owner.toBase58(), items: [{ market: m1, yes: 10n, no: 0n }, { market: m2, yes: 0n, no: 7n }] });
+  const redeemIx = (market: string, yes: number, no: number) => {
+    const ix = idl.instructions!.find((i) => i.name === "redeem")!;
+    const keys = ix.accounts.map((acc, i) => ({ pubkey: i === 0 ? owner : acc.name === "market" ? new PublicKey(market) : Keypair.generate().publicKey, isSigner: i === 0, isWritable: true }));
+    return new TransactionInstruction({ programId: PROGRAM_ID, keys, data: coder.encode("redeem", { yes: new BN(yes), no: new BN(no) }) });
+  };
+  const tx = (...ixs: TransactionInstruction[]) => {
+    const t = new Transaction({ feePayer: owner, blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 });
+    t.add(...ixs);
+    return t;
+  };
+
+  it("accepts one redemption per market asked for, within what's held", () => {
+    const [m1, m2] = [mk(), mk()];
+    expect(() => checkBuilt(a(m1, m2), [tx(redeemIx(m1.address, 10, 0), redeemIx(m2.address, 0, 7))])).not.toThrow();
+  });
+
+  it("refuses a market not asked for, more tokens than held, or extra redemptions", () => {
+    const [m1, m2] = [mk(), mk()];
+    expect(() => checkBuilt(a(m1, m2), [tx(redeemIx(mk().address, 10, 0))])).toThrow("a different market");
+    expect(() => checkBuilt(a(m1, m2), [tx(redeemIx(m2.address, 0, 8))])).toThrow("more tokens than you hold");
+    expect(() => checkBuilt(a(m1, m2), [tx(redeemIx(m1.address, 10, 0), redeemIx(m2.address, 0, 7), redeemIx(m1.address, 1, 0))])).toThrow("more instructions than asked for");
+  });
+});

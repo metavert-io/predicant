@@ -32,6 +32,8 @@ export type Action =
   | { type: "observe"; observer: string; market: MarketView }
   | { type: "settle"; settler: string; market: MarketView }
   | { type: "redeem"; owner: string; market: MarketView; yes: bigint; no: bigint }
+  /** Redeem several settled markets at once: REDEEM_PER_TX to a transaction, signed together. */
+  | { type: "redeem_many"; owner: string; items: Array<{ market: MarketView; yes: bigint; no: bigint }> }
   /** `tags`: 1–3 normalized tags, added with a tag_market instruction (only when the deployed program takes them). */
   | { type: "create"; creator: string; spec: EventSpec; params: CreateParams; collateralMint: string; tags?: string[]; /** Stop trading before close (unix seconds); set before opening. */ tradingEndTs?: number }
   /** Price markets, step 2 of 4: witnesses show the token's 24-hour volume meets the minimum. Anyone may send it. */
@@ -40,6 +42,9 @@ export type Action =
   | { type: "open_price"; submitter: string; market: MarketView }
   /** Open (fund) a created market; price markets: step 4 of 4. The creator signs. */
   | { type: "open"; creator: string; market: MarketView };
+
+/** Redemptions in one transaction (each adds six accounts; three keep it well under the size limit). */
+export const REDEEM_PER_TX = 3;
 
 /** What the action does, in words, for the wallet step and the activity line. */
 export function describe(a: Action): string {
@@ -56,6 +61,8 @@ export function describe(a: Action): string {
       return "Settle the market";
     case "redeem":
       return `Redeem outcome tokens for ${CASH}`;
+    case "redeem_many":
+      return `Redeem ${a.items.length} settled market${a.items.length === 1 ? "" : "s"} for ${CASH}`;
     case "create":
       return a.spec.rule.kind === "pyth_price" ? "Create the price market (step 1 of 4)" : "Create and fund the market";
     case "check_volume":
