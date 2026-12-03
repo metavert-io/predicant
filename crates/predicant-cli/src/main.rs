@@ -177,8 +177,16 @@ enum Cmd {
     Feeds,
     /// Run a keeper: clear batches, deliver orders, post readings, settle. Earns fees and bounties.
     Keeper {
+        /// Time between passes while work is due or near (orders waiting, a close,
+        /// readings or a settlement coming up).
         #[arg(long, default_value_t = 3000)]
         interval_ms: u64,
+        /// Longest wait between passes when nothing is near. Meanwhile it checks the
+        /// gateway's account fingerprint (--gateway) each second, which costs no RPC
+        /// calls, and works as soon as anything changes. Set it to --interval-ms or
+        /// less for a pass every --interval-ms whatever happens.
+        #[arg(long, env = "PREDICANT_KEEPER_IDLE_MS", default_value_t = 30000)]
+        idle_ms: u64,
         /// Run one pass and exit.
         #[arg(long)]
         once: bool,
@@ -1598,7 +1606,8 @@ async fn main() -> Result<()> {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
             let gs = attest::gather_all(&c.rpc, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
-            let paid = pay_witnesses(&c, &kp, &key, &m, &gs, None).await?;
+            let (_, now) = c.clock().await?;
+            let paid = pay_witnesses(&c, &kp, &key, &m, &gs, None, None, now).await?;
             c.out(|| format!("Paid {paid} witness(es)."), json!({"paid": paid}));
         }
         Cmd::Positions { owner } => {
@@ -1630,7 +1639,7 @@ async fn main() -> Result<()> {
             }
             c.out(|| rows.iter().map(|r| format!("{} {} (published {})", r["symbol"].as_str().unwrap(), r["price"].as_str().unwrap(), r["publish_time"])).collect::<Vec<_>>().join("\n"), json!({"feeds": rows}));
         }
-        Cmd::Keeper { interval_ms, once, sponsors, max_sol_per_pass, max_sol_per_hour, max_rent_sol_per_hour } => {
+        Cmd::Keeper { interval_ms, idle_ms, once, sponsors, max_sol_per_pass, max_sol_per_hour, max_rent_sol_per_hour } => {
             let kp = c.signer()?;
             eprintln!("keeper {} watching program {}", kp.pubkey(), predicant_sdk::PROGRAM_ID);
             let lamports = |sol: f64| (sol * 1e9).round() as u64;
@@ -1640,23 +1649,51 @@ async fn main() -> Result<()> {
                 memo: Default::default(),
                 backoff: Default::default(),
                 noted_budget: Default::default(),
+                sent: Default::default(),
             };
             predicant_sdk::health::spawn_writer("keeper", Some(kp.pubkey().to_string()));
             // First status check after 800 ms, then every 400 (not every 40), and a
             // blockhash reused for 15 s: about 3 calls a transaction instead of 9.
             predicant_sdk::tx::set_economy(800, 400, 15);
+            let gateway = cli.gateway.clone();
             loop {
-                match keeper_pass(&c, &kp, &state).await {
-                    Ok(()) => predicant_sdk::health::pass_ok(),
+                // What the gateway saw before this pass: a change after it means new work.
+                let seen = if idle_ms > interval_ms { gateway_version(&c, &gateway).await } else { None };
+                let busy = match keeper_pass(&c, &kp, &state).await {
+                    Ok(busy) => {
+                        predicant_sdk::health::pass_ok();
+                        busy
+                    }
                     Err(e) => {
                         eprintln!("keeper pass failed: {e:#}");
                         predicant_sdk::health::pass_failed(&format!("{e:#}"));
+                        true
                     }
-                }
+                };
                 if once {
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(interval_ms)).await;
+                let fast = Duration::from_millis(interval_ms);
+                // Fast while work is near, or when the gateway can't say what changed
+                // (then every pass is a full one, as without a gateway).
+                if busy || seen.is_none() {
+                    tokio::time::sleep(fast).await;
+                    continue;
+                }
+                // Nothing due: look at the gateway's fingerprint each second (no RPC
+                // calls) and work as soon as anything on chain changes, or after idle_ms.
+                let idle_start = std::time::Instant::now();
+                tokio::time::sleep(fast.min(Duration::from_secs(1))).await;
+                while idle_start.elapsed() < Duration::from_millis(idle_ms) {
+                    match gateway_version(&c, &gateway).await {
+                        Some(v) if Some(&v) == seen.as_ref() => tokio::time::sleep(Duration::from_secs(1)).await,
+                        Some(_) => break,
+                        None => {
+                            tokio::time::sleep(fast.saturating_sub(idle_start.elapsed())).await;
+                            break;
+                        }
+                    }
+                }
             }
         }
         Cmd::Mm { vol, edge, max_spend, interval_ms, creators, max_order_fee, max_fee_bps, max_price_age_secs, max_exposure } => {
@@ -2076,19 +2113,52 @@ fn attest_summary(g: &attest::Gathered) -> (String, Value) {
 /// The keeper passes its state: paying earns it nothing and creates the
 /// receipt and maybe the operator's token account, so it does this only in
 /// sponsored markets and within its budget.
-async fn pay_witnesses(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, gs: &[attest::Gathered], keeper: Option<(&KeeperState, Terms, i64)>) -> Result<usize> {
+/// An account, from `known` (a pass's scan of every program account, plus
+/// anything read with it) when given, else from the chain.
+async fn account_in(c: &Ctx, known: Option<&HashMap<Pubkey, predicant_sdk::rpc::AccountData>>, key: &Pubkey) -> Result<Option<predicant_sdk::rpc::AccountData>> {
+    Ok(match known {
+        Some(k) => k.get(key).cloned(),
+        None => c.rpc.account(key).await?,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn pay_witnesses(
+    c: &Ctx,
+    kp: &Keypair,
+    key: &Pubkey,
+    m: &Market,
+    gs: &[attest::Gathered],
+    keeper: Option<(&KeeperState, Terms, i64)>,
+    known: Option<&HashMap<Pubkey, predicant_sdk::rpc::AccountData>>,
+    now: i64,
+) -> Result<usize> {
     if m.witness_budget == 0 {
         return Ok(0);
     }
+    let Rule::WebProof { grace_secs, observe_after, .. } = &m.rule else { return Ok(0) };
+    // The program pays only for a reading fetched in [start, close + grace] and not
+    // in the future: anything else is refused (StatementTooOld), so don't send it.
+    let (from, until) = (m.created_ts.max(*observe_after), m.close_ts + *grace_secs as i64);
+    let in_window = |fetched_at: i64| fetched_at >= from && fetched_at <= until && fetched_at <= now + predicant::instructions::web::CLOCK_SKEW_SECS;
     let k = MarketKeys::from_market(*key, m);
     let mut paid = 0;
     let mut done: std::collections::HashSet<[u8; 20]> = std::collections::HashSet::new();
     // A witness is paid once per market, for a reading of any listed source.
     for (src, a) in gs.iter().enumerate().flat_map(|(i, g)| g.all_signed().into_iter().map(move |a| (i as u8, a))) {
-        if !done.insert(a.address) || c.rpc.account(&pda::witness_pay_receipt(key, &a.address)).await?.is_some() {
+        if !in_window(a.sighting.fetched_at) || done.contains(&a.address) {
             continue;
         }
-        let Some(w) = c.rpc.account(&pda::witness(&a.address)).await?.and_then(|x| predicant_sdk::decode_witness(&x.data)) else { continue };
+        if let Some((st, _, _)) = keeper {
+            if locked(&st.memo).pay_failed.get(&(*key, a.address)).is_some_and(|t| now - t < PAY_RETRY_SECS) {
+                continue;
+            }
+        }
+        done.insert(a.address);
+        if account_in(c, known, &pda::witness_pay_receipt(key, &a.address)).await?.is_some() {
+            continue;
+        }
+        let Some(w) = account_in(c, known, &pda::witness(&a.address)).await?.and_then(|x| predicant_sdk::decode_witness(&x.data)) else { continue };
         if let Some((st, terms, now)) = keeper {
             let creates = [
                 (pda::witness_pay_receipt(key, &a.address), 8 + <predicant::state::Receipt as anchor_lang::Space>::INIT_SPACE, false),
@@ -2104,7 +2174,12 @@ async fn pay_witnesses(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, gs: &[at
         ];
         match c.send(ixs, kp, &[]).await {
             Ok(_) => paid += 1,
-            Err(e) => eprintln!("{}  paying {}: {e:#}", &key.to_string()[..8], predicant_sdk::witness::address_hex(&a.address)),
+            Err(e) => {
+                eprintln!("{}  paying {}: {e:#} (next try in {} min)", &key.to_string()[..8], predicant_sdk::witness::address_hex(&a.address), PAY_RETRY_SECS / 60);
+                if let Some((st, _, _)) = keeper {
+                    locked(&st.memo).pay_failed.insert((*key, a.address), now);
+                }
+            }
         }
     }
     Ok(paid)
@@ -2185,7 +2260,12 @@ async fn witness_cmd(c: &Ctx, action: WitnessAction) -> Result<()> {
 struct WebMemo {
     asked: HashMap<Pubkey, i64>,
     held: HashMap<(Pubkey, u8), Vec<attest::Attestation>>,
+    /// When paying a witness on a market last failed: not retried for PAY_RETRY_SECS.
+    pay_failed: HashMap<(Pubkey, [u8; 20]), i64>,
 }
+
+/// How long the keeper waits before trying again to pay a witness whose payment failed.
+const PAY_RETRY_SECS: i64 = 600;
 
 /// What the keeper keeps between passes. Markets are worked on concurrently,
 /// so each part has its own lock, held only briefly (never across a request).
@@ -2199,6 +2279,8 @@ struct KeeperState {
     budget: std::sync::Mutex<bots::SolBudget>,
     /// Whether this pass already said the budget ran out.
     noted_budget: std::sync::atomic::AtomicBool,
+    /// Transactions this pass sent (any means more work may follow at once).
+    sent: std::sync::atomic::AtomicUsize,
 }
 
 /// How the keeper weighs one market's work: whether it sponsors the market,
@@ -2258,7 +2340,17 @@ fn locked<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Web-proof markets the keeper looks after: post evidence once enough
 /// witnesses agree, challenge a claim when f + 1 witnesses' readings put it in
 /// doubt (see `attest::challenge`), and pay witnesses for their readings.
-async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, st: &KeeperState, sol_usd: Option<f64>) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+async fn keeper_web(
+    c: &Ctx,
+    kp: &Keypair,
+    key: &Pubkey,
+    m: &Market,
+    now: i64,
+    st: &KeeperState,
+    sol_usd: Option<f64>,
+    known: &HashMap<Pubkey, predicant_sdk::rpc::AccountData>,
+) -> Result<()> {
     if !matches!(m.rule, Rule::WebProof { .. }) || !m.opened || m.status == status::SETTLED {
         return Ok(());
     }
@@ -2279,9 +2371,11 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, s
         memo.asked.insert(*key, now);
     }
     let Rule::WebProof { sources, sources_needed, .. } = &m.rule else { return Ok(()) };
-    let mut gs = attest::gather_all(&c.rpc, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
-    // Asking can take a while: judge the evidence windows by the clock now.
-    let now = c.clock().await.map(|(_, t)| t).unwrap_or(now);
+    let asked_at = std::time::Instant::now();
+    let mut gs = attest::gather_all_known(&c.rpc, m, &c.witness_urls, Some(known)).await.map_err(|e| anyhow!("{e}"))?;
+    // Asking can take a while: judge the evidence windows by the time now (the
+    // pass's chain time plus what asking took, without another read).
+    let now = now + asked_at.elapsed().as_secs() as i64;
     let before_deadline = matches!(m.rule, Rule::WebProof { mode: WebMode::BeforeDeadline, .. });
     if before_deadline {
         let mut memo = locked(&st.memo);
@@ -2297,7 +2391,8 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, s
         }
     }
     let k = MarketKeys::from_market(*key, m);
-    let rec = c.rpc.account(&pda::web_proof(key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data));
+    // The evidence record as of this pass's scan (a program account, so absent there means none yet).
+    let rec = known.get(&pda::web_proof(key)).and_then(|a| predicant_sdk::decode_web_proof(&a.data));
     let open_for_evidence = (m.status == status::TRADING && !m.has_observation)
         || (m.status == status::OBSERVED && rec.as_ref().is_some_and(|r| !r.complete && !r.challenged));
     if open_for_evidence {
@@ -2322,6 +2417,7 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, s
                 continue;
             }
             let s = c.send(vec![post], kp, &[]).await?;
+            st.sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             println!("{}  posted {} evidence from source {} ({} witnesses, {} ms)", &key.to_string()[..8],
                 if claim == web_result::HOLDS { "YES" } else { "NO" }, i + 1, signers.len(), s.confirmed_ms.unwrap_or(0));
             claim_so_far = Some(claim);
@@ -2339,14 +2435,16 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, s
                         break;
                     }
                     c.send(vec![challenge], kp, &[]).await?;
+                    st.sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     println!("{}  challenged the claim: {} witnesses saw the opposite on source {}", &key.to_string()[..8], signers.len(), i + 1);
                     break;
                 }
             }
         }
     }
-    let paid = pay_witnesses(c, kp, key, m, &gs, Some((st, terms, now))).await?;
+    let paid = pay_witnesses(c, kp, key, m, &gs, Some((st, terms, now)), Some(known), now).await?;
     if paid > 0 {
+        st.sent.fetch_add(paid, std::sync::atomic::Ordering::Relaxed);
         println!("{}  paid {paid} witness(es)", &key.to_string()[..8]);
     }
     Ok(())
@@ -2357,15 +2455,23 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, s
 /// readings, settling) for every market, which never waits on a witness; then
 /// web evidence, where witnesses can be slow. A market whose web work keeps
 /// running out of time waits longer before its next try and goes last.
-async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<()> {
+/// Returns whether work is due now or soon (see `bots::work_near`), or this
+/// pass sent anything: then the next pass should come at the fast cadence.
+async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<bool> {
     // Two RPC calls for the whole pass: every market and batch in one scan, and
     // the clock with the SOL price in one read. (A scan per market made a pass
     // cost about as many calls as there were markets.)
     let snap = client::snapshot(&c.rpc).await?;
-    let feed = client::sol_feed_account();
-    let ((slot, now), extra) = client::clock_and(&c.rpc, feed.as_slice()).await?;
-    // Rewards are paid in collateral and costs in SOL.
-    let sol_usd = extra.first().cloned().flatten().and_then(|a| client::sol_price_from(&a.data));
+    // The SOL feed first (rewards are paid in collateral and costs in SOL), then
+    // every other Pyth feed an unsettled price market reads, all in one read.
+    let mut feed: Vec<Pubkey> = client::sol_feed_account().into_iter().collect();
+    for (_, m) in &snap.markets {
+        if let Some(acct) = client::pyth_account_for(&m.rule).filter(|a| m.opened && m.status != status::SETTLED && !feed.contains(a)) {
+            feed.push(acct);
+        }
+    }
+    let ((slot, now), extra) = client::clock_and(&c.rpc, &feed).await?;
+    let sol_usd = client::sol_feed_account().and(extra.first().cloned().flatten()).and_then(|a| client::sol_price_from(&a.data));
     // Every program account (price readings among them) and the SOL feed, so
     // per-market work reads nothing more for them.
     let mut known: HashMap<Pubkey, predicant_sdk::rpc::AccountData> = snap.accounts.iter().cloned().collect();
@@ -2381,6 +2487,26 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<()> {
     let batches = &snap.batches;
     locked(&st.budget).start_pass();
     st.noted_budget.store(false, std::sync::atomic::Ordering::Relaxed);
+    st.sent.store(0, std::sync::atomic::Ordering::Relaxed);
+    let clocks: Vec<bots::MarketClock> = markets
+        .iter()
+        .filter(|(_, m)| m.status != status::SETTLED)
+        .map(|(k, m)| bots::MarketClock {
+            close_ts: m.close_ts,
+            orders_waiting: batches.get(k).is_some_and(|v| v.iter().any(|(_, b)| !b.orders.is_empty())),
+            web_observed: matches!(m.rule, Rule::WebProof { .. }) && m.status == status::OBSERVED,
+            readings_until: match &m.rule {
+                Rule::PythPrice { max_delay_secs, .. } => Some(m.close_ts + *max_delay_secs as i64),
+                _ => None,
+            },
+            invalid_at: match &m.rule {
+                Rule::PythPrice { max_delay_secs, .. } => Some(m.close_ts + *max_delay_secs as i64 + predicant::instructions::resolve::INVALID_GRACE_SECS),
+                Rule::WebProof { grace_secs, .. } => Some(m.close_ts + *grace_secs as i64),
+                _ => None,
+            },
+        })
+        .collect();
+    let near = bots::work_near(&clocks, now);
 
     let keys: Vec<Pubkey> = markets.keys().copied().collect();
     let chain = bots::bounded(keys, bots::KEEPER_CONCURRENCY, bots::CHAIN_DEADLINE, |key| {
@@ -2407,7 +2533,7 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<()> {
     let web = bots::bounded(web, bots::KEEPER_CONCURRENCY, bots::WEB_DEADLINE, |key| {
         let m = &markets[&key];
         async move {
-            if let Err(e) = keeper_web(c, kp, &key, m, now, st, sol_usd).await {
+            if let Err(e) = keeper_web(c, kp, &key, m, now, st, sol_usd, known).await {
                 eprintln!("{}  web evidence: {e:#}", &key.to_string()[..8]);
             }
         }
@@ -2422,7 +2548,18 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<()> {
             eprintln!("{}  witnesses took longer than {} s; trying again in {wait} s", &key.to_string()[..8], bots::WEB_DEADLINE.as_secs());
         }
     }
-    Ok(())
+    Ok(near || st.sent.load(std::sync::atomic::Ordering::Relaxed) > 0)
+}
+
+/// The gateway's fingerprint of every program account (GET /v1/health), or
+/// None when it can't be had (no gateway, another program, an old gateway).
+async fn gateway_version(c: &Ctx, gateway: &str) -> Option<String> {
+    let url = format!("{}/v1/health", gateway.trim_end_matches('/'));
+    let v: Value = c.http.get(url).timeout(Duration::from_secs(2)).send().await.ok()?.json().await.ok()?;
+    if v["program_id"].as_str() != Some(&predicant_sdk::PROGRAM_ID.to_string()) {
+        return None;
+    }
+    v["accounts_version"].as_str().map(String::from)
 }
 
 /// Everything a keeper can do for one market on chain right now, that pays
@@ -2456,6 +2593,7 @@ async fn keeper_chain(
         }
         match c.send(a.ixs, kp, &[]).await {
             Ok(s) => {
+                st.sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if c.json {
                     println!("{}", json!({"market": key.to_string(), "action": a.what, "tx": sent_json(&s)}));
                 } else {

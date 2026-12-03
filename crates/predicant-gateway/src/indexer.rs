@@ -25,6 +25,7 @@ pub async fn refresh_accounts(state: &Shared) -> anyhow::Result<()> {
 /// read. Paid RPC plans bill per call; this used to take four to seven.
 pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
     let snap = client::snapshot(&state.rpc).await?;
+    let version = accounts_version(&snap);
     let vault_keys: Vec<Pubkey> = snap.markets.iter().map(|(k, _)| pda::vault(k)).collect();
     let mut keys = vault_keys.clone();
     let feed = if registry { client::sol_feed_account() } else { None };
@@ -64,6 +65,7 @@ pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
         let mut c = state.cache.write().await;
         c.slot = slot;
         c.chain_ts = ts;
+        c.accounts_version = version;
         c.markets = markets.into_iter().collect();
         c.batches = batches;
         c.vaults = vaults;
@@ -99,6 +101,21 @@ pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// A fingerprint of every program account (address, lamports and data), in a
+/// fixed order. Not for security: it only says whether anything changed.
+pub fn accounts_version(snap: &client::Snapshot) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut sorted: Vec<&(Pubkey, predicant_sdk::rpc::AccountData)> = snap.accounts.iter().collect();
+    sorted.sort_by_key(|(k, _)| *k);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (k, a) in sorted {
+        k.to_bytes().hash(&mut h);
+        a.lamports.hash(&mut h);
+        a.data.hash(&mut h);
+    }
+    h.finish()
 }
 
 /// How far behind the newest ingested slot (about five minutes) a pass still looks for signatures
@@ -447,6 +464,17 @@ pub async fn run(state: Shared) {
 mod tests {
     use super::*;
     use crate::test_support::MockRpc;
+
+    #[test]
+    fn the_accounts_fingerprint_changes_with_any_account_and_not_with_order() {
+        let acct = |b: u8| predicant_sdk::rpc::AccountData { lamports: 1, owner: PROGRAM_ID, data: vec![b; 8] };
+        let (a, b) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let snap = |x: Vec<(Pubkey, predicant_sdk::rpc::AccountData)>| client::Snapshot::from_accounts(x);
+        let v = accounts_version(&snap(vec![(a, acct(1)), (b, acct(2))]));
+        assert_eq!(v, accounts_version(&snap(vec![(b, acct(2)), (a, acct(1))])));
+        assert_ne!(v, accounts_version(&snap(vec![(a, acct(1)), (b, acct(3))])));
+        assert_ne!(v, accounts_version(&snap(vec![(a, acct(1))])));
+    }
 
     #[tokio::test]
     async fn an_unreachable_primary_hands_calls_to_the_fallback() {

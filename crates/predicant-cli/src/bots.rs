@@ -17,6 +17,38 @@ use futures::StreamExt;
 
 // ---------------------------------------------------------------- scheduling
 
+/// What decides how soon the keeper looks again at one unsettled, opened market.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MarketClock {
+    pub close_ts: i64,
+    /// A batch holds orders (to clear, deliver or close).
+    pub orders_waiting: bool,
+    /// A web market's claim is in its challenge window.
+    pub web_observed: bool,
+    /// The end of a price market's reading window (close + max delay).
+    pub readings_until: Option<i64>,
+    /// When the market can be settled INVALID for lack of evidence.
+    pub invalid_at: Option<i64>,
+}
+
+/// Seconds around a moment that count as near it.
+pub const NEAR_SECS: i64 = 120;
+
+/// Whether any market has work due now or soon: then the keeper keeps its
+/// fast cadence, so orders fill and readings land exactly as quickly as they
+/// would if it never slowed down. Otherwise it can wait for a change.
+pub fn work_near(markets: &[MarketClock], now: i64) -> bool {
+    let near = |t: i64| (now - t).abs() <= NEAR_SECS;
+    markets.iter().any(|m| {
+        m.orders_waiting
+            || m.web_observed
+            || near(m.close_ts)
+            // Readings (close, +30 s, +60 s), their finality and the settlement after them.
+            || m.readings_until.is_some_and(|until| now >= m.close_ts && now <= until + 5 * NEAR_SECS)
+            || m.invalid_at.is_some_and(|t| now >= t - NEAR_SECS && now <= t + 5 * NEAR_SECS)
+    })
+}
+
 /// Markets the keeper works on at once.
 pub const KEEPER_CONCURRENCY: usize = 8;
 /// The most one market's on-chain work (clearing, delivering, readings,
@@ -258,6 +290,26 @@ pub fn within_exposure(yes: u64, no: u64, price_yes: f64, new_cost: u64, cap: u6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keeper_stays_quick_only_while_work_is_near() {
+        let close = 10_000;
+        let price = MarketClock { close_ts: close, readings_until: Some(close + 90), invalid_at: Some(close + 90 + 86_400), ..Default::default() };
+        // Hours before close, nothing waiting: it can slow down.
+        assert!(!work_near(&[price], close - 3_600));
+        // Close is near, or the readings are being taken and settled.
+        assert!(work_near(&[price], close - 60));
+        assert!(work_near(&[price], close + 45));
+        assert!(work_near(&[price], close + 600));
+        // Waiting out the grace period for a reading that never came: slow.
+        assert!(!work_near(&[price], close + 3 * 3_600));
+        // ...until INVALID is near.
+        assert!(work_near(&[price], close + 90 + 86_400 - 30));
+        // Orders waiting in a batch, or a web claim being challenged: quick.
+        assert!(work_near(&[MarketClock { orders_waiting: true, ..price }], close - 3_600));
+        assert!(work_near(&[MarketClock { web_observed: true, ..price }], close - 3_600));
+        assert!(!work_near(&[], close));
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 

@@ -381,7 +381,11 @@ pub async fn keeper_actions(
             Rule::WebProof { grace_secs, .. } => {
                 let all_cleared = m.next_to_clear == m.next_batch_id;
                 if all_cleared && m.has_observation && slot >= m.challenge_end_slot {
-                    let rec = rpc.account(&crate::pda::web_proof(market_key)).await?;
+                    let proof = crate::pda::web_proof(market_key);
+                    let rec = match known {
+                        Some(k) => k.get(&proof).cloned(),
+                        None => rpc.account(&proof).await?,
+                    };
                     if let Some(r) = rec.and_then(|a| crate::decode_web_proof(&a.data)) {
                         {
                             let w = predicant::instructions::web::web_settlement(&r);

@@ -122,6 +122,10 @@ WK=
 if [ -n "$KEEPER_JSON" ]; then
   KD="$(home_of keeper)"
   KEEPER="$(write_key keeper "$KD" keeper "$KEEPER_JSON")"
+  # The keeper watches this gateway's account fingerprint to know when to work
+  # (no RPC calls); it starts before the gateway and works on a timer until then.
+  KEEPER_GW="${PREDICANT_BIND:-127.0.0.1:4881}"
+  PREDICANT_GATEWAY="${PREDICANT_GATEWAY:-http://127.0.0.1:${KEEPER_GW##*:}}"
   forever as keeper PREDICANT_RPC PREDICANT_RPC_FALLBACK PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_KEEPER_SPONSORS PREDICANT_HEALTH_DIR -- \
     predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-3000}" &
 fi
