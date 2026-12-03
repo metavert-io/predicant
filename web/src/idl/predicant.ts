@@ -2439,13 +2439,15 @@ export type Predicant = {
         },
         {
           "name": "creator",
-          "signer": true,
-          "relations": [
-            "market"
-          ]
+          "signer": true
         },
         {
-          "name": "market"
+          "name": "market",
+          "docs": [
+            "Checked in place by `market_creator` (owner, discriminator, creator)",
+            "instead of deserializing the whole market, which would cost most of",
+            "the instruction's compute."
+          ]
         },
         {
           "name": "tags",
