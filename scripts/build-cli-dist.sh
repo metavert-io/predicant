@@ -29,5 +29,7 @@ docker build --platform linux/arm64 -f scripts/cli-arm64.Dockerfile -t predicant
 cid=$(docker create --platform linux/arm64 predicant-cli-arm64)
 docker cp "$cid:/predicant" cli-dist/predicant-linux-arm64.bin
 docker rm "$cid" >/dev/null
+# The image holds the whole Rust build (several GB on the Docker VM's disk); only the binary is kept.
+docker rmi predicant-cli-arm64 >/dev/null
 pack cli-dist/predicant-linux-arm64.bin linux-arm64
 rm -f cli-dist/predicant-linux-arm64.bin
