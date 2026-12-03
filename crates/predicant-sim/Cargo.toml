@@ -11,3 +11,6 @@ publish = false
 [dependencies]
 predicant = { path = "../../programs/predicant", features = ["no-entrypoint"] }
 anchor-lang = "1.2.2"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }

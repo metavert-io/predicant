@@ -33,3 +33,15 @@ rand = "0.8"
 k256 = { version = "0.13", features = ["ecdsa"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[dev-dependencies]
+# tests/bots.rs: the bots against the compiled program in LiteSVM, behind a local JSON-RPC endpoint.
+litesvm = "0.15.0"
+solana-account = "4"
+solana-hash = "4"
+solana-message = "4"
+solana-signature = "3"
+solana-transaction = "4"
+bs58 = "0.5"
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }

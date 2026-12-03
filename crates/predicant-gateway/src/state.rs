@@ -93,6 +93,13 @@ pub struct Cache {
     pub tags: HashMap<Pubkey, Vec<String>>,
     /// Whether the deployed program takes tag_market (None until checked).
     pub tags_supported: Option<bool>,
+    /// Every program account as last read, and the other accounts that read
+    /// covers (vaults, price feeds, operators' wallets, the clock): the localhost
+    /// RPC endpoint answers the bots from these.
+    pub program_accounts: HashMap<Pubkey, predicant_sdk::rpc::AccountData>,
+    pub other_accounts: HashMap<Pubkey, predicant_sdk::rpc::AccountData>,
+    /// When those were read.
+    pub read_at: Option<std::time::Instant>,
 }
 
 /// One program event as indexed: when it happened.
@@ -105,7 +112,16 @@ pub struct Indexed {
     pub signature: String,
 }
 
+/// Slot length for moving the slot on between account reads; on the slow side,
+/// so the estimate lags the chain rather than leads it.
+pub const SLOT_MS_ESTIMATE: u64 = 420;
+
 impl Cache {
+    /// The slot now, moved on from the last account read by the time since.
+    pub fn slot_now(&self) -> u64 {
+        self.slot + self.read_at.map(|t| t.elapsed().as_millis() as u64 / SLOT_MS_ESTIMATE).unwrap_or(0)
+    }
+
     /// The batch of a market still collecting orders at `slot`.
     pub fn open_batch(&self, k: &Pubkey) -> Option<&Batch> {
         self.batches.get(k).and_then(|v| v.iter().find(|(_, b)| b.status == 0 && self.slot < b.close_slot).map(|(_, b)| b))
@@ -164,6 +180,16 @@ pub struct AppState {
     pub limits: crate::limits::Limits,
     /// The last /v1/stats answer and when it was computed.
     pub stats_memo: Mutex<Option<(Instant, serde_json::Value)>>,
+    /// The last /v1/feeds answer and when it was read.
+    pub feeds_memo: Mutex<Option<(Instant, serde_json::Value)>>,
+    /// The program's transactions as they land (WebSocket).
+    pub feed: crate::feed::Feed,
+    /// Wallets' token accounts, kept until the wallet does something.
+    pub wallet_cache: crate::wallets::WalletCache,
+    /// The localhost RPC endpoint's reused answers.
+    pub local_memo: crate::local_rpc::Memo,
+    /// Replaying history kept in MongoDB: nothing is mirrored back to it meanwhile.
+    pub restoring: std::sync::atomic::AtomicBool,
 }
 
 pub type Shared = Arc<AppState>;
@@ -184,6 +210,11 @@ impl AppState {
             explainer: Default::default(),
             limits: Default::default(),
             stats_memo: Mutex::new(None),
+            feeds_memo: Mutex::new(None),
+            feed: Default::default(),
+            wallet_cache: Default::default(),
+            local_memo: Default::default(),
+            restoring: Default::default(),
         }
     }
 

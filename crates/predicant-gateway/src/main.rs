@@ -6,16 +6,21 @@
 #![recursion_limit = "256"]
 
 mod api;
+#[cfg(test)]
+mod contract;
 mod badges;
 mod explainer;
 mod faucet;
+mod feed;
 mod health;
 mod headers;
 mod history;
+mod txlog;
 mod indexer;
 mod ledger;
 mod integrity;
 mod limits;
+mod local_rpc;
 mod mcp;
 mod openapi;
 mod payoff;
@@ -28,6 +33,7 @@ mod stream;
 #[cfg(test)]
 mod test_support;
 mod trades;
+mod wallets;
 mod x402;
 
 use std::net::SocketAddr;
@@ -134,6 +140,7 @@ async fn main() -> anyhow::Result<()> {
                 for c in ["markets", "history", "events"] {
                     db.collection::<mongodb::bson::Document>(c).drop().await?;
                 }
+                txlog::drop_all(db).await?;
             }
             indexer::refresh_accounts(&st).await?;
             let n = indexer::ingest_transactions(&st, true).await?;
@@ -166,14 +173,45 @@ async fn main() -> anyhow::Result<()> {
             if let Err(e) = tags::refresh(&st, true).await {
                 tracing::warn!("initial tags refresh failed: {e:#}");
             }
-            // History: replay the chain at start (cheap for a young program); Mongo only speeds it up.
-            match indexer::ingest_transactions(&st, true).await {
-                Ok(n) => tracing::info!("indexed {n} events from chain ({loaded} history points from cache)"),
-                Err(e) => tracing::warn!("initial ingest failed: {e:#}"),
+            // History: replayed from the transactions kept in MongoDB, then only newer ones
+            // read from the chain; with nothing kept (first start, or after `reindex`), the
+            // whole chain. PREDICANT_SKIP_HISTORY=1 (local testing) starts without it: history begins now.
+            if std::env::var("PREDICANT_SKIP_HISTORY").is_ok_and(|v| v == "1") {
+                tracing::warn!("PREDICANT_SKIP_HISTORY: not replaying the chain's history");
+                // Start the history at the newest transaction, so later checks read only what follows.
+                if let Ok(page) = st.rpc.signatures_for_address(&predicant_sdk::PROGRAM_ID, None, 1).await {
+                    let mut c = st.cache.write().await;
+                    for s in page {
+                        c.last_signature = Some(s.signature.clone());
+                        c.recent_signatures.insert(s.signature, s.slot);
+                    }
+                }
+            } else {
+                let restored = match indexer::restore(&st).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        tracing::warn!("couldn't read the kept transactions, replaying the chain: {e:#}");
+                        None
+                    }
+                };
+                match indexer::ingest_transactions(&st, restored.is_none()).await {
+                    Ok(n) => match restored {
+                        Some(t) => tracing::info!("replayed {t} kept transactions, then {n} new events from chain ({loaded} history points from cache)"),
+                        None => tracing::info!("indexed {n} events from chain ({loaded} history points from cache)"),
+                    },
+                    Err(e) => tracing::warn!("initial ingest failed: {e:#}"),
+                }
             }
             // The replay above is start-up work: the Health page's projection starts after it.
             predicant_sdk::health::mark_warm();
+            // The program's transactions as they land; the indexer follows it when it's up.
+            tokio::spawn(feed::run(st.clone()));
             tokio::spawn(indexer::run(st.clone()));
+            // The bots' RPC endpoint on localhost (PREDICANT_LOCAL_RPC=off: none).
+            let local = std::env::var("PREDICANT_LOCAL_RPC").unwrap_or_else(|_| "127.0.0.1:8898".into());
+            if local != "off" && !local.is_empty() {
+                tokio::spawn(local_rpc::serve(st.clone(), local));
+            }
 
             let mut app = Router::new()
                 .route("/v1/health", get(api::health))

@@ -12,6 +12,7 @@ import { useData } from "./data";
 import * as pda from "./pda";
 import type { PnlView } from "./types";
 import { useActor } from "./wallet";
+import { pollVisible } from "./visible";
 
 export interface Balances {
   /** Lamports; null until the first read (or with no wallet). */
@@ -77,8 +78,8 @@ export function BalancesProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!owner) return;
     void load();
-    const t = setInterval(() => void load(), EVERY_MS);
-    return () => clearInterval(t);
+    const stopPoll = pollVisible(() => void load(), EVERY_MS);
+    return () => stopPoll();
   }, [owner, load]);
 
   const reload = useCallback(() => {

@@ -1,0 +1,252 @@
+{
+  "slot": 230,
+  "markets": [
+    {
+      "address": "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL",
+      "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "creator": "Eechuq54TEzmBHXX7Ltbmpu6K5Vf3qgdsRdYmn41vJ9o",
+      "title": "api.example.org — page shows \"Final\" by 2027-01-04 06:13:20 UTC",
+      "rule_kind": "web_proof",
+      "rule": {
+        "kind": "web_proof",
+        "url": "https://api.example.org/v1/final",
+        "host": "api.example.org",
+        "check": {
+          "type": "text_contains",
+          "text": "Final",
+          "marker": "Score",
+          "visible": true,
+          "case_insensitive": false
+        },
+        "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final\" (case-sensitive); a page without \"Score\" on it doesn't count",
+        "sources": [
+          {
+            "url": "https://api.example.org/v1/final",
+            "host": "api.example.org",
+            "check": {
+              "type": "text_contains",
+              "text": "Final",
+              "marker": "Score",
+              "visible": true,
+              "case_insensitive": false
+            },
+            "check_text": "the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final\" (case-sensitive); a page without \"Score\" on it doesn't count"
+          }
+        ],
+        "sources_needed": 1,
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333",
+          "0x4444444444444444444444444444444444444444"
+        ],
+        "threshold": 3,
+        "max_age_secs": 300,
+        "grace_secs": 21600,
+        "mode": "final_result",
+        "observe_after": 0,
+        "fault_tolerance": 1,
+        "challenge_threshold": 2
+      },
+      "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching https://api.example.org/v1/final (plain GET, no login) returned a successful response where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final\" (case-sensitive); a page without \"Score\" on it doesn't count; NO if 3 sign that it did not. Either can be posted until 6 hours after 2027-01-04 06:13:20 UTC; the first reading posted stops trading. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x1111111111111111111111111111111111111111, 0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333, 0x4444444444444444444444444444444444444444.",
+      "rule_symbolic": "rule        web_proof\nsource 1    GET https://api.example.org/v1/final  (no cookies, no redirects)\nreadable    http_status in 200..299 and nfc(visible_text(body)) contains \"Score\"\ncheck       nfc(visible_text(body)) contains \"Final\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x1111111111111111111111111111111111111111\n              0x2222222222222222222222222222222222222222\n              0x3333333333333333333333333333333333333333\n              0x4444444444444444444444444444444444444444\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2027-01-03 18:13:20 UTC, posted by close + 21600s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-03 18:13:20 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 21600s",
+      "close_ts": 1799043200,
+      "trading_end": 1799021575,
+      "trading_end_ts": 1799021600,
+      "schedule_text": "Trading stops at 2027-01-04 00:13:20 UTC, before the result is read at 2027-01-04 06:13:20 UTC (orders close a few seconds earlier).",
+      "created_ts": 1799000000,
+      "status": "settled",
+      "outcome": "yes",
+      "price_yes": 0.5,
+      "invalid": {
+        "terms": "half",
+        "price_avg": null,
+        "price_avg_ts": null,
+        "yes_pays": 0.5,
+        "no_pays": 0.5,
+        "text": "If it settles INVALID, every YES and NO token redeems for half."
+      },
+      "b": 100000000,
+      "subsidy": 69314718,
+      "initial_price_bps": 5000,
+      "fee_bps": 200,
+      "batch_slots": 20,
+      "challenge_slots": 150,
+      "keeper_bounty": 250000,
+      "witness_fee": 1000000,
+      "witness_budget": 0,
+      "clear_reward": 10000,
+      "clear_budget": 0,
+      "order_fee": 20000,
+      "obs_first_fetched": 0,
+      "volume": 0,
+      "trades": 0,
+      "collateral_mint": "EahQmXc3rwhY3CH1g3ZgUx8L4vHTNmzpK1xtiQ1RAxq6",
+      "collateral_decimals": 6,
+      "collateral_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "q_yes": "0",
+      "q_no": "0",
+      "max_vault": 0,
+      "stake_cap": {
+        "multiple": 20,
+        "quorum_stake_lamports": 1500000000,
+        "cap": 2000000000,
+        "text": "This market can hold at most $2,000.00: 20× its witnesses' stake (the 3 least-staked who can settle it put up 1.5 SOL, valued when it opened). The stake makes a false result costly for them; it isn't insurance and doesn't repay traders."
+      },
+      "opened": true,
+      "yes_mint": "BDPhhXDudxyPrvdzJcH26GSuMt8a1kamWtbvs4X7enyU",
+      "no_mint": "DDxqr3Y8LAVQRJNyTtG2shVfRxPmmzKYfG5k4VL4WK7v",
+      "vault_balance": 0,
+      "open_batch": null,
+      "next_batch_id": 0,
+      "next_to_clear": 0,
+      "observation": null,
+      "retired": false,
+      "tags": [],
+      "warnings": [
+        {
+          "code": "text_check",
+          "severity": "caution",
+          "text": "It is decided by looking for words on a web page. Wording and layout change more often than data feeds, so a real result can be missed or misread."
+        },
+        {
+          "code": "no_observe_after",
+          "severity": "caution",
+          "text": "Readings count from the moment the market opened, so it relies on \"Score\" appearing on the page only once the result is final."
+        },
+        {
+          "code": "short_challenge_window",
+          "severity": "caution",
+          "text": "After evidence is posted there is less than a minute to contradict it, so witnesses who disagree have to act fast."
+        },
+        {
+          "code": "collateral_not_stablecoin",
+          "severity": "caution",
+          "text": "It is settled in a token this app doesn't know as a dollar stablecoin, so payouts can gain or lose value on their own."
+        },
+        {
+          "code": "single_source",
+          "severity": "info",
+          "text": "It reads one source. If that source publishes something wrong, the witnesses will report it faithfully; a market that lists more sources can catch it."
+        }
+      ],
+      "warnings_basis": {
+        "witness_records": false,
+        "stake_value": false
+      },
+      "slot": 230
+    },
+    {
+      "address": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd",
+      "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
+      "creator": "Eechuq54TEzmBHXX7Ltbmpu6K5Vf3qgdsRdYmn41vJ9o",
+      "title": "SOL/USD ≥ 180.00 at 2027-01-05 18:13:20 UTC",
+      "rule_kind": "pyth_price",
+      "rule": {
+        "kind": "pyth_price",
+        "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+        "feed_symbol": "SOL/USD",
+        "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+        "mint": "So11111111111111111111111111111111111111112",
+        "expo": -8,
+        "test": {
+          "type": "level",
+          "cmp": "gte",
+          "level": "18000000000",
+          "level_display": "180.00"
+        },
+        "test_text": "at or above 180.00",
+        "max_conf_bps": 100,
+        "max_delay_secs": 120,
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333",
+          "0x4444444444444444444444444444444444444444"
+        ],
+        "threshold": 3,
+        "fault_tolerance": 1,
+        "volume_sources": [
+          "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+          "https://api.geckoterminal.com/api/v2/networks/solana/tokens/So11111111111111111111111111111111111111112"
+        ],
+        "min_daily_volume_usd": 50000000,
+        "max_price_gap_bps": 200
+      },
+      "rule_text": "YES if the SOL/USD price is at or above 180.00 at 2027-01-05 18:13:20 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 1.00% of the price. Anyone may post a reading; if all three haven't been posted 24 hours after that window, the market settles INVALID: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        So11111111111111111111111111111111111111112\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2027-01-05 18:13:20 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 180.00\nINVALID     if no valid reading is posted by close + 120s + 600s",
+      "close_ts": 1799172800,
+      "trading_end": 1799172775,
+      "trading_end_ts": null,
+      "schedule_text": null,
+      "created_ts": 1799000000,
+      "status": "trading",
+      "outcome": "none",
+      "price_yes": 0.5099986668799623,
+      "invalid": {
+        "terms": "half",
+        "price_avg": null,
+        "price_avg_ts": null,
+        "yes_pays": 0.5,
+        "no_pays": 0.5,
+        "text": "If it settles INVALID, every YES and NO token redeems for half."
+      },
+      "b": 100000000,
+      "subsidy": 69314718,
+      "initial_price_bps": 5000,
+      "fee_bps": 200,
+      "batch_slots": 20,
+      "challenge_slots": 150,
+      "keeper_bounty": 250000,
+      "witness_fee": 0,
+      "witness_budget": 0,
+      "clear_reward": 10000,
+      "clear_budget": 0,
+      "order_fee": 20000,
+      "obs_first_fetched": 0,
+      "volume": 15200000,
+      "trades": 2,
+      "collateral_mint": "EahQmXc3rwhY3CH1g3ZgUx8L4vHTNmzpK1xtiQ1RAxq6",
+      "collateral_decimals": 6,
+      "collateral_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "q_yes": "4000000",
+      "q_no": "0",
+      "max_vault": 0,
+      "stake_cap": null,
+      "opened": true,
+      "yes_mint": "EMfePdcNTfdePoFP9Vqnb9q5ZP9GDARM8s68fALTnY1d",
+      "no_mint": "6hXNcb2ucEEanFJN4kKZNgJPev87VzdDzkA5UcW2wDbU",
+      "vault_balance": 82514718,
+      "open_batch": null,
+      "next_batch_id": 2,
+      "next_to_clear": 0,
+      "observation": null,
+      "retired": false,
+      "tags": [
+        "crypto",
+        "sol"
+      ],
+      "warnings": [
+        {
+          "code": "collateral_not_stablecoin",
+          "severity": "caution",
+          "text": "It is settled in a token this app doesn't know as a dollar stablecoin, so payouts can gain or lose value on their own."
+        },
+        {
+          "code": "price_single_moment",
+          "severity": "info",
+          "text": "It is decided by one price reading at close. Heavy trading in the underlying asset around that moment can move it."
+        }
+      ],
+      "warnings_basis": {
+        "witness_records": false,
+        "stake_value": false
+      },
+      "slot": 230,
+      "volume_checked_ts": 0,
+      "open_price": "0",
+      "open_price_display": null,
+      "open_publish_time": 0
+    }
+  ]
+}

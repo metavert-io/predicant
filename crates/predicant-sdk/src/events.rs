@@ -56,6 +56,13 @@ pub fn decode_event(data: &[u8]) -> Option<Event> {
 /// accepted (tracked through the invoke/success/failed log frames), so another
 /// program in the same transaction cannot forge events.
 pub fn from_logs(logs: &[String]) -> Vec<Event> {
+    program_data(logs).iter().filter_map(|b| decode_b64(b)).collect()
+}
+
+/// The base64 data of this program's events in a transaction's logs, in order:
+/// one entry per event `from_logs` returns. Small enough to keep, so an indexer can
+/// replay a transaction's events later without fetching it again.
+pub fn program_data(logs: &[String]) -> Vec<String> {
     let me = crate::PROGRAM_ID.to_string();
     let mut stack: Vec<String> = vec![];
     let mut out = vec![];
@@ -63,6 +70,11 @@ pub fn from_logs(logs: &[String]) -> Vec<Event> {
         if let Some(rest) = l.strip_prefix("Program ") {
             let mut parts = rest.split_whitespace();
             let id = parts.next().unwrap_or("");
+            // Only a program id opens or closes a frame: "Program log: invoke …"
+            // is text a program printed (the app's predicantEventData agrees).
+            if id.parse::<anchor_lang::prelude::Pubkey>().is_err() {
+                parts = "".split_whitespace();
+            }
             match parts.next() {
                 Some("invoke") => {
                     stack.push(id.to_string());
@@ -76,14 +88,17 @@ pub fn from_logs(logs: &[String]) -> Vec<Event> {
             }
         }
         if let Some(b) = l.strip_prefix("Program data: ") {
-            if stack.last().map(|s| s == &me).unwrap_or(false) {
-                if let Some(e) = B64.decode(b.trim()).ok().and_then(|d| decode_event(&d)) {
-                    out.push(e);
-                }
+            if stack.last().map(|s| s == &me).unwrap_or(false) && decode_b64(b.trim()).is_some() {
+                out.push(b.trim().to_string());
             }
         }
     }
     out
+}
+
+/// One event from its base64 data (a `Program data:` line's payload).
+pub fn decode_b64(b: &str) -> Option<Event> {
+    B64.decode(b).ok().and_then(|d| decode_event(&d))
 }
 
 #[cfg(test)]
@@ -110,6 +125,19 @@ mod tests {
             data,
             format!("Program {me} success"),
         ];
+        assert_eq!(from_logs(&logs).len(), 1);
+    }
+
+    #[test]
+    fn log_text_that_reads_like_a_frame_is_not_one() {
+        let me = crate::PROGRAM_ID.to_string();
+        let ev = predicant::events::SetsMinted { market: Default::default(), owner: Default::default(), amount: 5, minted: true };
+        let mut bytes = <predicant::events::SetsMinted as Discriminator>::DISCRIMINATOR.to_vec();
+        bytes.extend(anchor_lang::prelude::borsh::to_vec(&ev).unwrap());
+        let data = format!("Program data: {}", B64.encode(&bytes));
+        // "Program log: success" once popped Predicant's frame (dropping its event),
+        // and "Program log: invoke" pushed a frame that no success line closed.
+        let logs = vec![format!("Program {me} invoke [1]"), "Program log: success".into(), "Program log: invoke".into(), data, format!("Program {me} success")];
         assert_eq!(from_logs(&logs).len(), 1);
     }
 }
