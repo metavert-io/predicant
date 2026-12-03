@@ -245,8 +245,13 @@ and needs to know nothing about it.
   collateral spent exceeds what is left of the budget, if anything but Predicant was called, or if
   the window has ended. Keepers deliver fills and refunds to the funds address as for anyone else.
 - **What the budget counts.** Each order's escrowed limit. Refunds when an order fills for less
-  come back to the wallet but do not refill the budget. Agents can buy only: selling moves outcome
-  tokens, which the role does not allow.
+  come back to the wallet but do not refill the budget.
+- **What the role allows.** It limits the program and the amount, not the instruction. An agent can
+  call any Predicant instruction that spends no more collateral than is left of its budget: orders,
+  complete sets, even creating a market in the wallet's name. It can't sell, because selling moves
+  outcome tokens out of the wallet, which the role refuses, and it can't call any other program. So a
+  budget bounds what an agent can lose, not where it puts the money: an agent misled by text in a
+  market or on a page can still spend its whole budget on a bad market.
 
 The web app's Agents page creates the wallet, funds it, gives and stops budgets; `web/tools/agent`
 is the agent's side. A LiteSVM test runs both programs end to end (`web/README.md`).
@@ -277,7 +282,7 @@ The swarm is test equipment. It runs only on devnet, and it is not part of the p
   for the station; `site.api.espn.com` markets use ESPN's odds (moneyline with the vig removed),
   live win probability during games, the matchup predictor, then team records. Markets with other
   rules are traded only by momentum and casual agents, with small stakes.
-- **Exits.** A mandate lets an agent buy only, because selling moves outcome tokens and Swig refuses
+- **Exits.** A mandate can't sell, because selling moves outcome tokens and Swig refuses
   that (the LiteSVM test checks this). An agent takes profit or cuts a loss by buying the same number
   of shares on the other side: a YES + NO pair always pays 1, so this fixes the result just as a sale
   would. The owner key then turns pairs back into pUSDC and redeems settled markets, as a person

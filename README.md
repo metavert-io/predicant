@@ -81,7 +81,8 @@ anchor build
 cargo test --workspace
 ```
 
-Install the CLI (macOS or Linux; the script checks the download's SHA-256):
+Install the CLI (macOS or Linux). The script checks the download's SHA-256 against the site's checksum and
+the one published on GitHub (release `cli`), and refuses to install if either differs:
 
 ```sh
 curl -fsSL https://predicant.metavert.io/install.sh | sh

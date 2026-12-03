@@ -8,3 +8,17 @@ Please report vulnerabilities privately through
 
 The program has no admin key. Once its upgrade authority is removed, nobody,
 including its authors, can change it or move funds held by markets.
+
+## The public devnet deployment
+
+One container runs the gateway, the witnesses, the keeper and market-maker bots and the devnet
+agent swarm. Each runs as its own user, with no capabilities and no way to gain privileges, and
+gets only its own keys: the start script (`scripts/container-start.sh`) takes every key out of the
+environment, writes each to a folder only its user can read, and starts the bots, witnesses and
+swarm with a clean environment holding only the settings they read. Since a process can read
+another's environment and files only as the same user, one part going wrong doesn't hand over the
+others' keys. `scripts/test-container-start.sh` checks this in a Debian container.
+
+The CLI installer (`install.sh`) checks each download against the site's checksum and the one
+published on GitHub (release `cli`), and refuses to install if either differs. Building from source
+needs neither.
