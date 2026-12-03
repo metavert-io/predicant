@@ -1,0 +1,34 @@
+{
+  "name": "Predicant Called It",
+  "symbol": "PBADGE",
+  "description": "Hold winning shares of a market that settled YES or NO. Claim it before you cash them in. A Predicant badge: it stays in the wallet that earned it and can't be sold or sent on.",
+  "image": "https://predicant.metavert.io/badges/called-it.png",
+  "external_url": "https://predicant.metavert.io/#/rewards",
+  "attributes": [
+    {
+      "trait_type": "Badge",
+      "value": "Called It"
+    },
+    {
+      "trait_type": "Tier",
+      "value": "None"
+    },
+    {
+      "trait_type": "Proof",
+      "value": "On-chain"
+    },
+    {
+      "trait_type": "Transferable",
+      "value": "No"
+    }
+  ],
+  "properties": {
+    "category": "image",
+    "files": [
+      {
+        "uri": "https://predicant.metavert.io/badges/called-it.png",
+        "type": "image/png"
+      }
+    ]
+  }
+}

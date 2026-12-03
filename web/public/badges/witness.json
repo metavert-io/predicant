@@ -1,0 +1,34 @@
+{
+  "name": "Predicant Witness",
+  "symbol": "PBADGE",
+  "description": "Run a registered witness that hasn't been slashed. A Predicant badge: it stays in the wallet that earned it and can't be sold or sent on.",
+  "image": "https://predicant.metavert.io/badges/witness.png",
+  "external_url": "https://predicant.metavert.io/#/rewards",
+  "attributes": [
+    {
+      "trait_type": "Badge",
+      "value": "Witness"
+    },
+    {
+      "trait_type": "Tier",
+      "value": "None"
+    },
+    {
+      "trait_type": "Proof",
+      "value": "On-chain"
+    },
+    {
+      "trait_type": "Transferable",
+      "value": "No"
+    }
+  ],
+  "properties": {
+    "category": "image",
+    "files": [
+      {
+        "uri": "https://predicant.metavert.io/badges/witness.png",
+        "type": "image/png"
+      }
+    ]
+  }
+}
