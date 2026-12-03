@@ -277,6 +277,27 @@ pub fn observation_display(m: &Market) -> Option<String> {
     }
 }
 
+/// What INVALID pays: `terms` "closing_average" (each YES token the market's
+/// YES price averaged over time up to the end of trading, each NO token the
+/// rest; see `predicant::invalid`) or "half" (markets opened before the
+/// average, and retired question markets). `price_avg` is the average so far
+/// (as of `price_avg_ts`); `yes_pays` and `no_pays` are fixed once the market
+/// settles INVALID.
+pub fn invalid_json(m: &Market) -> Value {
+    let ppm = predicant::invalid::PPM as f64;
+    let half = m.price_avg_ts == 0 || matches!(m.rule, Rule::Question { .. });
+    let settled_invalid = m.status == predicant::state::status::SETTLED && m.outcome == predicant::state::outcome::INVALID;
+    let yes_pays = if settled_invalid { Some(m.invalid_yes_ppm() as f64 / ppm) } else if half { Some(0.5) } else { None };
+    json!({
+        "terms": if half { "half" } else { "closing_average" },
+        "price_avg": if m.price_avg_ts == 0 { Value::Null } else { json!(m.price_avg_ppm as f64 / ppm) },
+        "price_avg_ts": if m.price_avg_ts == 0 { Value::Null } else { json!(m.price_avg_ts) },
+        "yes_pays": yes_pays,
+        "no_pays": yes_pays.map(|y| 1.0 - y),
+        "text": render::invalid_text(m),
+    })
+}
+
 pub fn market_view(key: &Pubkey, m: &Market, vault_balance: Option<u64>, open_batch: Option<&Batch>, slot: u64) -> Value {
     let ctx = crate::warnings::Context { vault_balance, ..Default::default() };
     market_view_with(key, m, vault_balance, open_batch, slot, &ctx)
@@ -308,6 +329,7 @@ pub fn market_view_with(
         "status": status_name(m.status),
         "outcome": outcome_name(m.outcome),
         "price_yes": crate::price_yes(m),
+        "invalid": invalid_json(m),
         "b": m.b,
         "subsidy": m.subsidy,
         "initial_price_bps": m.initial_price_bps,

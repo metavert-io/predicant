@@ -165,7 +165,8 @@ There is no admin key, no oracle committee, no vote and no resolver role.
   inside the window (`max_delay_secs` ≥ 90), and that its confidence is
   within bounds. One update may fill several readings. The poster of the
   median reading earns the keeper bounty. If a reading never arrives, the
-  market settles INVALID (every token redeems for half), but only after a
+  market settles INVALID (each token redeems for its averaged closing price;
+  see below), but only after a
   grace period, so an in-time reading can always be posted first.
 - **Qualifying a price market.** A program can't see trading volume, so before a
   price market opens, n − f of its listed witnesses (n ≥ 3f + 1) show, from a source
@@ -531,8 +532,16 @@ of proof and what each trusts.
   false claim or void a market; signed fetch times are the witness's own
   assertion. On devnet the demo witnesses are run by one operator on one
   server.
-- **INVALID pays half.** Anyone holding cheap losing tokens gains if a market
-  goes INVALID; the market page says so.
+- **INVALID pays the closing price.** Each YES token redeems for the market's
+  YES price averaged over time up to the end of trading (`invalid.rs`:
+  avg ← avg + (spot − avg) · Δt / (Δt + τ) at every batch clear, τ = 3,600 s,
+  stored as parts per million in `price_avg_ppm` / `price_avg_ts` and fixed in
+  `invalid_yes_ppm` at settlement), each NO token for the rest. Paying half,
+  as earlier versions did, let holders of cheap tokens profit from voiding a
+  market. Redemptions round down and the creator's reserve rounds up;
+  p · Y + (1 − p) · N ≤ max(Y, N), so the vault covers it at any p. Markets
+  opened before the rule (`price_avg_ts` = 0) and retired question markets
+  still pay half.
 - **Visible order flow.** Pending orders are public until their batch clears;
   someone can join the same batch and exit in the next one. Batches remove
   speed advantages, not information advantages; commit-reveal or encrypted

@@ -228,7 +228,9 @@ export function MarketPage() {
                   )}
                 </p>
                 <p className="mt-2 max-w-[46ch] text-[13px] leading-snug text-muted">
-                  Pays 1 if YES, 0 if NO, 0.50 if INVALID, so the price reflects P(YES) + ½·P(INVALID).
+                  {m.invalid?.terms === "closing_average"
+                    ? "Pays 1 if YES, 0 if NO. If INVALID, it pays about this price (averaged over the hours before trading ends), so the price reads as the chance of YES."
+                    : "Pays 1 if YES, 0 if NO, 0.50 if INVALID, so the price reflects P(YES) + ½·P(INVALID)."}
                 </p>
               </div>
               <div className="grid min-w-[220px] gap-2">

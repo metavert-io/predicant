@@ -347,6 +347,9 @@ pub fn clear_batch(ctx: Context<ClearBatch>) -> Result<()> {
     // State.
     let batch_buy_limits: u64 = ctx.accounts.batch.orders.iter().filter(|o| o.is_buy).map(|o| o.limit).sum();
     let m = &mut ctx.accounts.market;
+    // The price that held until this batch counts toward the INVALID price
+    // before the batch moves it.
+    m.update_price_avg(clock.unix_timestamp);
     m.clear_budget -= clear_reward;
     m.escrow_reserved = m.escrow_reserved.checked_sub(clear_reward).ok_or(PredicantError::Overflow)?;
     m.escrowed_buys = m.escrowed_buys.saturating_sub(batch_buy_limits);

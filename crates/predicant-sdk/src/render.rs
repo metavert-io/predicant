@@ -292,8 +292,9 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
              first update published at or after close, {gap1} seconds after and {gap2} seconds after. Each must be \
              verified on-chain by the Pyth receiver program, published no later than {delay} seconds after close, and \
              have a confidence interval no wider than {conf:.2}% of the price. Anyone may post a reading; if all three \
-             haven't been posted {grace} minutes after that window, the market settles INVALID and every YES and NO \
-             token redeems for half. Before it opened, {k} of its {n} listed witnesses \
+             haven't been posted {grace} minutes after that window, the market settles INVALID: nobody wins, each YES \
+             token redeems for the market's own YES price averaged over the hours before trading ended, and each NO \
+             token for the rest. Before it opened, {k} of its {n} listed witnesses \
              showed that the token (Solana mint {mint}) traded at least ${min} in the previous day and that its price \
              agreed with the feed to within {gap}%; the opening price is the verified Pyth reading recorded then.",
             feed = feed_name(feed_id),
@@ -394,11 +395,32 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             format!(
                 "{when_evidence} Readings must be posted within {max_age_secs} seconds of being fetched. {tolerance} \
                  {challenge_rule} If no readable evidence arrives in time (for example the site was down), the market settles \
-                 INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed \
+                 INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours \
+                 before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed \
                  witnesses' signatures. Witnesses: {list}."
             )
         }
     }
+}
+
+/// What INVALID pays in this market, in one sentence. Markets opened before
+/// the closing-price rule (and retired question markets) pay half.
+pub fn invalid_text(m: &Market) -> String {
+    use predicant::state::{outcome, status};
+    let ppm = predicant::invalid::PPM as f64;
+    if m.status == status::SETTLED && m.outcome == outcome::INVALID {
+        let y = m.invalid_yes_ppm() as f64 / ppm;
+        return format!("It settled INVALID: each YES token redeems for {y:.4} and each NO token for {:.4}.", 1.0 - y);
+    }
+    if m.price_avg_ts == 0 || matches!(m.rule, Rule::Question { .. }) {
+        return "If it settles INVALID, every YES and NO token redeems for half.".into();
+    }
+    format!(
+        "If it settles INVALID, nobody wins: each YES token redeems for the market's own YES price averaged over the \
+         hours before trading ended (a price has to hold for about an hour to count fully), and each NO token for the \
+         rest. The average so far is {:.4}.",
+        m.price_avg_ppm as f64 / ppm
+    )
 }
 
 pub fn market_title(m: &Market) -> String {

@@ -85,6 +85,12 @@ sources (space-separated).
   "status": "trading" | "observed" | "settled",
   "outcome": "none" | "yes" | "no" | "invalid",
   "price_yes": 0.62,
+  "invalid": {                 // what INVALID pays
+    "terms": "closing_average" | "half",   // half: opened before the closing-price rule, or a retired question
+    "price_avg": 0.6031, "price_avg_ts": 1795990000,   // YES price averaged up to the end of trading (τ = 1 h), so far
+    "yes_pays": null, "no_pays": null,     // fixed once settled INVALID (0.5 under "half")
+    "text": "If it settles INVALID, nobody wins: each YES token redeems for …"
+  },
   "b": 100000000, "subsidy": 69314721, "initial_price_bps": 5000,
   "fee_bps": 100, "batch_slots": 5, "challenge_slots": 600, "keeper_bounty": 2000000,
   "volume": 123000000, "trades": 14,

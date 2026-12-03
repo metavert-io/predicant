@@ -18,6 +18,7 @@ pub mod crypto;
 pub mod errors;
 pub mod events;
 pub mod instructions;
+pub mod invalid;
 pub mod lmsr;
 pub mod pyth;
 pub mod state;

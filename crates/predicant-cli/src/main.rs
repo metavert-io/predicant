@@ -1096,12 +1096,13 @@ async fn main() -> Result<()> {
             c.out(
                 || {
                     let mut s = format!(
-                        "{}\nYES {:.1}%   status {}   outcome {}\n\n{}\n\nCloses {} ({}).",
+                        "{}\nYES {:.1}%   status {}   outcome {}\n\n{} {}\n\nCloses {} ({}).",
                         render::market_title(&m),
                         predicant_sdk::price_yes(&m) * 100.0,
                         status_name(m.status),
                         outcome_name(m.outcome),
                         render::rule_text(&m.rule, m.close_ts),
+                        render::invalid_text(&m),
                         render::fmt_time(m.close_ts),
                         if now >= m.close_ts { "closed".to_string() } else { format!("in {} s", m.close_ts - now) }
                     );

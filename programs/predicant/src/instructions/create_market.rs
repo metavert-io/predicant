@@ -426,6 +426,9 @@ pub fn open_handler(ctx: Context<OpenMarket>) -> Result<()> {
     m.escrow_reserved = bounty;
     m.vault_tracked = subsidy;
     m.opened = true;
+    // The INVALID price starts at the opening price (see `invalid`).
+    m.price_avg_ppm = crate::invalid::spot_ppm(&m.lmsr());
+    m.price_avg_ts = now;
     Ok(())
 }
 

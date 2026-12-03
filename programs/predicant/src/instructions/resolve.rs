@@ -279,7 +279,7 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
     } else {
         match &m.rule {
             // No readable evidence either way by the end of the grace period
-            // (e.g. the source was down): nobody decides; every token pays half.
+            // (e.g. the source was down): nobody decides; INVALID.
             Rule::WebProof { grace_secs, .. } => {
                 require!(clock.unix_timestamp > m.close_ts + *grace_secs as i64, PredicantError::NothingToSettle);
                 (outcome::INVALID, settler)
@@ -299,6 +299,17 @@ pub fn settle(ctx: Context<Settle>) -> Result<()> {
     m.status = status::SETTLED;
     m.outcome = result;
     m.settled_slot = clock.slot;
+    if result == outcome::INVALID {
+        // Each YES token pays the market's time-averaged price up to the end
+        // of trading, each NO token the rest (see `invalid`); retired question
+        // markets and markets that predate the average pay half.
+        m.update_price_avg(clock.unix_timestamp);
+        m.invalid_yes_ppm = if matches!(m.rule, Rule::Question { .. }) || m.price_avg_ts == 0 {
+            crate::invalid::HALF_PPM
+        } else {
+            m.price_avg_ppm
+        };
+    }
     let value = m.obs_value;
 
     let m = &ctx.accounts.market;
@@ -353,7 +364,9 @@ pub struct Redeem<'info> {
 }
 
 /// Burn outcome tokens after settlement: a winning token pays 1 unit of
-/// collateral, a losing one nothing, and every token pays half if INVALID.
+/// collateral, a losing one nothing. After INVALID a YES token pays the
+/// market's averaged closing price and a NO token the rest (see `invalid`),
+/// rounded down.
 pub fn redeem(ctx: Context<Redeem>, yes: u64, no: u64) -> Result<()> {
     let m = &ctx.accounts.market;
     require!(m.status == status::SETTLED, PredicantError::NotSettled);
@@ -361,7 +374,7 @@ pub fn redeem(ctx: Context<Redeem>, yes: u64, no: u64) -> Result<()> {
     let paid = match m.outcome {
         outcome::YES => yes,
         outcome::NO => no,
-        outcome::INVALID => ((yes as u128 + no as u128) / 2) as u64,
+        outcome::INVALID => crate::invalid::payout(yes, no, m.invalid_yes_ppm()),
         _ => return err!(PredicantError::NotSettled),
     };
     let bump = [m.bump];
@@ -445,7 +458,8 @@ pub fn creator_withdraw(ctx: Context<CreatorWithdraw>) -> Result<()> {
         let liability = match m.outcome {
             outcome::YES => yes,
             outcome::NO => no,
-            _ => (yes + no).div_ceil(2),
+            // Rounded up, so redemptions (rounded down) can't leave the vault short.
+            _ => crate::invalid::liability(yes, no, m.invalid_yes_ppm()),
         };
         residual = (ctx.accounts.vault.amount as u128).saturating_sub(liability) as u64;
     }

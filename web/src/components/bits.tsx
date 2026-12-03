@@ -92,7 +92,8 @@ export function closesLine(m: MarketView): string {
 
 /**
  * The YES market price over time (one point per cleared batch). It is a
- * price, not a probability: INVALID pays 0.50 per token. A single series, so
+ * price, not a probability (INVALID pays tokens their averaged closing price,
+ * or 0.50 in markets opened before that rule). A single series, so
  * no legend; the last value is labelled at the end of the line.
  */
 export function PriceChart({ points, current, height = 220 }: { points: HistoryPoint[]; current: number; height?: number }) {

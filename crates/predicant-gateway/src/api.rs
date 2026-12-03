@@ -425,7 +425,7 @@ pub async fn positions(State(st): State<Shared>, Path(owner): Path<String>) -> R
             match m.outcome {
                 outcome::YES => yes,
                 outcome::NO => no,
-                _ => (yes + no) / 2,
+                _ => predicant::invalid::payout(yes, no, m.invalid_yes_ppm()),
             }
         } else {
             0
@@ -1324,7 +1324,7 @@ pub async fn tx_redeem(State(st): State<Shared>, Json(b): Json<RedeemBody>) -> R
     let paid = match m.outcome {
         outcome::YES => yes,
         outcome::NO => no,
-        outcome::INVALID => (yes + no) / 2,
+        outcome::INVALID => predicant::invalid::payout(yes, no, m.invalid_yes_ppm()),
         _ => return Err(bad("market is not settled")),
     };
     let k = MarketKeys::from_market(mk, &m);

@@ -46,6 +46,14 @@
         "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "fee_bps": 200,
         "initial_price_bps": 5000,
+        "invalid": {
+          "no_pays": 0.5,
+          "price_avg": null,
+          "price_avg_ts": null,
+          "terms": "half",
+          "text": "If it settles INVALID, every YES and NO token redeems for half.",
+          "yes_pays": 0.5
+        },
         "keeper_bounty": 0,
         "max_vault": null,
         "next_batch_id": 0,
@@ -149,7 +157,7 @@
         },
         "rule_kind": "web_proof",
         "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-03 18:21:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-03 18:21:40 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
-        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
+        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
@@ -242,6 +250,14 @@
         "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "fee_bps": 200,
         "initial_price_bps": 5000,
+        "invalid": {
+          "no_pays": 0.5,
+          "price_avg": null,
+          "price_avg_ts": null,
+          "terms": "half",
+          "text": "If it settles INVALID, every YES and NO token redeems for half.",
+          "yes_pays": 0.5
+        },
         "keeper_bounty": 0,
         "max_vault": null,
         "next_batch_id": 0,
@@ -345,7 +361,7 @@
         },
         "rule_kind": "web_proof",
         "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-03 18:21:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-03 18:21:40 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
-        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
+        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
@@ -409,7 +425,7 @@
         {
           "code": "one_controller_can_void",
           "severity": "caution",
-          "text": "2 of the 4 witnesses share one operator or one server. That is enough to void the market (every token then pays half) or stall it, though not to choose the outcome."
+          "text": "2 of the 4 witnesses share one operator or one server. That is enough to void the market (INVALID: nobody wins) or stall it, though not to choose the outcome."
         },
         {
           "code": "witness_unregistered",
@@ -438,6 +454,14 @@
         "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "fee_bps": 200,
         "initial_price_bps": 5000,
+        "invalid": {
+          "no_pays": 0.5,
+          "price_avg": null,
+          "price_avg_ts": null,
+          "terms": "half",
+          "text": "If it settles INVALID, every YES and NO token redeems for half.",
+          "yes_pays": 0.5
+        },
         "keeper_bounty": 0,
         "max_vault": null,
         "next_batch_id": 0,
@@ -541,7 +565,7 @@
         },
         "rule_kind": "web_proof",
         "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-03 18:21:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-03 18:21:40 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
-        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
+        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-03 18:21:40 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
@@ -595,7 +619,7 @@
         {
           "code": "no_fault_tolerance",
           "severity": "serious",
-          "text": "All 3 listed witnesses have to sign, so there is no room for a faulty one: any single witness can stall the market or void it (every token then pays half)."
+          "text": "All 3 listed witnesses have to sign, so there is no room for a faulty one: any single witness can stall the market or void it (INVALID: nobody wins)."
         },
         {
           "code": "text_check",
@@ -620,7 +644,7 @@
         {
           "code": "short_grace",
           "severity": "info",
-          "text": "If the page can't be read for 30 minutes after close, the market settles INVALID and every token pays half."
+          "text": "If the page can't be read for 30 minutes after close, the market settles INVALID and nobody wins."
         }
       ],
       "market": {
@@ -639,6 +663,14 @@
         "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "fee_bps": 200,
         "initial_price_bps": 5000,
+        "invalid": {
+          "no_pays": 0.5,
+          "price_avg": null,
+          "price_avg_ts": null,
+          "terms": "half",
+          "text": "If it settles INVALID, every YES and NO token redeems for half.",
+          "yes_pays": 0.5
+        },
         "keeper_bounty": 0,
         "max_vault": null,
         "next_batch_id": 0,
@@ -708,7 +740,7 @@
         },
         "rule_kind": "web_proof",
         "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and lowercase(visible_text(body)) contains \"Box score\"\ncheck       lowercase(visible_text(body)) contains \"W\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and lowercase(visible_text(body)) contains \"Box score\"\ncheck       lowercase(visible_text(body)) contains \"W\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 3, tolerates f = 0 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\nfreshness   posted_at - fetched_at <= 300s\nmode        before_deadline\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings), fetched in [2027-01-02 14:26:40 UTC, 2027-01-03 18:13:20 UTC)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings), fetched >= 2027-01-03 18:13:20 UTC,\n            posted in [close + 300s, close + 1800s]\nchallenge   against YES: none (its readings show the check held at that moment)\n            against NO:  >= 1 (f + 1) witnesses sign check == true on any listed source,\n            fetched in [2027-01-02 14:26:40 UTC, 2027-01-03 18:13:20 UTC), during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 1800s",
-        "rule_text": "YES if 3 of these 3 registered witnesses sign that, before 2027-01-03 18:13:20 UTC, fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count; (2) https://scores.example.net/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count. NO if 3 sign that it did not, on each of these 2 sources, fetched after 2027-01-03 18:13:20 UTC and posted within 30 minutes of it. Readings must be posted within 300 seconds of being fetched. Every listed witness must sign, so the market trusts all 3 of them; any one dissenting reading voids it. A YES claim can't be challenged: its readings already show the check held at that moment, and a later or different reading can't undo that. Against a NO claim, 1 listed witnesses who saw the check hold on any listed source before 2027-01-03 18:13:20 UTC settle the market INVALID during the challenge window; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303.",
+        "rule_text": "YES if 3 of these 3 registered witnesses sign that, before 2027-01-03 18:13:20 UTC, fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count; (2) https://scores.example.net/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"W\" (ignoring case); a page without \"Box score\" on it doesn't count. NO if 3 sign that it did not, on each of these 2 sources, fetched after 2027-01-03 18:13:20 UTC and posted within 30 minutes of it. Readings must be posted within 300 seconds of being fetched. Every listed witness must sign, so the market trusts all 3 of them; any one dissenting reading voids it. A YES claim can't be challenged: its readings already show the check held at that moment, and a later or different reading can't undo that. Against a NO claim, 1 listed witnesses who saw the check hold on any listed source before 2027-01-03 18:13:20 UTC settle the market INVALID during the challenge window; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
@@ -765,6 +797,14 @@
         "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "fee_bps": 200,
         "initial_price_bps": 5000,
+        "invalid": {
+          "no_pays": 0.5,
+          "price_avg": null,
+          "price_avg_ts": null,
+          "terms": "half",
+          "text": "If it settles INVALID, every YES and NO token redeems for half.",
+          "yes_pays": 0.5
+        },
         "keeper_bounty": 0,
         "max_vault": null,
         "next_batch_id": 0,
@@ -832,7 +872,7 @@
         },
         "rule_kind": "web_proof",
         "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and nfc(visible_text(body)) contains \"FINAL\"\ncheck       nfc(visible_text(body)) contains \"Final score\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and nfc(visible_text(body)) contains \"FINAL\"\ncheck       nfc(visible_text(body)) contains \"Final score\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 1, tolerates f = 0 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 1 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 1 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-02 14:26:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 1 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-02 14:26:40 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
-        "rule_text": "This market reads a final record. YES if 1 of these 1 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count; (2) https://scores.example.net/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count; NO if 1 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings must be posted within 300 seconds of being fetched. Every listed witness must sign, so the market trusts all 1 of them; any one dissenting reading voids it. During the challenge window, 1 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101.",
+        "rule_text": "This market reads a final record. YES if 1 of these 1 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count; (2) https://scores.example.net/game/1, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"Final score\" (case-sensitive); a page without \"FINAL\" on it doesn't count; NO if 1 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings must be posted within 300 seconds of being fetched. Every listed witness must sign, so the market trusts all 1 of them; any one dissenting reading voids it. During the challenge window, 1 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
@@ -890,6 +930,14 @@
         "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "fee_bps": 200,
         "initial_price_bps": 5000,
+        "invalid": {
+          "no_pays": 0.5,
+          "price_avg": null,
+          "price_avg_ts": null,
+          "terms": "half",
+          "text": "If it settles INVALID, every YES and NO token redeems for half.",
+          "yes_pays": 0.5
+        },
         "keeper_bounty": 0,
         "max_vault": null,
         "next_batch_id": 0,
@@ -993,7 +1041,7 @@
         },
         "rule_kind": "web_proof",
         "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.example.org/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\nsource 2    GET https://scores.example.net/game/1  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/status\") == \"Final\"\ncheck       json_pointer(\"/winner\") == \"BOS\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x0101010101010101010101010101010101010101\n              0x0202020202020202020202020202020202020202\n              0x0303030303030303030303030303030303030303\n              0x0404040404040404040404040404040404040404\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-02 14:26:40 UTC, posted by close + 86400s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-02 14:26:40 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 86400s",
-        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
+        "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.example.org/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); (2) https://scores.example.net/game/1, where the response is strict JSON and the value at /winner is exactly \"BOS\" (the page only counts once the value at /status is \"Final\"); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 1 day after 2027-01-03 18:13:20 UTC; the first reading posted stops trading. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x0101010101010101010101010101010101010101, 0x0202020202020202020202020202020202020202, 0x0303030303030303030303030303030303030303, 0x0404040404040404040404040404040404040404.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
@@ -1096,6 +1144,14 @@
         "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "fee_bps": 600,
         "initial_price_bps": 5000,
+        "invalid": {
+          "no_pays": 0.5,
+          "price_avg": null,
+          "price_avg_ts": null,
+          "terms": "half",
+          "text": "If it settles INVALID, every YES and NO token redeems for half.",
+          "yes_pays": 0.5
+        },
         "keeper_bounty": 0,
         "max_vault": null,
         "next_batch_id": 0,
@@ -1144,7 +1200,7 @@
         },
         "rule_kind": "pyth_price",
         "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        So11111111111111111111111111111111111111112\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2027-01-03 18:13:20 UTC\n            and publish_time <= close + 3600s, verified by the Pyth receiver\n            conf <= 2.50% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 80.00\nINVALID     if no valid reading is posted by close + 3600s + 600s",
-        "rule_text": "YES if the SOL/USD price is at or above 80.00 at 2027-01-03 18:13:20 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 3600 seconds after close, and have a confidence interval no wider than 2.50% of the price. Anyone may post a reading; if all three haven't been posted 10 minutes after that window, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+        "rule_text": "YES if the SOL/USD price is at or above 80.00 at 2027-01-03 18:13:20 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 3600 seconds after close, and have a confidence interval no wider than 2.50% of the price. Anyone may post a reading; if all three haven't been posted 10 minutes after that window, the market settles INVALID: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
@@ -1191,6 +1247,14 @@
         "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "fee_bps": 200,
         "initial_price_bps": 5000,
+        "invalid": {
+          "no_pays": 0.5,
+          "price_avg": null,
+          "price_avg_ts": null,
+          "terms": "half",
+          "text": "If it settles INVALID, every YES and NO token redeems for half.",
+          "yes_pays": 0.5
+        },
         "keeper_bounty": 0,
         "max_vault": null,
         "next_batch_id": 0,
@@ -1239,7 +1303,7 @@
         },
         "rule_kind": "pyth_price",
         "rule_symbolic": "rule        pyth_price\nfeed        abababababababababababababababababababababababababababababababab\nmint        So11111111111111111111111111111111111111112\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2027-01-03 18:13:20 UTC\n            and publish_time <= close + 60s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 80.00\nINVALID     if no valid reading is posted by close + 60s + 600s",
-        "rule_text": "YES if the Pyth feed abababababab… price is at or above 80.00 at 2027-01-03 18:13:20 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 60 seconds after close, and have a confidence interval no wider than 1.00% of the price. Anyone may post a reading; if all three haven't been posted 10 minutes after that window, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+        "rule_text": "YES if the Pyth feed abababababab… price is at or above 80.00 at 2027-01-03 18:13:20 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 60 seconds after close, and have a confidence interval no wider than 1.00% of the price. Anyone may post a reading; if all three haven't been posted 10 minutes after that window, the market settles INVALID: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
@@ -1281,6 +1345,14 @@
         "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "fee_bps": 200,
         "initial_price_bps": 5000,
+        "invalid": {
+          "no_pays": 0.5,
+          "price_avg": null,
+          "price_avg_ts": null,
+          "terms": "half",
+          "text": "If it settles INVALID, every YES and NO token redeems for half.",
+          "yes_pays": 0.5
+        },
         "keeper_bounty": 0,
         "max_vault": null,
         "next_batch_id": 0,
@@ -1329,7 +1401,7 @@
         },
         "rule_kind": "pyth_price",
         "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        So11111111111111111111111111111111111111112\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2027-01-03 18:13:20 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 0.50% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 80.00\nINVALID     if no valid reading is posted by close + 120s + 600s",
-        "rule_text": "YES if the SOL/USD price is at or above 80.00 at 2027-01-03 18:13:20 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 0.50% of the price. Anyone may post a reading; if all three haven't been posted 10 minutes after that window, the market settles INVALID and every YES and NO token redeems for half. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+        "rule_text": "YES if the SOL/USD price is at or above 80.00 at 2027-01-03 18:13:20 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 0.50% of the price. Anyone may post a reading; if all three haven't been posted 10 minutes after that window, the market settles INVALID: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
         "slot": 1,
         "status": "trading",
         "subsidy": 69314718,
@@ -1371,6 +1443,14 @@
         "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "fee_bps": 200,
         "initial_price_bps": 5000,
+        "invalid": {
+          "no_pays": 0.5,
+          "price_avg": null,
+          "price_avg_ts": null,
+          "terms": "half",
+          "text": "If it settles INVALID, every YES and NO token redeems for half.",
+          "yes_pays": 0.5
+        },
         "keeper_bounty": 0,
         "max_vault": null,
         "next_batch_id": 0,
@@ -1436,6 +1516,14 @@
         "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "fee_bps": 200,
         "initial_price_bps": 5000,
+        "invalid": {
+          "no_pays": 0.5,
+          "price_avg": null,
+          "price_avg_ts": null,
+          "terms": "half",
+          "text": "If it settles INVALID, every YES and NO token redeems for half.",
+          "yes_pays": 0.5
+        },
         "keeper_bounty": 0,
         "max_vault": null,
         "next_batch_id": 0,
@@ -1501,6 +1589,14 @@
         "event_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "fee_bps": 200,
         "initial_price_bps": 5000,
+        "invalid": {
+          "no_pays": 0.5,
+          "price_avg": null,
+          "price_avg_ts": null,
+          "terms": "half",
+          "text": "If it settles INVALID, every YES and NO token redeems for half.",
+          "yes_pays": 0.5
+        },
         "keeper_bounty": 0,
         "max_vault": null,
         "next_batch_id": 0,

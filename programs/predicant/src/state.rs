@@ -69,7 +69,8 @@ pub enum Rule {
     /// update published at or after close (`test`). Readings whose confidence
     /// interval is wider than `max_conf_bps` of the price are refused; with no
     /// acceptable reading within `max_delay_secs` after close the market
-    /// settles INVALID and every token redeems for half.
+    /// settles INVALID (each token pays what the market said it was worth;
+    /// see `invalid`).
     ///
     /// Before it opens, the listed witnesses (n ≥ 3f + 1; `threshold` = n − f
     /// readings) must show that the mint trades at least
@@ -750,6 +751,14 @@ pub struct Market {
     /// own instructions (opening subsidy, cleared batches, complete sets), so
     /// a transfer straight into the vault can't use up the vault cap.
     pub vault_tracked: u64,
+    /// The YES price averaged over time up to the end of trading (parts per
+    /// million; see `invalid`), and the moment it was last brought up to date.
+    /// 0 = a market opened before the average existed: INVALID pays half.
+    pub price_avg_ppm: u32,
+    pub price_avg_ts: i64,
+    /// Settled INVALID: what each YES token pays (parts per million; each NO
+    /// token pays the rest). Read through `invalid_yes_ppm()`.
+    pub invalid_yes_ppm: u32,
 }
 
 impl Market {
@@ -757,6 +766,28 @@ impl Market {
 
     pub fn signer_seeds<'a>(&'a self, bump: &'a [u8; 1]) -> [&'a [u8]; 4] {
         [Self::SEED, self.event_id.as_ref(), self.creator.as_ref(), bump]
+    }
+
+    /// What each YES token pays after INVALID, in parts per million (each NO
+    /// token pays the rest): the time-averaged closing price, or half for
+    /// markets that predate the average.
+    pub fn invalid_yes_ppm(&self) -> u32 {
+        if self.price_avg_ts == 0 { crate::invalid::HALF_PPM } else { self.invalid_yes_ppm.min(crate::invalid::PPM) }
+    }
+
+    /// Fold the price that held since the last update into the average, up to
+    /// `now` or the end of trading, whichever is earlier. Call before the
+    /// price changes. Does nothing for markets that predate the average.
+    pub fn update_price_avg(&mut self, now: i64) {
+        if self.price_avg_ts == 0 {
+            return;
+        }
+        let until = now.min(self.trading_end());
+        if until > self.price_avg_ts {
+            let spot = crate::invalid::spot_ppm(&self.lmsr());
+            self.price_avg_ppm = crate::invalid::advance(self.price_avg_ppm, spot, until - self.price_avg_ts);
+            self.price_avg_ts = until;
+        }
     }
 
     pub fn lmsr(&self) -> crate::lmsr::State {

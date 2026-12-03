@@ -6,6 +6,7 @@ import { cents, duration, fmtScaled, parseAmount, relative, shares as fmtShares,
 import { priceTestWords, testOf } from "../lib/price";
 import { CMP_WORDS, feedName, sourceLine, tokenAmount, webRule } from "../lib/render";
 import type { MarketView, PortfolioView } from "../lib/types";
+import { invalidPaysWords } from "../lib/invalid";
 import { agreementLine, challengeWhen, evidenceBySource, evidenceComplete, fmtDuration, ruleSources, sourcesNeeded } from "../lib/webproof";
 import { ExplorerLink, Hint, SlotCountdown } from "./bits";
 import { FinalityTimer, useTx } from "./tx";
@@ -151,7 +152,7 @@ export function HowItSettles({ m }: { m: MarketView }) {
               : m.rule_kind === "question"
                 ? "Always: a retired question market settles INVALID."
                 : "Token readings never fail, so this market always settles YES or NO."}{" "}
-          INVALID pays every YES and NO token half a {CASH}.
+          {m.invalid?.text ?? "If it settles INVALID, every YES and NO token redeems for half."}
         </Row>
         <Row k="Keys">
           No one holds a key that changes the outcome or overrides the rule. The rule was fixed when the market was created and is hashed into its event id; the program has no
@@ -215,7 +216,7 @@ function WebSettle({ m, onDone }: { m: MarketView; onDone: () => void }) {
         <p className="mt-1 text-[20px]">{canInvalid ? "No evidence arrived" : "Waiting for witness evidence"}</p>
         <p className="mt-2 text-soft">
           {canInvalid ? (
-            "Nobody posted readable evidence in time. Anyone can settle the market INVALID: every token pays half."
+            `Nobody posted readable evidence in time. Anyone can settle the market INVALID: ${invalidPaysWords(m)}.`
           ) : (
             <>
               Keepers ask the listed witnesses and post their signed readings. Evidence can be posted for <TsCountdown until={grace} />; after that the market settles INVALID.
@@ -239,7 +240,7 @@ function WebSettle({ m, onDone }: { m: MarketView; onDone: () => void }) {
         </p>
         <p className="mt-2 text-soft">
           {late ? (
-            "Not enough sources showed the claim before the evidence deadline. Anyone can settle the market INVALID: every token pays half."
+            `Not enough sources showed the claim before the evidence deadline. Anyone can settle the market INVALID: ${invalidPaysWords(m)}.`
           ) : (
             <>
               Trading has stopped. {need - shown} more source{need - shown === 1 ? "" : "s"} must show it within <TsCountdown until={grace} />; the challenge window starts then. If

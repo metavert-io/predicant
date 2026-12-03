@@ -288,6 +288,20 @@ export interface ExplainerView {
   available: boolean;
 }
 
+/** What INVALID pays (SDK view::invalid_json). */
+export interface InvalidTerms {
+  /** "closing_average": each YES token pays the market's YES price averaged up to the end of trading, each NO token the rest; "half": every token pays 0.5 (markets opened before that rule, retired questions). */
+  terms: "closing_average" | "half";
+  /** The average so far (as of price_avg_ts); null under "half". */
+  price_avg: number | null;
+  price_avg_ts: number | null;
+  /** Fixed once the market settles INVALID (always 0.5 under "half"). */
+  yes_pays: number | null;
+  no_pays: number | null;
+  /** One plain sentence. */
+  text: string;
+}
+
 export interface MarketView {
   address: string;
   event_id: string;
@@ -301,6 +315,8 @@ export interface MarketView {
   close_ts: number;
   /** The last moment an order is accepted (program: Market::trading_end); absent from older gateways. */
   trading_end?: number;
+  /** What INVALID pays; absent from older gateways (then half). */
+  invalid?: InvalidTerms;
   created_ts: number;
   status: MarketStatus;
   outcome: Outcome;

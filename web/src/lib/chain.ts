@@ -5,6 +5,7 @@
  * every transaction client-side with the Anchor program client.
  */
 import { Program } from "@anchor-lang/core";
+import { invalidTerms, redeemable as redeemableAmount } from "./invalid";
 // bn.js directly: under Node (the agent tool) the CommonJS build of @anchor-lang/core does not expose BN as a named export.
 import BN from "bn.js";
 import {
@@ -332,6 +333,14 @@ export class ChainSource implements DataSource {
       status,
       outcome: OUTCOME_NAMES[m.outcome] ?? "none",
       price_yes: priceYes({ qYes, qNo, b }),
+      invalid: invalidTerms({
+        status,
+        outcome: OUTCOME_NAMES[m.outcome] ?? "none",
+        rule_kind: kind,
+        price_avg_ppm: Number(m.priceAvgPpm ?? 0),
+        price_avg_ts: n(m.priceAvgTs ?? 0),
+        invalid_yes_ppm: Number(m.invalidYesPpm ?? 0),
+      }),
       q_yes: s(m.qYes),
       q_no: s(m.qNo),
       b,
@@ -645,8 +654,7 @@ export class ChainSource implements DataSource {
     for (const m of markets) {
       const h = held.get(m.address);
       if (!h || (!h.yes && !h.no)) continue;
-      const redeemable =
-        m.status !== "settled" ? 0 : m.outcome === "yes" ? h.yes : m.outcome === "no" ? h.no : m.outcome === "invalid" ? Math.floor((h.yes + h.no) / 2) : 0;
+      const redeemable = redeemableAmount(m, h.yes, h.no);
       positions.push({ market: m.address, title: headline(m), yes: h.yes, no: h.no, status: m.status, outcome: m.outcome, redeemable });
     }
     let usdc = 0;

@@ -71,8 +71,9 @@ export function ruleText(kind: RuleKind, rule: RuleView, closeTs: number): strin
         `first update published at or after close, ${PRICE_SPACING_SECS} seconds after and ${2 * PRICE_SPACING_SECS} seconds after. Each must be ` +
         `verified on-chain by the Pyth receiver program, published no later than ${rule.max_delay_secs} seconds after close, and ` +
         `have a confidence interval no wider than ${bpsPercent(Number(rule.max_conf_bps))}% of the price. Anyone may post a reading; if all three ` +
-        `haven't been posted ${INVALID_GRACE_SECS / 60} minutes after that window, the market settles INVALID and every YES and NO ` +
-        `token redeems for half. Before it opened, ${p.threshold} of its ${(p.witnesses ?? []).length} listed witnesses ` +
+        `haven't been posted ${INVALID_GRACE_SECS / 60} minutes after that window, the market settles INVALID: nobody wins, each YES ` +
+        `token redeems for the market's own YES price averaged over the hours before trading ended, and each NO ` +
+        `token for the rest. Before it opened, ${p.threshold} of its ${(p.witnesses ?? []).length} listed witnesses ` +
         `showed that the token (Solana mint ${p.mint}) traded at least $${MIN_DAILY_VOLUME_USD} in the previous day and that its price ` +
         `agreed with the feed to within ${MAX_PRICE_GAP_BPS / 100}%; the opening price is the verified Pyth reading recorded then.`
       );

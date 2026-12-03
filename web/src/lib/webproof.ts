@@ -266,7 +266,8 @@ export function webRuleText(r: WebRuleFields, closeTs: number): string {
   return (
     `${evidence} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} ${challengeRule} ` +
     `If no readable evidence arrives in time (for example the site was down), the market ` +
-    `settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: ${list}.`
+    `settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours ` +
+    `before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: ${list}.`
   );
 }
 

@@ -3954,6 +3954,27 @@ export type Predicant = {
               "a transfer straight into the vault can't use up the vault cap."
             ],
             "type": "u64"
+          },
+          {
+            "name": "priceAvgPpm",
+            "docs": [
+              "The YES price averaged over time up to the end of trading (parts per",
+              "million; see `invalid`), and the moment it was last brought up to date.",
+              "0 = a market opened before the average existed: INVALID pays half."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "priceAvgTs",
+            "type": "i64"
+          },
+          {
+            "name": "invalidYesPpm",
+            "docs": [
+              "Settled INVALID: what each YES token pays (parts per million; each NO",
+              "token pays the rest). Read through `invalid_yes_ppm()`."
+            ],
+            "type": "u32"
           }
         ]
       }

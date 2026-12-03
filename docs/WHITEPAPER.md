@@ -17,7 +17,7 @@ Predicant is a decentralized prediction-market protocol on Solana built around a
 
 Prices come from Hanson's logarithmic market scoring rule, cleared in frequent batches at a single price per batch, so once your order is in a batch, arriving first buys you nothing. Outcomes come from two kinds of evidence. Price markets settle on the median of three verified Pyth readings taken over the minute after close—whether a price ends above a level, inside a range, or a set percentage away from where it opened—and only tokens the program pairs with their feed, and that trade at least $50 million a day, qualify. Everything else settles on an agreement of public sources the market lists—up to three, each with its own check—read and signed by a panel of n staked witnesses that tolerates f faulty members (n ≥ 3f + 1). People don't decide what happened; an agreement of verifiable online sources does. Each market pays out in a token its creator chooses; the reference app uses USDC.
 
-When the evidence is missing or in doubt, the market settles INVALID and every token redeems for half, rather than letting anyone pick an answer. No key can override a market, and there is no protocol wallet, fee switch or pause. The devnet program itself can still be upgraded until it has been reviewed, and section 8 says what that means. The program, SDK, CLI, gateway and web app are open source and running on Solana devnet.
+When the evidence is missing or in doubt, the market settles INVALID, rather than letting anyone pick an answer, and each token redeems for what the market said it was worth when trading ended. No key can override a market, and there is no protocol wallet, fee switch or pause. The devnet program itself can still be upgraded until it has been reviewed, and section 8 says what that means. The program, SDK, CLI, gateway and web app are open source and running on Solana devnet.
 
 ## 1. Who decides what happened?
 
@@ -47,7 +47,7 @@ That's the core idea of this paper. Instead of hiding trust inside a decider, Pr
 
 To be precise about what zero-trust settlement is not: it is not "trustless." A web-proof market still trusts that its sources publish the truth (and that they really are independent of each other) and that no more than f of its witnesses are faulty. A price market still trusts Pyth's publishers. What changes is that those assumptions are written into the market, visible to you before you trade, and enforced by code rather than by somebody's judgment after the fact.
 
-![Two columns. Left, a decider settles it: the event happens, someone decides (a token vote, an admin key or a committee), shares pay 1 or 0. Right, zero-trust settlement: the event happens, public sources named in the rule show it, witnesses fetch and sign (n ≥ 3f + 1, any f may lie), the program checks every signature, threshold and time, and shares pay 1, 0 or 0.5.](figures/fig-trust.svg)
+![Two columns. Left, a decider settles it: the event happens, someone decides (a token vote, an admin key or a committee), shares pay 1 or 0. Right, zero-trust settlement: the event happens, public sources named in the rule show it, witnesses fetch and sign (n ≥ 3f + 1, any f may lie), the program checks every signature, threshold and time, and shares pay 1, 0 or their closing price.](figures/fig-trust.svg)
 *Figure 1. Where the trust sits. A decider is one point of control over the money; zero-trust settlement spreads it across declared sources and witnesses, and lets the program check the rest.*
 
 In this paper, I will cover:
@@ -76,7 +76,7 @@ Continuous trading rewards speed. Budish, Cramton and Shim argued that clearing 
 
 ### Settlement elsewhere
 
-Most decentralized prediction markets settle through some form of vote or bond. Augur pioneered reporter staking with escalating dispute bonds, plus an INVALID outcome that pays equal value to every outcome token [12]; Predicant borrows that INVALID payout. Polymarket settles through UMA's optimistic oracle, where a proposed answer stands unless someone disputes it and disputes go to a vote of UMA token holders. Other markets settle automatically from a price oracle such as Chainlink or Pyth, which works well for prices and not at all for anything else.
+Most decentralized prediction markets settle through some form of vote or bond. Augur pioneered reporter staking with escalating dispute bonds, plus an INVALID outcome that pays equal value to every outcome token [12]; Predicant borrows the INVALID outcome, but pays each token its closing price (section 4.9). Polymarket settles through UMA's optimistic oracle, where a proposed answer stands unless someone disputes it and disputes go to a vote of UMA token holders. Other markets settle automatically from a price oracle such as Chainlink or Pyth, which works well for prices and not at all for anything else.
 
 A recent paper by Liu and colleagues formalizes stake-backed settlement with escalation to a second tier that can identify and slash incorrect votes [22]. All of these either trust a decider at some level or stop at price data. Predicant tries to cover web data too, without a decider at any level.
 
@@ -225,14 +225,20 @@ Then the answer follows from which market the creator wrote. If the publication 
 
 There's a cost to this, and I want to be upfront about it. A check reads what a page shows; it can't read a filing the way a lawyer would, so it can confirm that a filing of a certain kind appeared, but not what its prose says about when the sale happened. A creator has to choose a record with something a machine can check, such as a form type on a filing list or a date in a structured field, and some questions won't have one. For those, Predicant's answer is INVALID rather than an argument.
 
-### 4.9 What INVALID does to a price
+### 4.9 What INVALID pays
 
-INVALID pays 0.5 for every YES and every NO token. Augur did the same [12], and it preserves the value of a complete set. It also changes what a price means.
+When a market settles INVALID, nobody wins. Each YES token redeems for the market's own YES price, averaged over the hours before trading ended, and each NO token for the rest, so a complete set still redeems for exactly 1.
 
-If YES, NO and INVALID are the possible settlements, a YES token is worth P(YES) + ½ · P(INVALID), not P(YES). A market price therefore isn't the probability of the event, or even of a YES settlement, so the app labels it a market price and spells out the INVALID payout under it. It also means that anyone holding cheap losing tokens gains if a market goes INVALID—and the market page says that too.
+The first version paid 0.5 for every token, as Augur does [12]. That turned out to be a bribe. At 95% YES a NO token costs 0.05 and paid 0.50 on INVALID, so anyone who could stall two witnesses, or knock a source offline, made ten times their money on cheap tokens. Paying the closing price takes that away: holders get back about what their position was worth when trading ended, and forcing INVALID earns nothing.
 
-![A bar split into P(YES) 0.60, P(INVALID) 0.10 and P(NO) 0.30. A bracket covers all of YES and half of INVALID: a YES token is worth 0.60 + 0.05 = 0.65.](figures/fig-invalid.svg)
-*Figure 8. Why a price isn't a probability here. A YES token collects half of the INVALID case, so it trades above the chance of YES alone.*
+The price is a time average for the same reason. Each batch folds in the price that held since the one before, weighted by how long it held, with a one-hour time constant, so a price has to hold for about an hour to count fully and a spike in the last batch moves the average by a few seconds' worth. Only time before the end of trading counts. Markets opened before this rule keep paying half, so nobody's terms changed mid-market.
+
+It also changes what a price means, for the better. If INVALID pays about the price p, a YES token is worth P(YES) + p · P(INVALID). Setting that equal to p gives p = P(YES) ÷ (1 − P(INVALID)): the chance of YES if the market resolves at all. The app still labels it a market price and spells out the INVALID payout under it.
+
+Solvency doesn't change either. With Y YES and N NO tokens outstanding, p · Y + (1 − p) · N is never more than the larger of the two, which the vault already has to hold for a YES or NO result.
+
+![A bar split into P(YES) 0.60, P(INVALID) 0.10 and P(NO) 0.30. A bracket covers all of YES and two thirds of INVALID: when INVALID pays the price itself, a YES token is worth 0.60 ÷ 0.90 ≈ 0.667, the chance of YES if the market resolves.](figures/fig-invalid.svg)
+*Figure 8. What a price means here. INVALID pays each token about its closing price, so a YES price settles at the chance of YES if the market resolves.*
 
 ## 5. Security and economic analysis
 
@@ -265,7 +271,7 @@ More than f colluding witnesses can post a false claim or void a market. Because
 
 That's why stake in Predicant is a cost of entry, not insurance. It makes registering many keys expensive and pays for proven equivocation, but no stake-to-exposure ratio makes collusion unprofitable [22]. The real protections are visibility and independence.
 
-Independence has to be counted against both thresholds, not just one. An operator who runs n − f of a market's witnesses can post a false claim by themselves. An operator who runs f + 1 can't choose the outcome, but can void any market (by signing the opposite of a true claim) or stall it (by not signing at all) until it settles INVALID, which matters to anyone holding cheap losing tokens. Every market page shows its witnesses, their operators, their servers and f, and the app warns at both levels: when one operator or one server could decide a market, and when it could void or stall one. On devnet today all of the demo witnesses share one operator, and the app says so.
+Independence has to be counted against both thresholds, not just one. An operator who runs n − f of a market's witnesses can post a false claim by themselves. An operator who runs f + 1 can't choose the outcome, but can void any market (by signing the opposite of a true claim) or stall it (by not signing at all) until it settles INVALID, which costs everyone the trade they wanted even though nobody profits from it. Every market page shows its witnesses, their operators, their servers and f, and the app warns at both levels: when one operator or one server could decide a market, and when it could void or stall one. On devnet today all of the demo witnesses share one operator, and the app says so.
 
 ### The measurement, not the oracle
 
@@ -325,7 +331,7 @@ The table compares settlement and privileges, the parts this paper is about. Eac
 
 | | Who decides the outcome | Privileged keys | When the evidence fails |
 |---|---|---|---|
-| **Predicant** | Code checks the median of three Pyth readings (for tokens the program pairs with their feed and that trade at least $50M a day), or an agreement of up to three listed sources, each read by n − f signed witnesses; f + 1 opposite readings on any source force INVALID | No market-level override; the devnet program is still upgradeable until review | INVALID, 0.5 per token |
+| **Predicant** | Code checks the median of three Pyth readings (for tokens the program pairs with their feed and that trade at least $50M a day), or an agreement of up to three listed sources, each read by n − f signed witnesses; f + 1 opposite readings on any source force INVALID | No market-level override; the devnet program is still upgradeable until review | INVALID, each token at its averaged closing price |
 | **Polymarket** | UMA's optimistic oracle; disputes go to a vote of UMA token holders | Operated by a company that also posts rule clarifications [3] | Whatever the vote decides [2] |
 | **Augur** | REP reporters, escalating dispute bonds and forking [12] | REP holders, collectively | Invalid pays equal value to every outcome |
 | **PREDICT pm-AMM** | The market's authority, after expiry [36] | A single-key upgrade authority, per its guide | Vault markets can be voided after a grace period |
