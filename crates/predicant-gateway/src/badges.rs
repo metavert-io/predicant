@@ -65,11 +65,30 @@ fn attester() -> Option<&'static Keypair> {
 
 // ---------------------------------------------------------------- categories
 
+/// The categories the badges count.
+pub const CATEGORIES: [&str; 3] = ["sports", "weather", "crypto"];
+
 /// A market's categories (`crypto`, `weather`, `sports`). The one place
-/// categories come from: today derived from the rule; when markets carry
-/// on-chain tags, read them here instead.
-pub fn market_categories(m: &Market) -> Vec<String> {
-    rule_categories(&m.rule)
+/// categories come from: the market's on-chain tags when it carries any of
+/// these (`tags` is `Cache::market_tags(&market)`: lowercase, up to three,
+/// empty when untagged), otherwise derived from its rule.
+pub fn market_categories(m: &Market, tags: &[String]) -> Vec<String> {
+    categories_of(&m.rule, tags)
+}
+
+fn categories_of(rule: &Rule, tags: &[String]) -> Vec<String> {
+    let tagged: Vec<String> = CATEGORIES.iter().filter(|c| tags.iter().any(|t| t == *c)).map(|c| c.to_string()).collect();
+    if !tagged.is_empty() {
+        return tagged;
+    }
+    rule_categories(rule)
+}
+
+/// A market's on-chain tags. Market tags land on a separate branch
+/// (`Cache::market_tags(&Pubkey) -> &[String]`); until the two merge this
+/// returns none, and after the merge it becomes `c.market_tags(k)`.
+fn tags_of<'a>(_c: &'a Cache, _k: &Pubkey) -> &'a [String] {
+    &[]
 }
 
 /// Categories from a market's rule: price markets are crypto; web markets by
@@ -331,7 +350,7 @@ pub fn inputs(c: &Cache, owner: &Pubkey, collateral: Option<Pubkey>) -> Inputs {
                 outcome: if m.status == status::SETTLED { m.outcome } else { 0 },
                 settled_slot: m.settled_slot,
                 settle_signature: String::new(),
-                categories: market_categories(m),
+                categories: market_categories(m, tags_of(c, k)),
                 counts_volume: collateral.map(|c| c == m.collateral_mint).unwrap_or(true),
             },
         );
@@ -822,6 +841,26 @@ mod tests {
             threshold: 1,
         };
         assert_eq!(f(price), ["crypto"]);
+    }
+
+    #[test]
+    fn tags_decide_categories_when_present_and_the_rule_otherwise() {
+        let rule = Rule::PythPrice {
+            feed_id: [0; 32],
+            expo: -8,
+            mint: Pubkey::default(),
+            test: predicant_sdk::PriceTest::Move { bps: 500 },
+            max_conf_bps: 100,
+            max_delay_secs: 120,
+            witnesses: vec![],
+            threshold: 1,
+        };
+        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(categories_of(&rule, &[]), ["crypto"]);
+        assert_eq!(categories_of(&rule, &t(&["nba", "sports"])), ["sports"]);
+        assert_eq!(categories_of(&rule, &t(&["weather", "crypto"])), ["weather", "crypto"]);
+        // Tags that aren't categories leave the rule in charge.
+        assert_eq!(categories_of(&rule, &t(&["election"])), ["crypto"]);
     }
 
     #[test]
