@@ -5,7 +5,7 @@ them and redeem, from any Solana wallet. It reads through an optional gateway an
 reading Solana directly, so it keeps working when no gateway is running.
 
 Stack: React 19, Vite 7, Tailwind 4, TypeScript 5.9, `@solana/web3.js` 1.x, wallet-adapter
-(Wallet Standard: Phantom, Solflare, Backpack), `@anchor-lang/core` with the program IDL.
+(Wallet Standard: Phantom, Solflare, Backpack), `@anchor-lang/core` with the program IDL, `@swig-wallet/classic` for agent budgets.
 
 ## Run
 
@@ -17,7 +17,7 @@ npm run dev:mock        # demo fixtures, no network: http://127.0.0.1:4880
 npm run dev             # devnet; uses VITE_GATEWAY_URL if set, Solana RPC otherwise
 
 npm run typecheck
-npm run test            # vitest: borsh/event ids, PDAs, LMSR, clearing and quotes vs Rust; chain decoding
+npm run test            # vitest: borsh/event ids, PDAs, LMSR, clearing and quotes vs Rust; chain decoding; agent mandates
 npm run build           # static site in dist/ (relative paths + hash routes: any host or IPFS)
 npm run build:mock      # the demo build in dist-mock/
 ```
@@ -64,6 +64,65 @@ Sealed votes on question markets are always built in the browser (the gateway ha
 for them). The vote's random salt is kept in `localStorage` and downloaded as a file so it can
 be revealed from another device.
 
+## Agent budgets (mandates)
+
+The Agents page has "Give an agent a budget": a person lets an AI agent trade for them with
+limits Solana enforces. The limits live in a [Swig](https://onswig.com) smart wallet
+(`@swig-wallet/classic` 3.0.0, program `swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB`) whose owner is
+the person's passkey (P-256 WebAuthn: Face ID, Touch ID or a security key).
+
+1. **Create** (one passkey prompt to make the passkey; the connected wallet signs): the Swig wallet
+   with the passkey as its only full-control role, its USDC account, and 0.06 SOL for the
+   refundable rent an order pays when it opens a new batch. The passkey's user handle is the Swig
+   id, so "I already have one" finds the wallet again on any device the passkey syncs to.
+2. **Fund**: "Get 1,000 test USDC" (the gateway faucet, owner = the funds address) or "Add USDC"
+   from the connected wallet. "Move it back" returns it (passkey).
+3. **Give a budget** (two passkey prompts): a role limited to the Predicant program, `budget` of
+   the collateral mint and 0.05 SOL of batch rent, then a session approving the agent's ed25519
+   key until the chosen date (Swig counts it in slots; dates shown are estimates from the measured
+   slot time). "Extend 7 days" approves a new window; "Stop agent" removes the role.
+
+Each order counts its whole limit against the budget; refunds when it fills for less do not refill
+it. Agents can buy, not sell: selling would move outcome tokens, which the role does not allow.
+
+Passkeys need a named host: open `http://localhost:4880`, not `127.0.0.1` (an IP is not a valid
+WebAuthn relying party). The connected wallet only pays fees; it gains no control.
+
+**The agent side** is `tools/agent/cli.ts` (Node, `npx tsx`; the agent signs with its own key and
+pays its own fee):
+
+```sh
+npx tsx tools/agent/cli.ts key                       # writes ~/.config/predicant/agent.json, prints the public key
+npx tsx tools/agent/cli.ts status --swig <agent wallet> --mint <test USDC mint>
+npx tsx tools/agent/cli.ts trade  --swig <agent wallet> --market <address> --side yes --budget 5 [--dry-run] [--json]
+npx tsx tools/agent/cli.ts wrap   --swig <agent wallet> --tx <base64 | ->
+```
+
+`trade` quotes locally with the program's clearing code (or asks `--gateway`), builds `place_order`
+with owner = the Swig funds address, wraps it with `getSignInstructions` under the agent's role and
+sends it. It checks the budget and the window first and turns Swig's refusals into one sentence.
+
+**An MCP-driven agent** (Claude, or any MCP client) calls `build_order` with `owner` = the funds
+address (shown on the page, or `status`), then pipes the returned `transaction` into
+`cli.ts wrap --tx -`. `wrap` keeps only the `place_order` instructions (it drops the compute budget
+and token-account creation the gateway adds, which the mandate does not allow), refuses orders for
+any other owner, wraps, signs and sends. The gateway does not build Swig-wrapped transactions
+itself: Swig's instruction layout is only published in its TypeScript SDK, so wrapping stays on
+the client rather than re-implementing it in Rust.
+
+**Tests.** `src/lib/mandate.test.ts` and `tools/agent/agent.test.ts` need no network.
+`tools/agent/mandate.litesvm.test.ts` runs the compiled Predicant program and the Swig program in
+LiteSVM: it creates a wallet with a P-256 owner, adds a 5 USDC mandate, and checks that the agent's
+over-budget order, a plain token transfer, an order after expiry and a revoked agent are refused
+by Swig, that orders within budget and after an extension go through, that the owner can move
+USDC back, and that a WebAuthn-form approval from the page's passkey signer verifies on-chain.
+It is skipped unless both programs are present:
+
+```sh
+anchor build                                   # target/deploy/predicant.so
+solana program dump -u devnet swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB web/tools/agent/fixtures/swig.so
+```
+
 ## Code map
 
 - `src/lib/eventspec.ts` borsh encoding of `EventSpec` and the event id (sha256), vote commitments
@@ -72,6 +131,10 @@ be revealed from another device.
   shares for a budget (floats and BigInt; for display and limits, the program enforces the real numbers)
 - `src/lib/render.ts` the rule in plain words, generated from the rule, never typed by a creator
 - `src/lib/send.ts` sign, send and time transactions (processed, confirmed, finalized)
+- `src/lib/mandate.ts` agent mandates on Swig: permissions, owner actions, reading budgets, wrapping orders
+- `src/lib/passkey.ts` WebAuthn passkeys as the owner (make, find, sign)
+- `src/lib/orderplan.ts` which batch a new order joins and what it clears against
+- `tools/agent/` the agent's command-line tool and the mandate tests
 - `src/components/` layout, order ticket, finality timer, settlement and question flows, `useDialog()`
 - `src/pages/` Markets, Market, Create, Portfolio, Agents and API
 - `src/idl/` the program IDL and its TypeScript type (copied from `target/` after `anchor build`)

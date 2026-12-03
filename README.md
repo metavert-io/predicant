@@ -83,6 +83,10 @@ The MCP tools are `find_markets`, `describe_market`, `quote`, `build_order`,
 `build_create_market`, `build_settle`, `positions` and `live_prices`. Build
 tools return unsigned transactions, which the agent signs with its own key.
 
+To let an agent trade for you, give it a budget on the web app's Agents page: a Swig smart
+wallet owned by your passkey lets the agent's key buy on Predicant only, up to the budget, until
+a date ([how it works](docs/ARCHITECTURE.md#agent-mandates)).
+
 ## Why it belongs on Solana
 
 - **Sub-second finality.** Alpenglow (live on mainnet since 21 October 2026)

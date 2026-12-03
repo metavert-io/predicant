@@ -1,31 +1,12 @@
 import { CheckCircle, Receipt } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
-import { PendingOrder, quote, sharesForBudget } from "../lib/clearing";
-import { SIDE } from "../lib/constants";
+import { quote, sharesForBudget } from "../lib/clearing";
 import { useSlot } from "../lib/data";
 import { cents, duration, parseAmount, pct, shares as fmtShares, slotsToSeconds, usd } from "../lib/format";
-import { LmsrState, stateFromPrice } from "../lib/lmsr";
+import { lmsrState, pendingOrders } from "../lib/orderplan";
 import type { BatchView, MarketView } from "../lib/types";
 import { Hint } from "./bits";
 import { FinalityTimer, useTx } from "./tx";
-
-export function lmsrState(m: MarketView): LmsrState {
-  if (m.q_yes !== undefined && m.q_no !== undefined) return { qYes: Number(m.q_yes), qNo: Number(m.q_no), b: m.b };
-  return stateFromPrice(m.b, m.price_yes);
-}
-
-/** Pending orders of the batch that is still collecting (what a new order would clear with). */
-export function pendingOrders(m: MarketView, batches: BatchView[], slot: number): { batchId: number; joining: boolean; orders: PendingOrder[] } {
-  const open = m.open_batch && slot < m.open_batch.close_slot ? batches.find((b) => b.id === m.open_batch!.id && b.status === "open") : undefined;
-  if (open) {
-    return {
-      batchId: open.id,
-      joining: true,
-      orders: open.orders.filter((o) => o.state === "pending").map((o) => ({ side: o.side === "yes" ? SIDE.yes : SIDE.no, isBuy: o.action === "buy", shares: BigInt(o.shares), limit: BigInt(o.limit) })),
-    };
-  }
-  return { batchId: m.next_batch_id, joining: false, orders: [] };
-}
 
 const SLIPPAGE = [50, 100, 300];
 

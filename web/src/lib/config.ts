@@ -1,5 +1,6 @@
 /** Build-time settings (Vite env). Every value has a working default for devnet. */
-const env = import.meta.env;
+// Outside Vite (the agent tool under tsx) there is no import.meta.env; every value then takes its default.
+const env: Partial<ImportMetaEnv> = import.meta.env ?? {};
 
 function clean(v: string | undefined): string | undefined {
   const s = v?.trim();
