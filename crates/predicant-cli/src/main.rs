@@ -1,6 +1,8 @@
 //! `predicant`: every Predicant action from the command line, plus the keeper
 //! and market-maker bots. Every command takes `--json`.
 
+mod bots;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -1326,9 +1328,9 @@ async fn main() -> Result<()> {
         Cmd::Keeper { interval_ms, once } => {
             let kp = c.signer()?;
             eprintln!("keeper {} watching program {}", kp.pubkey(), predicant_sdk::PROGRAM_ID);
-            let mut memo = WebMemo::default();
+            let state = KeeperState::default();
             loop {
-                if let Err(e) = keeper_pass(&c, &kp, &mut memo).await {
+                if let Err(e) = keeper_pass(&c, &kp, &state).await {
                     eprintln!("keeper pass failed: {e:#}");
                 }
                 if once {
@@ -1837,22 +1839,41 @@ struct WebMemo {
     held: HashMap<(Pubkey, u8), Vec<attest::Attestation>>,
 }
 
+/// What the keeper keeps between passes. Markets are worked on concurrently,
+/// so each part has its own lock, held only briefly (never across a request).
+#[derive(Default)]
+struct KeeperState {
+    memo: std::sync::Mutex<WebMemo>,
+    /// Markets whose web work keeps running out of time.
+    backoff: std::sync::Mutex<bots::Backoff>,
+}
+
+fn locked<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Web-proof markets the keeper looks after: post evidence once enough
 /// witnesses agree, challenge a claim when f + 1 witnesses' readings put it in
 /// doubt (see `attest::challenge`), and pay witnesses for their readings.
-async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, memo: &mut WebMemo) -> Result<()> {
+async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, st: &KeeperState) -> Result<()> {
     if !matches!(m.rule, Rule::WebProof { .. }) || !m.opened || m.status == status::SETTLED {
         return Ok(());
     }
     let every = if m.status == status::OBSERVED { 20 } else { 120 };
-    if memo.asked.get(key).is_some_and(|t| now - t < every) {
-        return Ok(());
+    {
+        let mut memo = locked(&st.memo);
+        if memo.asked.get(key).is_some_and(|t| now - t < every) {
+            return Ok(());
+        }
+        memo.asked.insert(*key, now);
     }
-    memo.asked.insert(*key, now);
     let Rule::WebProof { sources, sources_needed, .. } = &m.rule else { return Ok(()) };
     let mut gs = attest::gather_all(&c.rpc, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+    // Asking can take a while: judge the evidence windows by the clock now.
+    let now = c.clock().await.map(|(_, t)| t).unwrap_or(now);
     let before_deadline = matches!(m.rule, Rule::WebProof { mode: WebMode::BeforeDeadline, .. });
     if before_deadline {
+        let mut memo = locked(&st.memo);
         // Keep readings that it held, taken before close (one per witness and source).
         for (i, g) in gs.iter_mut().enumerate() {
             let kept = memo.held.entry((*key, i as u8)).or_default();
@@ -1906,32 +1927,80 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, m
     Ok(())
 }
 
-async fn keeper_pass(c: &Ctx, kp: &Keypair, memo: &mut WebMemo) -> Result<()> {
+/// One keeper pass. Markets are worked on a few at a time with a deadline
+/// each, in two rounds: first the on-chain work (clearing, delivering,
+/// readings, settling) for every market, which never waits on a witness; then
+/// web evidence, where witnesses can be slow. A market whose web work keeps
+/// running out of time waits longer before its next try and goes last.
+async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<()> {
     let (slot, now) = c.clock().await?;
-    for (key, m) in client::markets(&c.rpc).await? {
-        // Never opened (a price market that never qualified, or one still
-        // being opened): nothing to clear, observe, settle or pay.
-        if !m.opened {
-            continue;
+    // Never opened (a price market that never qualified, or one still being
+    // opened): nothing to clear, observe, settle or pay.
+    let markets: HashMap<Pubkey, Market> = client::markets(&c.rpc).await?.into_iter().filter(|(_, m)| m.opened).collect();
+
+    let keys: Vec<Pubkey> = markets.keys().copied().collect();
+    let chain = bots::bounded(keys, bots::KEEPER_CONCURRENCY, bots::CHAIN_DEADLINE, |key| {
+        let m = &markets[&key];
+        async move { keeper_chain(c, kp, &key, m, slot, now).await }
+    })
+    .await;
+    for (key, finished) in chain {
+        if !finished {
+            eprintln!("{}  on-chain work took longer than {} s; left for the next pass", &key.to_string()[..8], bots::CHAIN_DEADLINE.as_secs());
         }
-        if let Err(e) = keeper_web(c, kp, &key, &m, now, memo).await {
-            eprintln!("{}  web evidence: {e:#}", &key.to_string()[..8]);
-        }
-        let actions = client::keeper_actions(&c.rpc, &kp.pubkey(), &key, &m, slot, now).await?;
-        for a in actions {
-            match c.send(a.ixs, kp, &[]).await {
-                Ok(s) => {
-                    if c.json {
-                        println!("{}", json!({"market": key.to_string(), "action": a.what, "tx": sent_json(&s)}));
-                    } else {
-                        println!("{}  {}  ({} ms)", &key.to_string()[..8], a.what, s.confirmed_ms.unwrap_or(0));
-                    }
-                }
-                Err(e) => eprintln!("{}  {} failed: {e:#}", &key.to_string()[..8], a.what),
+    }
+
+    let mut web: Vec<Pubkey> = {
+        let backoff = locked(&st.backoff);
+        markets
+            .iter()
+            .filter(|(k, m)| matches!(m.rule, Rule::WebProof { .. }) && m.status != status::SETTLED && backoff.ready(k, now))
+            .map(|(k, _)| *k)
+            .collect()
+    };
+    locked(&st.backoff).order(&mut web);
+    let web = bots::bounded(web, bots::KEEPER_CONCURRENCY, bots::WEB_DEADLINE, |key| {
+        let m = &markets[&key];
+        async move {
+            if let Err(e) = keeper_web(c, kp, &key, m, now, st).await {
+                eprintln!("{}  web evidence: {e:#}", &key.to_string()[..8]);
             }
+        }
+    })
+    .await;
+    let mut backoff = locked(&st.backoff);
+    for (key, finished) in web {
+        if finished {
+            backoff.finished(&key);
+        } else {
+            let wait = backoff.timed_out(key, now);
+            eprintln!("{}  witnesses took longer than {} s; trying again in {wait} s", &key.to_string()[..8], bots::WEB_DEADLINE.as_secs());
         }
     }
     Ok(())
+}
+
+/// Everything a keeper can do for one market on chain right now.
+async fn keeper_chain(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, slot: u64, now: i64) {
+    let actions = match client::keeper_actions(&c.rpc, &kp.pubkey(), key, m, slot, now).await {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{}  reading the market: {e}", &key.to_string()[..8]);
+            return;
+        }
+    };
+    for a in actions {
+        match c.send(a.ixs, kp, &[]).await {
+            Ok(s) => {
+                if c.json {
+                    println!("{}", json!({"market": key.to_string(), "action": a.what, "tx": sent_json(&s)}));
+                } else {
+                    println!("{}  {}  ({} ms)", &key.to_string()[..8], a.what, s.confirmed_ms.unwrap_or(0));
+                }
+            }
+            Err(e) => eprintln!("{}  {} failed: {e:#}", &key.to_string()[..8], a.what),
+        }
+    }
 }
 
 /// Standard normal CDF.

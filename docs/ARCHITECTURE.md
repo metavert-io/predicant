@@ -251,6 +251,14 @@ challenging, paying witnesses and settling are all permissionless.
 
 Anyone can run a keeper. If nobody does, users can do every step themselves.
 
+Each pass of `predicant keeper` works on eight markets at a time, in two
+rounds. First the on-chain work for every market (clearing, delivering,
+posting Pyth readings, settling), at most 20 s each, which never waits on a
+witness. Then web evidence, at most 45 s a market. A market whose witnesses
+keep running out of time is tried again after 1, 2, 4… minutes (at most 30)
+and goes after the others, so slow or silent witnesses on one market can't
+hold up settlement anywhere else.
+
 ## The gateway is optional
 
 `predicant-gateway`:
