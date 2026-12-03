@@ -84,11 +84,9 @@ fn categories_of(rule: &Rule, tags: &[String]) -> Vec<String> {
     rule_categories(rule)
 }
 
-/// A market's on-chain tags. Market tags land on a separate branch
-/// (`Cache::market_tags(&Pubkey) -> &[String]`); until the two merge this
-/// returns none, and after the merge it becomes `c.market_tags(k)`.
-fn tags_of<'a>(_c: &'a Cache, _k: &Pubkey) -> &'a [String] {
-    &[]
+/// A market's on-chain tags (none when the creator didn't tag it).
+fn tags_of<'a>(c: &'a Cache, k: &Pubkey) -> &'a [String] {
+    c.market_tags(k)
 }
 
 /// Categories from a market's rule: price markets are crypto; web markets by
