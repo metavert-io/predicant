@@ -7,7 +7,8 @@
  * and fee). Messages can arrive twice or out of order (a page fetched while the
  * stream runs); a settled row is never sent back to "placed".
  */
-import type { RuleKind, StreamMessage, TradeSummary, TradeView, TradesPage, TradesQuery } from "./types";
+import { headline } from "./render";
+import type { MarketView, RuleKind, StreamMessage, TradeSummary, TradeView, TradesPage, TradesQuery } from "./types";
 
 /** Most rows a feed keeps in memory. */
 export const FEED_MAX = 500;
@@ -115,4 +116,14 @@ export function shortList<T>(rows: T[], n = SHORT_TRADES, older = false): { show
   const rest = rows.length - shown.length;
   const restLabel = rest > 0 ? `${rest.toLocaleString("en-US")}${older ? "+" : ""} more` : older && shown.length > 0 ? "Older trades" : null;
   return { shown, rest, restLabel };
+}
+
+/**
+ * What a trade row calls its market: the headline when the market is known
+ * (the same question its page asks), else the title the source sent, as is,
+ * else null (the caller shows the address).
+ */
+export function tradeTitle(t: Pick<TradeView, "market" | "title">, markets?: ReadonlyMap<string, MarketView>): string | null {
+  const m = markets?.get(t.market);
+  return m ? headline(m) : t.title;
 }

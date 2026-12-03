@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { compareTrades, matches, mergeTrades, newIds, pageOf, shortList, summarize, tradeOf } from "./trades";
+import { mockSource } from "./mock";
+import { headline } from "./render";
+import { compareTrades, matches, mergeTrades, newIds, pageOf, shortList, summarize, tradeOf, tradeTitle } from "./trades";
 import type { StreamMessage, TradeView } from "./types";
 
 function row(id: string, slot: number, over: Partial<TradeView> = {}): TradeView {
@@ -180,5 +182,22 @@ describe("a market's short trade list", () => {
     expect(after.shown[0].id).toBe("A:99:0");
     expect(after.shown).toHaveLength(5);
     expect(after.rest).toBe(before.rest + 1);
+  });
+});
+
+describe("a trade row's market name", () => {
+  it("is the market's headline when the market is known, else the title the source sent", async () => {
+    const { markets } = await mockSource().listMarkets({});
+    const m = markets[0];
+    const known = new Map([[m.address, m]]);
+    const machine = 'site.api.espn.com — /header/competitions/0/competitors[/team/abbreviation="BOS"]/winner = true';
+    expect(tradeTitle({ market: m.address, title: machine }, known)).toBe(headline(m));
+    expect(tradeTitle({ market: "Other", title: "Will it rain?" }, known)).toBe("Will it rain?");
+    expect(tradeTitle({ market: "Other", title: null })).toBeNull();
+  });
+
+  it("is already readable in the demo source, like the new gateway's titles", async () => {
+    const { markets } = await mockSource().listMarkets({});
+    for (const m of markets) expect(m.title).toBe(headline(m));
   });
 });

@@ -7,8 +7,8 @@ function clean(v: string | undefined): string | undefined {
   return s ? s : undefined;
 }
 
-/** The devnet swarm treasury: the default Donate address off mainnet. */
-export const DEVNET_DONATE_ADDRESS = "AnjF8uE3nrNVBYmT5K8CB5w4QPvZdXocCz1FP2hGhNNy";
+/** The project's devnet wallet: it funds new users' first SOL and the demo's bots. The default Donate address off mainnet. */
+export const DEVNET_DONATE_ADDRESS = "2itiytomjHAhN3y6Ld7Ebu1duhb7zqHH883sr8PNX7Mb";
 
 export const config = {
   /** Optional gateway, e.g. http://127.0.0.1:4881. Without it the app reads Solana directly. */
@@ -23,7 +23,7 @@ export const config = {
   mock: env.VITE_MOCK === "1" || env.VITE_MOCK === "true",
   /**
    * Where the footer's Donate button sends SOL. Off mainnet it defaults to the
-   * devnet swarm treasury (it pays for the demo's bots and tests); on mainnet
+   * project's devnet wallet (it funds new users' first SOL and the demo's bots); on mainnet
    * there's no default, so the button only shows when this is set.
    */
   donateAddress: clean(env.VITE_DONATE_ADDRESS) ?? ((clean(env.VITE_CLUSTER) ?? "devnet") === "mainnet-beta" ? undefined : DEVNET_DONATE_ADDRESS),

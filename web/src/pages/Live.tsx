@@ -1,6 +1,7 @@
 import { Pause, Play } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
+import { useLoad } from "../lib/data";
 import { ErrorNote, Skeleton, Stat } from "../components/bits";
 import { TradeTable, useTradeFeed } from "../components/Trades";
 import { CASH } from "../lib/cash";
@@ -19,6 +20,10 @@ export function LivePage() {
   const [paused, setPaused] = useState(false);
   const feed = useTradeFeed({ kind, limit: 60, paused });
   const s = feed.summary;
+  // The markets, so each row names its market by its headline (a minute old is fine for names).
+  const noFeed = feed.state === "none";
+  const list = useLoad(noFeed ? null : (src) => src.listMarkets({}), [noFeed], { refreshMs: 60_000 });
+  const markets = useMemo(() => new Map((list.data?.markets ?? []).map((m) => [m.address, m])), [list.data]);
 
   return (
     <div className="wrap pb-8 pt-10">
@@ -71,7 +76,7 @@ export function LivePage() {
               </div>
             ) : (
               <div className="card" aria-live="off">
-                <TradeTable rows={feed.rows} fresh={feed.fresh} />
+                <TradeTable rows={feed.rows} fresh={feed.fresh} markets={markets} />
               </div>
             )}
           </div>

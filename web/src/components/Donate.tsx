@@ -89,7 +89,8 @@ function DonateModal({ to, onClose }: { to: string; onClose: () => void }) {
       </div>
       {devnet ? (
         <p className="mt-3 text-[15px] leading-relaxed text-soft" data-testid="devnet-note">
-          These are <strong className="text-ink">{config.cluster} tokens with no value</strong>. Donating only helps keep the demo's bots and tests running.
+          These are <strong className="text-ink">{config.cluster} tokens with no value</strong>. The project's wallet pays new users' first SOL from the faucet and keeps
+          the demo's bots trading; donating tops it up.
         </p>
       ) : (
         <p className="mt-3 text-[15px] leading-relaxed text-soft">Sends SOL from your wallet to the project's wallet. Thank you.</p>

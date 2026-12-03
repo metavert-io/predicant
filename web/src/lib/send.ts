@@ -1,13 +1,21 @@
 /**
  * Sign, send and time transactions. The finality timer shows times measured
- * here from the moment the signed transaction is handed to the RPC: when the
- * RPC first reports it processed, confirmed (supermajority vote) and
- * finalized. Nothing is estimated or made up; in demo mode the timer says the
- * numbers are simulated.
+ * here from the moment the signed transaction is handed over (to the gateway's
+ * relay or the RPC): when it is first reported processed, confirmed
+ * (supermajority vote) and finalized. Nothing is estimated or made up; in demo
+ * mode the timer says the numbers are simulated.
+ *
+ * With a gateway up, the blockhash, the send and the status polling go through
+ * its relay (relay.ts), which spares the browser the public RPC's rate limits.
+ * The RPC is used directly when the relay is missing (an older gateway) or
+ * unreachable, and for a transaction the relay declines to carry (422). A
+ * refusal (400) or the RPC's rejection through the relay (502) is shown as is,
+ * never retried elsewhere.
  */
 import { Connection, SendTransactionError, Transaction } from "@solana/web3.js";
 import idl from "../idl/predicant.json";
 import { CASH } from "./cash";
+import { Relay, RelayError, RelayStatus } from "./relay";
 
 export interface Signer {
   publicKey: { toBase58(): string };
@@ -35,17 +43,116 @@ export interface SendProgress {
 
 const now = () => performance.now();
 
-/** Poll signature status quickly until finalized (or timeout). Calls onUpdate on every new stage. */
+/** The relay every send uses unless told otherwise; the data provider sets it while the gateway is the source. */
+let defaultRelay: Relay | null = null;
+export function setDefaultRelay(r: Relay | null): void {
+  defaultRelay = r;
+}
+
+type Statuses = (signatures: string[]) => Promise<Array<RelayStatus | null> | null>;
+
+const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function base58(bytes: Uint8Array): string {
+  let n = 0n;
+  for (const b of bytes) n = n * 256n + BigInt(b);
+  let s = "";
+  while (n > 0n) {
+    s = BASE58[Number(n % 58n)] + s;
+    n /= 58n;
+  }
+  for (const b of bytes) {
+    if (b !== 0) break;
+    s = "1" + s;
+  }
+  return s;
+}
+
+/**
+ * Where a send goes: the relay while it answers, the RPC otherwise. One per
+ * signAndSend call; `via` records the last route used (for tests and logs).
+ */
+export class Route {
+  via: "relay" | "rpc" = "rpc";
+
+  constructor(
+    readonly connection: Connection,
+    private readonly relay: Relay | null,
+  ) {}
+
+  private get relayOn(): boolean {
+    return !!this.relay && this.relay.available();
+  }
+
+  async blockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
+    if (this.relayOn) {
+      try {
+        const r = await this.relay!.blockhash();
+        this.via = "relay";
+        return r;
+      } catch (e) {
+        if (!(e instanceof RelayError) || !e.fallsBack) throw e;
+      }
+    }
+    this.via = "rpc";
+    return this.connection.getLatestBlockhash("confirmed");
+  }
+
+  /** Send a signed transaction; a RelayError "refused" or "rejected" comes back as is. */
+  async send(tx: Transaction): Promise<string> {
+    const wire = tx.serialize();
+    let relayLost = false;
+    if (this.relayOn) {
+      try {
+        const sig = await this.relay!.send(wire);
+        this.via = "relay";
+        return sig;
+      } catch (e) {
+        if (!(e instanceof RelayError) || !e.fallsBack) throw e;
+        relayLost = e.kind === "unreachable";
+      }
+    }
+    this.via = "rpc";
+    try {
+      return await this.connection.sendRawTransaction(wire, { skipPreflight: false, preflightCommitment: "processed", maxRetries: 5 });
+    } catch (err) {
+      // The relay may have passed it on before it stopped answering: then the same
+      // signed transaction is already on its way, and the direct send's refusal is moot.
+      const first = tx.signatures[0]?.signature;
+      if (relayLost && first) {
+        const sig = base58(first);
+        const st = await this.connection.getSignatureStatuses([sig]).catch(() => null);
+        if (st?.value[0]) return sig;
+      }
+      throw err;
+    }
+  }
+
+  /** Statuses, or null when neither route answered this time (the caller polls again). */
+  statuses: Statuses = async (signatures) => {
+    if (this.relayOn) {
+      try {
+        return await this.relay!.statuses(signatures);
+      } catch {
+        /* this poll goes to the RPC */
+      }
+    }
+    const res = await this.connection.getSignatureStatuses(signatures).catch(() => null);
+    return res ? res.value.map((s) => (s ? { slot: s.slot, confirmations: s.confirmations, err: s.err, confirmationStatus: s.confirmationStatus ?? null } : null)) : null;
+  };
+}
+
+/** Poll a signature's status quickly until finalized (or timeout). Calls onUpdate on every new stage. */
 export async function trackSignature(
-  connection: Connection,
+  statuses: Statuses,
   t: TxTiming,
   onUpdate: () => void,
-  opts: { untilFinalized: boolean; timeoutMs?: number } = { untilFinalized: true },
+  opts: { untilFinalized: boolean; timeoutMs?: number; pollMs?: { fast: number; slow: number } } = { untilFinalized: true },
 ): Promise<void> {
   const deadline = t.sentAt + (opts.timeoutMs ?? 90_000);
+  const poll = opts.pollMs ?? { fast: 120, slow: 400 };
   while (now() < deadline) {
-    const res = await connection.getSignatureStatuses([t.signature]).catch(() => null);
-    const st = res?.value[0];
+    const res = await statuses([t.signature]).catch(() => null);
+    const st = res?.[0];
     const elapsed = now() - t.sentAt;
     if (st?.err) {
       t.error = JSON.stringify(st.err);
@@ -71,30 +178,39 @@ export async function trackSignature(
       if (t.finalizedMs !== undefined || (!opts.untilFinalized && t.confirmedMs !== undefined)) return;
     }
     // Poll fast until confirmed, then gently until finalized.
-    await new Promise((r) => setTimeout(r, t.confirmedMs === undefined ? 120 : 400));
+    await new Promise((r) => setTimeout(r, t.confirmedMs === undefined ? poll.fast : poll.slow));
   }
   if (t.confirmedMs === undefined) t.error = "Not confirmed in time. It may still land; check the explorer.";
   onUpdate();
 }
 
+/** A send failure as one sentence: the relay's refusal as it said it, anything else through friendlyError. */
+async function sendFailure(err: unknown, connection: Connection): Promise<string> {
+  if (err instanceof RelayError && err.kind === "refused") return `The gateway wouldn't send it: ${err.message.replace(/\.$/, "")}.`;
+  return friendlyError(err, connection);
+}
+
 /**
  * Sign every transaction (one wallet prompt when the wallet supports it), then
  * send them in order, each confirmed before the next. The last one keeps
- * being tracked to finalized in the background.
+ * being tracked to finalized in the background. `relay` overrides the default
+ * (null: straight to the RPC).
  */
 export async function signAndSend(
   connection: Connection,
   wallet: Signer,
   txs: Transaction[],
   onProgress: (p: SendProgress) => void,
+  opts: { relay?: Relay | null; pollMs?: { fast: number; slow: number } } = {},
 ): Promise<TxTiming[]> {
+  const route = new Route(connection, opts.relay !== undefined ? opts.relay : defaultRelay);
   const timings: TxTiming[] = [];
   const report = (phase: SendProgress["phase"], index: number, error?: string) =>
     onProgress({ phase, index, total: txs.length, timings: timings.map((t) => ({ ...t })), error });
 
   report("signing", 0);
   // Fresh blockhash for anything built earlier than a few seconds ago.
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+  const { blockhash, lastValidBlockHeight } = await route.blockhash();
   for (const tx of txs) {
     tx.recentBlockhash = blockhash;
     tx.lastValidBlockHeight = lastValidBlockHeight;
@@ -107,9 +223,9 @@ export async function signAndSend(
     let signature: string;
     const sentAt = now();
     try {
-      signature = await connection.sendRawTransaction(tx.serialize(), { skipPreflight: false, preflightCommitment: "processed", maxRetries: 5 });
+      signature = await route.send(tx);
     } catch (err) {
-      const msg = await friendlyError(err, connection);
+      const msg = await sendFailure(err, connection);
       report("error", i, msg);
       throw new Error(msg);
     }
@@ -117,8 +233,9 @@ export async function signAndSend(
     timings.push(t);
     report("confirming", i);
     const last = i === txs.length - 1;
-    const tracking = trackSignature(connection, t, () => report(t.error ? "error" : t.finalizedMs !== undefined && last ? "done" : "confirming", i, t.error), {
+    const tracking = trackSignature(route.statuses, t, () => report(t.error ? "error" : t.finalizedMs !== undefined && last ? "done" : "confirming", i, t.error), {
       untilFinalized: true,
+      pollMs: opts.pollMs,
     });
     // Wait for confirmation before the next transaction; keep tracking the last one to finalized.
     while (t.confirmedMs === undefined && !t.error) await new Promise((r) => setTimeout(r, 50));

@@ -15,9 +15,10 @@ import { ordersInBatches } from "./portfolio";
 import { LmsrState, opening, priceYes } from "./lmsr";
 import { pythRuleView } from "./price";
 import * as pda from "./pda";
-import { ruleSymbolic, ruleText, title } from "./render";
+import { headline, ruleSymbolic, ruleText, title } from "./render";
 import { applyFilter, BuiltTx, DataSource } from "./source";
 import type {
+  FaucetClaim,
   FaucetStatus,
   BatchView,
   EvidenceView,
@@ -81,6 +82,9 @@ function rng(seed: number) {
 const WITNESS_KEYS = [0, 1, 2, 3, 4].map((i) => sha256(new TextEncoder().encode(`predicant-demo-witness-${i}`)));
 const WITNESS_ADDRS = WITNESS_KEYS.map(witnessAddressOf);
 const SOL_LAMPORTS = 1_000_000_000;
+/** The faucet's one-time SOL (the gateway's default, 0.03 SOL), and its answer once a wallet has had it. */
+const MOCK_FAUCET_SOL = 30_000_000;
+const SOL_TAKEN = "This wallet already got its one-time SOL from this faucet.";
 
 interface MockMarket {
   view: MarketView;
@@ -104,6 +108,8 @@ export class MockSource implements DataSource {
 
   constructor() {
     this.seed();
+    // Like the gateway: every `title` (markets, trades, positions) is the readable headline.
+    for (const m of this.markets.values()) m.view.title = headline(m.view);
   }
 
   /** Current simulated slot (400 ms each). */
@@ -845,18 +851,38 @@ export class MockSource implements DataSource {
   }
 
   private nextClaim = 0;
+  /** Wallets that already got the faucet's one-time SOL. */
+  private solGiven = new Set<string>();
 
-  async faucet(owner: string): Promise<{ signature: string; next_claim_at?: number }> {
+  /** Like the gateway: 100 pUSDC per claim, plus 0.03 SOL with a wallet's first claim. */
+  async faucet(owner: string): Promise<FaucetClaim> {
     const now = Math.floor(Date.now() / 1000);
     if (now < this.nextClaim) throw new Error(`one claim per wallet per hour: this wallet can claim again in ${Math.ceil((this.nextClaim - now) / 60)} minutes`);
     if (owner === DEMO_WALLET) this.usdc += 100 * U;
     this.nextClaim = now + 3600;
-    return { signature: bytesToHex(sha256(new TextEncoder().encode(String(Date.now())))).slice(0, 64), next_claim_at: this.nextClaim };
+    const first = !this.solGiven.has(owner);
+    this.solGiven.add(owner);
+    return {
+      signature: bytesToHex(sha256(new TextEncoder().encode(String(Date.now())))).slice(0, 64),
+      next_claim_at: this.nextClaim,
+      sol_sent: first ? MOCK_FAUCET_SOL : 0,
+      sol_note: first ? null : SOL_TAKEN,
+    };
   }
 
-  async faucetStatus(): Promise<FaucetStatus> {
+  async faucetStatus(owner?: string): Promise<FaucetStatus> {
     const now = Math.floor(Date.now() / 1000);
-    return { enabled: true, symbol: "pUSDC", mint: MOCK_USDC, amount: 100 * U, every_secs: 3600, next_claim_at: now < this.nextClaim ? this.nextClaim : null, now };
+    const received = !!owner && this.solGiven.has(owner);
+    return {
+      enabled: true,
+      symbol: "pUSDC",
+      mint: MOCK_USDC,
+      amount: 100 * U,
+      every_secs: 3600,
+      next_claim_at: now < this.nextClaim ? this.nextClaim : null,
+      now,
+      sol: { amount: MOCK_FAUCET_SOL, available: !received, received, note: received ? SOL_TAKEN : null },
+    };
   }
 
   /** Apply an action to the demo state (what the program would do once the transaction lands). */

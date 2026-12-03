@@ -173,7 +173,7 @@ export function MarketPage() {
   const settled = m.status === "settled";
   // Pending and undelivered orders from every view the page has, plus what it just sent.
   const mine = actor.address
-    ? myOrders({ owner: actor.address, market: m.address, title: m.title, batches, portfolio: portfolio.data, placed, now: Date.now() })
+    ? myOrders({ owner: actor.address, market: m.address, title: headline(m), batches, portfolio: portfolio.data, placed, now: Date.now() })
     : null;
   if (mine && mine.stillPlaced.length !== placed.length) queueMicrotask(() => setPlaced((list) => list.filter((p) => mine.stillPlaced.includes(p))));
   const trade = (
@@ -248,7 +248,7 @@ export function MarketPage() {
             </div>
           </section>
           {!wide && trade}
-          <RecentTrades market={m.address} title={m.title} />
+          <RecentTrades market={m.address} title={headline(m)} />
           <OpenBatch m={m} batches={batches} />
           {m.rule_kind === "pyth_price" && m.opened === false && (
             <section className="card p-5 sm:p-6" aria-labelledby="opening">
