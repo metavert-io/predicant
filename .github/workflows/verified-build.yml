@@ -1,5 +1,5 @@
-# Reproducible build of the Predicant program, the same build `solana-verify build` runs: the
-# pinned solana-verifiable-build image, platform tools v1.57, sBPF v3. Run it on any commit and
+# Reproducible build of a Predicant program (predicant or predicant-badges), the same build
+# `solana-verify build` runs: the pinned solana-verifiable-build image, platform tools v1.57, sBPF v3. Run it on any commit and
 # compare the printed SHA-256 with the deployed program (`solana-verify get-program-hash`).
 name: Verified build
 
@@ -9,6 +9,11 @@ on:
       ref:
         description: Commit, tag or branch to build
         required: true
+      program:
+        description: Which program to build
+        type: choice
+        options: [predicant, predicant-badges]
+        default: predicant
 
 permissions:
   contents: read
@@ -26,18 +31,22 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Build in the pinned image
+        env:
+          PROGRAM: ${{ inputs.program }}
         run: |
-          docker run --rm -v "$PWD":/build -w /build/programs/predicant "$IMAGE" \
+          docker run --rm -v "$PWD":/build -w "/build/programs/$PROGRAM" "$IMAGE" \
             cargo build-sbf --tools-version v1.57 --arch v3 -- \
             --config 'registries.crates-io.protocol="sparse"' --locked \
-            --manifest-path /build/programs/predicant/Cargo.toml
+            --manifest-path "/build/programs/$PROGRAM/Cargo.toml"
       - name: Hash
+        env:
+          LIB: ${{ inputs.program == 'predicant' && 'predicant' || 'predicant_badges' }}
         run: |
           echo "commit $(git rev-parse HEAD)"
-          sha256sum target/deploy/predicant.so | tee predicant.so.sha256
+          sha256sum "target/deploy/$LIB.so" | tee "$LIB.so.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: predicant-${{ github.run_id }}
+          name: ${{ inputs.program }}-${{ github.run_id }}
           path: |
-            target/deploy/predicant.so
-            predicant.so.sha256
+            target/deploy/*.so
+            *.so.sha256
