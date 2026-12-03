@@ -355,6 +355,11 @@ export function Layout() {
                 </Link>
               </li>
               <li>
+                <Link className="link" to="/health">
+                  Health
+                </Link>
+              </li>
+              <li>
                 <a className="link" href="https://github.com/metavert-io/predicant" target="_blank" rel="noreferrer">
                   Source code
                 </a>

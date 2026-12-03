@@ -1610,9 +1610,14 @@ async fn main() -> Result<()> {
                 backoff: Default::default(),
                 noted_budget: Default::default(),
             };
+            predicant_sdk::health::spawn_writer("keeper", Some(kp.pubkey().to_string()));
             loop {
-                if let Err(e) = keeper_pass(&c, &kp, &state).await {
-                    eprintln!("keeper pass failed: {e:#}");
+                match keeper_pass(&c, &kp, &state).await {
+                    Ok(()) => predicant_sdk::health::pass_ok(),
+                    Err(e) => {
+                        eprintln!("keeper pass failed: {e:#}");
+                        predicant_sdk::health::pass_failed(&format!("{e:#}"));
+                    }
                 }
                 if once {
                     break;
@@ -1631,9 +1636,14 @@ async fn main() -> Result<()> {
                 max_exposure,
             };
             eprintln!("market maker {} (vol {vol}, edge {edge})", kp.pubkey());
+            predicant_sdk::health::spawn_writer("market-maker", Some(kp.pubkey().to_string()));
             loop {
-                if let Err(e) = mm_pass(&c, &kp, vol, edge, max_spend, &guards).await {
-                    eprintln!("mm pass failed: {e:#}");
+                match mm_pass(&c, &kp, vol, edge, max_spend, &guards).await {
+                    Ok(()) => predicant_sdk::health::pass_ok(),
+                    Err(e) => {
+                        eprintln!("mm pass failed: {e:#}");
+                        predicant_sdk::health::pass_failed(&format!("{e:#}"));
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(interval_ms)).await;
             }

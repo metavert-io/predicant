@@ -29,6 +29,10 @@ pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
     let mut keys = vault_keys.clone();
     let feed = if registry { client::sol_feed_account() } else { None };
     keys.extend(feed);
+    // The operators' wallets ride along in the same read (for the health page).
+    let watched = if registry { crate::health::watched_wallets(state) } else { vec![] };
+    let wallets_at = keys.len();
+    keys.extend(watched.iter().map(|(_, k, _)| *k));
     let ((slot, ts), got) = client::clock_and(&state.rpc, &keys).await?;
     let mut vaults = HashMap::new();
     for (k, a) in vault_keys.iter().zip(got.iter()) {
@@ -38,6 +42,17 @@ pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
     if registry {
         let sol_price = got.get(vault_keys.len()).cloned().flatten().and_then(|a| client::sol_price_from(&a.data));
         registry_from(state, &snap, sol_price).await;
+        let wallets = watched
+            .iter()
+            .enumerate()
+            .map(|(i, (label, k, low))| crate::health::Wallet {
+                label: label.clone(),
+                address: k.to_string(),
+                lamports: got.get(wallets_at + i).map(|a| a.as_ref().map(|a| a.lamports).unwrap_or(0)),
+                low_lamports: *low,
+            })
+            .collect();
+        state.cache.write().await.wallets = wallets;
     }
     let client::Snapshot { markets, batches, .. } = snap;
 
@@ -385,8 +400,12 @@ pub async fn run(state: Shared) {
                 tracing::warn!("tags refresh failed: {e:#}");
             }
         }
-        if let Err(e) = refresh(&state, registry).await {
-            tracing::warn!("account refresh failed: {e:#}");
+        match refresh(&state, registry).await {
+            Ok(()) => predicant_sdk::health::pass_ok(),
+            Err(e) => {
+                tracing::warn!("account refresh failed: {e:#}");
+                predicant_sdk::health::pass_failed(&format!("{e:#}"));
+            }
         }
         if tick % 2 == 0 {
             if let Err(e) = ingest_transactions(&state, false).await {
