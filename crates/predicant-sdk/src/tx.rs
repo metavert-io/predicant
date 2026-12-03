@@ -106,6 +106,40 @@ impl SendError {
     }
 }
 
+/// Milliseconds between status checks while waiting for a transaction. The CLI
+/// keeps 40 ms so its confirmation timings are precise; long-running bots set
+/// a few hundred with [`set_economy`], since each check is an RPC call.
+static POLL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(40);
+/// Milliseconds before the first status check (most transactions confirm in under a second).
+static FIRST_POLL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(40);
+/// How long a fetched blockhash is reused for later sends (0: fetch one for every send).
+static BLOCKHASH_REUSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static BLOCKHASH: std::sync::Mutex<Option<(Instant, Hash)>> = std::sync::Mutex::new(None);
+
+/// For long-running bots, where every RPC call is billed: check a transaction's
+/// status first after `first_ms`, then every `poll_ms`, and reuse a blockhash for
+/// `blockhash_reuse_secs` (a blockhash stays valid for about a minute).
+pub fn set_economy(first_ms: u64, poll_ms: u64, blockhash_reuse_secs: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    FIRST_POLL_MS.store(first_ms.max(1), Relaxed);
+    POLL_MS.store(poll_ms.max(1), Relaxed);
+    BLOCKHASH_REUSE_MS.store(blockhash_reuse_secs.min(30) * 1000, Relaxed);
+}
+
+async fn blockhash(rpc: &Rpc) -> Result<Hash, RpcError> {
+    let reuse = Duration::from_millis(BLOCKHASH_REUSE_MS.load(std::sync::atomic::Ordering::Relaxed));
+    if !reuse.is_zero() {
+        if let Some((at, h)) = *BLOCKHASH.lock().unwrap_or_else(|e| e.into_inner()) {
+            if at.elapsed() < reuse {
+                return Ok(h);
+            }
+        }
+    }
+    let (h, _) = rpc.latest_blockhash().await?;
+    *BLOCKHASH.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), h));
+    Ok(h)
+}
+
 /// Sign, send and wait for `confirmed` (and `finalized` when `wait_finalized`).
 pub async fn send(
     rpc: &Rpc,
@@ -114,8 +148,7 @@ pub async fn send(
     extra: &[&Keypair],
     wait_finalized: bool,
 ) -> Result<Sent, SendError> {
-    let (blockhash, _) = rpc.latest_blockhash().await?;
-    let msg = message(ixs, &payer.pubkey(), blockhash);
+    let msg = message(ixs, &payer.pubkey(), blockhash(rpc).await?);
     let mut signers: Vec<&Keypair> = vec![payer];
     signers.extend_from_slice(extra);
     let wire = sign(&msg, &signers).map_err(SendError::Sign)?;
@@ -124,7 +157,11 @@ pub async fn send(
     let mut sent = Sent { signature: signature.clone(), processed_ms: None, confirmed_ms: None, finalized_ms: None };
     let deadline = start + Duration::from_secs(if wait_finalized { 60 } else { 40 });
     let mut resent = 0u32;
+    let mut wait = FIRST_POLL_MS.load(std::sync::atomic::Ordering::Relaxed);
     loop {
+        // Wait first: a transaction is never confirmed the moment it's sent.
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+        wait = POLL_MS.load(std::sync::atomic::Ordering::Relaxed);
         if Instant::now() > deadline {
             return Err(SendError::Timeout);
         }
@@ -132,7 +169,7 @@ pub async fn send(
             Ok(s) => s,
             // A transient RPC failure says nothing about the transaction: keep polling.
             Err(e) if e.is_transient() || matches!(e, RpcError::Rpc { .. }) => {
-                tokio::time::sleep(Duration::from_millis(200)).await;
+                tokio::time::sleep(Duration::from_millis(160)).await;
                 continue;
             }
             Err(e) => return Err(e.into()),
@@ -162,7 +199,6 @@ pub async fn send(
             let _ = rpc.send_transaction(&wire).await;
             resent += 1;
         }
-        tokio::time::sleep(Duration::from_millis(40)).await;
     }
 }
 

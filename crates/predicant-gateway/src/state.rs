@@ -69,6 +69,9 @@ pub struct Cache {
     pub last_views: HashMap<Pubkey, String>,
     /// Newest program signature already ingested.
     pub last_signature: Option<String>,
+    /// Program signatures already ingested in the last few hundred slots, with
+    /// their slots: a pass pages back only to just before the newest of them.
+    pub recent_signatures: HashMap<String, u64>,
     /// Every program event ingested, in chain order (rebuilt from chain on start).
     pub events: Vec<Indexed>,
     pub event_keys: std::collections::HashSet<(String, usize)>,

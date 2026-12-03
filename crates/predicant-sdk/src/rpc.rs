@@ -97,6 +97,23 @@ pub struct Rpc {
     /// Whether the endpoint has `getProgramAccountsV2` (Helius): unknown until
     /// first tried. Shared by clones.
     gpa_v2: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    /// A second endpoint (`PREDICANT_RPC_FALLBACK`) for when the first can't be
+    /// reached or refuses calls (a rate limit, a used-up plan).
+    fallback: Option<String>,
+    /// Until when (unix ms) calls go to the fallback first. Shared by clones.
+    primary_rest_until: std::sync::Arc<std::sync::atomic::AtomicI64>,
+}
+
+/// How long the primary endpoint is left alone after it fails.
+const PRIMARY_REST_MS: i64 = 60_000;
+
+fn unix_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Errors that mean "this endpoint can't serve us now", not "this request is wrong".
+fn endpoint_failed(e: &RpcError) -> bool {
+    matches!(e, RpcError::Transport(_) | RpcError::RateLimited { .. })
 }
 
 const V2_UNKNOWN: u8 = 0;
@@ -112,16 +129,58 @@ impl Rpc {
                 .expect("http client"),
             url: url.to_string(),
             gpa_v2: Default::default(),
+            fallback: std::env::var("PREDICANT_RPC_FALLBACK").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && v != url),
+            primary_rest_until: Default::default(),
         }
     }
 
-    /// One JSON-RPC call. Rate limits are retried here with backoff, so a
-    /// busy public endpoint slows an operation down instead of failing it.
+    /// The same client with `fallback` as its second endpoint (None: no fallback).
+    pub fn with_fallback(mut self, fallback: Option<&str>) -> Self {
+        self.fallback = fallback.map(String::from).filter(|f| !f.is_empty() && *f != self.url);
+        self
+    }
+
+    /// One JSON-RPC call. With a fallback endpoint, a call the primary can't
+    /// serve (unreachable, rate limited, plan used up) goes to the fallback, and
+    /// the primary is left alone for a minute. Otherwise, and when both fail,
+    /// rate limits are retried with backoff, so a busy endpoint slows an
+    /// operation down instead of failing it.
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        use std::sync::atomic::Ordering;
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        let Some(fallback) = self.fallback.as_deref() else {
+            return self.call_retrying(&self.url, &body).await;
+        };
+        if unix_ms() < self.primary_rest_until.load(Ordering::Relaxed) {
+            match self.call_once(fallback, &body).await {
+                Err(e) if endpoint_failed(&e) => {}
+                done => return done,
+            }
+            return self.call_retrying(&self.url, &body).await;
+        }
+        match self.call_once(&self.url, &body).await {
+            Err(e) if endpoint_failed(&e) => {
+                self.primary_rest_until.store(unix_ms() + PRIMARY_REST_MS, Ordering::Relaxed);
+                tracing::warn!(method, "primary RPC failed ({e}); using the fallback for a minute");
+                match self.call_once(fallback, &body).await {
+                    Err(e) if endpoint_failed(&e) => self.call_retrying(&self.url, &body).await,
+                    done => done,
+                }
+            }
+            done => done,
+        }
+    }
+
+    /// Whether calls are going to the fallback endpoint right now.
+    pub fn on_fallback(&self) -> bool {
+        self.fallback.is_some() && unix_ms() < self.primary_rest_until.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    async fn call_retrying(&self, url: &str, body: &Value) -> Result<Value, RpcError> {
+        let method = body.get("method").and_then(|m| m.as_str()).unwrap_or("?");
         let mut attempt = 0;
         loop {
-            match self.call_once(&body).await {
+            match self.call_once(url, body).await {
                 Err(RpcError::RateLimited { retry_after }) if attempt < RATE_LIMIT_RETRIES => {
                     let wait = backoff(attempt, retry_after);
                     tracing::debug!(method, wait_ms = wait.as_millis() as u64, "RPC rate limited; backing off");
@@ -150,11 +209,17 @@ impl Rpc {
         Ok((status, bytes.to_vec()))
     }
 
-    async fn call_once(&self, body: &Value) -> Result<Value, RpcError> {
-        crate::health::record_call(body.get("method").and_then(|m| m.as_str()).unwrap_or("?"));
+    async fn call_once(&self, url: &str, body: &Value) -> Result<Value, RpcError> {
+        let method = body.get("method").and_then(|m| m.as_str()).unwrap_or("?");
+        if url == self.url {
+            crate::health::record_call(method);
+        } else {
+            // Counted apart: the fallback isn't the plan being billed.
+            crate::health::record_call(&format!("{}{method}", crate::health::FALLBACK_PREFIX));
+        }
         let resp = self
             .http
-            .post(&self.url)
+            .post(url)
             .json(body)
             .send()
             .await
@@ -169,7 +234,8 @@ impl Rpc {
         }
         let v: Value = resp.json().await.map_err(|e| RpcError::Transport(format!("{status}: {}", e.without_url())))?;
         if let Some(err) = v.get("error") {
-            if err.get("code").and_then(|c| c.as_i64()) == Some(429) {
+            // 429, or Helius's -32429 (rate limit or used-up credits).
+            if matches!(err.get("code").and_then(|c| c.as_i64()), Some(429 | -32429)) {
                 crate::health::record_limited();
                 return Err(RpcError::RateLimited { retry_after: None });
             }
@@ -271,8 +337,12 @@ impl Rpc {
                     return Ok(out);
                 }
                 // Only a missing method means "no V2 here"; any other error is real.
-                Err(RpcError::Rpc { code: -32601, .. }) if self.gpa_v2.load(Ordering::Relaxed) == V2_UNKNOWN => {
-                    self.gpa_v2.store(V2_NO, Ordering::Relaxed);
+                // (A fallback endpoint may lack it while the primary has it: then
+                // this call uses the classic scan and the primary keeps V2.)
+                Err(RpcError::Rpc { code: -32601, .. }) => {
+                    if self.gpa_v2.load(Ordering::Relaxed) == V2_UNKNOWN && !self.on_fallback() {
+                        self.gpa_v2.store(V2_NO, Ordering::Relaxed);
+                    }
                 }
                 Err(e) => return Err(e),
             }

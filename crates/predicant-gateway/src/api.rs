@@ -174,11 +174,23 @@ pub async fn web_record(st: &Shared, market: &Pubkey) -> Result<Option<WebProofR
     Ok(st.rpc.account(&pda::web_proof(market)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data)))
 }
 
+/// The evidence record as of the indexer's last pass (a few seconds old), read
+/// from chain only before the first pass has loaded the records.
+async fn cached_web_record(st: &Shared, market: &Pubkey) -> Result<Option<WebProofRecord>, ApiError> {
+    {
+        let c = st.cache.read().await;
+        if c.registry_loaded {
+            return Ok(c.web_records.iter().find(|(k, _)| k == market).map(|(_, r)| r.clone()));
+        }
+    }
+    web_record(st, market).await
+}
+
 pub async fn get_market(State(st): State<Shared>, Path(addr): Path<String>) -> R {
     let k = key(&addr)?;
     let mut mv = market_view_of(&st, &k).await.ok_or_else(|| not_found("no such market"))?;
     if mv["rule_kind"] == "web_proof" {
-        mv["evidence"] = web_record(&st, &k).await?.map(|r| web_record_view(&r)).unwrap_or(Value::Null);
+        mv["evidence"] = cached_web_record(&st, &k).await?.map(|r| web_record_view(&r)).unwrap_or(Value::Null);
     }
     if mv["rule_kind"] == "pyth_price" {
         let m = st.cache.read().await.markets.get(&k).cloned();

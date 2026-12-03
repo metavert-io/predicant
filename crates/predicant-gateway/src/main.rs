@@ -152,6 +152,8 @@ async fn main() -> anyhow::Result<()> {
                 Some(pk) => tracing::info!("badge attester {pk}"),
                 None => tracing::info!("no badge attester key: attested badges can't be claimed through this gateway"),
             }
+            // The faucet's and relayer's sends: fewer status checks, reused blockhashes.
+            predicant_sdk::tx::set_economy(800, 400, 15);
             let loaded = indexer::load_from_mongo(&st).await.unwrap_or(0);
             if let Err(e) = indexer::refresh_registry(&st).await {
                 tracing::warn!("initial registry refresh failed: {e:#}");

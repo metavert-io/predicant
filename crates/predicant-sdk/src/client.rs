@@ -231,6 +231,12 @@ pub const TOKEN_ACCOUNT_SPACE: usize = 170;
 
 /// Work out everything a keeper can usefully do for one market right now.
 /// `pyth` is the current sponsored Pyth account data for price markets.
+///
+/// `known` holds accounts the caller already read this pass: every program
+/// account from a [`snapshot`] (so a program account missing from it doesn't
+/// exist) plus any others, such as the SOL price feed. Accounts not covered are
+/// read from `rpc`.
+#[allow(clippy::too_many_arguments)]
 pub async fn keeper_actions(
     rpc: &Rpc,
     keeper: &Pubkey,
@@ -239,6 +245,7 @@ pub async fn keeper_actions(
     batches: &[(Pubkey, Batch)],
     slot: u64,
     now: i64,
+    known: Option<&std::collections::HashMap<Pubkey, crate::rpc::AccountData>>,
 ) -> Result<Vec<KeeperAction>, RpcError> {
     let k = MarketKeys::from_market(*market_key, m);
     let mut out = vec![];
@@ -296,9 +303,18 @@ pub async fn keeper_actions(
     if (now >= m.close_ts || web_ready) && m.status != status::SETTLED {
         match &m.rule {
             Rule::PythPrice { .. } => {
-                let rd = rpc.account(&pda::price_readings(market_key)).await?.and_then(|a| crate::decode_price_readings(&a.data));
+                let readings = pda::price_readings(market_key);
+                let rd = match known {
+                    Some(k) => k.get(&readings).cloned(),
+                    None => rpc.account(&readings).await?,
+                }
+                .and_then(|a| crate::decode_price_readings(&a.data));
                 if let Some(acct) = pyth_account_for(&m.rule) {
-                    if let Some(a) = rpc.account(&acct).await? {
+                    let feed = match known.and_then(|k| k.get(&acct)) {
+                        Some(a) => Some(a.clone()),
+                        None => rpc.account(&acct).await?,
+                    };
+                    if let Some(a) = feed {
                         if let Ok(r) = predicant::pyth::parse_price_update(&a.data) {
                             let due = crate::readings::postable(&m, rd.as_ref(), r.publish_time, r.prev_publish_time, now, slot);
                             if !due.is_empty() {
