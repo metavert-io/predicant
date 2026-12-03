@@ -13,6 +13,7 @@ use axum::extract::State;
 use axum::Json;
 use predicant::state::status;
 use predicant_sdk::events::Event;
+use predicant_sdk::pda;
 use serde_json::json;
 
 use crate::api::R;
@@ -95,7 +96,8 @@ pub fn held_in_markets(c: &Cache, mint: Option<&Pubkey>) -> (u64, u64) {
         if mint.is_some_and(|x| *x != m.collateral_mint) {
             continue;
         }
-        let v = c.vaults.get(k).copied().unwrap_or(0);
+        // The indexer keys balances by the vault account's address, not the market's.
+        let v = c.vaults.get(&pda::vault(k)).copied().unwrap_or(0);
         all = all.saturating_add(v);
         if m.status != status::SETTLED {
             open = open.saturating_add(v);
@@ -154,5 +156,31 @@ mod tests {
         assert_eq!(h[&(me.to_string(), ms.clone())], Held { yes: 6, no: 0 });
         assert_eq!(h[&(you.to_string(), ms.clone())], Held { yes: 0, no: 0 });
         assert!(!h[&(you.to_string(), ms)].any());
+    }
+
+    #[test]
+    fn money_in_markets_reads_each_markets_vault() {
+        use anchor_lang::{AnchorDeserialize, Space};
+        let usdc = Pubkey::new_unique();
+        let other = Pubkey::new_unique();
+        let market = |mint: Pubkey, st: u8| {
+            let zeros = vec![0u8; predicant_sdk::Market::INIT_SPACE + 64];
+            let mut m = predicant_sdk::Market::deserialize(&mut &zeros[..]).unwrap();
+            m.collateral_mint = mint;
+            m.status = st;
+            m
+        };
+        let (open, settled, foreign) = (Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique());
+        let mut c = Cache::default();
+        c.markets.insert(open, market(usdc, status::TRADING));
+        c.markets.insert(settled, market(usdc, status::SETTLED));
+        c.markets.insert(foreign, market(other, status::TRADING));
+        c.vaults.insert(pda::vault(&open), 40_000_000);
+        c.vaults.insert(pda::vault(&settled), 9_000_000);
+        c.vaults.insert(pda::vault(&foreign), 5_000_000);
+        // A balance stored under the market's own address is not a vault and isn't counted.
+        c.vaults.insert(open, 1);
+        assert_eq!(held_in_markets(&c, Some(&usdc)), (49_000_000, 40_000_000));
+        assert_eq!(held_in_markets(&c, None), (54_000_000, 45_000_000));
     }
 }
