@@ -101,3 +101,18 @@ export function pageOf(rows: TradeView[], q: TradesQuery, now: number, slot: num
   const next = start + limit < sorted.length ? trades[trades.length - 1]?.id ?? null : null;
   return { slot, now, trades, next, summary: summarize(rows, now, q.market) };
 }
+
+/** How many trades a market page lists before "See all". */
+export const SHORT_TRADES = 5;
+
+/**
+ * A market page's short list: the newest `n` rows (the feed is newest first)
+ * and how many more the full list holds. `older` says the source has pages
+ * beyond the rows loaded, so the count reads "20+ more".
+ */
+export function shortList<T>(rows: T[], n = SHORT_TRADES, older = false): { shown: T[]; rest: number; restLabel: string | null } {
+  const shown = rows.slice(0, n);
+  const rest = rows.length - shown.length;
+  const restLabel = rest > 0 ? `${rest.toLocaleString("en-US")}${older ? "+" : ""} more` : older && shown.length > 0 ? "Older trades" : null;
+  return { shown, rest, restLabel };
+}

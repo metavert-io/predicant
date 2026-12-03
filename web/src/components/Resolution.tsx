@@ -445,43 +445,54 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
   );
 }
 
+/** What one undelivered order is, in plain words. Works without the order's details (an older gateway's flat rows). */
+export function unclaimedLine(u: PortfolioView["unclaimed"][number]): string {
+  const o = u.order;
+  const state = o?.state ?? u.state;
+  if (!o) return state === "excluded" ? `Refund from batch #${u.batch_id}, on its way to your wallet` : `Order from batch #${u.batch_id}, on its way to your wallet`;
+  if (state === "excluded") return `Left out of batch #${u.batch_id}: your ${o.action === "buy" ? CASH : "shares"} come back`;
+  if (o.action === "sell") return `Sold ${fmtShares(o.shares)} ${o.side.toUpperCase()}: ${CASH} on its way to your wallet`;
+  return `${fmtShares(o.shares)} ${o.side.toUpperCase()} filled, on its way to your wallet`;
+}
+
 /** This wallet's cleared-but-undelivered orders, with a Claim now button each. */
 export function ClaimList({ m, unclaimed, onDone }: { m: MarketView; unclaimed: PortfolioView["unclaimed"]; onDone: () => void }) {
   const { run, busy, actor } = useTx();
-  const mine = unclaimed.filter((u) => u.market === m.address);
+  const mine = unclaimed.filter((u) => u && u.market === m.address);
   if (!mine.length) return null;
   return (
-    <div className="card p-5">
-      <p className="text-[18px]">Ready to deliver</p>
-      <p className="mt-1 text-[14px] text-soft">Keepers push these to your wallet. If one hasn't arrived, claim it yourself.</p>
+    <div className="card p-5" aria-live="polite">
+      <p className="text-[18px]">On its way to you</p>
+      <p className="mt-1 text-[14px] text-soft">Keepers deliver cleared orders within seconds. If one hasn't arrived, claim it yourself.</p>
       <ul className="mt-3 grid gap-2">
-        {mine.map((u) => (
-          <li key={`${u.batch_id}-${u.order.index}`} className="flex items-center justify-between gap-3 border-t border-line pt-2">
-            <span className="text-[15px]">
-              {u.order.state === "excluded" ? "Refund" : `${fmtShares(u.order.shares)} ${u.order.side.toUpperCase()}`}
-              <span className="text-muted">
-                {" "}
-                · batch #{u.batch_id}
-                {u.price !== null && u.order.state === "filled" ? ` at ${cents(u.price)}` : ""}
+        {mine.map((u) => {
+          const o = u.order;
+          return (
+            <li key={`${u.batch_id}-${o?.index ?? u.index ?? "?"}`} className="flex items-center justify-between gap-3 border-t border-line pt-2">
+              <span className="text-[15px]">
+                {unclaimedLine(u)}
+                {o && u.price !== null && o.state === "filled" && <span className="text-muted"> · batch #{u.batch_id} at {cents(u.price)}</span>}
               </span>
-            </span>
-            <button
-              type="button"
-              className="btn btn--secondary btn--sm"
-              disabled={busy}
-              onClick={async () => {
-                if (!actor.address) return actor.connect();
-                const r = await run(
-                  { type: "claim", payer: actor.address, market: m, batchId: u.batch_id, index: u.order.index, owner: u.order.owner, side: u.order.side },
-                  { success: "Delivered to your wallet" },
-                );
-                if (r) onDone();
-              }}
-            >
-              Claim now
-            </button>
-          </li>
-        ))}
+              {o && (
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm shrink-0"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (!actor.address) return actor.connect();
+                    const r = await run(
+                      { type: "claim", payer: actor.address, market: m, batchId: u.batch_id, index: o.index, owner: o.owner, side: o.side },
+                      { success: "Delivered to your wallet" },
+                    );
+                    if (r) onDone();
+                  }}
+                >
+                  Claim now
+                </button>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

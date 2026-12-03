@@ -11,6 +11,7 @@ import { findMask, PendingOrder, toFloat } from "./clearing";
 import { FEEDS, marketTradingEnd, SIDE } from "./constants";
 import { bytesToHex, eventIdHex, EventSpec, SourceSpec, statementDigest, WebRuleSpec } from "./eventspec";
 import { fmtScaled } from "./format";
+import { ordersInBatches } from "./portfolio";
 import { LmsrState, opening, priceYes } from "./lmsr";
 import { pythRuleView } from "./price";
 import * as pda from "./pda";
@@ -800,6 +801,7 @@ export class MockSource implements DataSource {
   async portfolio(owner: string): Promise<PortfolioView> {
     const positions: PositionView[] = [];
     const unclaimed: PortfolioView["unclaimed"] = [];
+    const pending: PortfolioView["pending"] = [];
     for (const m of this.markets.values()) {
       if (owner === DEMO_WALLET) {
         const h = this.balances.get(m.view.address);
@@ -809,16 +811,11 @@ export class MockSource implements DataSource {
           positions.push({ market: v.address, title: v.title, yes: h.yes, no: h.no, status: v.status, outcome: v.outcome, redeemable });
         }
       }
-      for (const b of m.batches) {
-        if (b.status !== "cleared") continue;
-        for (const o of b.orders) {
-          if (o.owner === owner && (o.state === "filled" || o.state === "excluded")) {
-            unclaimed.push({ market: m.view.address, title: m.view.title, batch_id: b.id, order: structuredClone(o), price: o.side === "yes" ? b.price_yes : b.price_no });
-          }
-        }
-      }
+      const mine = ordersInBatches(owner, m.view.address, m.view.title, structuredClone(m.batches));
+      unclaimed.push(...mine.unclaimed);
+      pending.push(...mine.pending);
     }
-    return { slot: this.currentSlot(), positions, usdc: owner === DEMO_WALLET ? this.usdc : 0, unclaimed };
+    return { slot: this.currentSlot(), positions, usdc: owner === DEMO_WALLET ? this.usdc : 0, unclaimed, pending };
   }
 
   async feeds(): Promise<FeedView[]> {

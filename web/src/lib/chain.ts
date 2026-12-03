@@ -52,6 +52,7 @@ import {
   volumeEvidence,
 } from "./price";
 import { fmtScaled } from "./format";
+import { ordersInBatches } from "./portfolio";
 import { priceYes } from "./lmsr";
 import * as pda from "./pda";
 import { ruleSymbolic, ruleText, title } from "./render";
@@ -656,16 +657,14 @@ export class ChainSource implements DataSource {
       filters: [{ memcmp: { offset: 0, bytes: b64(DISCRIMINATORS.batch), encoding: "base64" } }],
     });
     const unclaimed: PortfolioView["unclaimed"] = [];
+    const pending: PortfolioView["pending"] = [];
     for (const a of batchAccounts) {
       const b = this.decodeBatch(a.pubkey, a.account.data);
-      if (b.status !== "cleared") continue;
-      for (const o of b.orders) {
-        if (o.owner !== owner || (o.state !== "filled" && o.state !== "excluded")) continue;
-        const m = markets.find((x) => x.address === b.market);
-        unclaimed.push({ market: b.market, title: m?.title ?? b.market, batch_id: b.id, order: o, price: o.side === "yes" ? b.price_yes : b.price_no });
-      }
+      const mine = ordersInBatches(owner, b.market, markets.find((x) => x.address === b.market)?.title ?? b.market, [b]);
+      unclaimed.push(...mine.unclaimed);
+      pending.push(...mine.pending);
     }
-    return { slot, positions, usdc, unclaimed };
+    return { slot, positions, usdc, unclaimed, pending };
   }
 
   async feeds(): Promise<FeedView[]> {

@@ -36,6 +36,7 @@ Vite reads them at build time (`.env.local`, or the shell). See `.env.example`.
 | `VITE_RPC_WS_URL` | derived from the RPC URL | Websocket endpoint for live account changes in direct mode. |
 | `VITE_CLUSTER` | `devnet` | Labels and Solana Explorer links. |
 | `VITE_COLLATERAL_MINT` | none | Devnet test USDC mint (6 decimals). Needed to create markets. |
+| `VITE_DONATE_ADDRESS` | devnet swarm treasury (off mainnet) | Where the footer's Donate button sends SOL. No default on mainnet, so the button hides unless set. |
 | `VITE_MOCK` | off | `1` shows fixtures and a simulated keeper; nothing touches the network. |
 
 ## The three data modes
