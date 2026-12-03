@@ -1,0 +1,100 @@
+# Line coverage on every pull request and push to main, held to the floor in
+# coverage-floor.json (scripts/coverage.mjs): Rust per crate (cargo llvm-cov,
+# native test runs; code run inside LiteSVM as BPF isn't instrumented) and the
+# web app's src/ (vitest, v8). A drop below a floor fails the check.
+name: Coverage
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  SOLANA_VERSION: 4.1.2
+  ANCHOR_VERSION: 1.2.2
+  ANCHOR_SHA256: e2c35a973bcfe476f3a89b120e99820f917229faf33d3e71f6625bd94199e741
+
+jobs:
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Cache Solana tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.cache/solana
+          key: solana-${{ runner.os }}-${{ env.SOLANA_VERSION }}
+      - name: Install Solana and Anchor
+        run: |
+          if [ ! -x "$HOME/.local/share/solana/install/active_release/bin/solana" ]; then
+            sh -c "$(curl -sSfL "https://release.anza.xyz/v${SOLANA_VERSION}/install")"
+          fi
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.local/bin"
+          curl -sSfL -o "$HOME/.local/bin/anchor" "https://github.com/solana-foundation/anchor/releases/download/v${ANCHOR_VERSION}/anchor-${ANCHOR_VERSION}-x86_64-unknown-linux-gnu"
+          echo "${ANCHOR_SHA256}  $HOME/.local/bin/anchor" | sha256sum -c -
+          chmod +x "$HOME/.local/bin/anchor"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-llvm-cov@0.9.2
+      - run: rustup component add llvm-tools-preview
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: coverage
+      - name: anchor build
+        run: anchor build
+      - name: Rust coverage
+        run: |
+          # The LiteSVM suites load target/deploy/*.so relative to the test build's target folder.
+          mkdir -p target/llvm-cov-target/deploy
+          cp target/deploy/*.so target/llvm-cov-target/deploy/
+          mkdir -p target/coverage
+          cargo llvm-cov --workspace --json --summary-only --output-path target/coverage/rust.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Web coverage
+        working-directory: web
+        run: |
+          npm ci
+          npx vitest run --coverage.enabled --coverage.provider=v8 \
+            --coverage.reporter=json-summary --coverage.reporter=text-summary \
+            --coverage.reportsDirectory=coverage \
+            --coverage.include='src/**/*.{ts,tsx}' --coverage.exclude='src/**/*.test.ts'
+      - name: Check against the floor
+        run: |
+          rc=0
+          node scripts/coverage.mjs > coverage.txt 2>&1 || rc=$?
+          cat coverage.txt
+          { echo '### Line coverage'; echo '```'; cat coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: coverage
+          path: |
+            target/coverage/rust.json
+            web/coverage/coverage-summary.json
+          retention-days: 14
