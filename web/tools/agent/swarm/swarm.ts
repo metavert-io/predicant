@@ -239,6 +239,9 @@ export class Swarm {
     a.maintainedAt = t;
     const ctx = this.walletCtx();
     const name = a.persona.name;
+    // `run` sets up an agent the first time it is picked, so `setup` is optional.
+    await ensureSol(ctx, a.keys, name, false);
+    await ensureWallet(ctx, a.keys, name);
     await ensureSol(ctx, a.keys, name);
     // The agent key pays the owner's transactions once it has SOL (the treasury otherwise).
     const payer = (await this.opts.io.lamports(a.keys.agent.publicKey)) >= POLICY.agentSolFloor ? a.keys.agent : this.treasury;
