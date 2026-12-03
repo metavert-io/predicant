@@ -55,6 +55,7 @@ import { fmtScaled } from "./format";
 import { priceYes } from "./lmsr";
 import * as pda from "./pda";
 import { ruleSymbolic, ruleText, title } from "./render";
+import { decodeMarketTags, marketTagsPda, tagsSupported } from "./tags";
 import { applyFilter, BuiltTx, DataSource } from "./source";
 import type {
   BatchView,
@@ -478,6 +479,7 @@ export class ChainSource implements DataSource {
     // Token decimals for balance and supply rules, so amounts read in whole tokens.
     const balanceTargets = decoded.map((d) => d.rule.tokenBalance?.account as PublicKey | undefined);
     const supplyTargets = decoded.map((d) => d.rule.tokenSupply?.mint as PublicKey | undefined);
+    const tagsOf = await this.tagsFor(accounts.map((a) => a.pubkey));
     const accMeta = await this.tokenMeta(balanceTargets.filter(Boolean) as PublicKey[], "account").catch(() => []);
     const mintMeta = await this.tokenMeta(supplyTargets.filter(Boolean) as PublicKey[], "mint").catch(() => []);
     let ai = 0;
@@ -487,6 +489,7 @@ export class ChainSource implements DataSource {
       const meta = balanceTargets[i] ? accMeta[ai++] : supplyTargets[i] ? mintMeta[mi++] : undefined;
       try {
         const view = this.decodeMarket(a.pubkey, a.account.data, slot, { vault: vaultAmounts[i], openBatchOrders: openCounts[i], meta });
+        view.tags = tagsOf.get(view.address) ?? [];
         this.marketCache.set(view.address, view);
         views.push(view);
       } catch (e) {
@@ -494,6 +497,40 @@ export class ChainSource implements DataSource {
       }
     });
     return views;
+  }
+
+  /**
+   * Tags of these markets: one getProgramAccounts for a list, the tags
+   * account itself for one market. None (or a program from before tags, or
+   * an RPC error) reads as untagged.
+   */
+  private async tagsFor(markets: PublicKey[]): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    try {
+      if (markets.length === 1) {
+        const pda = marketTagsPda(markets[0]);
+        const info = await this.connection.getAccountInfo(pda);
+        const t = info && info.owner.equals(PROGRAM_ID) ? decodeMarketTags(info.data) : null;
+        if (t && t.market === markets[0].toBase58()) out.set(t.market, t.tags);
+      } else if (markets.length > 1) {
+        const accounts = await this.connection.getProgramAccounts(PROGRAM_ID, {
+          filters: [{ memcmp: { offset: 0, bytes: b64(DISCRIMINATORS.marketTags), encoding: "base64" } }],
+        });
+        for (const a of accounts) {
+          const t = decodeMarketTags(a.account.data);
+          // Only the market's own tags account counts.
+          if (t && marketTagsPda(new PublicKey(t.market)).equals(a.pubkey)) out.set(t.market, t.tags);
+        }
+      }
+    } catch {
+      /* untagged */
+    }
+    return out;
+  }
+
+  /** Whether the deployed program takes tag_market (read once from its code). */
+  tagsSupported(): Promise<boolean> {
+    return tagsSupported(this.connection);
   }
 
   async slot(): Promise<number> {
@@ -1118,20 +1155,31 @@ export class ChainSource implements DataSource {
           .instruction();
         const open = await this.openIx(creator, market, collateralMint, collateralProgram);
         const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 });
+        // Tags ride with create_market (atomically) when they fit, else right after it.
+        const tag = a.tags?.length
+          ? await methods
+              .tagMarket(a.tags)
+              .accountsStrict({ payer: creator, creator, market, tags: marketTagsPda(market), systemProgram: SYSTEM_PROGRAM })
+              .instruction()
+          : null;
+        const fits = (ixs: TransactionInstruction[]) => {
+          const probe = new Transaction({ feePayer: creator, blockhash: PublicKey.default.toBase58(), lastValidBlockHeight: 0 }).add(...ixs);
+          // web3.js throws (rather than returning a size) once a transaction passes the limit.
+          try {
+            return probe.serialize({ requireAllSignatures: false, verifySignatures: false }).length <= TX_LIMIT;
+          } catch {
+            return false;
+          }
+        };
+        const first = tag && fits([budget, create, tag]) ? [budget, create, tag] : [budget, create];
+        const tagAlone = tag && first.length === 2 ? [[tag]] : [];
         // A price market opens only after its witnesses' checks: create it alone.
-        if (r.kind === "pyth_price") return [[budget, create]];
-        // One transaction when it fits the legacy size limit, otherwise two.
-        const probe = new Transaction({ feePayer: creator, blockhash: PublicKey.default.toBase58(), lastValidBlockHeight: 0 }).add(budget, create, open);
-        // web3.js throws (rather than returning a size) once a transaction passes the limit.
-        let size = Infinity;
-        try {
-          size = probe.serialize({ requireAllSignatures: false, verifySignatures: false }).length;
-        } catch {
-          /* too large for one transaction */
-        }
+        if (r.kind === "pyth_price") return [first, ...tagAlone];
         // The program re-checks this hash; a mismatch here would mean our borsh differs from the program's.
         if (encodeEventSpec(a.spec).length === 0) throw new Error("empty event spec");
-        return size <= TX_LIMIT ? [[budget, create, open]] : [[budget, create], [open]];
+        // One transaction when it fits the legacy size limit, otherwise two (or three).
+        if (!tagAlone.length && fits([...first, open])) return [[...first, open]];
+        return [first, ...tagAlone, [open]];
       }
       case "open": {
         const m = a.market;

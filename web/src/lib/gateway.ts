@@ -113,6 +113,7 @@ export class GatewaySource implements DataSource {
     if (f.status === "settled") qs.set("status", "settled");
     if (f.kind) qs.set("kind", f.kind);
     if (f.q) qs.set("q", f.q);
+    if (f.tag) qs.set("tag", f.tag);
     qs.set("limit", "200");
     const res = await this.get<{ slot: number; markets: MarketView[] }>(`/v1/markets?${qs}`);
     const markets = f.status === "open" ? res.markets.filter((m) => m.status !== "settled") : res.markets;
@@ -325,6 +326,7 @@ export class GatewaySource implements DataSource {
             order_fee: str(p.orderFee),
           },
           collateral_mint: a.collateralMint,
+          ...(a.tags?.length ? { tags: a.tags } : {}),
         });
       }
     }

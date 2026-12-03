@@ -124,6 +124,32 @@ a.card, .card--link { display: block; color: inherit; text-decoration: none; tra
   a.card:hover, .card--link:hover { transform: translateY(-2px); border-color: var(--line-strong); box-shadow: 0 12px 24px rgb(0 0 0 / .28); }
 }
 .hair { border-top: 1px solid var(--line); }
+/* a card with a stretched main link, so other links (tag chips) can sit inside it */
+.card__link::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.card__link:focus-visible { outline: none; }
+.card__link:focus-visible::after { outline: 2px solid var(--p-action); outline-offset: 2px; }
+
+/* ---------------------------------------------------------------- tags */
+.tag { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px; border-radius: 99px;
+  border: 1px solid var(--line); background: color-mix(in oklab, var(--p-ink) 5%, var(--p-bg)); color: var(--soft);
+  font: 400 13px/1 var(--font-mono); text-decoration: none; white-space: nowrap;
+  transition: color 150ms var(--ease), border-color 150ms var(--ease), background-color 150ms var(--ease), transform 150ms var(--ease); }
+.tag::before { content: "#"; color: var(--p-muted); }
+/* links keep a 44px tap target around the small chip */
+a.tag::after { content: ""; position: absolute; inset: -9px -2px; }
+a.tag:active { transform: scale(.97); }
+@media (hover: hover) and (pointer: fine) { a.tag:hover { color: var(--p-ink); border-color: var(--line-strong); background: color-mix(in oklab, var(--p-ink) 10%, var(--p-bg)); transform: translateY(-1px); } }
+.tag[aria-current="true"] { color: var(--p-accent-ink); background: var(--p-accent); border-color: var(--p-accent); }
+.tag[aria-current="true"]::before { color: inherit; opacity: .6; }
+.tag__x { display: grid; place-items: center; width: 20px; height: 20px; margin-right: -5px; border: 0; border-radius: 99px; background: none; color: var(--p-muted); cursor: pointer; transition: color 150ms var(--ease), background-color 150ms var(--ease); }
+@media (hover: hover) and (pointer: fine) { .tag__x:hover { color: var(--p-ink); background: color-mix(in oklab, var(--p-ink) 12%, transparent); } }
+.taginput { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 48px; padding: 7px 10px; border-radius: var(--r-md); border: 1px solid var(--line-strong);
+  background: color-mix(in oklab, var(--p-ink) 4%, var(--p-bg)); cursor: text; transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease); }
+.taginput:focus-within { border-color: var(--p-action); box-shadow: 0 0 0 3px color-mix(in oklab, var(--p-action) 25%, transparent); }
+.taginput[aria-invalid="true"] { border-color: var(--no); }
+.taginput input { flex: 1 1 120px; min-width: 120px; height: 32px; border: 0; background: none; color: var(--p-ink); font: 400 15px/1 var(--font-mono); }
+.taginput input:focus { outline: none; }
+.taginput input::placeholder { color: var(--p-muted); font-family: var(--font-text); }
 
 /* ---------------------------------------------------------------- links */
 .link { color: var(--p-ink); text-decoration: none; background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat, linear-gradient(var(--line-strong), var(--line-strong)) 0 100% / 100% 1px no-repeat; transition: background-size 150ms var(--ease); padding-bottom: 1px; }

@@ -170,7 +170,8 @@ of the loop.
 
 `src/lib/rust-vectors.json` comes from `tools/rust-vectors`, a small Rust program that calls the
 program's own `EventSpec::event_id`, `lmsr`, `clearing` (including `clearing::fee`), witness
-statement digests and signature recovery, and the SDK's `render::title`, `render::rule_text`,
+statement digests and signature recovery, the tag normalizer and the `MarketTags` layout, and the
+SDK's `render::title`, `render::rule_text`,
 `view::rule_symbolic` and `view::rule_json`, so the TypeScript ports are checked against the code
 that runs on-chain and the text the CLI prints:
 

@@ -1,6 +1,6 @@
 import { ChartLineUp, Globe } from "@phosphor-icons/react";
 import { PublicKey } from "@solana/web3.js";
-import { ReactNode, useCallback, useMemo, useState } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Hint } from "../components/bits";
 import { FinalityTimer, useTx } from "../components/tx";
@@ -11,6 +11,7 @@ import { useData } from "../lib/data";
 import { WebRulePicker, WebPick } from "../components/WebRulePicker";
 import { PricePick, PriceRulePicker } from "../components/PriceRulePicker";
 import { PriceOpening } from "../components/PriceMarket";
+import { TagInput } from "../components/Tags";
 import { priceTestFromSpec, pythRuleView } from "../lib/price";
 import { feePerShare } from "../lib/clearing";
 import { eventIdHex, EventSpec, hexToBytes } from "../lib/eventspec";
@@ -75,7 +76,7 @@ function CostRow({ k, v, hint, strong }: { k: string; v: bigint | number; hint?:
 }
 
 export function CreatePage() {
-  const { kind: sourceKind } = useData();
+  const { kind: sourceKind, chain, health } = useData();
   const { run, progress, busy, actor } = useTx();
   const [kind, setKind] = useState<CreateKind>("web_proof");
   const [pricePick, setPricePick] = useState<PricePick | null>(null);
@@ -94,6 +95,9 @@ export function CreatePage() {
   const [created, setCreated] = useState<string | null>(null);
   // A price market created but not open yet: its opening steps run next.
   const [opening, setOpening] = useState<string | null>(null);
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagNote, setTagNote] = useState<string | null>(null);
+  const tagsOk = useTagsSupported(sourceKind, chain, health?.tags_supported);
 
   const isWeb = kind === "web_proof";
   const typedClose = Math.floor(new Date(`${close}:00Z`).getTime() / 1000);
@@ -203,7 +207,13 @@ export function CreatePage() {
       return;
     }
     const isPrice = built.spec.rule.kind === "pyth_price";
-    const r = await run({ type: "create", creator: actor.address, spec: built.spec, params, collateralMint }, { success: isPrice ? "Market created: now its opening checks" : "Market created and funded" });
+    const withTags = tagsOk && tags.length ? tags : undefined;
+    const r = await run(
+      { type: "create", creator: actor.address, spec: built.spec, params, collateralMint, tags: withTags },
+      { success: isPrice ? "Market created: now its opening checks" : "Market created and funded" },
+    );
+    const skipped = r?.extra?.tags_skipped as string | undefined;
+    if (r && skipped) setTagNote(`Created without tags: ${skipped}.`);
     const addr = (r?.extra?.market as string | undefined) ?? marketAddr;
     if (r && addr) {
       if (isPrice) setOpening(addr);
@@ -359,6 +369,12 @@ export function CreatePage() {
               </div>
             )}
           </Step>
+
+          {tagsOk && (
+            <Step n={4} title="Tags">
+              <TagInput value={tags} onChange={setTags} disabled={busy || !!created || !!opening} />
+            </Step>
+          )}
         </div>
 
         <aside className="min-w-0 lg:col-span-5">
@@ -367,6 +383,15 @@ export function CreatePage() {
               Your market
             </h2>
             <p className="mt-4 text-[22px] leading-snug">{preview ? headline(preview) : <span className="text-muted">Fill in the rule to see it.</span>}</p>
+            {tagsOk && tags.length > 0 && (
+              <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Tags">
+                {tags.map((t) => (
+                  <li key={t} className="tag">
+                    {t}
+                  </li>
+                ))}
+              </ul>
+            )}
             {preview && <p className="mt-3 text-[14px] leading-relaxed text-soft [overflow-wrap:anywhere]">{ruleText(kind, preview.rule, closeTs)}</p>}
             {preview && (
               <details className="mt-3">
@@ -403,12 +428,14 @@ export function CreatePage() {
                     {kind === "pyth_price"
                       ? "Four transactions: create_market; check_volume and record_open_price (witness readings and a fresh Pyth price); then open_market, which takes your deposit. The last three within 10 minutes."
                       : "Two instructions: create_market, then open_market (one transaction if it fits, otherwise two)."}
+                    {tagsOk && tags.length > 0 && " Tags go in with create_market as a tag_market instruction."}
                   </div>
                 </dl>
               </details>
             )}
 
             {error && <p className="mt-4 text-[15px]" style={{ color: "var(--no)" }}>{error}</p>}
+            {tagNote && <p className="mt-4 text-[14px] text-muted">{tagNote}</p>}
             {!config.collateralMint && sourceKind !== "mock" && (
               <p className="mt-4 text-[14px] text-muted">This build has no collateral mint set (VITE_COLLATERAL_MINT), so markets cannot be created from it.</p>
             )}
@@ -445,4 +472,23 @@ export function CreatePage() {
       </div>
     </div>
   );
+}
+
+/**
+ * Whether the deployed program takes tags, so the form offers them only then:
+ * the gateway's answer when it has one, else the program's own code (read
+ * once). Demo data always takes them.
+ */
+function useTagsSupported(kind: string, chain: { tagsSupported(): Promise<boolean> }, fromGateway: boolean | null | undefined): boolean {
+  const [ok, setOk] = useState(kind === "mock");
+  useEffect(() => {
+    if (kind === "mock") return setOk(true);
+    if (kind === "gateway" && typeof fromGateway === "boolean") return setOk(fromGateway);
+    let live = true;
+    chain.tagsSupported().then((v) => live && setOk(v));
+    return () => {
+      live = false;
+    };
+  }, [kind, chain, fromGateway]);
+  return ok;
 }

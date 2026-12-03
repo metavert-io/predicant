@@ -330,6 +330,8 @@ export interface MarketView {
   warnings?: Array<{ code: string; severity: "info" | "caution" | "serious"; text: string }>;
   /** Which optional inputs the gateway's warnings used. */
   warnings_basis?: { witness_records: boolean; stake_value: boolean };
+  /** The creator's tags (MarketTags account): 1–3 lowercase words, fixed once set; [] or absent when untagged. */
+  tags?: string[];
 }
 
 export type OrderStateName = "pending" | "filled" | "excluded" | "claimed";
@@ -404,6 +406,8 @@ export interface HealthView {
   indexed_slot: number;
   version: string;
   mongo: boolean;
+  /** Whether the deployed program takes tag_market (null until the gateway has checked; absent on older gateways). */
+  tags_supported?: boolean | null;
 }
 
 export interface MarketDetail {
@@ -483,6 +487,8 @@ export interface MarketFilter {
   status?: "open" | "settled" | "";
   kind?: RuleKind | "";
   q?: string;
+  /** Only markets carrying this tag (already normalized). */
+  tag?: string;
 }
 
 /** GET /v1/faucet/{owner}: the faucet's terms and when this wallet may claim next. */

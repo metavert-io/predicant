@@ -1,7 +1,9 @@
 import { config } from "../lib/config";
-import { MagnifyingGlass, Plus } from "@phosphor-icons/react";
+import { MagnifyingGlass, Plus, X } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
+import { TagChips, tagHref } from "../components/Tags";
+import { normalizeTag } from "../lib/tags";
 import { closesLine, ErrorNote, PriceChart, Skeleton, StatusBadge, YesNoBar } from "../components/bits";
 import { SeriousBadge, useWarningInputs } from "../components/Warnings";
 import { useLoad } from "../lib/data";
@@ -33,10 +35,11 @@ function Seg<T extends string>({ value, options, onChange, label }: { value: T; 
 }
 export { Seg };
 
-function MarketCard({ m, warnings }: { m: MarketView; warnings: WarningView[] }) {
+function MarketCard({ m, warnings, tag }: { m: MarketView; warnings: WarningView[]; tag: string | null }) {
   const settled = m.status === "settled";
+  // The title is the card's link, stretched over the card, so the tag chips can be links of their own.
   return (
-    <Link to={`/m/${m.address}`} className="card flex h-full min-w-0 flex-col p-5">
+    <article className="card card--link relative flex h-full min-w-0 flex-col p-5">
       <div className="flex items-center justify-between gap-3">
         <span className="label">{KIND_LABEL[m.rule_kind]}</span>
         <StatusBadge m={m} />
@@ -47,8 +50,11 @@ function MarketCard({ m, warnings }: { m: MarketView; warnings: WarningView[] })
         </div>
       )}
       <h3 className="mt-3 line-clamp-3 min-h-[3.9em] text-[20px] leading-[1.3]" style={{ letterSpacing: "-0.01em" }}>
-        {headline(m)}
+        <Link to={`/m/${m.address}`} className="card__link text-inherit no-underline">
+          {headline(m)}
+        </Link>
       </h3>
+      <TagChips tags={m.tags} current={tag} className="mt-3" />
       {m.rule_kind === "web_proof" && (
         <p className="num mt-2 truncate text-[13px] text-muted" title={sourcesOf(m).map((x) => x.url).join("\n")}>
           {sourcesLabel(m)} · {String(m.rule.threshold)} of {(m.rule.witnesses as string[]).length} witnesses
@@ -82,7 +88,7 @@ function MarketCard({ m, warnings }: { m: MarketView; warnings: WarningView[] })
           <span className="num">{usdCompact(m.volume)} {CASH} traded</span>
         </div>
       </div>
-    </Link>
+    </article>
   );
 }
 
@@ -108,8 +114,23 @@ export function MarketsPage() {
   const [status, setStatus] = useState<"open" | "settled" | "">("open");
   const [kind, setKind] = useState<RuleKind | "">("");
   const [q, setQ] = useState("");
-  const filter: MarketFilter = { status, kind, q };
-  const { data, error, loading, reload } = useLoad((s) => s.listMarkets(filter), [status, kind, q], { market: "*" });
+  // The tag filter lives in the URL (?tag=nba), so a chip anywhere in the app links here.
+  const [params, setParams] = useSearchParams();
+  const rawTag = params.get("tag");
+  const parsed = rawTag ? normalizeTag(rawTag) : null;
+  const tag = parsed && "tag" in parsed ? parsed.tag : null;
+  const setTag = (t: string | null) =>
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p);
+        if (t) n.set("tag", t);
+        else n.delete("tag");
+        return n;
+      },
+      { preventScrollReset: true },
+    );
+  const filter: MarketFilter = { status, kind, q, tag: tag ?? undefined };
+  const { data, error, loading, reload } = useLoad((s) => s.listMarkets(filter), [status, kind, q, tag], { market: "*" });
   const all = useLoad((s) => s.listMarkets({}), [], { market: "*" });
   const [showAll, setShowAll] = useShowAll();
 
@@ -128,7 +149,8 @@ export function MarketsPage() {
   // witnesses share one operator, so every web market would otherwise be hidden.
   const listsAll = config.cluster !== "mainnet-beta";
   const listed = (m: MarketView) => listsAll || listedByDefault(warningsOf(m));
-  const shown = (data?.markets ?? []).filter((m) => showAll || listed(m));
+  // Sources that don't filter by tag (an older gateway) still show only the tag's markets.
+  const shown = (data?.markets ?? []).filter((m) => (showAll || listed(m)) && (!tag || (m.tags ?? []).includes(tag)));
   const hidden = (data?.markets.length ?? 0) - shown.length;
 
   const featured = useMemo(() => {
@@ -136,6 +158,16 @@ export function MarketsPage() {
     return list.filter((m) => m.status === "trading" && m.close_ts > Date.now() / 1000).sort((a, b) => (b.open_batch ? 1 : 0) - (a.open_batch ? 1 : 0) || b.volume - a.volume)[0];
   }, [all.data, warningsOf]);
   const openCount = (all.data?.markets ?? []).filter((m) => m.status !== "settled").length;
+  // Tags in use, most markets first: the tag filter's choices.
+  const tagsInUse = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const m of all.data?.markets ?? []) for (const t of m.tags ?? []) n.set(t, (n.get(t) ?? 0) + 1);
+    return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12).map(([t]) => t);
+  }, [all.data]);
+  // Arriving from a tag chip: bring the list into view.
+  useEffect(() => {
+    if (tag) scrollToSection("markets");
+  }, [tag]);
   const volume = (all.data?.markets ?? []).reduce((a, m) => a + m.volume, 0);
 
   return (
@@ -249,6 +281,25 @@ export function MarketsPage() {
               </button>
             ))}
           </div>
+          {(tag || tagsInUse.length > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Tag">
+              {tag && !tagsInUse.includes(tag) && (
+                <Link className="tag" to={tagHref(tag)} aria-current="true">
+                  {tag}
+                </Link>
+              )}
+              {tagsInUse.map((t) => (
+                <Link key={t} className="tag" to={t === tag ? { pathname: "/", search: "" } : tagHref(t)} aria-current={t === tag ? "true" : undefined} title={t === tag ? `Show every tag` : `Markets tagged ${t}`}>
+                  {t}
+                </Link>
+              ))}
+              {tag && (
+                <button type="button" className="btn btn--secondary btn--sm ml-1 gap-1.5" onClick={() => setTag(null)}>
+                  <X size={13} aria-hidden /> Clear tag
+                </button>
+              )}
+            </div>
+          )}
           {!listsAll && (
             <button
               type="button"
@@ -287,7 +338,9 @@ export function MarketsPage() {
             </div>
           ) : data && shown.length === 0 ? (
             <div className="card p-8">
-              <p className="text-[18px]">{hidden > 0 ? `${hidden} market${hidden === 1 ? "" : "s"} match, all with a serious warning.` : "No markets match these filters."}</p>
+              <p className="text-[18px]">
+                {hidden > 0 ? `${hidden} market${hidden === 1 ? "" : "s"} match, all with a serious warning.` : tag ? `No markets tagged ${tag} match these filters.` : "No markets match these filters."}
+              </p>
               <p className="mt-2 text-soft">
                 {hidden > 0 ? "Choose Show all to see them with their warnings, or create a market with independent witnesses." : `Try another kind, or create the first one: it takes two transactions and a few ${CASH} of liquidity.`}
               </p>
@@ -298,7 +351,7 @@ export function MarketsPage() {
           ) : (
             <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
               {shown.map((m) => (
-                <MarketCard key={m.address} m={m} warnings={warningsOf(m)} />
+                <MarketCard key={m.address} m={m} warnings={warningsOf(m)} tag={tag} />
               ))}
             </div>
           )}

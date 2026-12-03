@@ -511,7 +511,45 @@ fn main() {
     .map(|u| json!({"url": u, "host": url_host(u)}))
     .collect();
 
+    // Market tags: the program's own normalizer, one tag and whole lists.
+    let tag_result = |r: Result<String, predicant::tags::TagError>| match r {
+        Ok(t) => json!({"tag": t}),
+        Err(e) => json!({"error": e.code()}),
+    };
+    let one_tags: Vec<Value> = [
+        "nba", "NBA", "Sol-Price-2027", "a", "0", "xxxxxxxxxxxxxxxxxxxxxxxx", "xxxxxxxxxxxxxxxxxxxxxxxxx", "", " nba", "nba ",
+        "nba playoffs", "nba_playoffs", "café", "ÉTÉ", "ＮＢＡ", "İ", "ß", "a.b", "nba!", "-nba", "nba-", "nba--finals", "-", "--",
+        "a-b-c", "a--!", "!--", "é-", "2027", "q4-earnings", "\u{0}", "tab\t", "ééééééééééééé",
+    ]
+    .iter()
+    .map(|t| json!({"input": t, "result": tag_result(predicant::tags::normalize_tag(t))}))
+    .collect();
+    let list_tags: Vec<Value> = [
+        vec![], vec!["nba"], vec!["NBA", "Playoffs"], vec!["a", "b", "c"], vec!["a", "b", "c", "d"], vec!["NBA", "nba"],
+        vec!["nba", "x y"], vec!["x y", "a", "a"], vec!["a", "A", "x y"], vec!["one", "two", ""],
+    ]
+    .into_iter()
+    .map(|l: Vec<&str>| {
+        let r = match predicant::tags::normalize_tags(&l) {
+            Ok(t) => json!({"tags": t}),
+            Err(e) => json!({"error": e.code()}),
+        };
+        json!({"input": l, "result": r})
+    })
+    .collect();
+    let tag_market = anchor_lang::prelude::Pubkey::new_from_array([42; 32]);
+    let tags = json!({
+        "max_tags": predicant::tags::MAX_TAGS,
+        "max_tag_len": predicant::tags::MAX_TAG_LEN,
+        "account_len": predicant::state::MarketTags::LEN,
+        "slot_offsets": (0..predicant::tags::MAX_TAGS).map(predicant::state::MarketTags::slot_offset).collect::<Vec<_>>(),
+        "one": one_tags,
+        "lists": list_tags,
+        "pda": {"market": tag_market.to_string(), "tags": predicant_sdk::pda::market_tags(&tag_market).to_string()},
+    });
+
     let out = json!({
+        "tags": tags,
         "pdas": pdas,
         "created_ts": CREATED_TS,
         "retired_question": retired,
