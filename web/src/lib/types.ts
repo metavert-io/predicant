@@ -421,7 +421,38 @@ export interface PortfolioView {
   positions: PositionView[];
   usdc: number;
   /** Orders of this owner in cleared batches that have not been delivered yet. */
-  unclaimed: Array<{ market: string; title: string; batch_id: number; order: OrderView; price: number | null }>;
+  unclaimed: UnclaimedOrder[];
+  /** Orders of this owner still in an open (uncleared) batch. Older gateways leave it out; normalizePortfolio makes it []. */
+  pending: PendingOrderEntry[];
+}
+
+/**
+ * A cleared order not delivered yet. `order` is missing when an older gateway
+ * sent only `{market, batch_id, index, state}`; then `index` and `state` say
+ * which order it is, and the market page fills `order` in from the batch.
+ */
+export interface UnclaimedOrder {
+  market: string;
+  title: string;
+  batch_id: number;
+  order?: OrderView;
+  /** The batch's price for the order's side, if known. */
+  price: number | null;
+  index?: number;
+  state?: OrderStateName;
+}
+
+/**
+ * An order still in an open batch. A buy holds `order.limit` in escrow (the
+ * most it may spend, fee included); a sell holds `order.shares`. `order.amount`
+ * is only set once the batch clears.
+ */
+export interface PendingOrderEntry {
+  market: string;
+  title: string;
+  batch_id: number;
+  close_slot: number;
+  order: OrderView;
 }
 
 /** One order as a trade row (GET /v1/trades, `trade` on /v1/stream). */

@@ -4,20 +4,22 @@ import type { Action } from "../lib/actions";
 import { config, explorerUrl } from "../lib/config";
 import { useData } from "../lib/data";
 import { ms } from "../lib/format";
-import type { SendProgress } from "../lib/send";
+import type { Transaction } from "@solana/web3.js";
+import type { ChainSource } from "../lib/chain";
+import type { SendProgress, Signer } from "../lib/send";
 import { useActor } from "../lib/wallet";
 import { useDialog } from "./Dialog";
 
 /** Run an action: connect if needed, sign, send, and keep the measured progress. */
 export function useTx() {
-  const { submit } = useData();
+  const { submit, sendBuilt } = useData();
   const actor = useActor();
   const { toast } = useDialog();
   const [progress, setProgress] = useState<SendProgress | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const run = useCallback(
-    async (action: Action, opts: { success?: string } = {}) => {
+  const go = useCallback(
+    async <R,>(send: (signer: Signer) => Promise<R>, opts: { success?: string }): Promise<R | null> => {
       if (!actor.signer || !actor.address) {
         actor.connect();
         return null;
@@ -25,7 +27,7 @@ export function useTx() {
       setBusy(true);
       setProgress(null);
       try {
-        const r = await submit(action, actor.signer, setProgress);
+        const r = await send(actor.signer);
         if (opts.success) toast({ title: opts.success, tone: "ok" });
         return r;
       } catch (e) {
@@ -37,10 +39,19 @@ export function useTx() {
         setBusy(false);
       }
     },
-    [actor, submit, toast],
+    [actor, toast],
   );
 
-  return { run, progress, busy, reset: () => setProgress(null), actor };
+  /** A protocol action, built by the active source. */
+  const run = useCallback((action: Action, opts: { success?: string } = {}) => go((signer) => submit(action, signer, setProgress), opts), [go, submit]);
+
+  /** Transactions built here (e.g. a plain SOL transfer), through the same signing path. */
+  const send = useCallback(
+    (build: (chain: ChainSource) => Promise<Transaction[]>, opts: { success?: string } = {}) => go((signer) => sendBuilt(build, signer, setProgress), opts),
+    [go, sendBuilt],
+  );
+
+  return { run, send, progress, busy, reset: () => setProgress(null), actor };
 }
 
 function useNow(active: boolean) {

@@ -8,6 +8,7 @@
  * - "gateway" / "chain": the visitor's manual choice (the toggle in the footer bar).
  */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { Transaction } from "@solana/web3.js";
 import type { Action } from "./actions";
 import { ChainSource } from "./chain";
 import { config } from "./config";
@@ -32,6 +33,8 @@ interface DataApi {
   read<T>(fn: (s: DataSource) => Promise<T>): Promise<T>;
   /** Build, sign, send and time an action's transactions. */
   submit(action: Action, signer: Signer, onProgress: (p: SendProgress) => void): Promise<{ timings: TxTiming[]; extra?: Record<string, unknown> }>;
+  /** Sign and send transactions built here (not a protocol action, e.g. a plain SOL transfer). Simulated in demo mode. */
+  sendBuilt(build: (chain: ChainSource) => Promise<Transaction[]>, signer: Signer, onProgress: (p: SendProgress) => void): Promise<{ timings: TxTiming[] }>;
   faucet: ((owner: string) => Promise<{ signature: string; next_claim_at?: number }>) | null;
   /** The faucet's terms and this wallet's next claim (null without a faucet). */
   faucetStatus: ((owner: string) => Promise<FaucetStatus>) | null;
@@ -48,6 +51,28 @@ interface DataApi {
 }
 
 const Ctx = createContext<DataApi | null>(null);
+
+/** Demo mode: no network. Timings are simulated and labelled as such on screen. `during` runs where the send would. */
+async function simulateSend(onProgress: (p: SendProgress) => void, during?: () => void): Promise<TxTiming[]> {
+  const t: TxTiming = { signature: "demo", sentAt: performance.now() };
+  const tick = (phase: SendProgress["phase"]) => onProgress({ phase, index: 0, total: 1, timings: [{ ...t }], simulated: true });
+  tick("signing");
+  await new Promise((r) => setTimeout(r, 450));
+  t.sentAt = performance.now();
+  tick("sending");
+  during?.();
+  await new Promise((r) => setTimeout(r, 140));
+  t.processedMs = performance.now() - t.sentAt;
+  tick("confirming");
+  await new Promise((r) => setTimeout(r, 260));
+  t.confirmedMs = performance.now() - t.sentAt;
+  tick("confirming");
+  setTimeout(() => {
+    t.finalizedMs = performance.now() - t.sentAt;
+    tick("done");
+  }, 900);
+  return [t];
+}
 
 const PREF_KEY = "predicant.source";
 
@@ -163,25 +188,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const submit = useCallback<DataApi["submit"]>(
     async (action, signer, onProgress) => {
       if (mock) {
-        // Demo: no network. Timings are simulated and labelled as such on screen.
-        const t: TxTiming = { signature: "demo", sentAt: performance.now() };
-        const tick = (phase: SendProgress["phase"]) => onProgress({ phase, index: 0, total: 1, timings: [{ ...t }], simulated: true });
-        tick("signing");
-        await new Promise((r) => setTimeout(r, 450));
-        t.sentAt = performance.now();
-        tick("sending");
-        const { extra } = mock.execute(action);
-        await new Promise((r) => setTimeout(r, 140));
-        t.processedMs = performance.now() - t.sentAt;
-        tick("confirming");
-        await new Promise((r) => setTimeout(r, 260));
-        t.confirmedMs = performance.now() - t.sentAt;
-        tick("confirming");
-        setTimeout(() => {
-          t.finalizedMs = performance.now() - t.sentAt;
-          tick("done");
-        }, 900);
-        return { timings: [t], extra };
+        let extra: Record<string, unknown> | undefined;
+        const timings = await simulateSend(onProgress, () => {
+          extra = mock.execute(action).extra;
+        });
+        return { timings, extra };
       }
       let built;
       try {
@@ -196,6 +207,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
       return { timings, extra: built.extra };
     },
     [mock, source, chain],
+  );
+
+  const sendBuilt = useCallback<DataApi["sendBuilt"]>(
+    async (build, signer, onProgress) => {
+      if (mock) return { timings: await simulateSend(onProgress) };
+      const txs = await build(chain);
+      return { timings: await signAndSend(chain.connection, signer, txs, onProgress) };
+    },
+    [mock, chain],
   );
 
   const faucet = useMemo(() => {
@@ -234,6 +254,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     chain,
     read,
     submit,
+    sendBuilt,
     faucet,
     faucetStatus,
     pnl,
@@ -279,9 +300,18 @@ export function useLoad<T>(
   const fnRef = useRef(fn);
   fnRef.current = fn;
   const seq = useRef(0);
+  // A failed load (a 429, a dropped connection) keeps the last data and tries
+  // again on its own: 1 s, 2 s, 4 s … up to 30 s, until one succeeds.
+  const failures = useRef(0);
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reloadRef = useRef<() => void>(() => {});
 
   const reload = useCallback(() => {
     const f = fnRef.current;
+    if (retry.current) {
+      clearTimeout(retry.current);
+      retry.current = null;
+    }
     if (!f) {
       setLoading(false);
       return;
@@ -290,17 +320,28 @@ export function useLoad<T>(
     read(f)
       .then((d) => {
         if (my !== seq.current) return;
+        failures.current = 0;
         setData(d);
         setError(null);
       })
       .catch((e: unknown) => {
         if (my !== seq.current) return;
         setError(e instanceof Error ? e.message : String(e));
+        const wait = Math.min(30_000, 1000 * 2 ** failures.current++);
+        retry.current = setTimeout(() => reloadRef.current(), wait);
       })
       .finally(() => {
         if (my === seq.current) setLoading(false);
       });
   }, [read]);
+  reloadRef.current = reload;
+  useEffect(
+    () => () => {
+      if (retry.current) clearTimeout(retry.current);
+      seq.current++;
+    },
+    [],
+  );
 
   useEffect(() => {
     setLoading(true);

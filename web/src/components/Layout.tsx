@@ -1,5 +1,5 @@
 import { Drop, Gift, List, SignOut, TrendDown, TrendUp, Wallet, X } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { config, explorerUrl } from "../lib/config";
 import { PROGRAM_ID } from "../lib/constants";
@@ -9,19 +9,30 @@ import { CASH, HAS_FAUCET } from "../lib/cash";
 import { useActor } from "../lib/wallet";
 import { useBadges } from "../lib/useBadges";
 import { useDialog } from "./Dialog";
+import { DonateButton } from "./Donate";
+import { PROTOCOL, ProtocolMenu } from "./ProtocolMenu";
 import { SourceSwitch } from "./SourceSwitch";
 import { WelcomeModal } from "./Welcome";
 import { scrollToSection } from "../lib/scroll";
 
+/** The header's own links, in order. */
 const NAV = [
+  ["/", "Markets"],
+  ["/live", "Live"],
+  ["/create", "Create"],
+  ["/portfolio", "Portfolio"],
+  ...(HAS_FAUCET ? ([["/faucet", "Faucet"]] as const) : []),
+] as const;
+
+/** The footer's "Use it" list (the white paper sits under "Check it"). */
+const FOOTER_USE = [
   ["/", "Markets"],
   ["/live", "Live"],
   ["/create", "Create"],
   ["/witnesses", "Witnesses"],
   ["/sources", "Sources"],
   ["/portfolio", "Portfolio"],
-  ["/agents", "API"],
-  ["/whitepaper", "White paper"],
+  ["/agents", "Agents and API"],
   ...(HAS_FAUCET ? ([["/faucet", "Faucet"]] as const) : []),
 ] as const;
 
@@ -41,16 +52,18 @@ function NavLabel({ to, label }: { to: string; label: string }) {
 
 function Logo() {
   return (
-    <Link to="/" className="flex items-center gap-2.5 text-[20px] text-ink no-underline" aria-label="Predicant home">
-      <span className="mark" aria-hidden />
-      <span style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.02em" }}>Predicant</span>
+    <Link to="/" className="flex min-w-0 items-center gap-2.5 text-[20px] text-ink no-underline" aria-label="Predicant home">
+      <span className="mark shrink-0" aria-hidden />
+      <span className="truncate" style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.02em" }}>
+        Predicant
+      </span>
     </Link>
   );
 }
 
-function ClusterPill() {
+function ClusterPill({ className = "" }: { className?: string }) {
   return (
-    <span className="inline-flex h-7 items-center rounded-sm px-2 text-[13px] font-medium" style={{ background: "color-mix(in oklab, var(--p-accent) 16%, transparent)", color: "var(--p-accent)" }}>
+    <span className={`inline-flex h-7 shrink-0 items-center rounded-sm px-2 text-[13px] font-medium ${className}`} style={{ background: "color-mix(in oklab, var(--p-accent) 16%, transparent)", color: "var(--p-accent)" }}>
       {config.mock ? "Demo" : config.cluster === "mainnet-beta" ? "Mainnet" : config.cluster === "localnet" ? "Localnet" : "Devnet"}
     </span>
   );
@@ -100,7 +113,7 @@ function PortfolioStat() {
   return (
     <Link
       to="/portfolio"
-      className="hidden flex-col items-end gap-1.5 text-right no-underline lg:flex"
+      className="hidden flex-col items-end gap-1.5 text-right no-underline lg:flex xl:hidden min-[1440px]:flex"
       title="Positions at today's prices. The change is everything you got back plus what you hold now, minus everything you spent, fees included."
     >
       <span className="text-[12px] leading-none text-muted">
@@ -124,7 +137,7 @@ function RewardsButton() {
   return (
     <NavLink
       to="/rewards"
-      className="btn btn--secondary relative h-11 w-11 px-0"
+      className="btn btn--secondary relative h-11 w-11 shrink-0 px-0"
       aria-label={n > 0 ? `Rewards: ${n} badge${n === 1 ? "" : "s"} ready to mint` : "Rewards"}
       title={n > 0 ? `${n} badge${n === 1 ? "" : "s"} ready to mint` : "Rewards"}
     >
@@ -166,7 +179,7 @@ function WalletButton({ compact = false }: { compact?: boolean }) {
   const { confirm } = useDialog();
   if (!actor.address) {
     return (
-      <button type="button" className="btn btn--primary" onClick={actor.connect}>
+      <button type="button" className={`btn btn--primary${compact ? " btn--sm" : ""}`} onClick={actor.connect}>
         <Wallet size={18} aria-hidden /> Connect wallet
       </button>
     );
@@ -192,15 +205,42 @@ function WalletButton({ compact = false }: { compact?: boolean }) {
 export function Layout() {
   const [menu, setMenu] = useState(false);
   const loc = useLocation();
+  const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     setMenu(false);
     window.scrollTo(0, 0);
   }, [loc.pathname]);
 
+  // The open menu sheet: Escape closes it, the page behind stays put, and it
+  // closes itself once the window is wide enough for the full nav.
+  useEffect(() => {
+    if (!menu) return;
+    const wide = window.matchMedia("(min-width: 1280px)");
+    const onWide = () => wide.matches && setMenu(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || document.querySelector("[aria-modal='true']")) return;
+      setMenu(false);
+      toggle.current?.focus();
+    };
+    document.documentElement.classList.add("modal-open");
+    wide.addEventListener("change", onWide);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.documentElement.classList.remove("modal-open");
+      wide.removeEventListener("change", onWide);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
+
   return (
     <div className="flex min-h-screen flex-col">
       <header className="fixed inset-x-0 top-0 z-20 h-[72px] border-b border-line max-sm:h-[56px]" style={{ background: "var(--p-bg)" }}>
-        <div className="wrap flex h-full items-center gap-6">
+        {/*
+          One row that never wraps. The menu button and everything on the right
+          never shrink; only the logo's name may (it truncates before anything
+          is pushed off screen). Below 1280px the page links live in the menu.
+        */}
+        <div className="wrap flex h-full items-center gap-3 sm:gap-6">
           <a
             href="#/"
             onClick={(e) => {
@@ -213,50 +253,64 @@ export function Layout() {
             Skip to content
           </a>
           <Logo />
-          <ClusterPill />
-          <nav className="ml-4 hidden items-center gap-7 xl:flex" aria-label="Main">
+          <ClusterPill className="max-[359px]:hidden" />
+          <nav className="hidden shrink-0 items-center gap-6 xl:flex" aria-label="Main">
             {NAV.map(([to, label]) => (
               <NavLink key={to} to={to} end={to === "/"} className="navlink">
                 <NavLabel to={to} label={label} />
               </NavLink>
             ))}
+            <ProtocolMenu />
           </nav>
-          <div className="ml-auto flex items-center gap-3">
-            {/* With the full nav showing (xl and up) the data-source switch drops its label to make room. */}
-            <div className="hidden md:block xl:hidden">
-              <SourceSwitch compact={false} />
-            </div>
-            <div className="hidden xl:block">
+          <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+            <div className="hidden md:block">
               <SourceSwitch compact />
             </div>
             <PortfolioStat />
+            {/* Icon buttons (44x44) go before the wallet; the row has room for this one at every width. */}
             <RewardsButton />
             <div className="hidden flex-col items-end gap-1.5 sm:flex">
               <WalletButton compact />
               <BalancesLine />
             </div>
             <button
+              ref={toggle}
               type="button"
-              className="btn btn--secondary h-11 w-11 px-0 xl:hidden"
+              className="btn btn--secondary h-11 w-11 shrink-0 px-0 xl:hidden"
               aria-label={menu ? "Close menu" : "Open menu"}
               aria-expanded={menu}
+              aria-controls="menu-sheet"
               onClick={() => setMenu((m) => !m)}
             >
-              {menu ? <X size={20} /> : <List size={20} />}
+              {menu ? <X size={20} aria-hidden /> : <List size={20} aria-hidden />}
             </button>
           </div>
         </div>
       </header>
 
       {menu && (
-        <div className="fixed inset-0 top-[56px] z-20 overflow-y-auto sm:top-[72px] xl:hidden" style={{ background: "var(--p-bg)" }}>
+        <div id="menu-sheet" className="fixed inset-0 top-[56px] z-20 overflow-y-auto overscroll-contain sm:top-[72px] xl:hidden" style={{ background: "var(--p-bg)" }}>
           <nav className="wrap grid py-4" aria-label="Main">
             {NAV.map(([to, label]) => (
-              <NavLink key={to} to={to} end={to === "/"} className="flex h-14 items-center border-b border-line text-[20px] text-ink no-underline">
+              <NavLink key={to} to={to} end={to === "/"} className="sheet-link">
                 <NavLabel to={to} label={label} />
               </NavLink>
             ))}
+            <p className="label mt-7 pb-1" id="sheet-protocol">
+              Protocol
+            </p>
+            <ul className="grid" aria-labelledby="sheet-protocol">
+              {PROTOCOL.map((p) => (
+                <li key={p.to}>
+                  <NavLink to={p.to} className="sheet-link gap-3">
+                    <span className="text-muted">{p.icon}</span>
+                    {p.label}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
             <div className="mt-6 grid gap-3">
+              <ClusterPill className="justify-self-start min-[360px]:hidden" />
               <SourceSwitch />
               <WalletButton />
               <BalancesLine className="justify-center text-[15px]" />
@@ -278,14 +332,15 @@ export function Layout() {
             <p className="mt-4 max-w-[46ch] text-soft">
               A decentralized prediction-market protocol on Solana. Outcomes are settled by on-chain code; the program has no admin key.
             </p>
+            <DonateButton />
           </div>
           <div className="md:col-span-3 md:col-start-7">
             <h3 className="text-[16px] text-muted">Use it</h3>
             <ul className="mt-3 grid gap-2">
-              {NAV.filter(([to]) => to !== "/whitepaper").map(([to, label]) => (
+              {FOOTER_USE.map(([to, label]) => (
                 <li key={to}>
                   <Link className="link" to={to}>
-                    {label === "API" ? "Agents and API" : label}
+                    {label}
                   </Link>
                 </li>
               ))}

@@ -157,8 +157,35 @@ a.tag:active { transform: scale(.97); }
 .navlink { position: relative; color: var(--soft); text-decoration: none; font-size: 15px; font-weight: 500; padding: 8px 0; transition: color 150ms var(--ease); white-space: nowrap; }
 .navlink::after { content: ""; position: absolute; left: 0; right: 0; bottom: 2px; height: 1px; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform 150ms var(--ease); }
 @media (hover: hover) and (pointer: fine) { .navlink:hover { color: var(--p-ink); } .navlink:hover::after { transform: scaleX(1); } }
-.navlink[aria-current="page"] { color: var(--p-ink); }
-.navlink[aria-current="page"]::after { transform: scaleX(1); height: 2px; bottom: 0; background: var(--p-accent); }
+.navlink[aria-current="page"], .navlink[aria-current="true"] { color: var(--p-ink); }
+.navlink[aria-current="page"]::after, .navlink[aria-current="true"]::after { transform: scaleX(1); height: 2px; bottom: 0; background: var(--p-accent); }
+button.navlink { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; cursor: pointer; font-family: var(--font-text); }
+button.navlink[aria-expanded="true"] { color: var(--p-ink); }
+.navlink .caret { transition: transform 150ms var(--ease); }
+.navlink[aria-expanded="true"] .caret { transform: rotate(180deg); }
+
+/* a header dropdown's rows: icon, name, one plain line; the current page carries the gold bar */
+.menu-item { position: relative; display: flex; align-items: flex-start; gap: 12px; min-height: 56px; padding: 10px 14px; border-radius: var(--r-md); color: var(--p-ink); text-decoration: none; transition: background-color 150ms var(--ease); }
+.menu-item:focus-visible { outline-offset: -2px; }
+.menu-item[aria-current="page"] { background: color-mix(in oklab, var(--p-accent) 10%, transparent); }
+.menu-item[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--p-accent); }
+@media (hover: hover) and (pointer: fine) { .menu-item:hover { background: color-mix(in oklab, var(--p-ink) 7%, transparent); } }
+
+/* the mobile sheet's rows: 56px, the current page in ink with a gold bar */
+.sheet-link { position: relative; display: flex; align-items: center; height: 56px; border-bottom: 1px solid var(--line); color: var(--soft); font-size: 20px; text-decoration: none; }
+.sheet-link[aria-current="page"] { color: var(--p-ink); }
+.sheet-link[aria-current="page"]::before { content: ""; position: absolute; left: -12px; top: 16px; bottom: 16px; width: 2px; background: var(--p-accent); }
+
+/* a quick-pick button (Donate's amounts): the picked one is outlined in gold */
+.quick[aria-pressed="true"] { border-color: var(--p-accent); color: var(--p-ink); }
+
+/* popovers and modals arrive with a short rise, once */
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.pop-in { animation: pop-in 140ms var(--ease-enter) both; }
+@keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: none; } }
+.modal-in { animation: modal-in 180ms var(--ease-enter) both; }
+/* the page behind an open modal or the mobile menu stays put */
+.modal-open, .modal-open body { overflow: hidden; }
 
 /* ---------------------------------------------------------------- fields */
 .field { display: grid; gap: 6px; }

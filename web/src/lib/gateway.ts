@@ -8,6 +8,7 @@ import { Transaction } from "@solana/web3.js";
 import type { Action } from "./actions";
 import type { ChainSource } from "./chain";
 import { fmtScaled } from "./format";
+import { normalizePortfolio, ordersInBatches } from "./portfolio";
 import { BuiltTx, DataSource } from "./source";
 import { checkBuilt } from "./txcheck";
 import type {
@@ -141,27 +142,25 @@ export class GatewaySource implements DataSource {
   }
 
   async portfolio(owner: string): Promise<PortfolioView> {
-    const res = await this.get<{ slot: number; positions: PositionView[]; usdc: number; unclaimed?: PortfolioView["unclaimed"] }>(`/v1/positions/${owner}`);
-    let unclaimed = res.unclaimed;
-    if (!unclaimed) {
-      // Not in API.md v1: find this owner's undelivered orders in the markets' recent batches.
+    const res = await this.get<{ slot: number; positions: PositionView[]; usdc: number; unclaimed?: unknown; pending?: unknown }>(`/v1/positions/${owner}`);
+    // Older gateways send `unclaimed` as flat rows and no `pending`; normalizing never throws on them.
+    const view = normalizePortfolio(res);
+    if (res.unclaimed === undefined) {
+      // Not in API.md v1: find this owner's undelivered and pending orders in the markets' recent batches.
       const { markets } = await this.listMarkets({});
       const recent = markets.slice(0, 25);
       const details = await Promise.allSettled(recent.map((m) => this.getMarket(m.address)));
-      unclaimed = [];
+      view.unclaimed = [];
+      const pending: PortfolioView["pending"] = [];
       for (const d of details) {
         if (d.status !== "fulfilled") continue;
-        for (const b of d.value.batches) {
-          if (b.status !== "cleared") continue;
-          for (const o of b.orders) {
-            if (o.owner === owner && (o.state === "filled" || o.state === "excluded")) {
-              unclaimed.push({ market: b.market, title: d.value.market.title, batch_id: b.id, order: o, price: o.side === "yes" ? b.price_yes : b.price_no });
-            }
-          }
-        }
+        const mine = ordersInBatches(owner, d.value.market.address, d.value.market.title, d.value.batches);
+        view.unclaimed.push(...mine.unclaimed);
+        pending.push(...mine.pending);
       }
+      if (res.pending === undefined) view.pending = pending;
     }
-    return { slot: res.slot, positions: res.positions, usdc: res.usdc, unclaimed };
+    return view;
   }
 
   async feeds(): Promise<FeedView[]> {

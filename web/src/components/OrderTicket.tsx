@@ -17,6 +17,17 @@ import { useClock } from "./WebProof";
 const SLIPPAGE = [100, 200, 500];
 const DEFAULT_SLIPPAGE = 200;
 
+/** What the ticket just placed, so the page can show it before any source reports it. */
+export interface JustPlaced {
+  batchId: number;
+  side: "yes" | "no";
+  action: "buy" | "sell";
+  shares: number;
+  /** A buy's most it may spend (fee included); a sell's least it accepts. */
+  limit: number;
+  owner: string;
+}
+
 interface Placed {
   batchId: number;
   side: "yes" | "no";
@@ -25,7 +36,7 @@ interface Placed {
   owner: string;
 }
 
-export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: MarketView; batches: BatchView[]; holdings: { yes: number; no: number } | null; usdc: number | null; onPlaced: () => void }) {
+export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: MarketView; batches: BatchView[]; holdings: { yes: number; no: number } | null; usdc: number | null; onPlaced: (o: JustPlaced) => void }) {
   // Amounts are in the market's collateral. Only the app's own dollar is named and
   // checked against the wallet; any other token is shown by its address.
   const { isCash, unit } = collateralUnit(m.collateral_mint);
@@ -114,8 +125,9 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
       slippageBps: slip,
     });
     if (res) {
-      setPlaced({ batchId: (res.extra?.batch_id as number | undefined) ?? pend.batchId, side, action, shares: Number(q.shares), owner: actor.address });
-      onPlaced();
+      const batchId = (res.extra?.batch_id as number | undefined) ?? pend.batchId;
+      setPlaced({ batchId, side, action, shares: Number(q.shares), owner: actor.address });
+      onPlaced({ batchId, side, action, shares: Number(q.shares), limit: Number(q.suggestedLimit), owner: actor.address });
     }
   }
 

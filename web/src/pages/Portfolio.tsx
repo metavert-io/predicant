@@ -100,33 +100,43 @@ export function PortfolioPage() {
               <div className="mt-4 grid gap-3">
                 {data.unclaimed.map((u) => {
                   const m = byAddr.get(u.market);
+                  // An older gateway may send only the batch and index: the market page fills in the rest.
+                  const o = u.order;
                   return (
-                    <div key={`${u.market}-${u.batch_id}-${u.order.index}`} className="card flex flex-wrap items-center justify-between gap-4 p-5">
+                    <div key={`${u.market}-${u.batch_id}-${o?.index ?? u.index ?? "?"}`} className="card flex flex-wrap items-center justify-between gap-4 p-5">
                       <div className="min-w-0">
                         <Link className="link text-[17px]" to={`/m/${u.market}`}>
                           {m ? headline(m) : u.title}
                         </Link>
                         <p className="mt-1 text-[14px] text-soft">
-                          {u.order.state === "excluded"
-                            ? `Left out of batch #${u.batch_id}: your ${u.order.action === "buy" ? CASH : "shares"} come back in full.`
-                            : `${u.order.action === "buy" ? "Bought" : "Sold"} ${shares(u.order.shares)} ${u.order.side.toUpperCase()} in batch #${u.batch_id}${u.price !== null ? ` at ${cents(u.price)}` : ""}.`}
+                          {!o
+                            ? `${(u.state ?? "filled") === "excluded" ? "Refund" : "Order"} from batch #${u.batch_id}, on its way to your wallet.`
+                            : o.state === "excluded"
+                              ? `Left out of batch #${u.batch_id}: your ${o.action === "buy" ? CASH : "shares"} come back in full.`
+                              : `${o.action === "buy" ? "Bought" : "Sold"} ${shares(o.shares)} ${o.side.toUpperCase()} in batch #${u.batch_id}${u.price !== null ? ` at ${cents(u.price)}` : ""}.`}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn--secondary btn--sm"
-                        disabled={busy || !m}
-                        onClick={async () => {
-                          if (!m) return;
-                          const r = await run(
-                            { type: "claim", payer: actor.address!, market: m, batchId: u.batch_id, index: u.order.index, owner: u.order.owner, side: u.order.side },
-                            { success: "Delivered to your wallet" },
-                          );
-                          if (r) reload();
-                        }}
-                      >
-                        Claim now
-                      </button>
+                      {o ? (
+                        <button
+                          type="button"
+                          className="btn btn--secondary btn--sm"
+                          disabled={busy || !m}
+                          onClick={async () => {
+                            if (!m) return;
+                            const r = await run(
+                              { type: "claim", payer: actor.address!, market: m, batchId: u.batch_id, index: o.index, owner: o.owner, side: o.side },
+                              { success: "Delivered to your wallet" },
+                            );
+                            if (r) reload();
+                          }}
+                        >
+                          Claim now
+                        </button>
+                      ) : (
+                        <Link to={`/m/${u.market}`} className="btn btn--secondary btn--sm">
+                          Open market
+                        </Link>
+                      )}
                     </div>
                   );
                 })}

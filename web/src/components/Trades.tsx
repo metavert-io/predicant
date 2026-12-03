@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowsOut, X } from "@phosphor-icons/react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { CASH } from "../lib/cash";
 import { useData } from "../lib/data";
 import { cents, relative, shares, shortAddr, usd, utcDate } from "../lib/format";
 import { KIND_LABEL } from "../lib/render";
-import { matches, mergeTrades, newIds, TradeFilter, tradeOf } from "../lib/trades";
+import { matches, mergeTrades, newIds, shortList, SHORT_TRADES, TradeFilter, tradeOf } from "../lib/trades";
 import type { TradeSummary, TradeView } from "../lib/types";
 import { ExplorerLink, Hint } from "./bits";
+import { Modal } from "./Dialog";
 
 export interface TradeFeed {
   /** Rows matching the filter, newest first. */
@@ -171,7 +173,7 @@ export function TradeTable({ rows, fresh, showMarket = true }: { rows: TradeView
           {rows.map((t) => (
             <tr key={t.id} className={`border-t border-line${fresh.has(t.id) ? " row-in" : ""}`}>
               <td className="whitespace-nowrap px-5 py-3 text-soft" title={t.ts ? utcDate(t.ts) : undefined}>
-                {t.ts ? (now - t.ts < 5 ? "just now" : relative(t.ts, now)) : "–"}
+                {when(t, now)}
               </td>
               {showMarket && (
                 <td className="max-w-[340px] px-3 py-3">
@@ -201,10 +203,74 @@ export function TradeTable({ rows, fresh, showMarket = true }: { rows: TradeView
   );
 }
 
-/** A market page's last trades, live. */
-export function RecentTrades({ market }: { market: string }) {
-  const feed = useTradeFeed({ market, limit: 25 });
-  const rows = feed.rows.slice(0, 25);
+function when(t: TradeView, now: number): string {
+  return t.ts ? (now - t.ts < 5 ? "just now" : relative(t.ts, now)) : "–";
+}
+
+/** One market's trades as stacked rows, for phone widths (no sideways scrolling). */
+function TradeRows({ rows, fresh }: { rows: TradeView[]; fresh: Set<string> }) {
+  const now = useNow();
+  return (
+    <ul>
+      {rows.map((t) => (
+        <li key={t.id} className={`border-t border-line px-5 py-3${fresh.has(t.id) ? " row-in" : ""}`}>
+          <div className="flex items-baseline justify-between gap-3 text-[15px]">
+            <span className="min-w-0">
+              <span className="text-soft">{t.action === "buy" ? "Buy" : "Sell"}</span> <span className="num">{shares(t.shares)}</span>{" "}
+              <span style={{ color: t.side === "yes" ? "var(--yes)" : "var(--no)" }}>{t.side.toUpperCase()}</span>
+              {t.price !== null && (
+                <>
+                  {" "}
+                  <span className="text-muted">at</span> <span className="num">{cents(t.price)}</span>
+                </>
+              )}
+            </span>
+            <span className="num shrink-0">{t.amount ? usd(t.amount) : <span className="text-muted">–</span>}</span>
+          </div>
+          <div className="mt-1 flex items-center justify-between gap-3 text-[13px]">
+            <span className="flex min-w-0 items-center gap-2 text-soft">
+              <span className="whitespace-nowrap" title={t.ts ? utcDate(t.ts) : undefined}>
+                {when(t, now)}
+              </span>
+              <span className="text-muted" aria-hidden>
+                ·
+              </span>
+              <ExplorerLink id={t.trader} />
+            </span>
+            <StatusCell t={t} />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** One market's trades: the table from 640px up, stacked rows below. */
+function MarketTrades({ rows, fresh }: { rows: TradeView[]; fresh: Set<string> }) {
+  return (
+    <>
+      <div className="max-sm:hidden">
+        <TradeTable rows={rows} fresh={fresh} showMarket={false} />
+      </div>
+      <div className="sm:hidden">
+        <TradeRows rows={rows} fresh={fresh} />
+      </div>
+    </>
+  );
+}
+
+/**
+ * A market page's recent trades, live: the newest few, and "See all" for a
+ * modal with every trade loaded (and older pages on request). Both read the
+ * same feed, so the modal keeps updating while it's open.
+ */
+export function RecentTrades({ market, title }: { market: string; title?: string }) {
+  const feed = useTradeFeed({ market, limit: 50 });
+  const [all, setAll] = useState(false);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const headId = useId();
+  const { shown, restLabel } = shortList(feed.rows, SHORT_TRADES, feed.more);
+  const total = `${feed.rows.length.toLocaleString("en-US")}${feed.more ? "+" : ""}`;
   return (
     <section className="card min-w-0" aria-labelledby="recent-trades">
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-5 sm:px-6 sm:pt-6">
@@ -220,19 +286,68 @@ export function RecentTrades({ market }: { market: string }) {
           </Link>
         )}
       </div>
-      <div className="mt-3 pb-2">
+      <div className="mt-3">
         {feed.state === "none" ? (
-          <p className="px-5 pb-4 text-[15px] text-soft sm:px-6">The trade feed comes from a Predicant gateway. This page is reading Solana directly, so it shows the recent batches below instead.</p>
+          <p className="px-5 pb-6 text-[15px] text-soft sm:px-6">The trade feed comes from a Predicant gateway. This page is reading Solana directly, so it shows the recent batches below instead.</p>
         ) : feed.state === "loading" ? (
-          <div className="mx-5 mb-4 h-[120px] skel sm:mx-6" aria-hidden />
-        ) : feed.state === "error" && !rows.length ? (
-          <p className="px-5 pb-4 text-[15px] text-soft sm:px-6">Trades couldn't load: {feed.error}</p>
-        ) : rows.length === 0 ? (
-          <p className="px-5 pb-4 text-[15px] text-soft sm:px-6">No trades yet. The first order placed here shows up at once.</p>
+          <div className="mx-5 mb-6 h-[120px] skel sm:mx-6" aria-hidden />
+        ) : feed.state === "error" && !feed.rows.length ? (
+          <p className="px-5 pb-6 text-[15px] text-soft sm:px-6">Trades couldn't load: {feed.error}</p>
+        ) : feed.rows.length === 0 ? (
+          <p className="px-5 pb-6 text-[15px] text-soft sm:px-6">No trades yet. The first order placed here shows up at once.</p>
         ) : (
-          <TradeTable rows={rows} fresh={feed.fresh} showMarket={false} />
+          <>
+            <MarketTrades rows={shown} fresh={feed.fresh} />
+            {restLabel ? (
+              <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3 sm:px-6">
+                <span className="text-[14px] text-muted" data-testid="trades-rest">
+                  {restLabel}
+                </span>
+                <button type="button" className="btn btn--secondary btn--sm max-sm:h-11" aria-haspopup="dialog" onClick={() => setAll(true)}>
+                  <ArrowsOut size={16} aria-hidden /> See all trades
+                </button>
+              </div>
+            ) : (
+              <div className="pb-2" />
+            )}
+          </>
         )}
       </div>
+
+      <Modal
+        open={all}
+        onClose={() => setAll(false)}
+        labelledBy={headId}
+        initialFocus={closeRef}
+        className="flex max-h-[calc(100dvh-2rem)] max-w-[880px] flex-col overflow-hidden sm:max-h-[min(780px,calc(100dvh-4rem))]"
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-line py-4 pl-5 pr-3 sm:pl-6">
+          <div className="min-w-0">
+            <h2 id={headId} className="flex items-center gap-2.5 text-[22px]">
+              All trades
+              {feed.state === "ready" && <span className="live-dot" aria-hidden />}
+            </h2>
+            {title && <p className="mt-1 line-clamp-2 text-[14px] leading-snug text-soft">{title}</p>}
+            <p className="mt-1 text-[13px] text-muted">
+              <span className="num">{total}</span> {feed.rows.length === 1 && !feed.more ? "trade" : "trades"}, newest first. New orders appear as they're placed.
+            </p>
+          </div>
+          <button ref={closeRef} type="button" aria-label="Close" className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-muted transition-colors hover:text-ink" onClick={() => setAll(false)}>
+            <X size={20} aria-hidden />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" tabIndex={0} aria-label="Trades, scrollable" data-testid="all-trades">
+          <MarketTrades rows={feed.rows} fresh={feed.fresh} />
+          {feed.more && (
+            <div className="flex justify-center border-t border-line p-4">
+              <button type="button" className="btn btn--secondary btn--sm" disabled={feed.loadingMore} onClick={feed.loadMore}>
+                {feed.loadingMore ? "Loading…" : "Load older trades"}
+              </button>
+            </div>
+          )}
+          {feed.error && feed.rows.length > 0 && <p className="border-t border-line px-5 py-3 text-[14px] text-soft sm:px-6">Older trades couldn't load: {feed.error}</p>}
+        </div>
+      </Modal>
     </section>
   );
 }

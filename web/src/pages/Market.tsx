@@ -3,7 +3,9 @@ import { ArrowLeft, Timer, UsersThree } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { closesLine, ErrorNote, Hint, PriceChart, Skeleton, Stat, StatusBadge, YesNoBar } from "../components/bits";
-import { OrderTicket } from "../components/OrderTicket";
+import { PanelBoundary } from "../components/Boundary";
+import { JustPlaced, OrderTicket } from "../components/OrderTicket";
+import { PendingList } from "../components/PendingOrders";
 import { RecentTrades } from "../components/Trades";
 import { ClaimList, CompleteSets, HowItSettles, SettlePanel } from "../components/Resolution";
 import { WarningsPanel } from "../components/Warnings";
@@ -14,7 +16,8 @@ import { cents, duration, slotsToSeconds, usd, usdCompact, utcDate } from "../li
 import { worstCaseLoss } from "../lib/lmsr";
 import { headline, KIND_LABEL } from "../lib/render";
 import { TagChips } from "../components/Tags";
-import type { BatchView, MarketView, PortfolioView } from "../lib/types";
+import { myOrders, PlacedOrder } from "../lib/portfolio";
+import type { BatchView, MarketView, PendingOrderEntry, PortfolioView } from "../lib/types";
 import { useActor } from "../lib/wallet";
 import { CASH } from "../lib/cash";
 
@@ -122,6 +125,8 @@ export function MarketPage() {
   const wide = useWide();
   const priceRef = useRef<HTMLSpanElement>(null);
   const [lastPrice, setLastPrice] = useState<number | null>(null);
+  // Orders this page just placed, shown until the gateway or chain reports them.
+  const [placed, setPlaced] = useState<PlacedOrder[]>([]);
 
   const m = detail.data?.market;
   useEffect(() => {
@@ -156,14 +161,35 @@ export function MarketPage() {
     portfolio.reload();
     history.reload();
   };
+  const onPlaced = (o: JustPlaced) => {
+    setPlaced((list) => [...list, { market: m.address, owner: o.owner, batch_id: o.batchId, side: o.side, action: o.action, shares: o.shares, limit: o.limit, at: Date.now() }]);
+    reload();
+  };
   const batches = detail.data!.batches;
   const pos = portfolio.data?.positions.find((p) => p.market === m.address) ?? null;
   const holdings = pos ? { yes: pos.yes, no: pos.no } : actor.address && portfolio.data ? { yes: 0, no: 0 } : null;
   const first = history.data?.[0]?.price_yes ?? m.initial_price_bps / 10_000;
   const change = m.price_yes - first;
   const settled = m.status === "settled";
+  // Pending and undelivered orders from every view the page has, plus what it just sent.
+  const mine = actor.address
+    ? myOrders({ owner: actor.address, market: m.address, title: m.title, batches, portfolio: portfolio.data, placed, now: Date.now() })
+    : null;
+  if (mine && mine.stillPlaced.length !== placed.length) queueMicrotask(() => setPlaced((list) => list.filter((p) => mine.stillPlaced.includes(p))));
   const trade = (
-    <TradeColumn m={m} batches={batches} pos={pos} holdings={holdings} usdc={portfolio.data?.usdc ?? null} unclaimed={portfolio.data?.unclaimed ?? null} reload={reload} />
+    <PanelBoundary resetKey={detail.data} label="The trade panel">
+      <TradeColumn
+        m={m}
+        batches={batches}
+        pos={pos}
+        holdings={holdings}
+        usdc={portfolio.data?.usdc ?? null}
+        unclaimed={mine?.unclaimed ?? null}
+        pending={mine?.pending ?? []}
+        reload={reload}
+        onPlaced={onPlaced}
+      />
+    </PanelBoundary>
   );
 
   return (
@@ -222,7 +248,7 @@ export function MarketPage() {
             </div>
           </section>
           {!wide && trade}
-          <RecentTrades market={m.address} />
+          <RecentTrades market={m.address} title={m.title} />
           <OpenBatch m={m} batches={batches} />
           {m.rule_kind === "pyth_price" && m.opened === false && (
             <section className="card p-5 sm:p-6" aria-labelledby="opening">
@@ -253,20 +279,23 @@ export function MarketPage() {
   );
 }
 
-function TradeColumn({ m, batches, pos, holdings, usdc, unclaimed, reload }: {
+function TradeColumn({ m, batches, pos, holdings, usdc, unclaimed, pending, reload, onPlaced }: {
   m: MarketView;
   batches: BatchView[];
   pos: PortfolioView["positions"][number] | null;
   holdings: { yes: number; no: number } | null;
   usdc: number | null;
   unclaimed: PortfolioView["unclaimed"] | null;
+  pending: Array<PendingOrderEntry & { optimistic?: boolean }>;
   reload: () => void;
+  onPlaced: (o: JustPlaced) => void;
 }) {
   const settled = m.status === "settled";
   return (
         <aside className="grid min-w-0 grid-cols-1 gap-6 lg:col-span-4" aria-label="Trade">
           <SettlePanel m={m} position={pos} onDone={reload} />
-          <OrderTicket m={m} batches={batches} holdings={holdings} usdc={usdc} onPlaced={reload} />
+          <OrderTicket m={m} batches={batches} holdings={holdings} usdc={usdc} onPlaced={onPlaced} />
+          <PendingList m={m} pending={pending} />
           {unclaimed && <ClaimList m={m} unclaimed={unclaimed} onDone={reload} />}
           {pos && !settled && (pos.yes > 0 || pos.no > 0) && (
             <div className="card p-5">

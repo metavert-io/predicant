@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareTrades, matches, mergeTrades, newIds, pageOf, summarize, tradeOf } from "./trades";
+import { compareTrades, matches, mergeTrades, newIds, pageOf, shortList, summarize, tradeOf } from "./trades";
 import type { StreamMessage, TradeView } from "./types";
 
 function row(id: string, slot: number, over: Partial<TradeView> = {}): TradeView {
@@ -147,5 +147,38 @@ describe("pages and counters", () => {
     expect(p3.next).toBeNull();
     expect(pageOf(rows, { market: "B" }, now, 9).trades).toHaveLength(2);
     expect(() => pageOf(rows, { before: "nope" }, now, 9)).toThrow();
+  });
+});
+
+describe("a market's short trade list", () => {
+  const feed = (n: number) => mergeTrades([], Array.from({ length: n }, (_, i) => row(`A:${i}:0`, 100 + i)));
+
+  it("shows the newest five and counts the rest", () => {
+    const { shown, rest, restLabel } = shortList(feed(25));
+    expect(shown.map((t) => t.id)).toEqual(["A:24:0", "A:23:0", "A:22:0", "A:21:0", "A:20:0"]);
+    expect(rest).toBe(20);
+    expect(restLabel).toBe("20 more");
+  });
+
+  it("says 20+ when the source has older pages", () => {
+    expect(shortList(feed(25), 5, true).restLabel).toBe("20+ more");
+  });
+
+  it("has nothing more to show at five or fewer", () => {
+    expect(shortList(feed(5))).toMatchObject({ rest: 0, restLabel: null });
+    expect(shortList(feed(3)).shown).toHaveLength(3);
+    expect(shortList(feed(0))).toMatchObject({ shown: [], rest: 0, restLabel: null });
+  });
+
+  it("still offers older pages when all loaded rows fit", () => {
+    expect(shortList(feed(4), 5, true).restLabel).toBe("Older trades");
+  });
+
+  it("a new trade pushes the oldest shown one into the count", () => {
+    const before = shortList(feed(7));
+    const after = shortList(mergeTrades(feed(7), [row("A:99:0", 500)]));
+    expect(after.shown[0].id).toBe("A:99:0");
+    expect(after.shown).toHaveLength(5);
+    expect(after.rest).toBe(before.rest + 1);
   });
 });
