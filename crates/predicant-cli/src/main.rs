@@ -39,8 +39,9 @@ struct Cli {
     /// Print machine-readable JSON.
     #[arg(long, global = true)]
     json: bool,
-    /// Ask a witness at another URL than the one it registered, as 0xADDRESS=URL (repeatable).
-    #[arg(long = "witness-url", global = true)]
+    /// Ask a witness at another URL than the one it registered, as 0xADDRESS=URL (repeatable,
+    /// or comma-separated in PREDICANT_WITNESS_URLS). Use it for a witness on the same machine.
+    #[arg(long = "witness-url", env = "PREDICANT_WITNESS_URLS", value_delimiter = ',', global = true)]
     witness_urls: Vec<String>,
     /// A Predicant gateway (only `stats`, `trades` and `faucet claim` use one; everything else reads the chain).
     #[arg(long, env = "PREDICANT_GATEWAY", default_value = "https://predicant.metavert.io", global = true)]
@@ -708,12 +709,7 @@ pub fn market_json(key: &Pubkey, m: &Market) -> Value {
 async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).init();
     let cli = Cli::parse();
-    let mut witness_urls = HashMap::new();
-    for w in &cli.witness_urls {
-        let (addr, url) = w.split_once('=').ok_or_else(|| anyhow!("--witness-url looks like 0xADDRESS=URL"))?;
-        let addr = predicant_sdk::witness::parse_address(addr).map_err(|e| anyhow!(e))?;
-        witness_urls.insert(predicant_sdk::witness::address_hex(&addr), url.to_string());
-    }
+    let witness_urls = attest::parse_overrides(cli.witness_urls.iter().map(String::as_str)).map_err(|e| anyhow!("--witness-url: {e}"))?;
     let c = Ctx {
         rpc: Rpc::new(&cli.rpc),
         keypair: cli.keypair.or_else(default_keypair),
@@ -1239,7 +1235,7 @@ async fn main() -> Result<()> {
                 if have >= *sources_needed as usize || rec.as_ref().is_some_and(|r| r.complete || r.challenged || r.evidence.iter().any(|e| e.source as usize == i)) {
                     continue;
                 }
-                let g = attest::gather(&c.rpc, &c.http, &m, i as u8, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+                let g = attest::gather(&c.rpc, &m, i as u8, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
                 let summary = attest_summary(&g);
                 lines.push(format!("source {} ({}):\n{}", i + 1, render::host_of(&src.url), summary.0));
                 let Some((claim, sightings, signers)) = attest::evidence(&m, i as u8, &g, now) else { continue };
@@ -1279,7 +1275,7 @@ async fn main() -> Result<()> {
             let mut answers = vec![];
             let mut sent = None;
             for (i, src) in sources.iter().enumerate() {
-                let g = attest::gather(&c.rpc, &c.http, &m, i as u8, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+                let g = attest::gather(&c.rpc, &m, i as u8, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
                 answers.push(format!("source {} ({}):\n{}", i + 1, render::host_of(&src.url), attest_summary(&g).0));
                 if let Some((sightings, signers)) = attest::challenge(&m, &rec, i as u8, &g) {
                     sent = Some(c.send(vec![ix::contradict_web(&MarketKeys::from_market(key, &m), &src.url, i as u8, &kp.pubkey(), sightings, &signers)], &kp, &[]).await?);
@@ -1294,7 +1290,7 @@ async fn main() -> Result<()> {
         Cmd::PayWitnesses { market } => {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
-            let gs = attest::gather_all(&c.rpc, &c.http, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let gs = attest::gather_all(&c.rpc, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
             let paid = pay_witnesses(&c, &kp, &key, &m, &gs).await?;
             c.out(|| format!("Paid {paid} witness(es)."), json!({"paid": paid}));
         }
@@ -1606,7 +1602,7 @@ async fn open_price_market(c: &Ctx, kp: &Keypair, key: &Pubkey) -> Result<Vec<St
         let mut found = None;
         let mut answers = vec![];
         for src in 0..pm::PRICE_SOURCES {
-            let g = attest::gather_price(&c.rpc, &c.http, &m, attest::PriceCheck::Volume, src, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let g = attest::gather_price(&c.rpc, &m, attest::PriceCheck::Volume, src, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
             let (_, now) = c.clock().await?;
             let summary = attest_summary(&g);
             answers.push(format!("source {} ({}):\n{}", src + 1, render::host_of(&pm::market_data_url(&mint, src)), summary.0));
@@ -1649,7 +1645,7 @@ async fn open_price_market(c: &Ctx, kp: &Keypair, key: &Pubkey) -> Result<Vec<St
         let mut found = None;
         let mut answers = vec![];
         for src in 0..pm::PRICE_SOURCES {
-            let g = attest::gather_price(&c.rpc, &c.http, &m, attest::PriceCheck::Price, src, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+            let g = attest::gather_price(&c.rpc, &m, attest::PriceCheck::Price, src, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
             let summary = attest_summary(&g);
             answers.push(format!("source {} ({}):\n{}", src + 1, render::host_of(&pm::market_data_url(&mint, src)), summary.0));
             if let Some(ev) = price_evidence(&g, k, expo, r.price, r.publish_time) {
@@ -1854,7 +1850,7 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, m
     }
     memo.asked.insert(*key, now);
     let Rule::WebProof { sources, sources_needed, .. } = &m.rule else { return Ok(()) };
-    let mut gs = attest::gather_all(&c.rpc, &c.http, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+    let mut gs = attest::gather_all(&c.rpc, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
     let before_deadline = matches!(m.rule, Rule::WebProof { mode: WebMode::BeforeDeadline, .. });
     if before_deadline {
         // Keep readings that it held, taken before close (one per witness and source).

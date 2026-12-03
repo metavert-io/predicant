@@ -958,8 +958,15 @@ async fn unopened_price_market(st: &Shared, mk: &Pubkey) -> Result<Market, ApiEr
     Ok(m)
 }
 
-fn http_client() -> reqwest::Client {
-    reqwest::Client::builder().user_agent("predicant-gateway").build().unwrap_or_default()
+/// Witnesses this gateway reaches at an operator-given address rather than
+/// their registered endpoint (`PREDICANT_WITNESS_URLS`, `0xADDRESS=URL,...`;
+/// for witnesses on the same machine).
+fn witness_overrides() -> std::collections::HashMap<String, String> {
+    let raw = std::env::var("PREDICANT_WITNESS_URLS").unwrap_or_default();
+    predicant_sdk::attest::parse_overrides(raw.split(',')).unwrap_or_else(|e| {
+        tracing::warn!("PREDICANT_WITNESS_URLS ignored: {e}");
+        Default::default()
+    })
 }
 
 /// The witnesses' answers, for the response.
@@ -1021,7 +1028,7 @@ pub async fn build_check_volume(st: &Shared, b: PriceStepBody) -> R {
     let mut found = None;
     let mut answers = vec![];
     for src in 0..pm::PRICE_SOURCES {
-        let g = predicant_sdk::attest::gather_price(&st.rpc, &http_client(), &m, predicant_sdk::attest::PriceCheck::Volume, src, &Default::default())
+        let g = predicant_sdk::attest::gather_price(&st.rpc, &m, predicant_sdk::attest::PriceCheck::Volume, src, &witness_overrides())
             .await
             .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
         let now = chain_now(st).await?;
@@ -1083,7 +1090,7 @@ pub async fn build_open_price(st: &Shared, b: PriceStepBody) -> R {
     let mut found = None;
     let mut answers = vec![];
     for src in 0..pm::PRICE_SOURCES {
-        let g = predicant_sdk::attest::gather_price(&st.rpc, &http_client(), &m, predicant_sdk::attest::PriceCheck::Price, src, &Default::default())
+        let g = predicant_sdk::attest::gather_price(&st.rpc, &m, predicant_sdk::attest::PriceCheck::Price, src, &witness_overrides())
             .await
             .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e.to_string()))?;
         answers.push(json!({"source": pm::market_data_url(&mint, src), "readings": readings_json(&g)}));

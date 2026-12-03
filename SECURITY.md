@@ -22,3 +22,12 @@ others' keys. `scripts/test-container-start.sh` checks this in a Debian containe
 The CLI installer (`install.sh`) checks each download against the site's checksum and the one
 published on GitHub (release `cli`), and refuses to install if either differs. Building from source
 needs neither.
+
+## Limits in the off-chain services
+
+These protect the services that run beside the program. They are described in
+more detail in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+- Witness endpoints are registered by anyone, so the gateway, CLI and keeper
+  reach them only over https on port 443, at public addresses they checked,
+  without following redirects, and read at most 64 KB of each answer.

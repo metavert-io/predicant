@@ -183,6 +183,26 @@ most f of its n listed witnesses are faulty and the source publishes the
 truth. The creator chooses the witnesses; the market page shows them, their
 operators and f.
 
+## Talking to witnesses
+
+Anyone can register a witness, so its endpoint is a stranger's server. The
+gateway, the CLI and the keeper ask witnesses through one client
+(`attest::ask`) with the same rules the witness service uses for source pages
+(`predicant_sdk::net`):
+
+- https on port 443, to a host name (no IP addresses, no local names);
+- every address the name resolves to must be public, and the connection goes
+  to the address that was checked, so the name can't be re-pointed;
+- no redirects and no proxies;
+- at most 64 KB of answer, a 5 s connect timeout and 45 s in all;
+- a witness's error text is cut to 200 characters before it is logged or
+  passed on.
+
+An operator can point at a witness by another address
+(`--witness-url 0xADDRESS=URL`, or `PREDICANT_WITNESS_URLS`), for example one
+on the same machine. That address is the operator's own setting, so plain http
+is allowed and it isn't checked; the other rules still apply.
+
 ## Keepers
 
 Clearing batches, delivering orders, posting readings and evidence,
