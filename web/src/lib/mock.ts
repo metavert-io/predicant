@@ -22,6 +22,9 @@ import type {
   FaucetClaim,
   FaucetStatus,
   TotalsView,
+  WalletHistoryView,
+  HistoryMarket,
+  HistoryFill,
   BatchView,
   EvidenceView,
   ExplainerView,
@@ -859,6 +862,125 @@ export class MockSource implements DataSource {
 
   async history(address: string): Promise<HistoryPoint[]> {
     return structuredClone(this.markets.get(address)?.history ?? []);
+  }
+
+  /**
+   * The demo wallet's history: its current holdings plus a handful of settled
+   * markets (the demo's own settled ones and a few older, made-up ones), so the
+   * record, the chart and calibration have something to show.
+   */
+  async walletHistory(owner: string): Promise<WalletHistoryView> {
+    const now = this.now();
+    const day = 86_400;
+    const rows: HistoryMarket[] = [];
+    const fill = (side: "yes" | "no", shares: number, price: number, ts: number, i: number): HistoryFill => ({
+      kind: "buy", action: "buy", side, shares, price, amount: Math.round(shares * price), fee: Math.round(shares * price * 0.01), placement_fee: 1_000, batch_id: 100 + i, ts, slot: SLOT0 + i, signature: `demo-${i}`,
+    });
+    const make = (i: number, o: { market: string; title: string; status: string; outcome: "yes" | "no" | "invalid" | null; side: "yes" | "no"; shares: number; price: number; ts: number; settled_ts: number | null; close_ts: number; heldNow: boolean; priceNow?: number }): HistoryMarket => {
+      const f = fill(o.side, o.shares, o.price, o.ts, i);
+      const cost = (f.amount ?? 0) + (f.fee ?? 0) + 1_000;
+      const won = o.outcome === o.side;
+      const payout = o.outcome === null ? 0 : won ? o.shares : 0;
+      const fills: HistoryFill[] = [f];
+      let received = 0;
+      let value = 0;
+      if (o.outcome === null) value = Math.round(o.shares * (o.side === "yes" ? o.priceNow ?? 0.5 : 1 - (o.priceNow ?? 0.5)));
+      else if (o.heldNow) value = payout;
+      else if (payout > 0) {
+        received = payout;
+        fills.push({ kind: "redeem", yes: o.side === "yes" ? o.shares : 0, no: o.side === "no" ? o.shares : 0, amount: payout, ts: (o.settled_ts ?? now) + 3600, slot: SLOT0 + i + 1, signature: `demo-r${i}` });
+      }
+      const pnl = value + received - cost;
+      return {
+        market: o.market, title: o.title, status: o.status, outcome: o.outcome, settled_ts: o.settled_ts, close_ts: o.close_ts, first_ts: o.ts, last_ts: fills[fills.length - 1].ts,
+        result: o.outcome === null ? "open" : pnl > 0 ? "won" : pnl < 0 ? "lost" : "even",
+        side: o.side, held: { yes: o.heldNow && o.side === "yes" ? o.shares : 0, no: o.heldNow && o.side === "no" ? o.shares : 0 },
+        bought: { yes: o.side === "yes" ? o.shares : 0, no: o.side === "no" ? o.shares : 0 },
+        avg_price: { yes: o.side === "yes" ? cost / o.shares : null, no: o.side === "no" ? cost / o.shares : null },
+        orders: 1, fees: (f.fee ?? 0) + 1_000, cost, received, value, pnl, pnl_pct: pnl / cost, fills,
+      };
+    };
+    if (owner === DEMO_WALLET) {
+      let i = 0;
+      for (const m of this.markets.values()) {
+        const v = m.view;
+        const h = this.balances.get(v.address);
+        if (!h || !(h.yes || h.no)) continue;
+        const side = h.yes ? "yes" : "no";
+        const shares = h.yes || h.no;
+        const settled = v.status === "settled";
+        rows.push(make(i++, { market: v.address, title: v.title, status: v.status, outcome: settled ? (v.outcome as "yes" | "no" | "invalid") : null, side, shares, price: side === "yes" ? 0.42 : 0.47, ts: now - (3 + i) * day, settled_ts: settled ? v.close_ts + 300 : null, close_ts: v.close_ts, heldNow: true, priceNow: v.price_yes }));
+      }
+      for (const m of this.markets.values()) {
+        const v = m.view;
+        if (v.status !== "settled" || rows.some((r) => r.market === v.address)) continue;
+        rows.push(make(i++, { market: v.address, title: v.title, status: "settled", outcome: v.outcome as "yes" | "no", side: "yes", shares: 120 * U, price: 0.55, ts: v.close_ts - 4 * day, settled_ts: v.close_ts + 300, close_ts: v.close_ts, heldNow: false }));
+      }
+      const past: Array<[string, "yes" | "no", "yes" | "no", number, number, number]> = [
+        ["Will SOL/USD be at or above $140.00 on 20 Nov 2026, 21:00 UTC?", "yes", "yes", 80, 0.36, 13],
+        ["Will BTC/USD be at or above $105,000.00 on 22 Nov 2026, 21:00 UTC?", "no", "yes", 60, 0.58, 11],
+        ["Will ETH/USD be at or above $3,900.00 on 24 Nov 2026, 21:00 UTC?", "yes", "yes", 150, 0.71, 9],
+        ["Will SOL/USD be at or above $150.00 on 26 Nov 2026, 21:00 UTC?", "yes", "no", 90, 0.44, 7],
+        ["Will BOS win ESPN NBA game 7?", "no", "no", 70, 0.31, 5],
+      ];
+      past.forEach(([title, side, outcome, n, price, ago], k) => {
+        const close = now - ago * day;
+        rows.push(make(i++, { market: key(`demo-past-${k}`), title, status: "settled", outcome, side, shares: n * U, price, ts: close - 2 * day, settled_ts: close + 300, close_ts: close, heldNow: false }));
+      });
+    }
+    rows.sort((a, b) => (b.settled_ts ?? b.last_ts ?? 0) - (a.settled_ts ?? a.last_ts ?? 0));
+    const settled = rows.filter((r) => r.result !== "open");
+    const won = settled.filter((r) => r.result === "won").length;
+    const lost = settled.filter((r) => r.result === "lost").length;
+    const realized = settled.reduce((a, r) => a + r.pnl, 0);
+    const sum = (f: (r: HistoryMarket) => number) => rows.reduce((a, r) => a + f(r), 0);
+    const best = [...settled].sort((a, b) => b.pnl - a.pnl)[0];
+    const worst = [...settled].sort((a, b) => a.pnl - b.pnl)[0];
+    const byDay = new Map<number, number>();
+    for (const r of settled) {
+      const d = Math.floor((r.settled_ts ?? now) / day) * day;
+      byDay.set(d, (byDay.get(d) ?? 0) + r.pnl);
+    }
+    let cum = 0;
+    const daily = [...byDay.entries()].sort((a, b) => a[0] - b[0]).map(([d, p]) => ({ day: d, pnl: p, cumulative: (cum += p) }));
+    const buckets = [0, 1, 2, 3, 4].map((b) => {
+      const inB = settled.filter((r) => r.outcome !== "invalid").flatMap((r) => r.fills.filter((f) => f.kind === "buy" && f.price !== undefined && f.price !== null && Math.min(4, Math.floor(f.price * 5)) === b).map((f) => ({ f, won: f.side === r.outcome })));
+      const sh = inB.reduce((a, x) => a + (x.f.shares ?? 0), 0);
+      const wsh = inB.filter((x) => x.won).reduce((a, x) => a + (x.f.shares ?? 0), 0);
+      const paid = inB.reduce((a, x) => a + (x.f.price ?? 0) * (x.f.shares ?? 0), 0);
+      return { from: b / 5, to: (b + 1) / 5, orders: inB.length, won_orders: inB.filter((x) => x.won).length, shares: sh, won_shares: wsh, avg_price: sh ? paid / sh : null, won_rate: sh ? wsh / sh : null };
+    });
+    const calShares = buckets.reduce((a, b) => a + b.shares, 0);
+    const calWon = buckets.reduce((a, b) => a + b.won_shares, 0);
+    const calPaid = buckets.reduce((a, b) => a + (b.avg_price ?? 0) * b.shares, 0);
+    const value = sum((r) => r.value);
+    const cost = sum((r) => r.cost);
+    const received = sum((r) => r.received);
+    const pnl = value + received - cost;
+    const demo = owner === DEMO_WALLET;
+    return {
+      slot: this.currentSlot(),
+      now,
+      owner,
+      summary: { value, cost, received, pnl, pnl_pct: cost ? pnl / cost : null, realized, open_pnl: pnl - realized, fees: sum((r) => r.fees) },
+      record: {
+        markets: rows.length, settled: settled.length, won, lost, even: settled.length - won - lost, win_rate: won + lost ? won / (won + lost) : null,
+        avg_settled_pnl: settled.length ? Math.round(realized / settled.length) : null,
+        best: best && best.pnl > 0 ? { market: best.market, title: best.title, pnl: best.pnl } : null,
+        worst: worst && worst.pnl < 0 ? { market: worst.market, title: worst.title, pnl: worst.pnl } : null,
+      },
+      daily,
+      calibration: { buckets, shares: calShares, won_rate: calShares ? calWon / calShares : null, avg_price: calShares ? calPaid / calShares : null },
+      income: {
+        settle_bounties: demo ? { amount: 150_000, count: 3 } : { amount: 0, count: 0 },
+        keeper_rewards: demo ? { amount: 42_000, count: 21 } : { amount: 0, count: 0 },
+        witness_pay: { amount: 0, count: 0 },
+        slash_rewards_lamports: { amount: 0, count: 0 },
+        creator: demo ? { markets: 1, subsidy: 69 * U, fees_earned: 3_180_000 } : { markets: 0, subsidy: 0, fees_earned: 0 },
+        items: demo ? [{ kind: "settle_bounty", market: rows[0]?.market ?? null, amount: 50_000, unit: "collateral", ts: now - 5 * day, slot: SLOT0, signature: "demo-bounty" }] : [],
+      },
+      markets: rows,
+    };
   }
 
   /** The demo's totals: its wallet's open positions plus a made-up crowd, and the vaults. */

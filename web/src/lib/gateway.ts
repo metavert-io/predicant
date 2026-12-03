@@ -18,6 +18,7 @@ import type {
   FaucetStatus,
   PnlView,
   TotalsView,
+  WalletHistoryView,
   WalletBalances,
   EvidenceView,
   ExplainerView,
@@ -384,6 +385,11 @@ export class GatewaySource implements DataSource {
 
   async faucet(owner: string): Promise<FaucetClaim> {
     return request<FaucetClaim>(this.base, "/v1/faucet", { method: "POST", body: JSON.stringify({ owner }) }, 30_000);
+  }
+
+  /** How a wallet has done: every market it traded, its record, gain by day, calibration and other income. */
+  async walletHistory(owner: string): Promise<WalletHistoryView> {
+    return this.get<WalletHistoryView>(`/v1/history/${owner}`);
   }
 
   async totals(): Promise<TotalsView> {

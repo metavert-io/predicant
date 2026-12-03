@@ -45,7 +45,7 @@ struct Cli {
     /// or comma-separated in PREDICANT_WITNESS_URLS). Use it for a witness on the same machine.
     #[arg(long = "witness-url", env = "PREDICANT_WITNESS_URLS", value_delimiter = ',', global = true)]
     witness_urls: Vec<String>,
-    /// A Predicant gateway (only `stats`, `trades`, `badges` and `faucet claim` use one; everything else reads the chain).
+    /// A Predicant gateway (only `stats`, `trades`, `history`, `badges` and `faucet claim` use one; everything else reads the chain).
     #[arg(long, env = "PREDICANT_GATEWAY", default_value = "https://predicant.metavert.io", global = true)]
     gateway: String,
     #[command(subcommand)]
@@ -250,6 +250,15 @@ enum Cmd {
         /// Older than this trade id (the `next` of a previous page).
         #[arg(long)]
         before: Option<String>,
+    },
+    /// How a wallet has done (from a gateway, GET /v1/history): every market it
+    /// traded with its result, the win/loss record, realized gain by day, how often
+    /// buys at each price won, and other income (settlement bounties, keeper
+    /// rewards, witness pay, fees earned by markets it created).
+    History {
+        /// Whose history (default: your wallet).
+        #[arg(long)]
+        owner: Option<String>,
     },
     /// Badges (from a gateway, GET /v1/badges): what each asks for, your progress,
     /// which you can mint and which you hold. `claim` mints one; `burn` gives one up.
@@ -849,6 +858,95 @@ fn stats_human(v: &Value) -> String {
 }
 
 /// GET /v1/trades as lines: time, trader, what, price, status, market.
+/// Base units of a 6-decimal dollar as "+$1.23" / "−$1.23".
+fn signed_usd(base: i64) -> String {
+    let sign = if base > 0 { "+" } else if base < 0 { "−" } else { "" };
+    format!("{sign}${:.2}", base.unsigned_abs() as f64 / 1e6)
+}
+
+fn history_human(v: &Value) -> String {
+    let s = &v["summary"];
+    let r = &v["record"];
+    let base = |x: &Value| x.as_u64().unwrap_or(0) as f64 / 1e6;
+    let mut out = format!(
+        "Gain or loss {} (realized {}, open {}) · spent ${:.2}, got back ${:.2}, holding ${:.2} · fees ${:.2}\n",
+        signed_usd(s["pnl"].as_i64().unwrap_or(0)),
+        signed_usd(s["realized"].as_i64().unwrap_or(0)),
+        signed_usd(s["open_pnl"].as_i64().unwrap_or(0)),
+        base(&s["cost"]),
+        base(&s["received"]),
+        base(&s["value"]),
+        base(&s["fees"]),
+    );
+    let rate = r["win_rate"].as_f64().map(|w| format!(" ({:.0}% won)", w * 100.0)).unwrap_or_default();
+    out += &format!("{} markets, {} settled: {} won, {} lost, {} even{}\n", r["markets"], r["settled"], r["won"], r["lost"], r["even"], rate);
+    for (label, k) in [("Best", "best"), ("Worst", "worst")] {
+        if let Some(b) = r[k].as_object() {
+            out += &format!("{label}: {} {}\n", signed_usd(b["pnl"].as_i64().unwrap_or(0)), b["title"].as_str().unwrap_or("?"));
+        }
+    }
+    let cal = &v["calibration"];
+    if cal["shares"].as_u64().unwrap_or(0) > 0 {
+        out += "\nBuys by price paid (settled YES/NO markets): how often the side won\n";
+        for b in cal["buckets"].as_array().cloned().unwrap_or_default() {
+            if b["orders"].as_u64().unwrap_or(0) == 0 {
+                continue;
+            }
+            out += &format!(
+                "  {:>3.0}–{:<3.0}¢  {:>3} orders  paid {:>4.1}¢ on average  won {:>3.0}%\n",
+                b["from"].as_f64().unwrap_or(0.0) * 100.0,
+                b["to"].as_f64().unwrap_or(0.0) * 100.0,
+                b["orders"],
+                b["avg_price"].as_f64().unwrap_or(0.0) * 100.0,
+                b["won_rate"].as_f64().unwrap_or(0.0) * 100.0,
+            );
+        }
+    }
+    let inc = &v["income"];
+    let mut lines = vec![];
+    for (label, k) in [("Settlement bounties", "settle_bounties"), ("Keeper rewards", "keeper_rewards"), ("Witness pay", "witness_pay")] {
+        if inc[k]["count"].as_u64().unwrap_or(0) > 0 {
+            lines.push(format!("  {label}: ${:.2} ({}×)", base(&inc[k]["amount"]), inc[k]["count"]));
+        }
+    }
+    if inc["slash_rewards_lamports"]["count"].as_u64().unwrap_or(0) > 0 {
+        lines.push(format!("  Slash rewards: {:.4} SOL", inc["slash_rewards_lamports"]["amount"].as_u64().unwrap_or(0) as f64 / 1e9));
+    }
+    if inc["creator"]["markets"].as_u64().unwrap_or(0) > 0 {
+        lines.push(format!(
+            "  Markets you created: {} · subsidy ${:.2} · trading fees earned ${:.2}",
+            inc["creator"]["markets"],
+            base(&inc["creator"]["subsidy"]),
+            base(&inc["creator"]["fees_earned"])
+        ));
+    }
+    if !lines.is_empty() {
+        out += "\nOther income\n";
+        out += &lines.join("\n");
+        out += "\n";
+    }
+    let rows = v["markets"].as_array().cloned().unwrap_or_default();
+    if rows.is_empty() {
+        out += "\nNo trades yet.\n";
+    } else {
+        out += "\n";
+    }
+    for m in rows {
+        let result = match m["result"].as_str() {
+            Some("open") => "open".to_string(),
+            Some(r) => format!("{r}, settled {}", m["outcome"].as_str().unwrap_or("?").to_uppercase()),
+            None => "?".into(),
+        };
+        out += &format!(
+            "{:>10}  {:<22} {}\n",
+            signed_usd(m["pnl"].as_i64().unwrap_or(0)),
+            result,
+            m["title"].as_str().or(m["market"].as_str()).unwrap_or("?"),
+        );
+    }
+    out
+}
+
 fn trades_human(v: &Value) -> String {
     let s = &v["summary"];
     let mut out = format!(
@@ -1040,6 +1138,15 @@ async fn main() -> Result<()> {
             c.out(|| trades_human(&v), v.clone());
         }
         Cmd::Badges { action, owner } => badges_cmd(&c, &cli.gateway, action, owner).await?,
+        Cmd::History { owner } => {
+            let owner = match owner {
+                Some(o) => parse_pubkey(&o).map_err(|e| anyhow!(e))?,
+                None => c.signer().context("no wallet yet: run `predicant wallet new` (or pass --owner)")?.pubkey(),
+            };
+            let url = format!("{}/v1/history/{owner}", cli.gateway.trim_end_matches('/'));
+            let v = gateway_json(c.http.get(&url), &url).await?;
+            c.out(|| history_human(&v), v.clone());
+        }
         Cmd::Info => {
             let slot = c.rpc.slot("confirmed").await?;
             c.out(
@@ -2606,6 +2713,31 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64, g: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_reads_as_a_record_with_markets_newest_first() {
+        let v = json!({
+            "summary": {"pnl": 5_959_000, "realized": 5_959_000, "open_pnl": -20_000, "cost": 7_541_000, "received": 10_000_000, "value": 2_000_000, "fees": 77_000},
+            "record": {"markets": 3, "settled": 2, "won": 1, "lost": 1, "even": 0, "win_rate": 0.5,
+                       "best": {"market": "A", "title": "Will BOS win?", "pnl": 5_959_000}, "worst": {"market": "B", "title": "SOL ≥ $150?", "pnl": -3_536_000}},
+            "calibration": {"shares": 15_000_000, "buckets": [
+                {"from": 0.0, "to": 0.2, "orders": 0},
+                {"from": 0.4, "to": 0.6, "orders": 1, "avg_price": 0.4, "won_rate": 1.0}]},
+            "income": {"settle_bounties": {"amount": 50_000, "count": 1}, "keeper_rewards": {"amount": 0, "count": 0},
+                       "witness_pay": {"amount": 0, "count": 0}, "slash_rewards_lamports": {"amount": 0, "count": 0},
+                       "creator": {"markets": 0, "subsidy": 0, "fees_earned": 0}},
+            "markets": [{"market": "A", "title": "Will BOS win?", "result": "won", "outcome": "yes", "pnl": 5_959_000},
+                        {"market": "C", "title": "ETH ≥ $4k?", "result": "open", "pnl": -20_000}],
+        });
+        let out = history_human(&v);
+        assert!(out.starts_with("Gain or loss +$5.96 (realized +$5.96, open −$0.02)"), "{out}");
+        assert!(out.contains("3 markets, 2 settled: 1 won, 1 lost, 0 even (50% won)"), "{out}");
+        assert!(out.contains("Worst: −$3.54 SOL ≥ $150?"), "{out}");
+        assert!(out.contains("paid 40.0¢ on average  won 100%"), "{out}");
+        assert!(!out.contains("0–20"), "empty buckets are left out: {out}");
+        assert!(out.contains("Settlement bounties: $0.05 (1×)"), "{out}");
+        assert!(out.contains("won, settled YES"), "{out}");
+    }
 
     fn s(x: &str) -> Option<String> {
         Some(x.to_string())

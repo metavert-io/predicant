@@ -34,9 +34,15 @@ impl Held {
 
 /// Every wallet's shares, by (wallet, market).
 pub fn holdings(c: &Cache) -> HashMap<(String, String), Held> {
+    holdings_of(c, None)
+}
+
+/// Shares by (wallet, market), for one wallet only when `only` is given.
+pub fn holdings_of(c: &Cache, only: Option<&Pubkey>) -> HashMap<(String, String), Held> {
+    let only_s = only.map(|o| o.to_string());
     let mut out: HashMap<(String, String), Held> = HashMap::new();
     for t in c.trades.rows() {
-        if t.status != Status::Filled {
+        if t.status != Status::Filled || only_s.as_ref().is_some_and(|o| *o != t.trader) {
             continue;
         }
         let h = out.entry((t.trader.clone(), t.market.clone())).or_default();
@@ -56,6 +62,9 @@ pub fn holdings(c: &Cache) -> HashMap<(String, String), Held> {
             Event::Redeemed(x) => (x.owner, x.market, -(x.yes as i128), -(x.no as i128)),
             _ => continue,
         };
+        if only.is_some_and(|o| *o != owner) {
+            continue;
+        }
         let h = out.entry((owner.to_string(), market.to_string())).or_default();
         h.yes += yes;
         h.no += no;
