@@ -131,7 +131,7 @@ async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
 fn tool_class(name: &str) -> Class {
     match name {
         "build_check_volume" | "build_record_open_price" => Class::Costly,
-        "describe_market" | "quote" | "positions" | "live_prices" | "pilot_stats" => Class::Heavy,
+        "describe_market" | "quote" | "positions" | "badges" | "live_prices" | "pilot_stats" => Class::Heavy,
         n if n.starts_with("build_") => Class::Heavy,
         _ => Class::General,
     }
@@ -269,6 +269,14 @@ mod tests {
 
     fn call_req(tool: &str, args: Value) -> Json<Value> {
         Json(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}))
+    }
+
+    #[test]
+    fn badge_and_tag_tools_draw_from_the_stricter_bucket() {
+        assert_eq!(tool_class("badges"), Class::Heavy);
+        assert_eq!(tool_class("build_claim_badge"), Class::Heavy);
+        assert_eq!(tool_class("build_tag_market"), Class::Heavy);
+        assert_eq!(tool_class("find_markets"), Class::General);
     }
 
     #[tokio::test]
