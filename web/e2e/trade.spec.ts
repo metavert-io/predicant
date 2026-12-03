@@ -13,6 +13,8 @@ test.describe("trading", () => {
     await expect(progress).toContainText(/Buying [\d.]+ YES/);
     await expect(progress).toContainText("Order sent");
     await expect(progress).toContainText(/In batch #\d+.*Collecting orders/);
+    // The position banner under the title says the shares are coming.
+    await expect(page.getByTestId("position").getByRole("status")).toContainText(/[\d.]+ YES/);
 
     // The batch closes and clears: filled at one price, then delivered.
     await runUntil(page, progress, /Filled at [\d.]+¢ a share/);

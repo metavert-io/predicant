@@ -9,7 +9,7 @@ import { expect, open, SOL_MARKET, test } from "./fixtures";
 test.skip(process.platform !== "linux", "screenshot baselines are Linux renders: run e2e/docker.sh");
 
 const PAGES: Array<[name: string, path: string, fullPage: boolean]> = [
-  ["markets", "/", false],
+  ["markets", "/", true],
   ["market", `/m/${SOL_MARKET}`, false],
   ["portfolio", "/portfolio", true],
   ["rewards", "/rewards", true],

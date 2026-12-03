@@ -18,7 +18,9 @@ export default defineConfig({
   workers: CI ? 2 : undefined,
   reporter: CI ? [["list"], ["html", { open: "never" }]] : [["list"]],
   timeout: 45_000,
-  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: "disabled", caret: "hide" } },
+  // Renders in the pinned image repeat pixel for pixel, so the allowance is small: a new
+  // button on a dark ground changes only ~1,000 pixels, which a ratio of the page would miss.
+  expect: { toHaveScreenshot: { maxDiffPixels: 200, animations: "disabled", caret: "hide" } },
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
     // Dates on the page are in the viewer's zone and locale: pin both.
