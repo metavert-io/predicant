@@ -359,6 +359,8 @@ export interface MarketView {
   q_no?: string;
   /** The vault cap (null when uncapped). */
   max_vault?: number | null;
+  /** Web-proof markets: the most they may hold, 20× their cheapest quorum's stake (null for others and older markets). */
+  stake_cap?: StakeCapView | null;
   /** The collateral's token program (classic SPL Token). */
   collateral_program?: string;
   /** False while create_market has run but open_market has not. */
@@ -638,4 +640,14 @@ export interface PnlView {
   /** pnl ÷ cost; null before anything was spent. */
   pnl_pct: number | null;
   markets: Array<{ market: string; title: string; status: string; yes: number; no: number; value: number; cost: number; received: number; pnl: number }>;
+}
+
+/** view::stake_cap_json: a web-proof market's cap from its witnesses' stake, fixed when it opened. */
+export interface StakeCapView {
+  multiple: number;
+  /** The combined stake of the `threshold` least-staked witnesses that could attest, in lamports. */
+  quorum_stake_lamports: number;
+  /** The most collateral (base units, taken at $1 a unit) the market may hold. */
+  cap: number;
+  text: string | null;
 }

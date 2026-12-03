@@ -1111,7 +1111,10 @@ export type Predicant = {
     {
       "name": "openMarket",
       "docs": [
-        "Create the market's token accounts and fund its subsidy and keeper bounty."
+        "Create the market's token accounts and fund its subsidy and keeper bounty.",
+        "Web-proof markets pass the SOL/USD price account and their listed",
+        "witnesses as remaining accounts: the market's money is capped at 20",
+        "times its cheapest quorum's stake (see `stake_cap`)."
       ],
       "discriminator": [
         116,
@@ -3339,6 +3342,26 @@ export type Predicant = {
       "code": 6073,
       "name": "duplicateTag",
       "msg": "the same tag appears twice (tags are case-insensitive)"
+    },
+    {
+      "code": 6074,
+      "name": "stakePriceStale",
+      "msg": "a web market opens with a SOL/USD price published in the last 10 minutes, to value its witnesses' stake"
+    },
+    {
+      "code": 6075,
+      "name": "stakeAccountsMissing",
+      "msg": "a web market opens with the SOL/USD price account and its listed witnesses, in order"
+    },
+    {
+      "code": 6076,
+      "name": "stakeQuorumMissing",
+      "msg": "fewer of the listed witnesses can attest than the market needs to settle"
+    },
+    {
+      "code": 6077,
+      "name": "stakeTooSmall",
+      "msg": "the listed witnesses' stake is too small for this market's liquidity: at 20 times their stake it couldn't take a single order"
     }
   ],
   "types": [
@@ -4021,6 +4044,26 @@ export type Predicant = {
               "on `close_ts`. Set before opening (`set_trading_end`); see `trading_end`."
             ],
             "type": "i64"
+          },
+          {
+            "name": "quorumStake",
+            "docs": [
+              "Web-proof markets: the combined stake (lamports) of the `threshold`",
+              "lowest-staked listed witnesses that could attest when the market",
+              "opened, the cheapest quorum to corrupt (0 for other markets and",
+              "markets opened before the cap)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "stakeCap",
+            "docs": [
+              "The most collateral the market may hold because of that stake:",
+              "`stake_cap::STAKE_CAP_MULTIPLE` × the quorum's stake in dollars, at",
+              "$1 a collateral unit (0 = no stake cap). `max_vault` was clamped to it",
+              "at opening. An honesty device, not insurance."
+            ],
+            "type": "u64"
           }
         ]
       }

@@ -21,6 +21,7 @@ pub mod instructions;
 pub mod invalid;
 pub mod lmsr;
 pub mod pyth;
+pub mod stake_cap;
 pub mod state;
 pub mod tags;
 pub mod util;
@@ -54,6 +55,9 @@ pub mod predicant {
     }
 
     /// Create the market's token accounts and fund its subsidy and keeper bounty.
+    /// Web-proof markets pass the SOL/USD price account and their listed
+    /// witnesses as remaining accounts: the market's money is capped at 20
+    /// times its cheapest quorum's stake (see `stake_cap`).
     pub fn open_market(ctx: Context<OpenMarket>) -> Result<()> {
         create_market::open_handler(ctx)
     }

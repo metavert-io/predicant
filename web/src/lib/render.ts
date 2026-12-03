@@ -6,7 +6,8 @@
 import { config } from "./config";
 import { feedById } from "./constants";
 import { fmtScaled, shortAddr } from "./format";
-import type { CmpName, MarketView, RuleKind, RuleView, SourceView, WebRuleView } from "./types";
+import type { CmpName, MarketView, RuleKind, RuleView, SourceView, StakeCapView, WebRuleView } from "./types";
+import { STAKE_CAP_MULTIPLE } from "./constants";
 import { bpsPercent, INVALID_GRACE_SECS, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceTestSymbol, priceTestWords, PRICE_SPACING_SECS, pythRule, testOf } from "./price";
 import { CMP_SYMBOL, CMP_WORDS, checkShort, fmtTimeUtc, hostOf, recognize, ruleSources, sourcesNeeded, webRuleSymbolic, webRuleText, webTitle } from "./webproof";
 
@@ -237,4 +238,30 @@ export function sourceLine(m: MarketView): string {
 export function scheduleText(closeTs: number, tradingEndTs: number | null | undefined): string | null {
   if (!tradingEndTs || tradingEndTs <= 0 || tradingEndTs >= closeTs) return null;
   return `Trading stops at ${fmtTimeUtc(tradingEndTs)}, before the result is read at ${fmtTimeUtc(closeTs)} (orders close a few seconds earlier).`;
+}
+
+/** render::fmt_dollars: base units as dollars, rounded down to the cent, a unit taken as $1 ("$5,097.45"). */
+export function fmtDollars(units: number | bigint, decimals: number): string {
+  const cents = (BigInt(units) * 100n) / 10n ** BigInt(decimals);
+  const whole = (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `$${whole}.${(cents % 100n).toString().padStart(2, "0")}`;
+}
+
+function fmtSol(lamports: number): string {
+  return (lamports / 1e9).toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+/** render::stake_cap_text: the most a web market can hold because of its witnesses' stake. */
+export function stakeCapText(cap: number, quorumLamports: number, threshold: number, decimals: number): string {
+  return (
+    `This market can hold at most ${fmtDollars(cap, decimals)}: ${STAKE_CAP_MULTIPLE}× its witnesses' stake (the ${threshold} least-staked who can settle it put up ${fmtSol(quorumLamports)} SOL, valued when it opened). ` +
+    "The stake makes a false result costly for them; it isn't insurance and doesn't repay traders."
+  );
+}
+
+/** view::stake_cap_json from a decoded market. */
+export function stakeCapView(kind: RuleKind | string, rule: unknown, cap: number, quorumLamports: number, decimals: number): StakeCapView | null {
+  if (kind !== "web_proof" || cap <= 0) return null;
+  const threshold = (rule as { threshold?: number }).threshold ?? 0;
+  return { multiple: STAKE_CAP_MULTIPLE, quorum_stake_lamports: quorumLamports, cap, text: stakeCapText(cap, quorumLamports, threshold, decimals) };
 }

@@ -81,6 +81,7 @@ sources (space-separated).
   "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\n...",   // exactly what code checks
   "close_ts": 1796000000,
   "trading_end": 1795999980,   // orders are refused from here: close (or the creator's trading_end_ts, or a final-result market's observe_after, if earlier) − 15 s − one batch
+  "stake_cap": null,           // web markets: {multiple: 20, quorum_stake_lamports, cap, text}: the most the market may hold (collateral units at $1 each), 20× its cheapest quorum's stake when it opened; max_vault is at most this
   "trading_end_ts": null,      // the creator's own end of trading before close (unix seconds), or null: trading runs to close
   "schedule_text": null,       // with trading_end_ts: "Trading stops at …, before the result is read at … (orders close a few seconds earlier)." 
   "created_ts": 1795990000,
@@ -300,7 +301,7 @@ answer 422 with each witness's reading.
 | POST `/v1/tx/tag-market` | `{ creator, market, tags: ["NBA", "playoffs"], payer? }`: the market's creator tags it once. Tags are lowercased; each is 1–24 letters, digits and hyphens, with no hyphen at either end and no two in a row; 1–3 distinct tags. The creator signs, and so does `payer` (default: the creator), who pays the tags account's rent. 400 if the market is already tagged or the deployed program doesn't take tags | `market, tags, tags_account` |
 | POST `/v1/tx/check-volume` | `{ submitter, market }` (an unopened price market; the creator signs) | `readings` (each witness's answer), `source` |
 | POST `/v1/tx/open-price` | `{ submitter, market, price_update? }` (the creator signs; default: the feed's sponsored Pyth account) | `readings, price_update, pyth_price, pyth_price_display, pyth_publish_time` |
-| POST `/v1/tx/open` | `{ submitter, market }` (the market's creator; any created market that isn't open) | `market` |
+| POST `/v1/tx/open` | `{ submitter, market }` (the market's creator; any created market that isn't open). For a web market the transaction also passes Pyth's SOL/USD account and the listed witnesses, which the program uses to cap the market at 20× its cheapest quorum's stake (`stake_cap` in the market view); it fails if that price is more than 10 minutes old when it lands | `market` |
 | POST `/v1/tx/order` | `{ owner, market, side, action, shares? , budget?, limit?, slippage_bps? }`. Every order also pays the market's non-refundable `order_fee`; a `budget` includes it | `batch_id, quote, limit, order_fee, max_spend` |
 | POST `/v1/tx/claim` | `{ payer, market, batch_id, index }` | |
 | POST `/v1/tx/sets` | `{ owner, market, amount, mint: bool }` | |

@@ -415,6 +415,44 @@ pub fn schedule_text(m: &Market) -> Option<String> {
     })
 }
 
+/// Collateral base units as dollars, rounded down to the cent ("$5,097.45"),
+/// taking a unit of collateral as $1.
+pub fn fmt_dollars(units: u64, decimals: u8) -> String {
+    let scale = 10u128.pow(decimals as u32);
+    let cents = (units as u128 * 100 / scale) as u64;
+    let whole = (cents / 100).to_string();
+    let mut grouped = String::new();
+    for (i, ch) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    format!("${grouped}.{:02}", cents % 100)
+}
+
+/// The most a web-proof market can hold because of its witnesses' stake
+/// (`predicant::stake_cap`), in one sentence; None for other markets and web
+/// markets opened before the cap.
+pub fn stake_cap_text(m: &Market) -> Option<String> {
+    let Rule::WebProof { threshold, .. } = &m.rule else { return None };
+    (m.stake_cap > 0).then(|| {
+        format!(
+            "This market can hold at most {}: {}× its witnesses' stake (the {} least-staked who can settle it put up {} SOL, valued when it opened). \
+             The stake makes a false result costly for them; it isn't insurance and doesn't repay traders.",
+            fmt_dollars(m.stake_cap, m.collateral_decimals),
+            predicant::stake_cap::STAKE_CAP_MULTIPLE,
+            threshold,
+            fmt_sol(m.quorum_stake),
+        )
+    })
+}
+
+fn fmt_sol(lamports: u64) -> String {
+    let s = format!("{:.4}", lamports as f64 / 1e9);
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 /// What INVALID pays in this market, in one sentence. Markets opened before
 /// the closing-price rule (and retired question markets) pay half.
 pub fn invalid_text(m: &Market) -> String {
@@ -520,6 +558,17 @@ mod tests {
         assert_eq!(fmt_scaled(8_000_000_000, -8), "80.00");
         assert_eq!(fmt_scaled(7_236_595_163, -8), "72.36595163");
         assert_eq!(fmt_scaled(-150, -2), "-1.50");
+    }
+
+    #[test]
+    fn formats_dollars_and_sol() {
+        assert_eq!(fmt_dollars(5_097_450_000, 6), "$5,097.45");
+        assert_eq!(fmt_dollars(299_859_999, 6), "$299.85");
+        assert_eq!(fmt_dollars(1_000_000_000_000, 6), "$1,000,000.00");
+        assert_eq!(fmt_dollars(5, 0), "$5.00");
+        assert_eq!(fmt_sol(1_700_000_000), "1.7");
+        assert_eq!(fmt_sol(100_000_000), "0.1");
+        assert_eq!(fmt_sol(3_000_000_000), "3");
     }
 
     #[test]

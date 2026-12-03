@@ -150,4 +150,12 @@ pub enum PredicantError {
     BadTagHyphen,
     #[msg("the same tag appears twice (tags are case-insensitive)")]
     DuplicateTag,
+    #[msg("a web market opens with a SOL/USD price published in the last 10 minutes, to value its witnesses' stake")]
+    StakePriceStale,
+    #[msg("a web market opens with the SOL/USD price account and its listed witnesses, in order")]
+    StakeAccountsMissing,
+    #[msg("fewer of the listed witnesses can attest than the market needs to settle")]
+    StakeQuorumMissing,
+    #[msg("the listed witnesses' stake is too small for this market's liquidity: at 20 times their stake it couldn't take a single order")]
+    StakeTooSmall,
 }

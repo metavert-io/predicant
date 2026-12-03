@@ -396,6 +396,37 @@ pub fn open_handler(ctx: Context<OpenMarket>) -> Result<()> {
     require!(ctx.accounts.market.status == status::TRADING && now < ctx.accounts.market.trading_end(), PredicantError::TradingClosed);
     crate::instructions::price::require_qualified(&ctx.accounts.market, now)?;
     let decimals = ctx.accounts.collateral_mint.decimals;
+    // A web-proof market's money is capped at 20× the stake of its cheapest
+    // quorum (stake_cap): an honesty device, not insurance. Remaining
+    // accounts: the SOL/USD PriceUpdateV2, then each listed witness in order.
+    // Their stake can't leave before the market's obligations end: create
+    // set each witness's obligations_until past close, grace and the
+    // challenge window, and withdraw_stake waits for it.
+    if let Rule::WebProof { witnesses, threshold, .. } = &ctx.accounts.market.rule {
+        let ra = ctx.remaining_accounts;
+        require!(ra.len() == 1 + witnesses.len(), PredicantError::StakeAccountsMissing);
+        let price = crate::stake_cap::sol_usd_floor_e8(&crate::pyth::read_price_update(&ra[0])?, now)?;
+        let mut stakes = Vec::with_capacity(witnesses.len());
+        for (address, info) in witnesses.iter().zip(ra[1..].iter()) {
+            let (want, _) = Pubkey::find_program_address(&[Witness::SEED, address.as_ref()], ctx.program_id);
+            require_keys_eq!(info.key(), want, PredicantError::StakeAccountsMissing);
+            require_keys_eq!(*info.owner, *ctx.program_id, PredicantError::StakeAccountsMissing);
+            let w = Witness::try_deserialize(&mut &info.try_borrow_data()?[..])?;
+            if w.can_attest() {
+                stakes.push(w.stake);
+            }
+        }
+        let quorum = crate::stake_cap::quorum_stake(&stakes, *threshold).ok_or(PredicantError::StakeQuorumMissing)?;
+        let cap = crate::stake_cap::cap(quorum, price, decimals);
+        // The vault starts with the subsidy: a cap at or below it leaves no
+        // room for a single order, so such a market doesn't open.
+        require!(cap > ctx.accounts.market.subsidy, PredicantError::StakeTooSmall);
+        let m = &mut ctx.accounts.market;
+        m.quorum_stake = quorum;
+        m.stake_cap = cap;
+        // Clamped, not refused: unlimited (u64::MAX) or above the cap becomes the cap.
+        m.max_vault = m.max_vault.min(cap);
+    }
     let subsidy = ctx.accounts.market.subsidy;
     let m0 = &ctx.accounts.market;
     let bounty = m0

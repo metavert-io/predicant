@@ -298,6 +298,22 @@ pub fn invalid_json(m: &Market) -> Value {
     })
 }
 
+/// A web-proof market's stake cap (`predicant::stake_cap`): the combined
+/// stake of its cheapest quorum when it opened and the most collateral it may
+/// hold, 20 times that in dollars. Null for other markets and web markets
+/// opened before the cap.
+pub fn stake_cap_json(m: &Market) -> Value {
+    if m.stake_cap == 0 {
+        return Value::Null;
+    }
+    json!({
+        "multiple": predicant::stake_cap::STAKE_CAP_MULTIPLE,
+        "quorum_stake_lamports": m.quorum_stake,
+        "cap": m.stake_cap,
+        "text": render::stake_cap_text(m),
+    })
+}
+
 pub fn market_view(key: &Pubkey, m: &Market, vault_balance: Option<u64>, open_batch: Option<&Batch>, slot: u64) -> Value {
     let ctx = crate::warnings::Context { vault_balance, ..Default::default() };
     market_view_with(key, m, vault_balance, open_batch, slot, &ctx)
@@ -354,6 +370,7 @@ pub fn market_view_with(
         "q_yes": m.q_yes.to_string(),
         "q_no": m.q_no.to_string(),
         "max_vault": if m.max_vault == u64::MAX { Value::Null } else { json!(m.max_vault) },
+        "stake_cap": stake_cap_json(m),
         "opened": m.opened,
         "yes_mint": m.yes_mint.to_string(),
         "no_mint": m.no_mint.to_string(),

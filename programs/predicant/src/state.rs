@@ -764,6 +764,16 @@ pub struct Market {
     /// readings, evidence windows, grace periods and settlement stay keyed
     /// on `close_ts`. Set before opening (`set_trading_end`); see `trading_end`.
     pub trading_end_ts: i64,
+    /// Web-proof markets: the combined stake (lamports) of the `threshold`
+    /// lowest-staked listed witnesses that could attest when the market
+    /// opened, the cheapest quorum to corrupt (0 for other markets and
+    /// markets opened before the cap).
+    pub quorum_stake: u64,
+    /// The most collateral the market may hold because of that stake:
+    /// `stake_cap::STAKE_CAP_MULTIPLE` × the quorum's stake in dollars, at
+    /// $1 a collateral unit (0 = no stake cap). `max_vault` was clamped to it
+    /// at opening. An honesty device, not insurance.
+    pub stake_cap: u64,
 }
 
 impl Market {

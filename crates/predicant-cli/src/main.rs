@@ -1128,6 +1128,9 @@ async fn main() -> Result<()> {
                         if now >= m.close_ts { "closed".to_string() } else { format!("in {} s", m.close_ts - now) }
                     );
                     s += &price_open_words(&m);
+                    if let Some(t) = render::stake_cap_text(&m) {
+                        s += &format!("\n{t}");
+                    }
                     if !tags.is_empty() {
                         s += &format!("\nTags: {}", tags_words(&tags));
                     }

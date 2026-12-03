@@ -39,6 +39,12 @@ export interface WebPick {
   error: string | null;
   /** The close the template sets (an event's scheduled start); null: the create page's own close field. */
   closeTs: number | null;
+  /**
+   * The combined stake (lamports) of the `threshold` least-staked chosen
+   * witnesses that can attest, as the program counts it at opening (null
+   * until the registry loads, or when too few can attest).
+   */
+  quorumStake: number | null;
 }
 
 /**
@@ -136,6 +142,16 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   // Default: the largest fault tolerance n allows.
   const k = threshold !== null && valid.includes(threshold) ? threshold : (defaultThreshold(n) ?? n);
   const f = faultTolerance(n, k);
+  // program: stake_cap::quorum_stake, over the chosen witnesses that can attest.
+  const quorumStake = useMemo(() => {
+    if (!registry.data) return null;
+    const stakes = chosen
+      .map((a) => registry.data!.find((w) => w.address === a))
+      .filter((w): w is WitnessView => !!w && !w.slashed && w.stake > 0)
+      .map((w) => w.stake)
+      .sort((x, y) => x - y);
+    return stakes.length >= k ? stakes.slice(0, k).reduce((x, y) => x + y, 0) : null;
+  }, [registry.data, chosen.join(","), k]);
 
   // Event templates: trading closes at the scheduled start, and readings count from the earliest final time.
   const isGame = raw === null && (tpl === "espn" || tpl === "mlb");
@@ -228,9 +244,9 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
     : null;
 
   useEffect(() => {
-    onChange({ draft, witnesses: chosen, threshold: k, closeTs: templateClose, error: error ?? noWitness ?? (n === 0 ? "Pick at least one witness." : null) ?? horizonError });
+    onChange({ draft, witnesses: chosen, threshold: k, closeTs: templateClose, quorumStake, error: error ?? noWitness ?? (n === 0 ? "Pick at least one witness." : null) ?? horizonError });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(draft), chosen.join(","), k, error, noWitness, horizonError, templateClose]);
+  }, [JSON.stringify(draft), chosen.join(","), k, error, noWitness, horizonError, templateClose, quorumStake]);
 
   const toggle = (w: WitnessView) => {
     const has = chosen.includes(w.address);

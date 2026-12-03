@@ -6,7 +6,8 @@
  */
 import { Program } from "@anchor-lang/core";
 import { invalidTerms, redeemable as redeemableAmount } from "./invalid";
-import { scheduleText } from "./render";
+import { scheduleText, stakeCapView } from "./render";
+import { SOL_USD_ACCOUNT } from "./constants";
 // bn.js directly: under Node (the agent tool) the CommonJS build of @anchor-lang/core does not expose BN as a named export.
 import BN from "bn.js";
 import {
@@ -363,6 +364,7 @@ export class ChainSource implements DataSource {
       challenge_slots: m.challengeSlots,
       keeper_bounty: n(m.keeperBounty),
       max_vault: s(m.maxVault) === "18446744073709551615" ? null : n(m.maxVault),
+      stake_cap: stakeCapView(kind, rule, n(m.stakeCap ?? 0), n(m.quorumStake ?? 0), m.collateralDecimals),
       volume: n(m.volume),
       trades: n(m.trades),
       collateral_mint: m.collateralMint.toBase58(),
@@ -1233,7 +1235,7 @@ export class ChainSource implements DataSource {
           })
           .remainingAccounts(witnessAccounts)
           .instruction();
-        const open = await this.openIx(creator, market, collateralMint, collateralProgram);
+        const open = await this.openIx(creator, market, collateralMint, collateralProgram, r.kind === "web_proof" ? r.witnesses : undefined);
         const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 });
         // Tags ride with create_market (atomically) when they fit, else right after it.
         const tag = a.tags?.length
@@ -1271,7 +1273,8 @@ export class ChainSource implements DataSource {
         if (m.opened) throw new Error("This market is already open.");
         const creator = new PublicKey(a.creator);
         if (m.creator !== a.creator) throw new Error("Only the market's creator can open it.");
-        const ix = await this.openIx(creator, new PublicKey(m.address), new PublicKey(m.collateral_mint), new PublicKey(m.collateral_program ?? TOKEN_PROGRAM));
+        const webWitnesses = m.rule_kind === "web_proof" ? (m.rule as { witnesses?: string[] }).witnesses : undefined;
+        const ix = await this.openIx(creator, new PublicKey(m.address), new PublicKey(m.collateral_mint), new PublicKey(m.collateral_program ?? TOKEN_PROGRAM), webWitnesses);
         return [[ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }), ix]];
       }
       case "check_volume":
@@ -1362,8 +1365,25 @@ export class ChainSource implements DataSource {
     return Number(Buffer.from(clock.data).readBigInt64LE(32));
   }
 
-  private async openIx(creator: PublicKey, market: PublicKey, collateralMint: PublicKey, collateralProgram: PublicKey): Promise<TransactionInstruction> {
+  /**
+   * open_market. A web-proof market also passes the SOL/USD price account and
+   * its listed witnesses (read-only, in order): the program caps its money at
+   * 20× the stake of its cheapest quorum (program: stake_cap).
+   */
+  private async openIx(
+    creator: PublicKey,
+    market: PublicKey,
+    collateralMint: PublicKey,
+    collateralProgram: PublicKey,
+    webWitnesses?: string[],
+  ): Promise<TransactionInstruction> {
     const methods = this.program.methods as Decoded;
+    const stakeAccounts = webWitnesses
+      ? [
+          { pubkey: new PublicKey(SOL_USD_ACCOUNT), isSigner: false, isWritable: false },
+          ...webWitnesses.map((w) => ({ pubkey: pda.witnessPda(w), isSigner: false, isWritable: false })),
+        ]
+      : [];
     return methods
       .openMarket()
       .accountsStrict({
@@ -1382,6 +1402,7 @@ export class ChainSource implements DataSource {
         outcomeProgram: TOKEN_2022_PROGRAM,
         systemProgram: SYSTEM_PROGRAM,
       })
+      .remainingAccounts(stakeAccounts)
       .instruction();
   }
 }

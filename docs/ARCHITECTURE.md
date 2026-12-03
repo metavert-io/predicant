@@ -157,6 +157,26 @@ evidence that moment is the (f + 1)-th earliest fetch of the claim's readings
 clears within 1,500 slots (about five minutes) of closing can be cleared by
 anyone with every order refunded, so a market can never be stuck.
 
+A web-proof market's vault cap also comes from its witnesses' stake
+(`stake_cap.rs`). `open_market` takes, as remaining accounts, Pyth's SOL/USD
+`PriceUpdateV2` (the sponsored account `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`,
+the same on devnet and mainnet) and each listed witness in order. It requires the
+SOL/USD feed id and exponent, a publish time within 10 minutes and a confidence
+interval within 5% of the price, and values the stake at price − confidence. The
+quorum is the `threshold` lowest stakes among the listed witnesses that can
+attest (`Witness::can_attest`; fewer than `threshold`: `StakeQuorumMissing`), and
+the cap is `STAKE_CAP_MULTIPLE` (20) × that stake in dollars, at $1 a collateral
+unit, rounded down. `max_vault` is clamped to it (unlimited or above becomes the
+cap; below stays), and a cap at or below the subsidy refuses to open
+(`StakeTooSmall`), since no order could fit. The market stores `quorum_stake`
+(lamports) and `stake_cap` (collateral units; 0 for price markets and older
+markets). The stake can't leave while the market may need it: `create_market`
+already raised each witness's `obligations_until` past close, grace and the
+challenge window, and `withdraw_stake` waits for that and the unbonding period.
+Slashing can still take it, and one witness's stake backs every market that
+lists it; the cap is per market, not a reservation. It's an honesty device, not
+insurance: nothing from stake reaches traders.
+
 The vault cap counts what the market's own instructions put in the vault
 (`vault_tracked`, market version 2), not the vault's token balance, so tokens
 sent straight to the vault can't fill the cap and stop trading.

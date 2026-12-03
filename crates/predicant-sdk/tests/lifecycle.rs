@@ -348,6 +348,15 @@ fn the_trading_end_is_the_creators_and_fixed_at_opening() {
 }
 
 #[test]
+fn price_markets_have_no_stake_cap() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let k = h.open_market(&creator, &price_spec(NOW + 3_600, 90), &params(), 72 * 100_000_000);
+    let m = h.market(&k.market);
+    assert_eq!((m.quorum_stake, m.stake_cap, m.max_vault), (0, 0, u64::MAX));
+}
+
+#[test]
 fn token_state_markets_are_retired() {
     // A balance or supply can be staged around the reading inside one bundle.
     let mut h = H::new();

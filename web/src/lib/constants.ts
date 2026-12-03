@@ -69,6 +69,12 @@ export interface FeedInfo {
   token: string;
 }
 
+/** Pyth's sponsored SOL/USD account (same on devnet and mainnet): values a web market's witness stake when it opens. */
+export const SOL_USD_ACCOUNT = "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE";
+
+/** Program: stake_cap::STAKE_CAP_MULTIPLE. A web market holds at most this many times its cheapest quorum's stake. */
+export const STAKE_CAP_MULTIPLE = 20;
+
 /** Same table as crates/predicant-sdk/src/feeds.rs. On devnet Pyth keeps SOL/USD and BTC/USD fresh; ETH/USD's account is stale. */
 export const FEEDS: FeedInfo[] = [
   {

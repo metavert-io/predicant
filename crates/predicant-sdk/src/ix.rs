@@ -114,7 +114,28 @@ pub fn create_and_open(
         .to_account_metas(None),
         data::OpenMarket {}.data(),
     );
+    let mut open = open;
+    open.accounts.extend(open_stake_accounts(&spec.rule));
     (market, vec![create, open])
+}
+
+/// The SOL/USD price account (Pyth's sponsored shard-0 account, the same on
+/// devnet and mainnet) that values a web market's witness stake at opening.
+pub fn sol_usd_account() -> Pubkey {
+    crate::feeds::by_symbol("SOL/USD").expect("SOL/USD feed").account()
+}
+
+/// The remaining accounts open_market takes for a web-proof market: the
+/// SOL/USD price account, then each listed witness in order, read-only (the
+/// market's money is capped at 20× its cheapest quorum's stake). None for
+/// other kinds.
+pub fn open_stake_accounts(rule: &crate::Rule) -> Vec<AccountMeta> {
+    match rule {
+        crate::Rule::WebProof { witnesses, .. } => std::iter::once(AccountMeta::new_readonly(sol_usd_account(), false))
+            .chain(witnesses.iter().map(|w| AccountMeta::new_readonly(pda::witness(w), false)))
+            .collect(),
+        _ => vec![],
+    }
 }
 
 /// Place an order in batch `batch_id` (the open batch, or the next one).
