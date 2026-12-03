@@ -435,7 +435,7 @@ pub struct InitConfig<'info> {
     pub authority: Signer<'info>,
     #[account(init, payer = authority, space = 8 + Config::INIT_SPACE, seeds = [CONFIG_SEED], bump)]
     pub config: Account<'info, Config>,
-    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ BadgeError::NotAlone)]
+    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ ErrorCode::ConstraintRaw)]
     pub program: Program<'info, crate::program::PredicantBadges>,
     #[account(constraint = program_data.upgrade_authority_address == Some(authority.key()) @ ErrorCode::ConstraintRaw)]
     pub program_data: Account<'info, ProgramData>,
@@ -447,7 +447,7 @@ pub struct SetAttester<'info> {
     pub authority: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Account<'info, Config>,
-    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ BadgeError::NotAlone)]
+    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ ErrorCode::ConstraintRaw)]
     pub program: Program<'info, crate::program::PredicantBadges>,
     #[account(constraint = program_data.upgrade_authority_address == Some(authority.key()) @ ErrorCode::ConstraintRaw)]
     pub program_data: Account<'info, ProgramData>,
