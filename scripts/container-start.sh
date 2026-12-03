@@ -62,7 +62,7 @@ if [ -n "$MM_JSON" ] && [ "${RUN_MM:-1}" = "1" ]; then
   MD="$(home_of mm)"
   MM="$(write_key mm "$MD" mm "$MM_JSON")"
   forever as mm PREDICANT_RPC PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_MM_CREATORS -- \
-    predicant --keypair "$MM" mm --interval-ms "${MM_INTERVAL_MS:-6000}" &
+    predicant --keypair "$MM" mm --interval-ms "${MM_INTERVAL_MS:-30000}" &
 fi
 MM_JSON=
 
@@ -114,7 +114,7 @@ if [ -n "$KEEPER_JSON" ]; then
   KD="$(home_of keeper)"
   KEEPER="$(write_key keeper "$KD" keeper "$KEEPER_JSON")"
   forever as keeper PREDICANT_RPC PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_KEEPER_SPONSORS -- \
-    predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-1500}" &
+    predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-3000}" &
 fi
 KEEPER_JSON=
 
