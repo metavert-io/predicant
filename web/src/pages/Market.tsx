@@ -1,6 +1,6 @@
 import { PriceFacts, PriceOpening } from "../components/PriceMarket";
-import { ArrowLeft, Timer, UsersThree } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, CircleNotch, Timer, UsersThree } from "@phosphor-icons/react";
+import { Dispatch, SetStateAction, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { closesLine, ErrorNote, Hint, PriceChart, Skeleton, Stat, StatusBadge, YesNoBar } from "../components/bits";
 import { PanelBoundary } from "../components/Boundary";
@@ -16,7 +16,10 @@ import { cents, duration, slotsToSeconds, usd, usdCompact, utcDate } from "../li
 import { worstCaseLoss } from "../lib/lmsr";
 import { headline, KIND_LABEL } from "../lib/render";
 import { TagChips } from "../components/Tags";
-import { myOrders, PlacedOrder } from "../lib/portfolio";
+import { myOrders } from "../lib/portfolio";
+import { DONE_MS, onTheWay, progressOf, withReported, type Progress, type Seen, type TrackedOrder } from "../lib/tradeprogress";
+import { TradeProgressList } from "../components/TradeProgress";
+import { useBalances } from "../lib/balances";
 import type { BatchView, MarketView, PendingOrderEntry, PortfolioView } from "../lib/types";
 import { useActor } from "../lib/wallet";
 import { CASH } from "../lib/cash";
@@ -125,8 +128,10 @@ export function MarketPage() {
   const wide = useWide();
   const priceRef = useRef<HTMLSpanElement>(null);
   const [lastPrice, setLastPrice] = useState<number | null>(null);
-  // Orders this page just placed, shown until the gateway or chain reports them.
-  const [placed, setPlaced] = useState<PlacedOrder[]>([]);
+  // Orders this page placed, followed step by step until they're in the wallet.
+  const [tracked, setTracked] = useState<TrackedOrder[]>([]);
+  const seen = useRef<Record<string, Seen>>({});
+  const balances = useBalances();
 
   const m = detail.data?.market;
   useEffect(() => {
@@ -162,7 +167,13 @@ export function MarketPage() {
     history.reload();
   };
   const onPlaced = (o: JustPlaced) => {
-    setPlaced((list) => [...list, { market: m.address, owner: o.owner, batch_id: o.batchId, side: o.side, action: o.action, shares: o.shares, limit: o.limit, at: Date.now() }]);
+    const at = Date.now();
+    setTracked((list) => [
+      ...list,
+      { id: `${at}-${o.batchId}-${list.length}`, market: m.address, owner: o.owner, batchId: o.batchId, side: o.side, action: o.action, shares: o.shares, limit: o.limit, placedAt: at, baseline: holdings },
+    ]);
+    // A buy's money (or a sell's shares) leaves the wallet now.
+    balances.reload();
     reload();
   };
   const batches = detail.data!.batches;
@@ -171,11 +182,17 @@ export function MarketPage() {
   const first = history.data?.[0]?.price_yes ?? m.initial_price_bps / 10_000;
   const change = m.price_yes - first;
   const settled = m.status === "settled";
-  // Pending and undelivered orders from every view the page has, plus what it just sent.
+  const progress = progressOf({
+    tracked: tracked.filter((t) => t.market === m.address && t.owner === actor.address),
+    batches: withReported(m.address, batches, portfolio.data),
+    holdings, slot, now: Date.now(), seen: seen.current });
+  // Pending and undelivered orders from every view the page has, less the ones followed step by step above them.
+  const followed = new Set(progress.filter((p) => p.order).map((p) => `${p.t.batchId}:${p.order!.index}`));
   const mine = actor.address
-    ? myOrders({ owner: actor.address, market: m.address, title: headline(m), batches, portfolio: portfolio.data, placed, now: Date.now() })
+    ? myOrders({ owner: actor.address, market: m.address, title: headline(m), batches, portfolio: portfolio.data, placed: [], now: Date.now() })
     : null;
-  if (mine && mine.stillPlaced.length !== placed.length) queueMicrotask(() => setPlaced((list) => list.filter((p) => mine.stillPlaced.includes(p))));
+  const pendingOthers = (mine?.pending ?? []).filter((p) => !followed.has(`${p.batch_id}:${p.order.index}`));
+  const unclaimedOthers = mine ? mine.unclaimed.filter((u) => !followed.has(`${u.batch_id}:${u.order?.index ?? u.index}`)) : null;
   const trade = (
     <PanelBoundary resetKey={detail.data} label="The trade panel">
       <TradeColumn
@@ -184,10 +201,13 @@ export function MarketPage() {
         pos={pos}
         holdings={holdings}
         usdc={portfolio.data?.usdc ?? null}
-        unclaimed={mine?.unclaimed ?? null}
-        pending={mine?.pending ?? []}
+        unclaimed={unclaimedOthers}
+        pending={pendingOthers}
         reload={reload}
         onPlaced={onPlaced}
+        progress={progress}
+        setTracked={setTracked}
+        seen={seen.current}
       />
     </PanelBoundary>
   );
@@ -282,7 +302,7 @@ export function MarketPage() {
   );
 }
 
-function TradeColumn({ m, batches, pos, holdings, usdc, unclaimed, pending, reload, onPlaced }: {
+function TradeColumn({ m, batches, pos, holdings, usdc, unclaimed, pending, reload, onPlaced, progress, setTracked, seen }: {
   m: MarketView;
   batches: BatchView[];
   pos: PortfolioView["positions"][number] | null;
@@ -292,23 +312,77 @@ function TradeColumn({ m, batches, pos, holdings, usdc, unclaimed, pending, relo
   pending: Array<PendingOrderEntry & { optimistic?: boolean }>;
   reload: () => void;
   onPlaced: (o: JustPlaced) => void;
+  progress: Progress[];
+  setTracked: Dispatch<SetStateAction<TrackedOrder[]>>;
+  seen: Record<string, Seen>;
 }) {
   const settled = m.status === "settled";
+  const { hold } = useBalances();
+  const stages = progress.map((p) => `${p.t.id}:${p.stage}`).join(",");
+  const ids = useRef<string[]>([]);
+  ids.current = progress.map((p) => p.t.id);
+  // The header balance shows "updating" until every order here has landed.
+  useEffect(() => {
+    for (const p of progress) hold(p.t.id, p.stage !== "done");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stages, hold]);
+  useEffect(() => () => ids.current.forEach((id) => hold(id, false)), [hold]);
+  // Delivered: read the wallet's position again shortly (the stream usually does it first).
+  useEffect(() => {
+    if (!progress.some((p) => p.stage === "landing")) return;
+    const t = setTimeout(reload, 1_200);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stages]);
+  // A finished order stays a few seconds, then goes.
+  useEffect(() => {
+    if (!progress.some((p) => p.stage === "done")) return;
+    const t = setTimeout(() => setTracked((list) => list.filter((x) => !(seen[x.id]?.done !== undefined && Date.now() - seen[x.id].done! >= DONE_MS))), DONE_MS + 50);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stages]);
+  const dismiss = (id: string) => {
+    hold(id, false);
+    setTracked((list) => list.filter((x) => x.id !== id));
+  };
+  const way = onTheWay(progress);
+  const coming = way.buying.yes + way.buying.no + way.selling.yes + way.selling.no > 0;
+  const fmt = (n: number) => (n / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 });
   return (
         <aside className="grid min-w-0 grid-cols-1 gap-6 lg:col-span-4" aria-label="Trade">
           <SettlePanel m={m} position={pos} onDone={reload} />
           <OrderTicket m={m} batches={batches} holdings={holdings} usdc={usdc} onPlaced={onPlaced} />
+          <TradeProgressList m={m} progress={progress} onDismiss={dismiss} onClaimed={reload} />
           <PendingList m={m} pending={pending} />
           {unclaimed && <ClaimList m={m} unclaimed={unclaimed} onDone={reload} />}
-          {pos && !settled && (pos.yes > 0 || pos.no > 0) && (
-            <div className="card p-5">
+          {!settled && ((pos && (pos.yes > 0 || pos.no > 0)) || coming) && (
+            <div className="card p-5" data-testid="position">
               <p className="label">Your position</p>
               <p className="num mt-2 text-[18px]">
-                <span style={{ color: "var(--yes)" }}>{(pos.yes / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 })} YES</span>
+                <span style={{ color: "var(--yes)" }}>{fmt(pos?.yes ?? 0)} YES</span>
                 <span className="text-muted"> · </span>
-                <span style={{ color: "var(--no)" }}>{(pos.no / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 })} NO</span>
+                <span style={{ color: "var(--no)" }}>{fmt(pos?.no ?? 0)} NO</span>
               </p>
-              <p className="mt-1 text-[14px] text-muted">Worth about {usd(pos.yes * m.price_yes + pos.no * (1 - m.price_yes))} {CASH} at today's price.</p>
+              {coming && (
+                <p className="mt-1.5 flex items-center gap-1.5 text-[14px]" style={{ color: "var(--p-accent)" }} role="status">
+                  <CircleNotch size={14} className="shrink-0 animate-spin" aria-hidden />
+                  <span>
+                    {[
+                      way.buying.yes ? `+${fmt(way.buying.yes)} YES` : null,
+                      way.buying.no ? `+${fmt(way.buying.no)} NO` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+                    {way.buying.yes || way.buying.no ? " on the way" : ""}
+                    {(way.buying.yes || way.buying.no) && (way.selling.yes || way.selling.no) ? "; " : ""}
+                    {[way.selling.yes ? `${fmt(way.selling.yes)} YES` : null, way.selling.no ? `${fmt(way.selling.no)} NO` : null].filter(Boolean).join(", ")}
+                    {way.selling.yes || way.selling.no ? " being sold" : ""}
+                  </span>
+                </p>
+              )}
+              {pos && (pos.yes > 0 || pos.no > 0) && (
+                <p className="mt-1 text-[14px] text-muted">Worth about {usd(pos.yes * m.price_yes + pos.no * (1 - m.price_yes))} {CASH} at today's price.</p>
+              )}
             </div>
           )}
           <CompleteSets m={m} position={holdings} onDone={reload} />

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The market page with a fake data layer: an older gateway's portfolio shape
-// must not crash it, an order just placed shows as pending at once, and a
-// failed refresh keeps the page up.
+// must not crash it, an order just placed is followed step by step at once, and
+// a failed refresh keeps the page up.
 import { act, createElement, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -81,7 +81,10 @@ vi.mock("../lib/wallet", () => ({
   useActor: () => ({ address: OWNER, signer: { publicKey: OWNER }, demo: false, walletName: "Test", connect: () => undefined, disconnect: () => undefined }),
 }));
 
-vi.mock("../lib/balances", () => ({ useBalances: () => ({ sol: 5e9, cash: 100e6, pnl: null, reload: () => undefined }) }));
+/** Trades the page marked as on their way (the header shows "updating" while any is). */
+const holds = new Map<string, boolean>();
+const hold = (id: string, active: boolean) => void holds.set(id, active);
+vi.mock("../lib/balances", () => ({ useBalances: () => ({ sol: 5e9, cash: 100e6, pnl: null, reload: () => undefined, updating: false, hold }) }));
 
 const { DialogProvider } = await import("../components/Dialog");
 const { MarketPage } = await import("./Market");
@@ -111,6 +114,7 @@ beforeEach(async () => {
   state.detail = await src.getMarket(m.address);
   state.failPortfolio = false;
   state.submitted = [];
+  holds.clear();
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -136,43 +140,53 @@ describe("the market page", () => {
     expect([...host.querySelectorAll("button")].filter((b) => b.textContent === "Claim now")).toHaveLength(1);
   });
 
-  it("shows an order as pending the moment it's placed", async () => {
+  it("follows an order step by step the moment it's placed", async () => {
     state.portfolio = { slot: 1, positions: [], usdc: 50_000_000, unclaimed: [], pending: [] };
     await mount();
-    expect(host.querySelector("[data-testid='pending-orders']")).toBeNull();
+    expect(host.querySelector("[data-testid='trade-progress']")).toBeNull();
     const buy = [...host.querySelectorAll("button")].find((b) => b.textContent === "Buy YES")!;
     expect(buy).toBeTruthy();
     await act(async () => buy.click());
     await act(async () => {});
     expect(state.submitted).toHaveLength(1);
-    const pending = host.querySelector("[data-testid='pending-orders']");
-    expect(pending?.textContent).toMatch(/Pending in batch #777: up to [\d.,]+ \S+ for [\d.,]+ YES\./);
-    expect(pending?.textContent).toContain("It fills when the batch clears");
-    expect(pending?.textContent).toContain("Sent; waiting for the network to show it.");
+    const card = host.querySelector("[data-testid='trade-progress']");
+    expect(card?.getAttribute("data-stage")).toBe("sent");
+    expect(card?.textContent).toMatch(/Buying [\d.,]+ YES/);
+    expect(card?.textContent).toContain("In batch #777");
+    expect(card?.textContent).toContain("Waiting for the market to show it");
+    // No second copy of it in the plain pending list, and the header is told it's on its way.
+    expect(host.querySelector("[data-testid='pending-orders']")).toBeNull();
+    expect([...holds.values()]).toContain(true);
+    // The position card shows the shares coming.
+    expect(host.querySelector("[data-testid='position']")?.textContent).toMatch(/\+[\d.,]+ YES on the way/);
   });
 
-  it("swaps the placed order for the gateway's pending entry", async () => {
+  it("moves on when the gateway reports the order, and doesn't list it twice", async () => {
     state.portfolio = { slot: 1, positions: [], usdc: 50_000_000, unclaimed: [], pending: [] };
     await mount();
     const buy = [...host.querySelectorAll("button")].find((b) => b.textContent === "Buy YES")!;
     await act(async () => buy.click());
     await act(async () => {});
     const sent = state.submitted[0] as { shares: bigint; limit: bigint };
-    // The gateway now reports it (with its index), as the new `pending` field.
-    state.portfolio = {
-      slot: 2,
-      positions: [],
-      usdc: 48_000_000,
-      unclaimed: [],
-      pending: [{ market: m.address, title: m.title, batch_id: 777, close_slot: 0, order: { index: 4, owner: OWNER, side: "yes", action: "buy", shares: Number(sent.shares), limit: Number(sent.limit), state: "pending", amount: 0, fee: 0 } }],
-    };
+    const reported = { index: 4, owner: OWNER, side: "yes", action: "buy", shares: Number(sent.shares), limit: Number(sent.limit), state: "pending", amount: 0, fee: 0 };
+    // The gateway now reports it (with its index) as pending in batch #777.
+    state.portfolio = { slot: 2, positions: [], usdc: 48_000_000, unclaimed: [], pending: [{ market: m.address, title: m.title, batch_id: 777, close_slot: 0, order: reported }] };
     await act(async () => reloads.forEach((r) => r()));
     await act(async () => {});
-    const rows = host.querySelectorAll("[data-testid='pending-orders'] li");
-    // The gateway's entry replaced the one shown on placing: one row, without the "Sent;" note.
-    expect(rows).toHaveLength(1);
-    expect(rows[0].textContent).toContain("Pending in batch #777");
-    expect(rows[0].textContent).not.toContain("Sent;");
+    const cards = host.querySelectorAll("[data-testid='trade-progress']");
+    expect(cards).toHaveLength(1);
+    expect(cards[0].getAttribute("data-stage")).toBe("collecting");
+    expect(host.querySelector("[data-testid='pending-orders']")).toBeNull();
+    // Cleared and filled: on its way to the wallet.
+    state.portfolio = { slot: 3, positions: [], usdc: 48_000_000, unclaimed: [{ market: m.address, title: m.title, batch_id: 777, order: { ...reported, state: "filled", amount: Number(sent.shares) / 2 }, price: 0.5 }], pending: [] };
+    await act(async () => reloads.forEach((r) => r()));
+    await act(async () => {});
+    const card = host.querySelector("[data-testid='trade-progress']");
+    expect(card?.getAttribute("data-stage")).toBe("delivering");
+    expect(card?.textContent).toContain("Filled at 50.0¢ a share");
+    expect(card?.textContent).toContain("On its way to your wallet");
+    // The same order isn't repeated in the "On its way to you" list.
+    expect(text()).not.toContain("Keepers deliver cleared orders within seconds");
   });
 
   it("keeps the page up when a refresh fails", async () => {
@@ -183,6 +197,6 @@ describe("the market page", () => {
     await act(async () => buy.click());
     await act(async () => {});
     expect(text()).not.toContain("ROUTE ERROR");
-    expect(host.querySelector("[data-testid='pending-orders']")?.textContent).toContain("Pending in batch #777");
+    expect(host.querySelector("[data-testid='trade-progress']")?.textContent).toContain("In batch #777");
   });
 });
