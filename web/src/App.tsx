@@ -7,6 +7,7 @@ import { isStaleBuildError, reloadForNewBuild } from "./lib/stale";
 import { BadgesProvider } from "./lib/useBadges";
 import { WalletProviders } from "./lib/wallet";
 import { AgentsPage } from "./pages/Agents";
+import { BuildPage } from "./pages/Build";
 import { CreatePage } from "./pages/Create";
 import { DisclaimerPage } from "./pages/Disclaimer";
 import { FaucetPage } from "./pages/Faucet";
@@ -73,6 +74,7 @@ const router = createHashRouter([
       { path: "/witnesses", element: <WitnessesPage /> },
       { path: "/sources", element: <SourcesPage /> },
       { path: "/agents", element: <AgentsPage /> },
+      { path: "/build", element: <BuildPage /> },
       { path: "/policy", element: <PolicyPage /> },
       { path: "/pilot", element: <PilotPage /> },
       { path: "/whitepaper", element: <WhitepaperPage /> },
