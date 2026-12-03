@@ -259,6 +259,26 @@ keep running out of time is tried again after 1, 2, 4… minutes (at most 30)
 and goes after the others, so slow or silent witnesses on one market can't
 hold up settlement anywhere else.
 
+The keeper pays every transaction fee, and the rent for any account a step
+creates. Delivering an order creates the owner's token accounts if they're
+missing, and the owner can close them and take that rent. So the keeper
+counts each step's cost (5,000 lamports a signature plus rent for accounts
+that don't exist yet) against what the program pays it for that step (its
+share of the batch's fees and the clearing reward, or the keeper bounty),
+valued in SOL at Pyth's SOL/USD price when the collateral is a dollar
+stablecoin.
+
+- In most markets it does only work that pays for itself. Delivering orders,
+  closing batches and paying witnesses earn the keeper nothing, so it leaves
+  them to the people they're for (anyone can send them). It never pays for
+  someone else's account without a reward that covers it.
+- Sponsored markets (`--sponsor`, or `PREDICANT_KEEPER_SPONSORS`: creators or
+  markets; its own markets always count) get everything done.
+- Every step, sponsored or not, comes out of a budget: at most 0.05 SOL a
+  pass, 1 SOL an hour, and 0.25 SOL an hour of rent for other people's
+  accounts (`--max-sol-per-pass`, `--max-sol-per-hour`,
+  `--max-rent-sol-per-hour`).
+
 ## The gateway is optional
 
 `predicant-gateway`:

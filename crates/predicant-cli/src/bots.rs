@@ -3,8 +3,10 @@
 //!
 //! - The keeper works on markets a few at a time, each with a deadline, so a
 //!   slow witness on one market can't hold up settlement on the others.
+//! - It spends its own SOL only when the program pays it back for the work,
+//!   unless the market is one it sponsors, and never past its budgets.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::time::Duration;
 
@@ -77,6 +79,127 @@ impl Backoff {
     }
 }
 
+// ---------------------------------------------------------------- keeper money
+
+/// The fee for one signature (the keeper sets no priority fee).
+pub const SIGNATURE_FEE: u64 = 5_000;
+
+/// Lamports to keep an account of `len` data bytes rent-exempt (Solana's
+/// fixed rate: 3,480 lamports per byte-year, two years, 128 bytes overhead).
+pub fn rent_exempt(len: usize) -> u64 {
+    (128 + len as u64) * 3_480 * 2
+}
+
+/// What a reward of `units` collateral base units is worth in lamports: a
+/// dollar stablecoin at the SOL price, anything else (or no price) nothing.
+pub fn reward_lamports(units: u64, decimals: u8, dollar: bool, sol_usd: Option<f64>) -> u64 {
+    match sol_usd.filter(|p| *p > 0.0) {
+        Some(p) if dollar => {
+            let usd = units as f64 / 10f64.powi(decimals as i32);
+            (usd / p * 1e9).floor().clamp(0.0, u64::MAX as f64) as u64
+        }
+        _ => 0,
+    }
+}
+
+/// How much SOL the keeper may spend: per pass, per hour, and per hour on
+/// other people's accounts in markets it sponsors.
+pub struct SolBudget {
+    per_pass: u64,
+    per_hour: u64,
+    rent_per_hour: u64,
+    pass_spent: u64,
+    /// (unix time, lamports, of which rent for other people's accounts).
+    recent: VecDeque<(i64, u64, u64)>,
+}
+
+impl SolBudget {
+    pub fn new(per_pass: u64, per_hour: u64, rent_per_hour: u64) -> Self {
+        SolBudget { per_pass, per_hour, rent_per_hour, pass_spent: 0, recent: VecDeque::new() }
+    }
+
+    pub fn start_pass(&mut self) {
+        self.pass_spent = 0;
+    }
+
+    fn last_hour(&mut self, now: i64) -> (u64, u64) {
+        while self.recent.front().is_some_and(|(t, _, _)| *t <= now - 3_600) {
+            self.recent.pop_front();
+        }
+        self.recent.iter().fold((0, 0), |(a, r), (_, x, y)| (a + x, r + y))
+    }
+
+    /// Spend `cost` (of which `rent` for other people's accounts) if every
+    /// budget has room; false (nothing spent) if not.
+    pub fn take(&mut self, cost: u64, rent: u64, now: i64) -> bool {
+        let (hour, hour_rent) = self.last_hour(now);
+        if self.pass_spent + cost > self.per_pass || hour + cost > self.per_hour || hour_rent + rent > self.rent_per_hour {
+            return false;
+        }
+        self.pass_spent += cost;
+        self.recent.push_back((now, cost, rent));
+        true
+    }
+}
+
+/// One transaction the keeper could send, in lamports.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Crank {
+    /// What the program pays the keeper for it.
+    pub reward: u64,
+    pub fee: u64,
+    /// Rent for accounts the keeper creates that nobody else owns (never returned to it).
+    pub own_rent: u64,
+    /// Rent for token accounts it would create for other people.
+    pub others_rent: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Send,
+    /// It costs more than it pays, and the market isn't sponsored.
+    Unprofitable,
+    /// It would pay for someone else's account without being paid back.
+    PaysOthersRent,
+    /// A budget is used up.
+    OverBudget,
+}
+
+/// Whether to send `c`. In a market it doesn't sponsor, the keeper sends
+/// only what pays for itself (rent included), so nobody can make it pay for
+/// their accounts or for work on markets that pay keepers nothing. Every
+/// send, sponsored or not, comes out of the budget.
+pub fn judge(c: &Crank, sponsored: bool, budget: &mut SolBudget, now: i64) -> Verdict {
+    let cost = c.fee + c.own_rent + c.others_rent;
+    if !sponsored && c.reward < cost {
+        return if c.others_rent > 0 { Verdict::PaysOthersRent } else { Verdict::Unprofitable };
+    }
+    if !budget.take(cost, c.others_rent, now) {
+        return Verdict::OverBudget;
+    }
+    Verdict::Send
+}
+
+/// Markets the keeper (or the market maker) works for whatever they pay:
+/// listed creators' markets, or listed markets.
+#[derive(Clone, Debug, Default)]
+pub struct Allowlist(HashSet<Pubkey>);
+
+impl Allowlist {
+    /// `own` (the bot's key) plus the listed keys.
+    pub fn new(own: Pubkey, listed: &[String]) -> Result<Self, String> {
+        let mut set = HashSet::from([own]);
+        for s in listed.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            set.insert(predicant_sdk::client::parse_pubkey(s)?);
+        }
+        Ok(Allowlist(set))
+    }
+
+    pub fn covers(&self, market: &Pubkey, creator: &Pubkey) -> bool {
+        self.0.contains(market) || self.0.contains(creator)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,5 +247,67 @@ mod tests {
         assert_eq!(keys, vec![c, b, a], "never slow first, slowest last");
         bo.finished(&a);
         assert!(bo.ready(&a, 5_001) && bo.strikes(&a) == 0, "an answer clears the record");
+    }
+
+    fn budget() -> SolBudget {
+        SolBudget::new(20_000_000, 500_000_000, 50_000_000)
+    }
+
+    #[test]
+    fn keeper_skips_cranks_that_cost_more_than_they_pay() {
+        let mut b = budget();
+        let clear_for_nothing = Crank { reward: 0, fee: SIGNATURE_FEE, ..Default::default() };
+        assert_eq!(judge(&clear_for_nothing, false, &mut b, 0), Verdict::Unprofitable, "a zero-fee batch on a stranger's market");
+        assert_eq!(judge(&clear_for_nothing, true, &mut b, 0), Verdict::Send, "a sponsored market is worked anyway");
+        let paid = Crank { reward: 20_000, fee: SIGNATURE_FEE, ..Default::default() };
+        assert_eq!(judge(&paid, false, &mut b, 0), Verdict::Send, "a reward that covers the fee");
+        let first_reading = Crank { reward: 10_000, fee: SIGNATURE_FEE, own_rent: rent_exempt(200), ..Default::default() };
+        assert_eq!(judge(&first_reading, false, &mut b, 0), Verdict::Unprofitable, "the account's rent counts too");
+    }
+
+    #[test]
+    fn keeper_never_funds_strangers_accounts_without_being_paid() {
+        let mut b = budget();
+        let ata = rent_exempt(predicant_sdk::client::TOKEN_ACCOUNT_SPACE);
+        assert!((2_000_000..2_200_000).contains(&ata), "{ata}");
+        // Delivering a fill to a fresh owner creates their token accounts and pays nothing.
+        let deliver = Crank { reward: 0, fee: SIGNATURE_FEE, others_rent: 2 * ata, ..Default::default() };
+        assert_eq!(judge(&deliver, false, &mut b, 0), Verdict::PaysOthersRent);
+        // Once their accounts exist it is only the fee, still unpaid.
+        let deliver = Crank { others_rent: 0, ..deliver };
+        assert_eq!(judge(&deliver, false, &mut b, 0), Verdict::Unprofitable);
+        // A bounty that covers the bounty owner's new account is fine.
+        let settle = Crank { reward: ata + SIGNATURE_FEE, fee: SIGNATURE_FEE, others_rent: ata, ..Default::default() };
+        assert_eq!(judge(&settle, false, &mut b, 0), Verdict::Send);
+    }
+
+    #[test]
+    fn keeper_spending_stops_at_its_budgets() {
+        let mut b = SolBudget::new(12_000, 20_000, 6_000);
+        let fee = Crank { reward: 0, fee: 5_000, ..Default::default() };
+        assert_eq!(judge(&fee, true, &mut b, 0), Verdict::Send);
+        assert_eq!(judge(&fee, true, &mut b, 0), Verdict::Send);
+        assert_eq!(judge(&fee, true, &mut b, 0), Verdict::OverBudget, "per pass");
+        b.start_pass();
+        assert_eq!(judge(&fee, true, &mut b, 10), Verdict::Send);
+        assert_eq!(judge(&fee, true, &mut b, 10), Verdict::Send);
+        b.start_pass();
+        assert_eq!(judge(&fee, true, &mut b, 20), Verdict::OverBudget, "per hour");
+        b.start_pass();
+        assert_eq!(judge(&fee, true, &mut b, 3_601), Verdict::Send, "the hour moves on");
+        // Sponsored rent for other people's accounts has its own, smaller cap.
+        let mut b = SolBudget::new(u64::MAX / 4, u64::MAX / 4, 6_000);
+        let rent = Crank { reward: 0, fee: 0, others_rent: 4_000, ..Default::default() };
+        assert_eq!(judge(&rent, true, &mut b, 0), Verdict::Send);
+        assert_eq!(judge(&rent, true, &mut b, 0), Verdict::OverBudget);
+        assert_eq!(judge(&fee, true, &mut b, 0), Verdict::Send, "other work goes on");
+    }
+
+    #[test]
+    fn rewards_count_only_in_dollars_with_a_price() {
+        // 1 pUSDC (6 decimals) at $200 a SOL is 0.005 SOL.
+        assert_eq!(reward_lamports(1_000_000, 6, true, Some(200.0)), 5_000_000);
+        assert_eq!(reward_lamports(1_000_000, 6, false, Some(200.0)), 0, "not a dollar token");
+        assert_eq!(reward_lamports(1_000_000, 6, true, None), 0, "no SOL price");
     }
 }

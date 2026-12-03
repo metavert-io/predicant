@@ -171,6 +171,20 @@ enum Cmd {
         /// Run one pass and exit.
         #[arg(long)]
         once: bool,
+        /// Markets to work whatever they pay: these creators' markets, or these markets
+        /// (repeatable, or comma-separated in PREDICANT_KEEPER_SPONSORS). The keeper's own
+        /// markets always are. Elsewhere it only does work the program pays for.
+        #[arg(long = "sponsor", env = "PREDICANT_KEEPER_SPONSORS", value_delimiter = ',')]
+        sponsors: Vec<String>,
+        /// Most SOL spent in one pass (fees and rent).
+        #[arg(long, default_value_t = 0.05)]
+        max_sol_per_pass: f64,
+        /// Most SOL spent in any hour.
+        #[arg(long, default_value_t = 1.0)]
+        max_sol_per_hour: f64,
+        /// Most SOL an hour on other people's token accounts in sponsored markets.
+        #[arg(long, default_value_t = 0.25)]
+        max_rent_sol_per_hour: f64,
     },
     /// Run a market-maker bot on SOL/USD price markets (fair value from Pyth and volatility).
     Mm {
@@ -1293,7 +1307,7 @@ async fn main() -> Result<()> {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
             let gs = attest::gather_all(&c.rpc, &m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
-            let paid = pay_witnesses(&c, &kp, &key, &m, &gs).await?;
+            let paid = pay_witnesses(&c, &kp, &key, &m, &gs, None).await?;
             c.out(|| format!("Paid {paid} witness(es)."), json!({"paid": paid}));
         }
         Cmd::Positions { owner } => {
@@ -1325,10 +1339,17 @@ async fn main() -> Result<()> {
             }
             c.out(|| rows.iter().map(|r| format!("{} {} (published {})", r["symbol"].as_str().unwrap(), r["price"].as_str().unwrap(), r["publish_time"])).collect::<Vec<_>>().join("\n"), json!({"feeds": rows}));
         }
-        Cmd::Keeper { interval_ms, once } => {
+        Cmd::Keeper { interval_ms, once, sponsors, max_sol_per_pass, max_sol_per_hour, max_rent_sol_per_hour } => {
             let kp = c.signer()?;
             eprintln!("keeper {} watching program {}", kp.pubkey(), predicant_sdk::PROGRAM_ID);
-            let state = KeeperState::default();
+            let lamports = |sol: f64| (sol * 1e9).round() as u64;
+            let state = KeeperState {
+                sponsors: bots::Allowlist::new(kp.pubkey(), &sponsors).map_err(|e| anyhow!("--sponsor: {e}"))?,
+                budget: std::sync::Mutex::new(bots::SolBudget::new(lamports(max_sol_per_pass), lamports(max_sol_per_hour), lamports(max_rent_sol_per_hour))),
+                memo: Default::default(),
+                backoff: Default::default(),
+                noted_budget: Default::default(),
+            };
             loop {
                 if let Err(e) = keeper_pass(&c, &kp, &state).await {
                     eprintln!("keeper pass failed: {e:#}");
@@ -1737,7 +1758,10 @@ fn attest_summary(g: &attest::Gathered) -> (String, Value) {
 
 /// Pay each listed witness that hasn't been paid for this market, using the
 /// readings just gathered (any result counts). Returns how many were paid.
-async fn pay_witnesses(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, gs: &[attest::Gathered]) -> Result<usize> {
+/// The keeper passes its state: paying earns it nothing and creates the
+/// receipt and maybe the operator's token account, so it does this only in
+/// sponsored markets and within its budget.
+async fn pay_witnesses(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, gs: &[attest::Gathered], keeper: Option<(&KeeperState, Terms, i64)>) -> Result<usize> {
     if m.witness_budget == 0 {
         return Ok(0);
     }
@@ -1750,6 +1774,15 @@ async fn pay_witnesses(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, gs: &[at
             continue;
         }
         let Some(w) = c.rpc.account(&pda::witness(&a.address)).await?.and_then(|x| predicant_sdk::decode_witness(&x.data)) else { continue };
+        if let Some((st, terms, now)) = keeper {
+            let creates = [
+                (pda::witness_pay_receipt(key, &a.address), 8 + <predicant::state::Receipt as anchor_lang::Space>::INIT_SPACE, false),
+                (k.collateral_ata(&w.operator), predicant_sdk::client::TOKEN_ACCOUNT_SPACE, true),
+            ];
+            if may_send(c, st, terms, 0, &creates, now).await != bots::Verdict::Send {
+                continue;
+            }
+        }
         let ixs = vec![
             ix::create_ata_idempotent(&kp.pubkey(), &w.operator, &k.collateral_mint, &k.collateral_program),
             ix::pay_witness(&k, &kp.pubkey(), a.address, &w.operator, a.result, a.sighting.clone(), src),
@@ -1841,11 +1874,66 @@ struct WebMemo {
 
 /// What the keeper keeps between passes. Markets are worked on concurrently,
 /// so each part has its own lock, held only briefly (never across a request).
-#[derive(Default)]
 struct KeeperState {
     memo: std::sync::Mutex<WebMemo>,
     /// Markets whose web work keeps running out of time.
     backoff: std::sync::Mutex<bots::Backoff>,
+    /// Markets worked whatever they pay.
+    sponsors: bots::Allowlist,
+    /// SOL it may still spend.
+    budget: std::sync::Mutex<bots::SolBudget>,
+    /// Whether this pass already said the budget ran out.
+    noted_budget: std::sync::atomic::AtomicBool,
+}
+
+/// How the keeper weighs one market's work: whether it sponsors the market,
+/// and what its rewards are worth in SOL.
+#[derive(Clone, Copy)]
+struct Terms {
+    sponsored: bool,
+    decimals: u8,
+    dollar: bool,
+    sol_usd: Option<f64>,
+}
+
+impl Terms {
+    fn of(st: &KeeperState, key: &Pubkey, m: &Market, sol_usd: Option<f64>) -> Self {
+        Terms {
+            sponsored: st.sponsors.covers(key, &m.creator),
+            decimals: m.collateral_decimals,
+            dollar: warnings::STABLECOINS.contains(&m.collateral_mint.to_string().as_str()),
+            sol_usd,
+        }
+    }
+
+    fn lamports(&self, units: u64) -> u64 {
+        bots::reward_lamports(units, self.decimals, self.dollar, self.sol_usd)
+    }
+}
+
+/// Whether to send a transaction paying `reward` (collateral units) that
+/// creates `creates` (address, size, someone else's) if they're missing.
+/// Takes its cost out of the budget when the answer is yes.
+async fn may_send(c: &Ctx, st: &KeeperState, t: Terms, reward: u64, creates: &[(Pubkey, usize, bool)], now: i64) -> bots::Verdict {
+    let keys: Vec<Pubkey> = creates.iter().map(|x| x.0).collect();
+    // If they can't be read, count them as missing (the dearer case).
+    let found = if keys.is_empty() { vec![] } else { c.rpc.multiple_accounts(&keys).await.unwrap_or_else(|_| keys.iter().map(|_| None).collect()) };
+    let (mut own_rent, mut others_rent) = (0, 0);
+    for ((_, len, theirs), acct) in creates.iter().zip(found) {
+        if acct.is_none() {
+            if *theirs {
+                others_rent += bots::rent_exempt(*len);
+            } else {
+                own_rent += bots::rent_exempt(*len);
+            }
+        }
+    }
+    let crank = bots::Crank { reward: t.lamports(reward), fee: bots::SIGNATURE_FEE, own_rent, others_rent };
+    let v = bots::judge(&crank, t.sponsored, &mut locked(&st.budget), now);
+    if v == bots::Verdict::OverBudget && !st.noted_budget.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("keeper: SOL budget used up; paid work waits for the next pass");
+    }
+    v
 }
 
 fn locked<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1855,8 +1943,16 @@ fn locked<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Web-proof markets the keeper looks after: post evidence once enough
 /// witnesses agree, challenge a claim when f + 1 witnesses' readings put it in
 /// doubt (see `attest::challenge`), and pay witnesses for their readings.
-async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, st: &KeeperState) -> Result<()> {
+async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, st: &KeeperState, sol_usd: Option<f64>) -> Result<()> {
     if !matches!(m.rule, Rule::WebProof { .. }) || !m.opened || m.status == status::SETTLED {
+        return Ok(());
+    }
+    // Posting evidence or a challenge earns the keeper bounty; paying
+    // witnesses earns nothing. Unless the market is sponsored, don't even ask
+    // its witnesses when the bounty can't cover a post.
+    let terms = Terms::of(st, key, m, sol_usd);
+    let bounty = client::bounty(m);
+    if !terms.sponsored && terms.lamports(bounty) < bots::SIGNATURE_FEE {
         return Ok(());
     }
     let every = if m.status == status::OBSERVED { 20 } else { 120 };
@@ -1901,7 +1997,16 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, s
             if claim_so_far.is_some_and(|c0| c0 != claim) {
                 continue;
             }
-            let s = c.send(vec![ix::observe_web(&k, &sources[i].url, i as u8, &kp.pubkey(), claim, sightings, &signers)], kp, &[]).await?;
+            let post = ix::observe_web(&k, &sources[i].url, i as u8, &kp.pubkey(), claim, sightings, &signers);
+            // It pays for the market's evidence record and the host's source record if they're new.
+            let creates = [
+                (post.accounts[2].pubkey, 8 + <predicant_sdk::WebProofRecord as anchor_lang::Space>::INIT_SPACE, false),
+                (post.accounts[3].pubkey, 8 + <predicant::state::WebSource as anchor_lang::Space>::INIT_SPACE, false),
+            ];
+            if may_send(c, st, terms, bounty, &creates, now).await != bots::Verdict::Send {
+                continue;
+            }
+            let s = c.send(vec![post], kp, &[]).await?;
             println!("{}  posted {} evidence from source {} ({} witnesses, {} ms)", &key.to_string()[..8],
                 if claim == web_result::HOLDS { "YES" } else { "NO" }, i + 1, signers.len(), s.confirmed_ms.unwrap_or(0));
             claim_so_far = Some(claim);
@@ -1913,14 +2018,19 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, s
             // f + 1 readings that put the claim in doubt void it.
             for (i, g) in gs.iter().enumerate() {
                 if let Some((sightings, signers)) = attest::challenge(m, rec, i as u8, g) {
-                    c.send(vec![ix::contradict_web(&k, &sources[i].url, i as u8, &kp.pubkey(), sightings, &signers)], kp, &[]).await?;
+                    let challenge = ix::contradict_web(&k, &sources[i].url, i as u8, &kp.pubkey(), sightings, &signers);
+                    let creates = [(challenge.accounts[3].pubkey, 8 + <predicant::state::WebSource as anchor_lang::Space>::INIT_SPACE, false)];
+                    if may_send(c, st, terms, bounty, &creates, now).await != bots::Verdict::Send {
+                        break;
+                    }
+                    c.send(vec![challenge], kp, &[]).await?;
                     println!("{}  challenged the claim: {} witnesses saw the opposite on source {}", &key.to_string()[..8], signers.len(), i + 1);
                     break;
                 }
             }
         }
     }
-    let paid = pay_witnesses(c, kp, key, m, &gs).await?;
+    let paid = pay_witnesses(c, kp, key, m, &gs, Some((st, terms, now))).await?;
     if paid > 0 {
         println!("{}  paid {paid} witness(es)", &key.to_string()[..8]);
     }
@@ -1937,11 +2047,15 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<()> {
     // Never opened (a price market that never qualified, or one still being
     // opened): nothing to clear, observe, settle or pay.
     let markets: HashMap<Pubkey, Market> = client::markets(&c.rpc).await?.into_iter().filter(|(_, m)| m.opened).collect();
+    // Rewards are paid in collateral and costs in SOL.
+    let sol_usd = client::sol_price(&c.rpc).await;
+    locked(&st.budget).start_pass();
+    st.noted_budget.store(false, std::sync::atomic::Ordering::Relaxed);
 
     let keys: Vec<Pubkey> = markets.keys().copied().collect();
     let chain = bots::bounded(keys, bots::KEEPER_CONCURRENCY, bots::CHAIN_DEADLINE, |key| {
         let m = &markets[&key];
-        async move { keeper_chain(c, kp, &key, m, slot, now).await }
+        async move { keeper_chain(c, kp, st, &key, m, slot, now, sol_usd).await }
     })
     .await;
     for (key, finished) in chain {
@@ -1962,7 +2076,7 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<()> {
     let web = bots::bounded(web, bots::KEEPER_CONCURRENCY, bots::WEB_DEADLINE, |key| {
         let m = &markets[&key];
         async move {
-            if let Err(e) = keeper_web(c, kp, &key, m, now, st).await {
+            if let Err(e) = keeper_web(c, kp, &key, m, now, st, sol_usd).await {
                 eprintln!("{}  web evidence: {e:#}", &key.to_string()[..8]);
             }
         }
@@ -1980,8 +2094,11 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<()> {
     Ok(())
 }
 
-/// Everything a keeper can do for one market on chain right now.
-async fn keeper_chain(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, slot: u64, now: i64) {
+/// Everything a keeper can do for one market on chain right now, that pays
+/// for itself or is in a sponsored market, within the budget.
+#[allow(clippy::too_many_arguments)]
+async fn keeper_chain(c: &Ctx, kp: &Keypair, st: &KeeperState, key: &Pubkey, m: &Market, slot: u64, now: i64, sol_usd: Option<f64>) {
+    let terms = Terms::of(st, key, m, sol_usd);
     let actions = match client::keeper_actions(&c.rpc, &kp.pubkey(), key, m, slot, now).await {
         Ok(a) => a,
         Err(e) => {
@@ -1990,6 +2107,11 @@ async fn keeper_chain(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, slot: u64
         }
     };
     for a in actions {
+        let v = may_send(c, st, terms, a.reward, &a.creates, now).await;
+        if v != bots::Verdict::Send {
+            tracing::debug!(market = %key, what = %a.what, verdict = ?v, "skipped");
+            continue;
+        }
         match c.send(a.ixs, kp, &[]).await {
             Ok(s) => {
                 if c.json {

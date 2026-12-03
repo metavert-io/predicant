@@ -76,7 +76,19 @@ pub struct KeeperAction {
     pub market: Pubkey,
     pub what: String,
     pub ixs: Vec<Instruction>,
+    /// Collateral (base units) the program pays the sender for this, as far as
+    /// can be told before sending: the keeper's share of a batch's fees and
+    /// the clearing reward, or the keeper bounty when it goes to the sender.
+    pub reward: u64,
+    /// Accounts the sender pays rent for if they don't exist yet, as
+    /// (address, data size, whether someone else owns it). Token accounts
+    /// created for an order's owner or a bounty's owner belong to them.
+    pub creates: Vec<(Pubkey, usize, bool)>,
 }
+
+/// Data size used to price a token account's rent (Token-2022 accounts with
+/// the immutable-owner extension; plain token accounts are a little smaller).
+pub const TOKEN_ACCOUNT_SPACE: usize = 170;
 
 /// Work out everything a keeper can usefully do for one market right now.
 /// `pyth` is the current sponsored Pyth account data for price markets.
@@ -106,15 +118,24 @@ pub async fn keeper_actions(
                     ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
                     ix::clear_batch(&k, keeper, b.id),
                 ],
+                reward: clear_reward(m, &b, slot, c.filled, c.fees_total),
+                creates: vec![],
             });
         }
         if b.status == batch_status::CLEARED {
             for (i, o) in b.orders.iter().enumerate() {
                 if o.state == order_state::FILLED || o.state == order_state::EXCLUDED {
+                    let outcome_mint = if o.side == crate::side::YES { m.yes_mint } else { m.no_mint };
                     out.push(KeeperAction {
                         market: *market_key,
                         what: format!("deliver order {} of batch {}", i, b.id),
                         ixs: vec![ix::claim_order(&k, keeper, b.id, i as u8, &o.owner, o.side)],
+                        // Delivering earns nothing, and creates the owner's accounts if missing.
+                        reward: 0,
+                        creates: vec![
+                            (pda::ata(&o.owner, &k.collateral_mint, &k.collateral_program), TOKEN_ACCOUNT_SPACE, true),
+                            (pda::ata(&o.owner, &outcome_mint, &crate::TOKEN_2022_PROGRAM), TOKEN_ACCOUNT_SPACE, true),
+                        ],
                     });
                 }
             }
@@ -123,6 +144,9 @@ pub async fn keeper_actions(
                     market: *market_key,
                     what: format!("close batch {}", b.id),
                     ixs: vec![ix::close_batch(&k, b.id, &b.opened_by)],
+                    // The batch's rent goes back to whoever opened it.
+                    reward: 0,
+                    creates: vec![],
                 });
             }
         }
@@ -143,6 +167,9 @@ pub async fn keeper_actions(
                                     market: *market_key,
                                     what: format!("post the Pyth update published at {} as reading {:?}", r.publish_time, due),
                                     ixs: due.iter().map(|&i| ix::observe_pyth(market_key, keeper, &acct, i)).collect(),
+                                    // The poster of the median reading earns the bounty.
+                                    reward: bounty(m),
+                                    creates: vec![(pda::price_readings(market_key), 8 + <crate::PriceReadings as anchor_lang::Space>::INIT_SPACE, false)],
                                 });
                             }
                         }
@@ -157,6 +184,8 @@ pub async fn keeper_actions(
                             ix::create_ata_idempotent(keeper, &bounty_owner, &k.collateral_mint, &k.collateral_program),
                             ix::settle_price(&k, keeper, &bounty_owner),
                         ],
+                        reward: if bounty_owner == *keeper { bounty(m) } else { 0 },
+                        creates: bounty_account(keeper, &bounty_owner, &k),
                     }),
                     crate::readings::PriceSettle::Invalid if all_cleared => out.push(KeeperAction {
                         market: *market_key,
@@ -165,6 +194,8 @@ pub async fn keeper_actions(
                             ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
                             if rd.is_some() { ix::settle_price(&k, keeper, keeper) } else { ix::settle(&k, keeper, keeper) },
                         ],
+                        reward: bounty(m),
+                        creates: vec![],
                     }),
                     _ => {}
                 }
@@ -175,6 +206,9 @@ pub async fn keeper_actions(
                         market: *market_key,
                         what: "read the on-chain value".into(),
                         ixs: vec![ix::observe_account(market_key, keeper, target)],
+                        // The observer is paid the bounty at settlement.
+                        reward: bounty(m),
+                        creates: vec![],
                     });
                 } else if m.next_to_clear == m.next_batch_id {
                     out.push(KeeperAction {
@@ -184,6 +218,8 @@ pub async fn keeper_actions(
                             ix::create_ata_idempotent(keeper, &m.obs_by, &k.collateral_mint, &k.collateral_program),
                             ix::settle(&k, keeper, &m.obs_by),
                         ],
+                        reward: if m.obs_by == *keeper { bounty(m) } else { 0 },
+                        creates: bounty_account(keeper, &m.obs_by, &k),
                     });
                 }
             }
@@ -208,6 +244,8 @@ pub async fn keeper_actions(
                                     ix::create_ata_idempotent(keeper, &owner, &k.collateral_mint, &k.collateral_program),
                                     ix::settle_web(&k, keeper, &owner),
                                 ],
+                                reward: if owner == *keeper { bounty(m) } else { 0 },
+                                creates: bounty_account(keeper, &owner, &k),
                             });
                         }
                     }
@@ -219,6 +257,8 @@ pub async fn keeper_actions(
                             ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
                             ix::settle(&k, keeper, keeper),
                         ],
+                        reward: bounty(m),
+                        creates: vec![],
                     });
                 }
             }
@@ -232,12 +272,44 @@ pub async fn keeper_actions(
                             ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
                             ix::settle(&k, keeper, keeper),
                         ],
+                        reward: bounty(m),
+                        creates: vec![],
                     });
                 }
             }
         }
     }
     Ok(out)
+}
+
+/// The keeper bounty settlement pays (capped by what is still reserved for it).
+pub fn bounty(m: &Market) -> u64 {
+    m.keeper_bounty.min(m.escrow_reserved)
+}
+
+/// What clearing `b` now pays the clearer: its share of the trading fees and,
+/// for a batch with a fill, the market's clearing reward while the reserve
+/// lasts. A stale batch (caught by the result, or left too long) is cleared
+/// with every order refunded, so it pays nothing. Mirrors `clear_batch`.
+pub fn clear_reward(m: &Market, b: &Batch, slot: u64, filled: u8, fees_total: u128) -> u64 {
+    use predicant::instructions::trade::{KEEPER_SHARE_BPS, STALE_BATCH_SLOTS};
+    let caught_by_result =
+        m.has_observation && (b.close_slot > m.obs_slot || (m.obs_first_fetched > 0 && b.last_order_ts >= m.obs_first_fetched));
+    if caught_by_result || slot > b.close_slot + STALE_BATCH_SLOTS {
+        return 0;
+    }
+    let share = (fees_total * KEEPER_SHARE_BPS as u128 / 10_000).min(u64::MAX as u128) as u64;
+    let reward = if filled > 0 { m.clear_reward.min(m.clear_budget) } else { 0 };
+    share.saturating_add(reward)
+}
+
+/// The bounty owner's collateral account, when settling creates it for someone else.
+fn bounty_account(keeper: &Pubkey, owner: &Pubkey, k: &MarketKeys) -> Vec<(Pubkey, usize, bool)> {
+    if owner == keeper {
+        vec![]
+    } else {
+        vec![(pda::ata(owner, &k.collateral_mint, &k.collateral_program), TOKEN_ACCOUNT_SPACE, true)]
+    }
 }
 
 pub fn parse_pubkey(s: &str) -> Result<Pubkey, String> {
@@ -318,4 +390,34 @@ pub async fn price_settle_ixs(rpc: &Rpc, k: &MarketKeys, m: &Market, settler: &P
         ]),
         crate::readings::PriceSettle::Wait => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anchor_lang::{AnchorDeserialize, Space};
+
+    fn zeroed<T: AnchorDeserialize + Space>() -> T {
+        let zeros = vec![0u8; T::INIT_SPACE + 64];
+        T::deserialize(&mut &zeros[..]).expect("zeroed account")
+    }
+
+    #[test]
+    fn clearing_pays_the_fee_share_and_reward_only_for_a_live_batch() {
+        let mut m: Market = zeroed();
+        m.clear_reward = 50_000;
+        m.clear_budget = 30_000;
+        let mut b: Batch = zeroed();
+        b.close_slot = 1_000;
+        // 20% of 100,000 in fees, plus the reward capped by what is left of the budget.
+        assert_eq!(clear_reward(&m, &b, 1_010, 2, 100_000), 20_000 + 30_000);
+        assert_eq!(clear_reward(&m, &b, 1_010, 0, 0), 0, "nothing filled: no reward, no fees");
+        assert_eq!(clear_reward(&m, &b, 1_000 + 1_501, 2, 100_000), 0, "a stale batch is refunded whole");
+        m.has_observation = true;
+        m.obs_slot = 900;
+        assert_eq!(clear_reward(&m, &b, 1_010, 2, 100_000), 0, "still collecting when the result arrived");
+        m.keeper_bounty = 7;
+        m.escrow_reserved = 5;
+        assert_eq!(bounty(&m), 5, "the bounty is capped by what is reserved");
+    }
 }

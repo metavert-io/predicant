@@ -36,3 +36,8 @@ more detail in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - The witness service limits each caller and each URL, shares one fetch
   between identical requests, keeps slots for the operator's keeper, and
   answers 429 or 503 at once when full instead of queueing without end.
+- The keeper works on several markets at once with a deadline each, so slow
+  witnesses on one market can't stall the others. It spends its SOL only on
+  work the program pays it for, except in markets it sponsors, never pays
+  for someone else's account without being paid back, and stops at a
+  per-pass and per-hour budget.
