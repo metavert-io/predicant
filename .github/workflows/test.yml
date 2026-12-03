@@ -1,0 +1,153 @@
+# Every pull request and every push to main: build both programs, then run the Rust
+# and web test suites against the build. "rust" and "web" are the required checks.
+# The programs are built with anchor build (the IDL too); the reproducible build that
+# matches the deployed binary is verified-build.yml.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # No debug info: the test build of the whole workspace fits the runner's disk.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SOLANA_VERSION: 4.1.2
+  ANCHOR_VERSION: 1.2.2
+  ANCHOR_SHA256: e2c35a973bcfe476f3a89b120e99820f917229faf33d3e71f6625bd94199e741
+  SWIG_PROGRAM: swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB
+
+jobs:
+  programs:
+    name: programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Cache Solana tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.cache/solana
+          key: solana-${{ runner.os }}-${{ env.SOLANA_VERSION }}
+      - name: Install Solana and Anchor
+        run: |
+          if [ ! -x "$HOME/.local/share/solana/install/active_release/bin/solana" ]; then
+            sh -c "$(curl -sSfL "https://release.anza.xyz/v${SOLANA_VERSION}/install")"
+          fi
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.local/bin"
+          curl -sSfL -o "$HOME/.local/bin/anchor" "https://github.com/solana-foundation/anchor/releases/download/v${ANCHOR_VERSION}/anchor-${ANCHOR_VERSION}-x86_64-unknown-linux-gnu"
+          echo "${ANCHOR_SHA256}  $HOME/.local/bin/anchor" | sha256sum -c -
+          chmod +x "$HOME/.local/bin/anchor"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: programs
+      - name: anchor build
+        run: |
+          solana --version
+          anchor --version
+          anchor build
+          ls -la target/deploy target/idl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs
+          path: |
+            target/deploy/*.so
+            target/idl/*.json
+            target/types/*.ts
+          if-no-files-found: error
+          retention-days: 7
+
+  rust:
+    name: rust
+    needs: programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs
+          path: target
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: workspace
+      - name: Clippy
+        # clippy::never_loop flags clearing.rs, where the inner loop deliberately tries only the
+        # first part of a tier. Changing program source would move it away from the deployed
+        # (verified) binary, so it's allowed here until the next program upgrade.
+        run: cargo clippy --workspace --all-targets -- -A clippy::never_loop
+      - name: Tests (unit, LiteSVM, properties)
+        run: cargo test --workspace
+
+  web:
+    name: web
+    needs: programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs
+          path: target
+      - name: Cache the Swig program
+        id: swig
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: web/tools/agent/fixtures/swig.so
+          key: swig-${{ env.SWIG_PROGRAM }}-v1
+      - name: Dump the Swig program from devnet
+        if: steps.swig.outputs.cache-hit != 'true'
+        run: |
+          sh -c "$(curl -sSfL "https://release.anza.xyz/v${SOLANA_VERSION}/install")"
+          export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+          mkdir -p tools/agent/fixtures
+          for i in 1 2 3; do
+            solana program dump -u devnet "$SWIG_PROGRAM" tools/agent/fixtures/swig.so && break
+            sleep 10
+          done
+          test -s tools/agent/fixtures/swig.so
+      - run: npm ci
+      - name: Type check
+        run: npx tsc -b
+      - name: Tests
+        env:
+          PREDICANT_REQUIRE_PROGRAMS: "1"
+        run: npx vitest run
+      - name: Build (live and demo)
+        run: |
+          npx vite build
+          VITE_MOCK=1 npx vite build --outDir dist-mock
