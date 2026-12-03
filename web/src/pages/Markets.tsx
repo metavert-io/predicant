@@ -1,5 +1,5 @@
 import { config } from "../lib/config";
-import { MagnifyingGlass, Plus, X } from "@phosphor-icons/react";
+import { MagnifyingGlass, Plus, Wallet, X } from "@phosphor-icons/react";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { TagChips, tagHref } from "../components/Tags";
@@ -16,6 +16,8 @@ import { scrollToSection } from "../lib/scroll";
 import { CASH, CASH_MINT } from "../lib/cash";
 import { marketTradingEnd } from "../lib/constants";
 import { settledInvalidWords } from "../lib/invalid";
+import { CardPosition, SettledMine, useMyPositions } from "../components/MyPosition";
+import { holds, isMine, type MyPosition } from "../lib/mypositions";
 
 /** Settled markets listed before "Show all". */
 const SETTLED_FIRST = 6;
@@ -41,11 +43,11 @@ function Seg<T extends string>({ value, options, onChange, label }: { value: T; 
 }
 export { Seg };
 
-function MarketCard({ m, warnings, tag }: { m: MarketView; warnings: WarningView[]; tag: string | null }) {
+function MarketCard({ m, warnings, tag, mine }: { m: MarketView; warnings: WarningView[]; tag: string | null; mine?: MyPosition }) {
   const settled = m.status === "settled";
   // The title is the card's link, stretched over the card, so the tag chips can be links of their own.
   return (
-    <article className="card card--link relative flex h-full min-w-0 flex-col p-5">
+    <article className={`card card--link relative flex h-full min-w-0 flex-col p-5${holds(mine) ? " card--mine" : ""}`}>
       <div className="flex items-center justify-between gap-3">
         <span className="label">{KIND_LABEL[m.rule_kind]}</span>
         <StatusBadge m={m} />
@@ -89,6 +91,7 @@ function MarketCard({ m, warnings, tag }: { m: MarketView; warnings: WarningView
             </div>
           </>
         )}
+        {mine && <CardPosition m={m} p={mine} />}
         <div className="mt-4 flex items-center justify-between text-[13px] text-muted">
           <ClosesLine m={m} />
           <span className="num">{usdCompact(m.volume)} {CASH} traded</span>
@@ -120,7 +123,7 @@ function MarketGroup({ id, title, count, note, empty, children }: { id: string; 
 const OUTCOME_COLOR = { YES: "var(--yes)", NO: "var(--no)", INVALID: "var(--p-accent)", "–": "var(--p-muted)" } as const;
 
 /** A settled market as one row: its question, the outcome, when it closed and what traded. */
-function SettledRow({ m, first }: { m: MarketView; first: boolean }) {
+function SettledRow({ m, first, mine }: { m: MarketView; first: boolean; mine?: MyPosition }) {
   const o = outcomeLabel(m);
   return (
     <li className={`relative flex flex-wrap items-center gap-x-5 gap-y-1.5 px-5 py-4 transition-colors hover:bg-white/[.03] sm:flex-nowrap sm:px-6${first ? "" : " border-t border-line"}`}>
@@ -131,6 +134,7 @@ function SettledRow({ m, first }: { m: MarketView; first: boolean }) {
       <Link to={`/m/${m.address}`} className="card__link min-w-0 flex-1 text-[16px] leading-snug text-inherit no-underline max-sm:basis-full max-sm:order-first">
         <span className="line-clamp-2">{headline(m)}</span>
       </Link>
+      {mine && isMine(mine) && <SettledMine p={mine} />}
       <span className="shrink-0 whitespace-nowrap text-[13px] text-muted" title={utcDate(m.close_ts)}>
         Closed {relative(m.close_ts)}
       </span>
@@ -220,6 +224,20 @@ export function MarketsPage() {
       },
       { preventScrollReset: true, replace: true },
     );
+  // "Your markets" lives in the URL too (?mine=1): markets this wallet holds, or traded and has a result in.
+  const mineOnly = params.get("mine") === "1";
+  const setMineOnly = (on: boolean) =>
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p);
+        if (on) n.set("mine", "1");
+        else n.delete("mine");
+        return n;
+      },
+      { preventScrollReset: true, replace: true },
+    );
+  const myPositions = useMyPositions();
+  const mineOf = (m: MarketView) => myPositions?.get(m.address);
   // Every status at once: the open sections and the Settled list come from one read.
   const filter: MarketFilter = { status: "", kind, q, tag: tag ?? undefined };
   const { data, error, loading, reload } = useLoad((s) => s.listMarkets(filter), [kind, q, tag], { market: "*" });
@@ -242,8 +260,11 @@ export function MarketsPage() {
   const listsAll = config.cluster !== "mainnet-beta";
   const listed = (m: MarketView) => listsAll || listedByDefault(warningsOf(m));
   // Sources that don't filter by tag (an older gateway) still show only the tag's markets.
-  const shown = (data?.markets ?? []).filter((m) => (showAll || listed(m)) && (!tag || (m.tags ?? []).includes(tag)));
-  const hidden = (data?.markets.length ?? 0) - shown.length;
+  const shownAll = (data?.markets ?? []).filter((m) => (showAll || listed(m)) && (!tag || (m.tags ?? []).includes(tag)));
+  const myCount = shownAll.filter((m) => isMine(mineOf(m))).length;
+  const filteringMine = mineOnly && !!myPositions;
+  const shown = filteringMine ? shownAll.filter((m) => isMine(mineOf(m))) : shownAll;
+  const hidden = (data?.markets.length ?? 0) - shownAll.length;
   const sections = marketSections(shown, sort, Math.floor(Date.now() / 1000));
   const [allSettled, setAllSettled] = useState(false);
   const settledShown = allSettled ? sections.settled : sections.settled.slice(0, SETTLED_FIRST);
@@ -397,6 +418,22 @@ export function MarketsPage() {
               )}
             </div>
           )}
+          {myPositions && (myCount > 0 || mineOnly) && (
+            <button
+              type="button"
+              aria-pressed={mineOnly}
+              onClick={() => setMineOnly(!mineOnly)}
+              className="flex h-10 items-center gap-2 rounded-md border px-3.5 text-[14px] font-medium transition-colors"
+              style={{
+                borderColor: mineOnly ? "var(--p-accent)" : "color-mix(in oklab, var(--p-accent) 40%, var(--line))",
+                color: mineOnly ? "var(--p-accent)" : "var(--soft)",
+                background: mineOnly ? "color-mix(in oklab, var(--p-accent) 10%, transparent)" : "transparent",
+              }}
+              data-testid="mine-filter"
+            >
+              <Wallet size={15} aria-hidden /> Your markets <span className="num text-muted">{myCount}</span>
+            </button>
+          )}
           {!listsAll && (
             <button
               type="button"
@@ -436,7 +473,7 @@ export function MarketsPage() {
           ) : data && shown.length === 0 ? (
             <div className="card p-8">
               <p className="text-[18px]">
-                {hidden > 0 ? `${hidden} market${hidden === 1 ? "" : "s"} match, all with a serious warning.` : tag ? `No markets tagged ${tag} match these filters.` : "No markets match these filters."}
+                {filteringMine && shownAll.length > 0 ? "You have no positions in the markets these filters show." : hidden > 0 ? `${hidden} market${hidden === 1 ? "" : "s"} match, all with a serious warning.` : tag ? `No markets tagged ${tag} match these filters.` : "No markets match these filters."}
               </p>
               <p className="mt-2 text-soft">
                 {hidden > 0 ? "Choose Show all to see them with their warnings, or create a market with independent witnesses." : `Try another kind, or create the first one: it takes two transactions and a few ${CASH} of liquidity.`}
@@ -449,13 +486,13 @@ export function MarketsPage() {
             <>
               <MarketGroup id="trading" title="Trading" count={sections.trading.length} empty="Nothing taking orders matches these filters right now.">
                 {sections.trading.map((m) => (
-                  <MarketCard key={m.address} m={m} warnings={warningsOf(m)} tag={tag} />
+                  <MarketCard key={m.address} m={m} warnings={warningsOf(m)} tag={tag} mine={mineOf(m)} />
                 ))}
               </MarketGroup>
               {sections.awaiting.length > 0 && (
                 <MarketGroup id="awaiting" title="Closed, awaiting the result" count={sections.awaiting.length} note="Orders have stopped. Each one settles from the reading its rule names.">
                   {sections.awaiting.map((m) => (
-                    <MarketCard key={m.address} m={m} warnings={warningsOf(m)} tag={tag} />
+                    <MarketCard key={m.address} m={m} warnings={warningsOf(m)} tag={tag} mine={mineOf(m)} />
                   ))}
                 </MarketGroup>
               )}
@@ -469,7 +506,7 @@ export function MarketsPage() {
                   </div>
                   <ul className="card mt-4">
                     {settledShown.map((m, i) => (
-                      <SettledRow key={m.address} m={m} first={i === 0} />
+                      <SettledRow key={m.address} m={m} first={i === 0} mine={mineOf(m)} />
                     ))}
                   </ul>
                   {sections.settled.length > SETTLED_FIRST && (

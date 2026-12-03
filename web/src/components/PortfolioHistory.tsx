@@ -20,8 +20,12 @@ const dayFmt = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined,
 const dateFmt = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const timeFmt = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-/** The wallet's history, reloaded each minute and when `bump` changes. undefined while loading; null without a gateway. */
-export function useWalletHistory(owner: string | null, bump: number): { data: WalletHistoryView | null | undefined; error: string | null } {
+/**
+ * The wallet's history, reloaded every `refreshMs` (a minute by default) and when
+ * `bump` changes. undefined while loading; null without a gateway. It reads the
+ * gateway's records only (no RPC), so a shorter interval costs no credits.
+ */
+export function useWalletHistory(owner: string | null, bump: number, refreshMs = 60_000): { data: WalletHistoryView | null | undefined; error: string | null } {
   const { walletHistory, epoch } = useData();
   const [state, setState] = useState<{ owner: string | null; data: WalletHistoryView | null | undefined; error: string | null }>({ owner: null, data: undefined, error: null });
   useEffect(() => {
@@ -40,12 +44,12 @@ export function useWalletHistory(owner: string | null, bump: number): { data: Wa
           if (live) setState((s) => ({ owner, data: s.owner === owner ? s.data : undefined, error: e instanceof Error ? e.message : String(e) }));
         });
     void load();
-    const t = setInterval(load, 60_000);
+    const t = setInterval(load, refreshMs);
     return () => {
       live = false;
       clearInterval(t);
     };
-  }, [owner, walletHistory, epoch, bump]);
+  }, [owner, walletHistory, epoch, bump, refreshMs]);
   return state.owner === owner ? { data: state.data, error: state.error } : { data: undefined, error: null };
 }
 
