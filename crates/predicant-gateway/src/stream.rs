@@ -80,7 +80,7 @@ mod tests {
                 .header("connection", "upgrade")
                 .header("upgrade", "websocket")
                 .header("sec-websocket-version", "13")
-                .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+                .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==") // RFC 6455 sample key. gitleaks:allow
                 .body(Body::empty())
                 .unwrap();
             r.extensions_mut().insert(ConnectInfo("203.0.113.5:1".parse::<SocketAddr>().unwrap()));

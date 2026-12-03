@@ -1,0 +1,2 @@
+# RFC 6455's sample Sec-WebSocket-Key ("the sample nonce" in base64), used in a test.
+c04c12d10bccc7d129a6702bfb8218b217be3132:crates/predicant-gateway/src/stream.rs:generic-api-key:83
