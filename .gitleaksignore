@@ -1,2 +1,21 @@
 # RFC 6455's sample Sec-WebSocket-Key ("the sample nonce" in base64), used in a test.
 c04c12d10bccc7d129a6702bfb8218b217be3132:crates/predicant-gateway/src/stream.rs:generic-api-key:83
+# Badge token-account addresses (public PDAs) in a gateway snapshot; the field name trips generic-api-key.
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:27
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:49
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:71
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:93
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:117
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:139
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:161
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:183
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:205
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:227
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:249
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:271
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:293
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:315
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:337
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:359
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:383
+1c9350b51eecc24dafb8c93f68051c2fc44268cb:crates/predicant-gateway/snapshots/badges.json:generic-api-key:405
