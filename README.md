@@ -129,6 +129,12 @@ To let an agent trade for you, give it a budget on the web app's Agents page: a 
 wallet owned by your passkey lets the agent's key buy on Predicant only, up to the budget, until
 a date ([how it works](docs/ARCHITECTURE.md#agent-mandates)).
 
+The public devnet deployment also runs a swarm of thirty procedural test agents (no language
+model) that trade through the same MCP tools and mandates, so the site has live activity and the
+agent path is always exercised. It runs only on devnet, its addresses are counted as "ours" in
+`/v1/stats`, and `SWARM_ENABLE=0` turns it off
+([details](docs/ARCHITECTURE.md#devnet-test-apparatus-the-agent-swarm)).
+
 ## Why it belongs on Solana
 
 - **Sub-second finality.** Alpenglow (live on mainnet since 21 October 2026)

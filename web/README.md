@@ -127,6 +127,26 @@ anchor build                                   # target/deploy/predicant.so
 solana program dump -u devnet swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB web/tools/agent/fixtures/swig.so
 ```
 
+## The devnet agent swarm
+
+`tools/agent/swarm/` is thirty procedural test agents that trade devnet markets through the
+gateway's MCP tools and Swig mandates, using the agent tool's code for the agent's side
+([docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md#devnet-test-apparatus-the-agent-swarm)). It runs
+on the devnet server only: `npm run build:swarm` bundles it to `dist-swarm/swarm.cjs`, and the
+container starts it when `SWARM_SEED` is set.
+
+- `personas.ts` who the agents are (edit this to change their mix, pace and habits)
+- `pacing.ts` the global clock and sessions; `strategy.ts` each persona's buy and exit rules
+- `fairvalue.ts` shared fair values (Pyth lognormal, NWS forecast, ESPN odds), cached
+- `keys.ts` key derivation from `SWARM_SEED`; `wallets.ts` wallets, mandates, funding, owner housekeeping
+- `orders.ts` an order through MCP `build_order` and the mandate; `swarm.ts` the loop; `cli.ts` the commands
+
+`swarm.test.ts` (no network) checks pacing over a long simulated run, persona decisions, the fair
+value models on saved NWS and ESPN responses (`fixtures/`), key derivation, the devnet refusal and
+mandate renewal. `swarm.litesvm.test.ts` runs one agent against both programs: setup, an order
+through the mandate, a refused sell, the owner merging pairs, renewal and extension, and one turn
+of the loop.
+
 ## Code map
 
 - `src/lib/eventspec.ts` borsh encoding of `EventSpec` and the event id (sha256), and of witness statements and their digest
@@ -141,7 +161,7 @@ solana program dump -u devnet swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB web/to
 - `src/lib/passkey.ts` WebAuthn passkeys as the owner (make, find, sign)
 - `src/lib/orderplan.ts` which batch a new order joins and what it clears against
 - `src/lib/warnings.ts` plain-language warnings about a market's design, and the listing policy (docs/MARKET-POLICY.md)
-- `tools/agent/` the agent's command-line tool and the mandate tests
+- `tools/agent/` the agent's command-line tool and the mandate tests; `tools/agent/swarm/` the devnet test agents
 - `src/components/` layout, order ticket, finality timer, settlement, evidence and rules-as-code panels, `useDialog()`
 - `src/pages/` Markets, Market, Create, Witnesses and Sources, Portfolio, Agents and API, Market policy, Pilot stats (needs a gateway)
 - `src/idl/` the program IDL and its TypeScript type (copied from `target/` after `anchor build`)

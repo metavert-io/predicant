@@ -1,4 +1,4 @@
-# Predicant gateway + web app + keeper and market-maker bots, in one image.
+# Predicant gateway + web app + keeper and market-maker bots (+ the devnet agent swarm), in one image.
 # Anyone can run this; nothing in it is specific to one operator.
 
 FROM rust:1.99-bookworm AS rust
@@ -19,6 +19,8 @@ ARG VITE_RPC_URL="https://api.devnet.solana.com"
 ARG VITE_CLUSTER="devnet"
 ARG VITE_COLLATERAL_MINT=""
 RUN npm run build
+# The devnet agent swarm (web/tools/agent/swarm) as one Node file; started only when SWARM_SEED is set.
+RUN npm run build:swarm
 
 # Optional WARP fallback route for witness fetches (used only when WARP_ENABLE=1):
 # wgcf registers a WARP device, wireproxy exposes it as a local SOCKS5 proxy.
@@ -38,6 +40,9 @@ COPY --from=warp /warp/wgcf /warp/wireproxy /usr/local/bin/
 WORKDIR /app
 COPY --from=rust /src/target/server/predicant-gateway /src/target/server/predicant /src/target/server/predicant-witness /usr/local/bin/
 COPY --from=web /web/dist /app/web
+# Node (same Debian base) for the devnet agent swarm, and the swarm itself.
+COPY --from=web /usr/local/bin/node /usr/local/bin/node
+COPY --from=web /web/dist-swarm/swarm.cjs /app/swarm.cjs
 # CLI downloads served at /cli/ (install.sh picks one): the prebuilt macOS and Linux arm64
 # archives from cli-dist/ (scripts/build-cli-dist.sh), plus Linux x86_64 from this build.
 COPY cli-dist/ /app/web/cli/

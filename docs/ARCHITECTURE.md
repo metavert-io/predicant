@@ -251,6 +251,58 @@ and needs to know nothing about it.
 The web app's Agents page creates the wallet, funds it, gives and stops budgets; `web/tools/agent`
 is the agent's side. A LiteSVM test runs both programs end to end (`web/README.md`).
 
+## Devnet test apparatus: the agent swarm
+
+The public devnet deployment runs thirty procedural test agents (`web/tools/agent/swarm`). They
+use no language model. They exist so the devnet site has live activity and so the agent path is
+exercised all the time: every order goes through the same steps an outside AI agent's order does.
+The swarm is test equipment. It runs only on devnet, and it is not part of the protocol.
+
+- **The path.** An agent asks the gateway's MCP server for markets (`find_markets`), prices
+  (`live_prices`) and its holdings (`positions`), and for an unsigned order (`build_order`, owner =
+  its Swig wallet). The agent tool's own code keeps the `place_order` instruction, wraps it under
+  the agent's mandate and signs with the agent key, which pays the fee. The keeper claims fills as
+  it does for everyone.
+- **Pacing.** One clock for the whole swarm ticks every 5-10 s (about 480 orders an hour in all).
+  Each tick picks one agent, weighted by its activity level and by whether it is in a session:
+  10-60 minute sessions that start at random inside the agent's local active hours. Busy agents
+  trade every minute or two while in a session; quiet ones a few times a day.
+- **Personas** (`personas.ts`). Longshot hunters, favourite grinders, value traders (Kelly-fraction
+  sizing, 3-8 point edges), momentum and contrarian traders, sports fans who overrate their teams,
+  weather watchers, crypto traders and casual traders. Each agent's view of a market is a shared fair
+  value plus its own bias and noise, so agents disagree. Stakes are lognormal, and each market is
+  capped at 15% of the agent's bankroll.
+- **Fair values** (`fairvalue.ts`), cached and shared by every agent: price markets use the same
+  lognormal model as the CLI's market maker; `api.weather.gov` markets use the NWS hourly forecast
+  for the station; `site.api.espn.com` markets use ESPN's odds (moneyline with the vig removed),
+  live win probability during games, the matchup predictor, then team records. Markets with other
+  rules are traded only by momentum and casual agents, with small stakes.
+- **Exits.** A mandate lets an agent buy only, because selling moves outcome tokens and Swig refuses
+  that (the LiteSVM test checks this). An agent takes profit or cuts a loss by buying the same number
+  of shares on the other side: a YES + NO pair always pays 1, so this fixes the result just as a sale
+  would. The owner key then turns pairs back into pUSDC and redeems settled markets, as a person
+  would on the Portfolio page.
+- **Keys and money.** Every key comes from one secret, `SWARM_SEED`: a treasury key, and for each
+  agent an agent key, a P-256 owner key standing in for a person's passkey, and its Swig wallet. The
+  owner key gives each agent a mandate (150 pUSDC, a SOL allowance for batch rent, a one-week window),
+  and replaces it or extends it when the budget, the allowance or the window runs low. Wallets
+  claim pUSDC from the gateway's faucet. The treasury pays for setup and tops agent keys up with SOL;
+  it asks devnet's faucet for SOL when low and logs its address and balance so a person can send more.
+- **Counted as ours.** At start the container writes every swarm address (`swarm addresses`) into
+  the gateway's known-keys file, so `/v1/stats` reports the swarm's activity under "ours", apart
+  from everyone else's.
+- **Devnet only.** The swarm refuses to start unless the RPC's genesis hash is devnet's and the
+  gateway reports `cluster: devnet`. The container starts it only when `SWARM_SEED` is set; setting
+  `SWARM_ENABLE=0` (or removing the seed) and restarting turns it off.
+
+```sh
+cd web
+npm run swarm -- addresses              # SWARM_SEED in the environment; prints public addresses only
+npm run swarm -- setup --dry-run        # what setup would do (wallets, mandates, funding)
+npm run swarm -- run --dry-run          # decide and build orders through the gateway; send nothing
+npm run swarm -- status --json          # balances, mandates, last trades
+```
+
 ## Solana features used
 
 | Feature | Where |

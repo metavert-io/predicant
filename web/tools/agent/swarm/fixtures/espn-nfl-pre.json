@@ -1,0 +1,102 @@
+{
+ "header": {
+  "id": "401873108",
+  "competitions": [
+   {
+    "date": "2026-12-08T01:15Z",
+    "status": {
+     "type": {
+      "id": "1",
+      "name": "STATUS_SCHEDULED",
+      "state": "pre",
+      "completed": false,
+      "description": "Scheduled",
+      "detail": "Mon, December 7th at 8:15 PM EST",
+      "shortDetail": "12/7 - 8:15 PM EST"
+     }
+    },
+    "competitors": [
+     {
+      "homeAway": "home",
+      "winner": null,
+      "team": {
+       "id": "26",
+       "abbreviation": "SEA",
+       "displayName": "Seattle Seahawks"
+      },
+      "record": [
+       {
+        "type": "total",
+        "summary": "6-5",
+        "displayValue": "6-5"
+       },
+       {
+        "type": "home",
+        "summary": "4-2",
+        "displayValue": "4-2"
+       },
+       {
+        "type": "vsconf",
+        "summary": "2-4",
+        "displayValue": "2-4"
+       }
+      ]
+     },
+     {
+      "homeAway": "away",
+      "winner": null,
+      "team": {
+       "id": "6",
+       "abbreviation": "DAL",
+       "displayName": "Dallas Cowboys"
+      },
+      "record": [
+       {
+        "type": "total",
+        "summary": "5-7",
+        "displayValue": "5-7"
+       },
+       {
+        "type": "road",
+        "summary": "3-2",
+        "displayValue": "3-2"
+       },
+       {
+        "type": "vsconf",
+        "summary": "2-6",
+        "displayValue": "2-6"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "pickcenter": [
+  {
+   "provider": {
+    "name": "DraftKings"
+   },
+   "awayTeamOdds": {
+    "moneyLine": 240,
+    "teamId": "6"
+   },
+   "homeTeamOdds": {
+    "moneyLine": -294,
+    "teamId": "26"
+   }
+  }
+ ],
+ "predictor": {
+  "header": "Matchup Predictor",
+  "homeTeam": {
+   "id": "26",
+   "gameProjection": "58.1"
+  },
+  "awayTeam": {
+   "id": "6",
+   "gameProjection": "41.6"
+  }
+ },
+ "winprobability": []
+}

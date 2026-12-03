@@ -15,7 +15,9 @@
     "typecheck": "tsc -b",
     "agent": "tsx tools/agent/cli.ts",
     "agent-key": "tsx tools/agent/cli.ts key",
-    "agent-trade": "tsx tools/agent/cli.ts trade"
+    "agent-trade": "tsx tools/agent/cli.ts trade",
+    "swarm": "tsx tools/agent/swarm/cli.ts",
+    "build:swarm": "esbuild tools/agent/swarm/cli.ts --bundle --platform=node --target=node22 --format=cjs --log-override:empty-import-meta=silent --outfile=dist-swarm/swarm.cjs"
   },
   "dependencies": {
     "@anchor-lang/core": "1.2.2",
@@ -45,6 +47,7 @@
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.7",
     "@vitejs/plugin-react": "5.2.0",
+    "esbuild": "0.28.2",
     "litesvm": "1.6.2",
     "tailwindcss": "4.3.5",
     "tsx": "4.23.15",
