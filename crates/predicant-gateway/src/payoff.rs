@@ -57,13 +57,22 @@ fn listed(m: &Market) -> Option<(&[[u8; 20]], bool)> {
 /// Every witness's payoff, keyed by its 0x address, from the cached markets,
 /// vault balances and indexed events. Addresses with no record are absent.
 pub fn compute(markets: &HashMap<Pubkey, Market>, vaults: &HashMap<Pubkey, u64>, events: &[Indexed]) -> HashMap<[u8; 20], Payoff> {
+    // A payment from a market the cache can't read (older devnet accounts in a
+    // retired layout) counts in the collateral every cached market uses, when
+    // they all use one; otherwise it stays under an unknown mint.
+    let mut mints = markets.values().map(|m| (m.collateral_mint, m.collateral_decimals));
+    let only = mints.next().filter(|first| mints.all(|m| m == *first));
     let mut out: HashMap<[u8; 20], Payoff> = HashMap::new();
     for e in events {
         match &e.event {
             Event::WitnessPaid(x) => {
                 let p = out.entry(x.address).or_default();
                 let m = markets.get(&x.market);
-                let slot = p.earned.entry(m.map(|m| m.collateral_mint)).or_insert(Amount { decimals: m.map(|m| m.collateral_decimals).unwrap_or(0), amount: 0 });
+                let (mint, decimals) = match m {
+                    Some(m) => (Some(m.collateral_mint), m.collateral_decimals),
+                    None => only.map_or((None, 0), |(k, d)| (Some(k), d)),
+                };
+                let slot = p.earned.entry(mint).or_insert(Amount { decimals, amount: 0 });
                 slot.amount = slot.amount.saturating_add(x.amount);
                 p.paid_readings += 1;
                 if (1..=4).contains(&x.result) {
@@ -202,7 +211,7 @@ mod tests {
             ev(5, Some(500), paid(settled, 1, web_result::HOLDS, 250_000)),
             ev(6, Some(600), paid(settled, 4, web_result::FETCH_FAILED, 250_000)),
             ev(7, None, paid(open_web, 1, web_result::DOES_NOT_HOLD, 250_000)),
-            // A market the cache no longer has: still counted, under an unknown mint.
+            // A market the cache can't read: counted in the one collateral every cached market uses.
             ev(8, Some(800), paid(pk(13), 1, web_result::HOLDS, 100_000)),
         ];
         let all = compute(&markets, &vaults, &events);
@@ -211,8 +220,8 @@ mod tests {
         assert_eq!(w1.paid_readings, 3);
         assert_eq!(w1.markets_paid.len(), 3);
         assert_eq!(w1.by_result, [2, 1, 0, 0]);
-        assert_eq!(w1.earned[&Some(usdc)], Amount { decimals: 6, amount: 500_000 });
-        assert_eq!(w1.earned[&None].amount, 100_000);
+        assert_eq!(w1.earned[&Some(usdc)], Amount { decimals: 6, amount: 600_000 });
+        assert!(!w1.earned.contains_key(&None));
         assert_eq!((w1.first_paid_ts, w1.last_paid_ts), (Some(500), Some(800)), "an event with no block time doesn't move them");
         assert_eq!(w1.registered_ts, Some(100));
         // Backs the open web market and the open price market, not the settled one.
@@ -225,8 +234,12 @@ mod tests {
         assert_eq!(w4.by_result, [0, 0, 0, 1]);
 
         let v = payoff_json(Some(w1));
-        assert_eq!(v["earned"][0], json!({"mint": usdc.to_string(), "decimals": 6, "amount": 500_000}));
-        assert_eq!(v["earned"][1]["mint"], Value::Null);
+        assert_eq!(v["earned"], json!([{"mint": usdc.to_string(), "decimals": 6, "amount": 600_000}]));
+
+        // With two collaterals in the cache, an unreadable market's payment stays under an unknown mint.
+        markets.insert(pk(14), market(true, ws.clone(), pk(78)));
+        let mixed = compute(&markets, &vaults, &events);
+        assert_eq!(mixed[&[1; 20]].earned[&None].amount, 100_000);
         assert_eq!(v["paid_readings"], 3);
         assert_eq!(v["paid_by_result"]["does_not_hold"], 1);
         assert_eq!(v["backing"]["markets"], 2);
