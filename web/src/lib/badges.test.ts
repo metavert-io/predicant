@@ -15,6 +15,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import { Buffer } from "buffer";
+import type { BadgeItem } from "./badges";
 import { describe, expect, it } from "vitest";
 import idl from "../idl/predicant_badges.json";
 import {
@@ -26,6 +27,8 @@ import {
   BADGES_PROGRAM,
   CATALOG,
   checkClaimTx,
+  closestBadge,
+  rewardsOrder,
   CLAIM_ATTESTED,
   CLAIM_ONCHAIN,
   demoBadges,
@@ -202,5 +205,31 @@ describe("demo badges", () => {
     expect(askText({ ...regular, tier: "silver" })).toBe("Have 50 orders filled.");
     expect(askText(v.badges.find((b) => b.slug === "high-roller" && b.tier === "gold")!)).toBe("Trade $10,000 in filled orders.");
     expect(askText(v.badges.find((b) => b.slug === "keeper")!)).toBe("Clear a batch of orders.");
+  });
+});
+
+describe("closest badge and the Rewards order", () => {
+  const item = (slug: string, state: BadgeItem["state"], current: number, target: number): BadgeItem =>
+    ({ id: 0, slug, name: slug, tier: null, proof: "attested", description: "", image: "", metadata: "", progress: { current, target, unit: "", text: `${current} / ${target}` }, eligible: false, state, mint: "", token_account: "", receipt: "", evidence: [] }) as BadgeItem;
+  const badges = [
+    item("none-yet", "locked", 0, 10),
+    item("burned", "burned", 1, 1),
+    item("half", "locked", 5, 10),
+    item("held", "owned", 1, 1),
+    item("most", "locked", 82, 100),
+    item("ready", "claimable", 1, 1),
+    item("most-too", "locked", 41, 50),
+  ];
+
+  it("picks the locked badge furthest along, ties going to the one with less left", () => {
+    expect(closestBadge({ badges })?.badge.slug).toBe("most-too");
+    expect(closestBadge({ badges })?.share).toBe(0.82);
+    expect(closestBadge({ badges: [item("none", "locked", 0, 5), item("held", "owned", 1, 1)] })).toBeNull();
+    expect(closestBadge({ badges, chainOnly: true })).toBeNull();
+    expect(closestBadge(null)).toBeNull();
+  });
+
+  it("orders earned, then closest to unlocking, then everything else", () => {
+    expect(rewardsOrder(badges).map((b) => b.slug)).toEqual(["ready", "held", "most", "most-too", "half", "none-yet", "burned"]);
   });
 });

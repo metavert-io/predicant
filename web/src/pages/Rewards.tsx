@@ -3,13 +3,11 @@ import { useState } from "react";
 import { ErrorNote, Skeleton } from "../components/bits";
 import { useDialog } from "../components/Dialog";
 import { FinalityTimer } from "../components/tx";
-import { allSlots, askText, BadgeItem, displayName, stem } from "../lib/badges";
+import { allSlots, askText, BadgeItem, displayName, rewardsOrder, stem } from "../lib/badges";
 import { config, explorerUrl } from "../lib/config";
 import type { SendProgress } from "../lib/send";
 import { useBadges } from "../lib/useBadges";
 import { useActor } from "../lib/wallet";
-
-const ORDER = { claimable: 0, owned: 1, locked: 2, burned: 3 } as const;
 
 /** Public files are served next to the app (relative paths, so any host or IPFS path works). */
 const asset = (p: string) => p.replace(/^\//, "");
@@ -113,7 +111,7 @@ export function RewardsPage() {
     }
   };
 
-  const items = view ? [...view.badges].sort((a, b) => ORDER[a.state] - ORDER[b.state]) : [];
+  const items = view ? rewardsOrder(view.badges) : [];
   const chainOnly = !!view?.chainOnly;
 
   return (
