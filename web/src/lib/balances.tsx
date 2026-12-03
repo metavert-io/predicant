@@ -22,9 +22,13 @@ export interface Balances {
   pnl: PnlView | null;
   /** Read again now (after a faucet claim or a trade). */
   reload(): void;
+  /** A trade is on its way: the numbers above are about to change. */
+  updating: boolean;
+  /** Mark a trade (by id) as on its way or arrived; balances are read again when the last one arrives. */
+  hold(id: string, active: boolean): void;
 }
 
-const Ctx = createContext<Balances>({ sol: null, cash: null, pnl: null, reload: () => undefined });
+const Ctx = createContext<Balances>({ sol: null, cash: null, pnl: null, reload: () => undefined, updating: false, hold: () => undefined });
 
 const EVERY_MS = 15_000;
 
@@ -84,9 +88,45 @@ export function BalancesProvider({ children }: { children: ReactNode }) {
     setTimeout(() => void load(), 6_000);
   }, [load]);
 
+  // Trades on their way. When the last one arrives the balances are read once
+  // more, and "updating" stays on until that read lands: no extra polling.
+  const [holds, setHolds] = useState<ReadonlySet<string>>(() => new Set());
+  const [rereading, setRereading] = useState(false);
+  const hold = useCallback((id: string, active: boolean) => {
+    setHolds((h) => {
+      if (h.has(id) === active) return h;
+      const n = new Set(h);
+      if (active) n.add(id);
+      else n.delete(id);
+      return n;
+    });
+  }, []);
+  const hadHolds = useRef(false);
+  useEffect(() => {
+    if (holds.size > 0) {
+      hadHolds.current = true;
+      return;
+    }
+    if (!hadHolds.current) return;
+    hadHolds.current = false;
+    let live = true;
+    setRereading(true);
+    void load().finally(() => {
+      if (live) setRereading(false);
+    });
+    return () => {
+      live = false;
+      setRereading(false);
+    };
+  }, [holds, load]);
+  const updating = holds.size > 0 || rereading;
+
   const value = useMemo<Balances>(
-    () => (state.owner === owner && owner ? { sol: state.sol, cash: state.cash, pnl: state.pnl, reload } : { sol: null, cash: null, pnl: null, reload }),
-    [state, owner, reload],
+    () =>
+      state.owner === owner && owner
+        ? { sol: state.sol, cash: state.cash, pnl: state.pnl, reload, updating, hold }
+        : { sol: null, cash: null, pnl: null, reload, updating: false, hold },
+    [state, owner, reload, updating, hold],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

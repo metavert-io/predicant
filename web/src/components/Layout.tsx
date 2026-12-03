@@ -1,4 +1,4 @@
-import { Drop, Gift, List, SignOut, TrendDown, TrendUp, Wallet, X } from "@phosphor-icons/react";
+import { CircleNotch, Drop, Gift, List, SignOut, TrendDown, TrendUp, Wallet, X } from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { config, explorerUrl } from "../lib/config";
@@ -108,7 +108,7 @@ function ClusterPill({ className = "" }: { className?: string }) {
 /** The connected wallet's SOL and pUSDC, each a link to the faucet page. */
 function BalancesLine({ className = "" }: { className?: string }) {
   const actor = useActor();
-  const { sol: lamports, cash } = useBalances();
+  const { sol: lamports, cash, updating } = useBalances();
   if (!actor.address) return null;
   const item = (value: string, unit: string, empty: boolean) => {
     const body = (
@@ -134,6 +134,12 @@ function BalancesLine({ className = "" }: { className?: string }) {
         ·
       </span>
       {item(cash === null ? "…" : usd(cash), CASH, cash === 0)}
+      {updating && (
+        <span className="inline-flex items-center gap-1 text-muted" role="status" title="A trade is on its way; these numbers update when it lands.">
+          <CircleNotch size={11} className="animate-spin" aria-hidden />
+          <span className="sr-only">Updating after your trade</span>
+        </span>
+      )}
     </div>
   );
 }

@@ -1,4 +1,3 @@
-import { CheckCircle, Receipt } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
 import { MAX_ORDER_SHARES, maxBuyLimit, minShares, quote, sharesForBudget } from "../lib/clearing";
 import { marketTradingEnd } from "../lib/constants";
@@ -49,7 +48,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
   const [slip, setSlip] = useState(DEFAULT_SLIPPAGE);
   const now = useClock();
   const [placed, setPlaced] = useState<Placed | null>(null);
-  const { run, progress, busy, actor, reset } = useTx();
+  const { run, progress, busy, actor } = useTx();
 
   const effBy = action === "sell" ? "shares" : by;
   const amount = parseAmount(text, m.collateral_decimals);
@@ -113,6 +112,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
       actor.connect();
       return;
     }
+    setPlaced(null);
     const res = await run({
       type: "order",
       owner: actor.address,
@@ -131,16 +131,6 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
     }
   }
 
-  // The receipt: find our order in its batch once the batch has cleared.
-  const receipt = useMemo(() => {
-    if (!placed) return null;
-    const b = batches.find((x) => x.id === placed.batchId);
-    if (!b) return { state: "waiting" as const };
-    const mine = [...b.orders].reverse().find((o) => o.owner === placed.owner && o.shares === placed.shares && o.side === placed.side);
-    if (b.status !== "cleared" || !mine) return { state: "waiting" as const, batch: b };
-    const sameSide = b.orders.filter((o) => o.side === mine.side && o.state !== "excluded").length;
-    return { state: mine.state === "excluded" ? ("excluded" as const) : ("filled" as const), batch: b, order: mine, sameSide };
-  }, [placed, batches]);
 
   // After close the settlement panel takes this place.
   if (closed) return null;
@@ -339,42 +329,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
 
       {progress && (
         <div className="mt-4">
-          <FinalityTimer progress={progress} />
-        </div>
-      )}
-
-      {placed && receipt && (
-        <div className="card mt-4 p-4" style={{ background: "#12100d" }} aria-live="polite">
-          {receipt.state === "waiting" ? (
-            <p className="flex items-center gap-2 text-[15px] text-soft">
-              <Receipt size={18} aria-hidden /> In batch #{placed.batchId}. Waiting for it to close and clear…
-            </p>
-          ) : receipt.state === "excluded" ? (
-            <p className="text-[15px]">
-              Batch #{placed.batchId} cleared at a price past your limit, so your order was left out. Everything you put in comes back to you.
-            </p>
-          ) : (
-            <div>
-              <p className="flex items-center gap-2 text-[16px]">
-                <CheckCircle size={18} weight="fill" style={{ color: "var(--yes)" }} aria-hidden /> Filled in batch #{placed.batchId}
-              </p>
-              <p className="mt-2 text-[15px] text-soft">
-                You paid <span className="num text-ink">{cents(receipt.order!.amount / receipt.order!.shares)}</span> a share, the same as{" "}
-                {receipt.sameSide! > 1 ? `all ${receipt.sameSide} ${receipt.order!.side.toUpperCase()} orders` : "anyone else on your side"} in this batch.
-                {receipt.order!.state === "claimed" ? " Your shares are in your wallet." : " A keeper delivers your shares in a moment; you can also claim them yourself below."}
-              </p>
-            </div>
-          )}
-          <button
-            type="button"
-            className="link mt-3 text-[14px]"
-            onClick={() => {
-              setPlaced(null);
-              reset();
-            }}
-          >
-            Start a new order
-          </button>
+          <FinalityTimer progress={progress} compact={!!placed} />
         </div>
       )}
     </div>

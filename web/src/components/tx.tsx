@@ -73,11 +73,38 @@ function useNow(active: boolean) {
  * Measured times for the last transaction: processed, confirmed, finalized,
  * each from the moment the signed transaction reached the RPC.
  */
-export function FinalityTimer({ progress }: { progress: SendProgress }) {
+export function FinalityTimer({ progress, compact = false }: { progress: SendProgress; compact?: boolean }) {
   const t = progress.timings[progress.timings.length - 1];
   const waiting = !!t && t.finalizedMs === undefined && !t.error && progress.phase !== "error";
   const now = useNow(waiting);
   const elapsed = t ? now - t.sentAt : 0;
+
+  // One line, once the order is in and the trade's own progress is shown below.
+  if (compact && t && !t.error && progress.phase !== "error") {
+    const part = (name: string, at: number | undefined) =>
+      at !== undefined ? (
+        <span>
+          {name} <span className="num text-ink">{ms(at)}</span>
+        </span>
+      ) : (
+        <span className="inline-flex items-center gap-1">
+          {name} <CircleNotch size={12} className="animate-spin" aria-hidden />
+        </span>
+      );
+    return (
+      <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[13px] text-muted" aria-live="polite">
+        {part("Confirmed", t.confirmedMs)}
+        <span aria-hidden>·</span>
+        {part("Finalized", t.finalizedMs)}
+        {progress.simulated && <span>(simulated)</span>}
+        {t.signature !== "demo" && (
+          <a className="link inline-flex items-center gap-1" href={explorerUrl("tx", t.signature)} target="_blank" rel="noreferrer">
+            Explorer <ArrowSquareOut size={12} aria-hidden />
+          </a>
+        )}
+      </p>
+    );
+  }
   const steps: Array<[string, number | undefined, string]> = [
     ["Processed", t?.processedMs, "A leader included it in a block"],
     ["Confirmed", t?.confirmedMs, "A supermajority of stake voted for that block"],
