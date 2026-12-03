@@ -10,6 +10,7 @@ import { AgentsPage } from "./pages/Agents";
 import { CreatePage } from "./pages/Create";
 import { DisclaimerPage } from "./pages/Disclaimer";
 import { FaucetPage } from "./pages/Faucet";
+import { HealthPage } from "./pages/Health";
 import { MarketPage } from "./pages/Market";
 import { MarketsPage } from "./pages/Markets";
 import { LivePage } from "./pages/Live";
@@ -77,6 +78,7 @@ const router = createHashRouter([
       { path: "/whitepaper", element: <WhitepaperPage /> },
       { path: "/disclaimer", element: <DisclaimerPage /> },
       { path: "/faucet", element: <FaucetPage /> },
+      { path: "/health", element: <HealthPage /> },
       { path: "*", element: <NotFound /> },
     ],
   },

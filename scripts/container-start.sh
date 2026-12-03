@@ -52,6 +52,15 @@ as() {
   exec setpriv --reuid="$u" --regid="$u" --init-groups --no-new-privs --inh-caps=-all --bounding-set=-all \
     env -i PATH="$PATH" HOME="/home/$u" "$@"
 }
+# Health reports: each part writes its own <name>.json here every minute (RPC calls by
+# method, last finished pass, last error) and the gateway reads them for
+# /v1/health/detail. Sticky and world-writable like /tmp: a part can add its own file
+# but can't replace or remove another's.
+PREDICANT_HEALTH_DIR="${PREDICANT_HEALTH_DIR:-/run/predicant-health}"
+mkdir -p "$PREDICANT_HEALTH_DIR"
+chmod 1777 "$PREDICANT_HEALTH_DIR"
+export PREDICANT_HEALTH_DIR
+
 forever() { # restart a part if it exits
   while true; do ( "$@" ) || true; sleep 5; done
 }
@@ -61,8 +70,8 @@ forever() { # restart a part if it exits
 if [ -n "$MM_JSON" ] && [ "${RUN_MM:-1}" = "1" ]; then
   MD="$(home_of mm)"
   MM="$(write_key mm "$MD" mm "$MM_JSON")"
-  forever as mm PREDICANT_RPC PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_MM_CREATORS -- \
-    predicant --keypair "$MM" mm --interval-ms "${MM_INTERVAL_MS:-6000}" &
+  forever as mm PREDICANT_RPC PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_MM_CREATORS PREDICANT_HEALTH_DIR -- \
+    predicant --keypair "$MM" mm --interval-ms "${MM_INTERVAL_MS:-30000}" &
 fi
 MM_JSON=
 
@@ -113,8 +122,8 @@ WK=
 if [ -n "$KEEPER_JSON" ]; then
   KD="$(home_of keeper)"
   KEEPER="$(write_key keeper "$KD" keeper "$KEEPER_JSON")"
-  forever as keeper PREDICANT_RPC PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_KEEPER_SPONSORS -- \
-    predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-1500}" &
+  forever as keeper PREDICANT_RPC PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_KEEPER_SPONSORS PREDICANT_HEALTH_DIR -- \
+    predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-3000}" &
 fi
 KEEPER_JSON=
 
@@ -141,7 +150,7 @@ if [ -n "$SW" ] && [ "${SWARM_ENABLE:-1}" != "0" ]; then
     SWARM_SEED="$SW"
     SWARM_GATEWAY_URL="${SWARM_GATEWAY_URL:-http://127.0.0.1:$GW_PORT}"
     SWARM_STATE_FILE="${SWARM_STATE_FILE:-$SD/swarm-state.json}"
-    forever as swarm SWARM_SEED SWARM_GATEWAY_URL SWARM_STATE_FILE SWARM_RPC_URL SWARM_ENABLE PREDICANT_RPC -- \
+    forever as swarm SWARM_SEED SWARM_GATEWAY_URL SWARM_STATE_FILE SWARM_RPC_URL SWARM_ENABLE PREDICANT_RPC PREDICANT_HEALTH_DIR -- \
       node --no-deprecation /app/swarm.cjs run &
     unset SWARM_SEED
   else

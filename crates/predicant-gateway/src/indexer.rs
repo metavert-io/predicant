@@ -3,7 +3,6 @@
 //! what this derives from the chain; `reindex` rebuilds it from scratch.
 
 use std::collections::HashMap;
-use std::str::FromStr;
 use std::time::Duration;
 
 use anchor_lang::prelude::Pubkey;
@@ -16,46 +15,46 @@ use serde_json::json;
 use crate::state::{Fill, Point, Shared};
 use crate::trades::{self, Trade};
 
-const CLOCK: &str = "SysvarC1ock11111111111111111111111111111111";
-
-pub async fn chain_clock(state: &Shared) -> anyhow::Result<(u64, i64)> {
-    let a = state
-        .rpc
-        .account(&Pubkey::from_str(CLOCK).unwrap())
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("no clock"))?;
-    Ok((
-        u64::from_le_bytes(a.data[0..8].try_into().unwrap()),
-        i64::from_le_bytes(a.data[32..40].try_into().unwrap()),
-    ))
-}
-
 /// One refresh of accounts. Broadcasts a `market` message for every market whose view changed.
 pub async fn refresh_accounts(state: &Shared) -> anyhow::Result<()> {
-    let (slot, ts) = chain_clock(state).await?;
-    let markets = client::markets(&state.rpc).await?;
-    let all_batches = state
-        .rpc
-        .program_accounts(&PROGRAM_ID, &[(0, predicant_sdk::batch_discriminator().to_vec())])
-        .await?;
-    let mut batches: HashMap<Pubkey, Vec<(Pubkey, predicant_sdk::Batch)>> = HashMap::new();
-    for (k, a) in all_batches {
-        if let Some(b) = predicant_sdk::decode_batch(&a.data) {
-            batches.entry(b.market).or_default().push((k, b));
-        }
-    }
-    for v in batches.values_mut() {
-        v.sort_by_key(|(_, b)| b.id);
-    }
-    let vault_keys: Vec<Pubkey> = markets.iter().map(|(k, _)| pda::vault(k)).collect();
+    refresh(state, false).await
+}
+
+/// One pass of the indexer in two RPC calls: every program account in one scan,
+/// then the clock, the vault balances and (with `registry`) the SOL price in one
+/// read. Paid RPC plans bill per call; this used to take four to seven.
+pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
+    let snap = client::snapshot(&state.rpc).await?;
+    let vault_keys: Vec<Pubkey> = snap.markets.iter().map(|(k, _)| pda::vault(k)).collect();
+    let mut keys = vault_keys.clone();
+    let feed = if registry { client::sol_feed_account() } else { None };
+    keys.extend(feed);
+    // The operators' wallets ride along in the same read (for the health page).
+    let watched = if registry { crate::health::watched_wallets(state) } else { vec![] };
+    let wallets_at = keys.len();
+    keys.extend(watched.iter().map(|(_, k, _)| *k));
+    let ((slot, ts), got) = client::clock_and(&state.rpc, &keys).await?;
     let mut vaults = HashMap::new();
-    for chunk in vault_keys.chunks(100) {
-        let accs = state.rpc.multiple_accounts(chunk).await?;
-        for (k, a) in chunk.iter().zip(accs) {
-            let bal = a.filter(|a| a.data.len() >= 72).map(|a| u64::from_le_bytes(a.data[64..72].try_into().unwrap()));
-            vaults.insert(*k, bal.unwrap_or(0));
-        }
+    for (k, a) in vault_keys.iter().zip(got.iter()) {
+        let bal = a.as_ref().filter(|a| a.data.len() >= 72).map(|a| u64::from_le_bytes(a.data[64..72].try_into().unwrap()));
+        vaults.insert(*k, bal.unwrap_or(0));
     }
+    if registry {
+        let sol_price = got.get(vault_keys.len()).cloned().flatten().and_then(|a| client::sol_price_from(&a.data));
+        registry_from(state, &snap, sol_price).await;
+        let wallets = watched
+            .iter()
+            .enumerate()
+            .map(|(i, (label, k, low))| crate::health::Wallet {
+                label: label.clone(),
+                address: k.to_string(),
+                lamports: got.get(wallets_at + i).map(|a| a.as_ref().map(|a| a.lamports).unwrap_or(0)),
+                low_lamports: *low,
+            })
+            .collect();
+        state.cache.write().await.wallets = wallets;
+    }
+    let client::Snapshot { markets, batches, .. } = snap;
 
     // A market changed when anything in its public view changed (ignoring the slot).
     let mut changed = vec![];
@@ -358,32 +357,28 @@ pub async fn load_from_mongo(state: &Shared) -> anyhow::Result<usize> {
 }
 
 /// Witness registry, evidence records, source records and the SOL price
-/// (for warnings and /v1/stats). Cheap enough to run every ~30 s.
+/// (for warnings and /v1/stats), on their own (at start; the indexer's passes
+/// refresh them from their own scan).
 pub async fn refresh_registry(state: &Shared) -> anyhow::Result<()> {
+    let snap = client::snapshot(&state.rpc).await?;
+    let sol_price = client::sol_price(&state.rpc).await;
+    registry_from(state, &snap, sol_price).await;
+    Ok(())
+}
+
+async fn registry_from(state: &Shared, snap: &client::Snapshot, sol_price: Option<f64>) {
     use anchor_lang::{AccountDeserialize, Discriminator};
     use predicant_sdk::{WebProofRecord, WebSource, Witness};
-    let witnesses: Vec<Witness> = state
-        .rpc
-        .program_accounts(&PROGRAM_ID, &[(0, Witness::DISCRIMINATOR.to_vec())])
-        .await?
-        .into_iter()
-        .filter_map(|(_, a)| predicant_sdk::decode_witness(&a.data))
-        .collect();
-    let web_records: Vec<(Pubkey, WebProofRecord)> = state
-        .rpc
-        .program_accounts(&PROGRAM_ID, &[(0, WebProofRecord::DISCRIMINATOR.to_vec())])
-        .await?
-        .into_iter()
+    let witnesses: Vec<Witness> =
+        snap.with_discriminator(Witness::DISCRIMINATOR).filter_map(|(_, a)| predicant_sdk::decode_witness(&a.data)).collect();
+    let web_records: Vec<(Pubkey, WebProofRecord)> = snap
+        .with_discriminator(WebProofRecord::DISCRIMINATOR)
         .filter_map(|(_, a)| predicant_sdk::decode_web_proof(&a.data).map(|r| (r.market, r)))
         .collect();
-    let sources: Vec<WebSource> = state
-        .rpc
-        .program_accounts(&PROGRAM_ID, &[(0, WebSource::DISCRIMINATOR.to_vec())])
-        .await?
-        .into_iter()
+    let sources: Vec<WebSource> = snap
+        .with_discriminator(WebSource::DISCRIMINATOR)
         .filter_map(|(_, a)| WebSource::try_deserialize(&mut a.data.as_slice()).ok())
         .collect();
-    let sol_price = client::sol_price(&state.rpc).await;
     let mut c = state.cache.write().await;
     c.witnesses = witnesses;
     c.web_records = web_records;
@@ -392,24 +387,25 @@ pub async fn refresh_registry(state: &Shared) -> anyhow::Result<()> {
         c.sol_price = sol_price;
     }
     c.registry_loaded = true;
-    Ok(())
 }
 
 pub async fn run(state: Shared) {
     let mut tick = 0u64;
     loop {
-        if tick % 25 == 0 {
-            if let Err(e) = refresh_registry(&state).await {
-                tracing::warn!("registry refresh failed: {e:#}");
-            }
+        let registry = tick % 25 == 0;
+        if registry {
             // Tags; until the program is known to take them, re-read its code every ~10 minutes.
             let check = tick % 500 == 0 && state.cache.read().await.tags_supported != Some(true);
             if let Err(e) = crate::tags::refresh(&state, check).await {
                 tracing::warn!("tags refresh failed: {e:#}");
             }
         }
-        if let Err(e) = refresh_accounts(&state).await {
-            tracing::warn!("account refresh failed: {e:#}");
+        match refresh(&state, registry).await {
+            Ok(()) => predicant_sdk::health::pass_ok(),
+            Err(e) => {
+                tracing::warn!("account refresh failed: {e:#}");
+                predicant_sdk::health::pass_failed(&format!("{e:#}"));
+            }
         }
         if tick % 2 == 0 {
             if let Err(e) = ingest_transactions(&state, false).await {
@@ -417,6 +413,9 @@ pub async fn run(state: Shared) {
             }
         }
         tick += 1;
-        tokio::time::sleep(Duration::from_millis(1200)).await;
+        // A pass costs two RPC calls (plus the history read every other pass);
+        // every 3 s keeps the site within a few seconds of the chain at about
+        // 60k calls a day.
+        tokio::time::sleep(Duration::from_millis(3000)).await;
     }
 }

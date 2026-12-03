@@ -16,6 +16,7 @@ pub mod pda;
 pub mod quote;
 pub mod readings;
 pub mod render;
+pub mod health;
 pub mod rpc;
 pub mod tx;
 pub mod view;

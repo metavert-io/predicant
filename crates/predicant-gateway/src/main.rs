@@ -9,6 +9,7 @@ mod api;
 mod badges;
 mod explainer;
 mod faucet;
+mod health;
 mod headers;
 mod indexer;
 mod integrity;
@@ -170,6 +171,7 @@ async fn main() -> anyhow::Result<()> {
 
             let mut app = Router::new()
                 .route("/v1/health", get(api::health))
+                .route("/v1/health/detail", get(health::detail))
                 .route("/v1/markets", get(api::list_markets))
                 .route("/v1/markets/{address}", get(api::get_market))
                 .route("/v1/markets/{address}/history", get(api::history))
