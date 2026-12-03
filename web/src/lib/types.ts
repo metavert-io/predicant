@@ -252,6 +252,8 @@ export interface MarketView {
   /** The rule as a deterministic listing of exactly what code checks (view::rule_symbolic). */
   rule_symbolic?: string;
   close_ts: number;
+  /** The last moment an order is accepted (program: Market::trading_end); absent from older gateways. */
+  trading_end?: number;
   created_ts: number;
   status: MarketStatus;
   outcome: Outcome;

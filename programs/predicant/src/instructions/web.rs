@@ -1,15 +1,28 @@
-//! Web-proof markets: witness evidence for an outcome, same-moment challenges
-//! and witness pay. No discretionary adjudication: outcomes follow from
-//! signatures by the witnesses listed when the market was created, under a
-//! declared fault tolerance.
+//! Web-proof markets: witness evidence for an outcome, challenges and
+//! witness pay. No discretionary adjudication: outcomes follow from signatures
+//! by the witnesses listed when the market was created, under a declared
+//! fault tolerance.
 //!
 //! Thresholds (BFT-style): a market lists n witnesses and tolerates f faulty
 //! ones, with n ≥ 3f + 1. A claim needs n − f signatures of one result; a
-//! challenge needs f + 1 signatures of the opposite result from the same
-//! minute, and settles the market INVALID. With at most f faulty witnesses, a
-//! false claim can't gather n − f signatures, faulty witnesses alone can't
-//! veto (f + 1 dissenters include an honest one), and they can't block a
-//! claim by staying silent (n − f honest witnesses remain).
+//! challenge needs f + 1 signatures of the opposite result and settles the
+//! market INVALID. With at most f faulty witnesses, a false claim can't gather
+//! n − f signatures, faulty witnesses alone can't veto (f + 1 dissenters
+//! include an honest one), and they can't block a claim by staying silent
+//! (n − f honest witnesses remain).
+//!
+//! Which readings can challenge a claim depends on the question:
+//! - Final result: the page's final answer doesn't change, so f + 1 opposite
+//!   readings of any listed source from around the claim (a minute either
+//!   side of its readings, through a minute after it was posted) put it in
+//!   doubt.
+//! - Before the deadline, NO: f + 1 readings that the condition held on any
+//!   listed source before close mean an honest witness saw it hold.
+//! - Before the deadline, YES: nothing. n − f readings already show the
+//!   condition held at that moment; a reading from another moment or another
+//!   source can't undo it (a condition can stop holding, and sources update at
+//!   different times). Requiring several sources is how a creator guards
+//!   against one source being wrong.
 
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
@@ -119,19 +132,46 @@ pub fn evidence_window(r: &WebRule, claim: u8, created_ts: i64, close_ts: i64, n
     }
 }
 
-/// When readings that contradict a posted claim may have been fetched: within
-/// a minute of the claim's readings (only at or after them for a
-/// before-deadline YES, and only before close), never before the market was
-/// created or before `observe_after`, and never in the future.
-pub fn challenge_window(r: &WebRule, claim: u8, claim_first: i64, claim_last: i64, created_ts: i64, close_ts: i64, now: i64) -> (i64, i64) {
-    let before_deadline_yes = r.mode == WebMode::BeforeDeadline && claim == web_result::HOLDS;
-    let before_claim = if before_deadline_yes { 0 } else { CONTRADICTION_WINDOW_SECS };
-    let lo = (claim_first - before_claim).max(created_ts).max(r.observe_after);
-    let mut hi = (claim_last + CONTRADICTION_WINDOW_SECS).min(now + CLOCK_SKEW_SECS);
-    if before_deadline_yes {
-        hi = hi.min(close_ts - 1);
-    }
-    (lo, hi)
+/// When readings that contradict a posted claim may have been fetched (see
+/// the module notes), or None when the claim can't be challenged: never
+/// before the market was created or before `observe_after`, and never in the
+/// future. `completed_ts` is when the claim was completed (0 = unknown).
+#[allow(clippy::too_many_arguments)]
+pub fn challenge_window(
+    r: &WebRule,
+    claim: u8,
+    claim_first: i64,
+    claim_last: i64,
+    completed_ts: i64,
+    created_ts: i64,
+    close_ts: i64,
+    now: i64,
+) -> Option<(i64, i64)> {
+    let (lo, hi) = match (r.mode, claim) {
+        (WebMode::BeforeDeadline, web_result::HOLDS) => return None,
+        // The condition held at some moment before close.
+        (WebMode::BeforeDeadline, _) => (i64::MIN, close_ts - 1),
+        // The same final answer, read around the claim; through a minute after
+        // it was posted, so posting old readings late can't shut out fresh ones.
+        _ => (claim_first - CONTRADICTION_WINDOW_SECS, claim_last.max(completed_ts) + CONTRADICTION_WINDOW_SECS),
+    };
+    Some((lo.max(created_ts).max(r.observe_after), hi.min(now + CLOCK_SKEW_SECS)))
+}
+
+/// Whether evidence from this market moves its sources' public records. Only
+/// panels that tolerate a faulty witness count, so nobody can build (or
+/// damage) a source's record with markets whose only witnesses they run.
+pub fn counts_for_record(r: &WebRule) -> bool {
+    fault_tolerance(r.witnesses.len(), r.threshold) >= 1
+}
+
+/// The fetch time a claim's readings support despite f faulty witnesses: the
+/// (f + 1)-th earliest. One faulty witness can't backdate it.
+pub fn supported_fetch_time(r: &WebRule, recorded: &[WitnessSighting]) -> i64 {
+    let mut t: Vec<i64> = recorded.iter().map(|w| w.sighting.fetched_at).collect();
+    t.sort_unstable();
+    let f = fault_tolerance(r.witnesses.len(), r.threshold);
+    t.get(f).or(t.last()).copied().unwrap_or(0)
 }
 
 fn statement_of(rule: &WebRule, s: &Sighting, result: u8) -> WebStatement {
@@ -253,10 +293,11 @@ pub fn observe_web<'info>(
     }
     let host = check_host(&rule, &host_hash_arg)?;
     let (fetched_min, fetched_max) = evidence_window(&rule, claim, created_ts, close_ts, now)?;
+    // Exactly n − f readings: enough to decide, and what the record has room for.
+    require!(sightings.len() == rule.threshold as usize, PredicantError::NotEnoughWitnesses);
     let recorded = verify_sightings(
         ctx.remaining_accounts, ctx.program_id, &rule, &sightings, claim, fetched_min, fetched_max, clock.slot,
     )?;
-    require!(recorded.len() >= rule.threshold as usize, PredicantError::NotEnoughWitnesses);
 
     let src = &mut ctx.accounts.source;
     if src.first_seen_slot == 0 {
@@ -265,13 +306,16 @@ pub fn observe_web<'info>(
         src.first_seen_slot = clock.slot;
     }
     src.last_seen_slot = clock.slot;
-    src.sightings[claim as usize] = src.sightings[claim as usize].saturating_add(recorded.len() as u64);
-    if claim == web_result::HOLDS {
-        src.proofs = src.proofs.saturating_add(1);
+    if counts_for_record(&rule) {
+        src.sightings[claim as usize] = src.sightings[claim as usize].saturating_add(recorded.len() as u64);
+        if claim == web_result::HOLDS {
+            src.proofs = src.proofs.saturating_add(1);
+        }
     }
 
     let latest = recorded.iter().map(|r| r.sighting.fetched_at).max().unwrap_or(now);
-    let earliest = recorded.iter().map(|r| r.sighting.fetched_at).min().unwrap_or(now);
+    // Orders at or after this are refunded (see clear_batch).
+    let cutoff = supported_fetch_time(&rule, &recorded).max(1);
     let r = &mut ctx.accounts.record;
     if first_post {
         r.market = market_key;
@@ -284,22 +328,27 @@ pub fn observe_web<'info>(
     r.evidence.push(SourceEvidence { source, sightings: recorded.clone() });
     let became_complete = r.evidence.len() >= rule.sources_needed as usize;
     r.complete = became_complete;
+    if became_complete {
+        r.completed_ts = now;
+    }
 
     let m = &mut ctx.accounts.market;
     if first_post {
         m.has_observation = true;
-        m.obs_first_fetched = earliest.max(1);
+        m.obs_first_fetched = cutoff;
         m.obs_value = if claim == web_result::HOLDS { 1 } else { 2 };
         m.obs_slot = clock.slot;
         m.obs_by = ctx.accounts.observer.key();
         m.status = status::OBSERVED;
         m.challenge_end_slot = u64::MAX;
     } else {
-        m.obs_first_fetched = m.obs_first_fetched.min(earliest.max(1));
+        m.obs_first_fetched = m.obs_first_fetched.min(cutoff);
     }
     m.obs_publish_time = m.obs_publish_time.max(latest);
     if became_complete {
-        m.challenge_end_slot = clock.slot + challenge_slots as u64;
+        // A before-deadline YES can't be challenged (see the module notes).
+        let unchallengeable = rule.mode == WebMode::BeforeDeadline && claim == web_result::HOLDS;
+        m.challenge_end_slot = if unchallengeable { clock.slot } else { clock.slot + challenge_slots as u64 };
     }
     emit!(WebProven {
         market: market_key,
@@ -320,20 +369,28 @@ pub fn observe_web<'info>(
 #[derive(Accounts)]
 #[instruction(host_hash: [u8; 32])]
 pub struct ContradictWeb<'info> {
+    #[account(mut)]
     pub challenger: Signer<'info>,
     #[account(mut)]
     pub market: Box<Account<'info, Market>>,
     #[account(mut, seeds = [WebProofRecord::SEED, market.key().as_ref()], bump = record.bump)]
     pub record: Box<Account<'info, WebProofRecord>>,
-    #[account(mut, seeds = [WebSource::SEED, host_hash.as_ref()], bump = source.bump)]
+    /// The challenged source's integrity record; created here if no market has
+    /// used this host yet.
+    #[account(
+        init_if_needed, payer = challenger, space = 8 + WebSource::INIT_SPACE,
+        seeds = [WebSource::SEED, host_hash.as_ref()], bump,
+    )]
     pub source: Box<Account<'info, WebSource>>,
+    pub system_program: Program<'info, System>,
     // remaining_accounts: the Witness account of each signer, in sighting order (writable)
 }
 
 /// Before the challenge window ends, show that f + 1 listed witnesses saw
-/// the opposite on any listed source (`source`) within a minute of the
-/// claim's readings. At least one of them is honest, so the sources (or the
-/// claim) are in doubt: the market will settle INVALID. Nothing is forfeited.
+/// the opposite on listed source `source` when the market's question says it
+/// matters (see `challenge_window`). At least one of them is honest, so the
+/// sources (or the claim) are in doubt: the market will settle INVALID.
+/// Nothing is forfeited.
 pub fn contradict_web<'info>(
     ctx: Context<'info, ContradictWeb<'info>>,
     host_hash_arg: [u8; 32],
@@ -342,24 +399,24 @@ pub fn contradict_web<'info>(
 ) -> Result<()> {
     let clock = Clock::get()?;
     let rule = web_rule(&ctx.accounts.market)?.with_source(source)?;
-    check_host(&rule, &host_hash_arg)?;
+    let host = check_host(&rule, &host_hash_arg)?;
     {
         let m = &ctx.accounts.market;
         require!(m.status == status::OBSERVED && m.has_observation, PredicantError::WrongPhase);
-        require!(clock.slot < m.challenge_end_slot, PredicantError::WrongPhase);
     }
     let rec = &ctx.accounts.record;
     require!(!rec.challenged, PredicantError::AlreadySettled);
-    // Before-deadline YES: readings from before the claim's first reading
-    // can't contradict it (the condition may simply have become true then),
-    // nor can readings from after close.
     let claim = rec.claim;
     let (first, last) = rec.fetched_span().unwrap_or((0, 0));
     let claimed_here = rec.evidence.iter().any(|e| e.source == source);
+    // Whether this claim can be challenged at all comes first, so a
+    // before-deadline YES says so rather than "window closed".
     let (lo, hi) = {
         let m = &ctx.accounts.market;
-        challenge_window(&rule, claim, first, last, m.created_ts, m.close_ts, clock.unix_timestamp)
+        challenge_window(&rule, claim, first, last, rec.completed_ts, m.created_ts, m.close_ts, clock.unix_timestamp)
+            .ok_or(PredicantError::NotChallengeable)?
     };
+    require!(clock.slot < ctx.accounts.market.challenge_end_slot, PredicantError::WrongPhase);
     let recorded = verify_sightings(
         ctx.remaining_accounts, ctx.program_id, &rule, &sightings, opposite(claim), lo, hi, clock.slot,
     )?;
@@ -375,9 +432,16 @@ pub fn contradict_web<'info>(
     r.challenge_source = source;
     r.challenge_sightings = recorded.clone();
     let s = &mut ctx.accounts.source;
-    s.disagreements = s.disagreements.saturating_add(1);
-    if claim == web_result::HOLDS && claimed_here {
-        s.proofs = s.proofs.saturating_sub(1);
+    if s.first_seen_slot == 0 {
+        s.host = host;
+        s.bump = ctx.bumps.source;
+        s.first_seen_slot = clock.slot;
+    }
+    if counts_for_record(&rule) {
+        s.disagreements = s.disagreements.saturating_add(1);
+        if claim == web_result::HOLDS && claimed_here {
+            s.proofs = s.proofs.saturating_sub(1);
+        }
     }
     s.last_seen_slot = clock.slot;
     let m = &mut ctx.accounts.market;
@@ -493,4 +557,78 @@ pub fn pay_witness(ctx: Context<PayWitness>, address: [u8; 20], result: u8, sigh
     )?;
     emit!(WitnessPaid { market: ctx.accounts.market.key(), address, result, amount });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(mode: WebMode, n: usize, k: u8, observe_after: i64) -> WebRule {
+        WebRule {
+            url: "https://example.com".into(),
+            check: WebCheck::TextContains { text: "W".into(), marker: "Final".into(), visible: true, case_insensitive: false },
+            sources: vec![],
+            sources_needed: 1,
+            witnesses: vec![[0u8; 20]; n],
+            threshold: k,
+            max_age: 300,
+            grace: 3_600,
+            mode,
+            observe_after,
+        }
+    }
+
+    fn at(t: i64) -> WitnessSighting {
+        WitnessSighting { address: [0; 20], sighting: Sighting { fetched_at: t, http_status: 200, content_sha256: [0; 32], extracted: String::new(), signature: [0; 65] } }
+    }
+
+    const CREATED: i64 = 1_000;
+    const CLOSE: i64 = 10_000;
+
+    #[test]
+    fn a_before_deadline_yes_is_never_challengeable() {
+        let r = rule(WebMode::BeforeDeadline, 4, 3, 0);
+        assert_eq!(challenge_window(&r, web_result::HOLDS, 5_000, 5_002, 5_010, CREATED, CLOSE, 20_000), None);
+    }
+
+    #[test]
+    fn a_before_deadline_no_is_challenged_by_readings_from_creation_to_close() {
+        let r = rule(WebMode::BeforeDeadline, 4, 3, 2_000);
+        let w = challenge_window(&r, web_result::DOES_NOT_HOLD, 12_000, 12_002, 12_010, CREATED, CLOSE, 12_020).unwrap();
+        assert_eq!(w, (2_000, CLOSE - 1), "from observe_after (later than creation) to just before close");
+        let r = rule(WebMode::BeforeDeadline, 4, 3, 0);
+        assert_eq!(challenge_window(&r, web_result::DOES_NOT_HOLD, 12_000, 12_002, 12_010, CREATED, CLOSE, 12_020).unwrap().0, CREATED);
+    }
+
+    #[test]
+    fn a_final_result_window_runs_through_a_minute_after_posting() {
+        let r = rule(WebMode::FinalResult, 4, 3, 9_000);
+        let now = 11_000;
+        // Readings fetched at 10_000..10_002, posted at 10_500.
+        let w = challenge_window(&r, web_result::HOLDS, 10_000, 10_002, 10_500, CREATED, CLOSE, now).unwrap();
+        assert_eq!(w, (10_000 - CONTRADICTION_WINDOW_SECS, 10_500 + CONTRADICTION_WINDOW_SECS));
+        // Never before observe_after, never in the future.
+        let w = challenge_window(&r, web_result::HOLDS, 9_010, 9_012, 9_015, CREATED, CLOSE, 9_020).unwrap();
+        assert_eq!(w, (9_000, 9_020 + CLOCK_SKEW_SECS));
+    }
+
+    #[test]
+    fn the_supported_fetch_time_is_the_f_plus_first_earliest() {
+        // n = 4, k = 3: f = 1, so one witness backdating its reading moves nothing.
+        let r = rule(WebMode::FinalResult, 4, 3, 0);
+        assert_eq!(supported_fetch_time(&r, &[at(500), at(100), at(502)]), 500);
+        // n = 1: no tolerance, the only reading counts.
+        let r = rule(WebMode::FinalResult, 1, 1, 0);
+        assert_eq!(supported_fetch_time(&r, &[at(100)]), 100);
+        // n = 7, k = 5: f = 2, the third earliest.
+        let r = rule(WebMode::FinalResult, 7, 5, 0);
+        assert_eq!(supported_fetch_time(&r, &[at(1), at(2), at(300), at(301), at(302)]), 300);
+    }
+
+    #[test]
+    fn only_fault_tolerant_panels_move_source_records() {
+        assert!(!counts_for_record(&rule(WebMode::FinalResult, 1, 1, 0)));
+        assert!(!counts_for_record(&rule(WebMode::FinalResult, 3, 3, 0)));
+        assert!(counts_for_record(&rule(WebMode::FinalResult, 4, 3, 0)));
+    }
 }

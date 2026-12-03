@@ -154,7 +154,7 @@ describe.skipIf(!ready)("the app's transactions against the program (LiteSVM)", 
       initialPriceBps: 5000,
       feeBps: 200,
       batchSlots: 10,
-      challengeSlots: 300,
+      challengeSlots: 600,
       keeperBounty: 2n * USDC,
       maxVault: 0n,
       witnessFee: 250_000n,
@@ -287,7 +287,7 @@ describe.skipIf(!ready)("the app's transactions against the program (LiteSVM)", 
       closeTs: now + 3600,
       rule: { kind: "pyth_price", feedId: feed.feedIdHex, expo: -8, mint: feed.mint, test: { type: "move", bps: 500 }, maxConfBps: 100, maxDelaySecs: 120, witnesses, threshold: 3 },
     };
-    const params: CreateParams = { b: 100n * USDC, initialPriceBps: 5000, feeBps: 200, batchSlots: 10, challengeSlots: 150, keeperBounty: 2n * USDC, maxVault: 0n, witnessFee: 0n, clearReward: 10_000n, clearReserve: 1n * USDC, orderFee: 10_000n };
+    const params: CreateParams = { b: 100n * USDC, initialPriceBps: 5000, feeBps: 200, batchSlots: 10, challengeSlots: 600, keeperBounty: 2n * USDC, maxVault: 0n, witnessFee: 0n, clearReward: 10_000n, clearReserve: 1n * USDC, orderFee: 10_000n };
     const before = h.tokens(myUsdc);
     const created = await chain.instructions({ type: "create", creator: me.toBase58(), spec, params, collateralMint: mint.toBase58() });
     expect(created).toHaveLength(1); // a price market is created alone

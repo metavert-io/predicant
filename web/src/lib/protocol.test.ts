@@ -398,14 +398,14 @@ describe("rules in words and as code (render.rs, view.rs)", () => {
     expect(invalid.body).toContain("0.50");
   });
 
-  it("settle examples describe the one-sided challenge window of a before-deadline YES", () => {
+  it("settle examples say a before-deadline YES can't be challenged", () => {
     const { rule } = viewOf(specs.web_number);
     const [yes, no, invalid] = settleExamples(rule as never, specs.web_number.closeTs);
-    expect(yes.body).toContain("between that reading and 60 seconds after it, before");
-    expect(no.body).toContain("within 60 seconds of it");
-    expect(invalid.body).toContain("for a YES, after it and before close");
+    expect(yes.body).toContain("Nothing seen later or on another source can undo it.");
+    expect(no.body).toContain("saw the check hold before");
+    expect(invalid.body).toContain("(a YES can't be challenged)");
     const final = settleExamples(viewOf(specs.web_espn).rule as never, specs.web_espn.closeTs);
-    expect(final[0].body).toContain("within 60 seconds of it");
+    expect(final[0].body).toContain("until 60 seconds after the claim was posted");
     expect(final[0].body).not.toContain("same minute");
   });
 
@@ -449,9 +449,9 @@ describe("rules in words and as code (render.rs, view.rs)", () => {
 
   it("the agreement of sources in words", () => {
     const line = (name: string) => agreementLine(viewOf(specs[name]).rule as never);
-    expect(line("web_two_all")).toBe("Settles when 2 of 2 sources agree; any listed source showing the opposite voids it.");
-    expect(line("web_two_any")).toBe("Settles when any 1 of 2 sources shows the result; any listed source showing the opposite voids it.");
-    expect(line("web_three_two")).toBe("Settles when 2 of 3 sources agree; any listed source showing the opposite voids it.");
+    expect(line("web_two_all")).toBe("Settles when 2 of 2 sources agree; any listed source showing the opposite around the claim voids it.");
+    expect(line("web_two_any")).toBe("Settles when any 1 of 2 sources shows the result; a YES can't be voided once shown; a NO is voided if witnesses saw it hold on any listed source before close.");
+    expect(line("web_three_two")).toBe("Settles when 2 of 3 sources agree; any listed source showing the opposite around the claim voids it.");
     expect(line("web_espn")).toMatch(/^Settles on this one source/);
     // A view from before sources were lists still reads as one source.
     const old = { ...(viewOf(specs.web_espn).rule as Record<string, unknown>) };

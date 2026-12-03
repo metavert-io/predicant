@@ -19,7 +19,7 @@ import { worstCaseLoss } from "../lib/lmsr";
 import { marketPda } from "../lib/pda";
 import { headline, ruleSymbolic, ruleText } from "../lib/render";
 import type { MarketView, RuleKind, RuleView } from "../lib/types";
-import { MAX_FEE_RATE_BPS, MIN_WEB_CHALLENGE_SLOTS, webRuleProblem, webRuleView } from "../lib/webproof";
+import { MAX_FEE_RATE_BPS, MIN_PRICE_CHALLENGE_SLOTS, MIN_WEB_CHALLENGE_SLOTS, webRuleProblem, webRuleView } from "../lib/webproof";
 import { CASH } from "../lib/cash";
 
 /** Kinds a new market can have. Token balance and supply markets are retired (a bundle can stage the value around the reading). */
@@ -32,7 +32,7 @@ const KINDS: Array<[CreateKind, string, string, ReactNode]> = [
 
 /** Defaults (the same as the gateway's /v1/tx/create-market). */
 const KEEPER_BOUNTY = 2_000_000n;
-const WEB_CHALLENGE_CHOICES = [MIN_WEB_CHALLENGE_SLOTS, 600, 1_500, 4_500];
+const WEB_CHALLENGE_CHOICES = [MIN_WEB_CHALLENGE_SLOTS, 1_500, 3_000, 9_000];
 
 function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
   return (
@@ -100,7 +100,7 @@ export function CreatePage() {
   // Event templates close trading at the event's scheduled start.
   const closeTs = isWeb && web?.closeTs != null ? web.closeTs : typedClose;
   const b = parseAmount(liquidity) ?? 0n;
-  const challengeSlots = isWeb ? webChallenge : 150;
+  const challengeSlots = isWeb ? webChallenge : MIN_PRICE_CHALLENGE_SLOTS;
   const rate = Number(feeRate);
   const feeBps = Math.round(rate * 10_000);
   const feeError = !/^\s*\d*\.?\d+\s*$/.test(feeRate) || !Number.isFinite(rate) || feeBps < 0 || feeBps > MAX_FEE_RATE_BPS ? "The fee rate is 0 to 0.07." : null;
@@ -139,6 +139,8 @@ export function CreatePage() {
     if (!web) return null;
     if (web.error) return { spec: null as never, rule: {}, error: web.error };
     const d = web.draft;
+    // A final-result market stops trading at observe_after; without one, at close.
+    const observeAfter = d.mode === "final_result" && !d.observeAfter ? closeTs : d.observeAfter;
     const spec: EventSpec = {
       version: 1,
       closeTs,
@@ -151,7 +153,7 @@ export function CreatePage() {
         maxAgeSecs: d.maxAgeSecs,
         graceSecs: d.graceSecs,
         mode: d.mode,
-        observeAfter: d.observeAfter,
+        observeAfter,
       },
     };
     const problem = spec.rule.kind === "web_proof" ? webRuleProblem(spec.rule, closeTs) : null;
@@ -163,7 +165,7 @@ export function CreatePage() {
       max_age_secs: d.maxAgeSecs,
       grace_secs: d.graceSecs,
       mode: d.mode,
-      observe_after: d.observeAfter,
+      observe_after: observeAfter,
     }) as unknown as RuleView;
     return { spec, rule, error: problem ?? error };
   }, [kind, pricePick, web, closeTs]);

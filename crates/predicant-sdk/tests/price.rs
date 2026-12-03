@@ -17,13 +17,13 @@ fn params() -> MarketParams {
         initial_price_bps: 5000,
         fee_bps: 100,
         batch_slots: 5,
-        challenge_slots: 20,
+        challenge_slots: predicant::instructions::create_market::MIN_PRICE_CHALLENGE_SLOTS,
         keeper_bounty: 2 * USDC,
         max_vault: 0,
         witness_fee: 0,
         clear_reward: 0,
         clear_reserve: 0,
-        order_fee: 0,
+        order_fee: USDC / 100,
     }
 }
 

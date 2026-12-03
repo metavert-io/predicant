@@ -177,8 +177,8 @@ describe.skipIf(!ready)("agent mandate in LiteSVM (Predicant + Swig programs)", 
       type: "create",
       creator: h.payer.publicKey.toBase58(),
       spec,
-      // No placement fee or clearing reward here, so the mandate arithmetic below is just the order.
-      params: { b: 100n * USDC, initialPriceBps: 5000, feeBps: 100, batchSlots: 10, challengeSlots: 20, keeperBounty: 2n * USDC, maxVault: 0n, witnessFee: 0n, clearReward: 0n, clearReserve: 0n, orderFee: 0n },
+      // The minimum placement fee and no clearing reward: the mandate arithmetic below is the order plus its fee.
+      params: { b: 100n * USDC, initialPriceBps: 5000, feeBps: 100, batchSlots: 10, challengeSlots: 600, keeperBounty: 2n * USDC, maxVault: 0n, witnessFee: 0n, clearReward: 0n, clearReserve: 0n, orderFee: 10_000n },
       collateralMint: mint.toBase58(),
     });
     for (const group of create) h.ok(group, [h.payer]);
@@ -240,9 +240,11 @@ describe.skipIf(!ready)("agent mandate in LiteSVM (Predicant + Swig programs)", 
     expect(m.usesPredicant).toBe(true);
     expect(m.expirySlot).toBeGreaterThan(h.slot());
 
-    /** The agent's transaction for a buy spending at most `limit`, exactly as the agent tool builds it. */
-    const order = async (limit: bigint, batchId: number) => {
-      const [[ix]] = await chain.instructions({ type: "order", owner: wallet.toBase58(), market, batchId, side: "yes", action: "buy", shares: limit, limit, slippageBps: 100 });
+    /** The agent's transaction for a buy spending at most `spend` in all (its limit plus the
+     * 0.01 placement fee, both counted against the mandate), exactly as the agent tool builds it. */
+    const order = async (spend: bigint, batchId: number) => {
+      const limit = spend - 10_000n;
+      const [[ix]] = await chain.instructions({ type: "order", owner: wallet.toBase58(), market, batchId, side: "yes", action: "buy", shares: spend, limit, slippageBps: 100 });
       const mandate = { swig: h.swig(config), wallet, roleId, view: m } as Mandate;
       return (await agentTransaction(mandate, agent.publicKey, [ix])).instructions;
     };

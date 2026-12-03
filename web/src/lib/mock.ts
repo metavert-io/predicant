@@ -8,7 +8,7 @@ import { sha256 } from "@noble/hashes/sha2";
 import { PublicKey } from "@solana/web3.js";
 import type { Action } from "./actions";
 import { findMask, PendingOrder, toFloat } from "./clearing";
-import { FEEDS, PRE_CLOSE_HALT_SECS, SIDE } from "./constants";
+import { FEEDS, marketTradingEnd, SIDE } from "./constants";
 import { bytesToHex, eventIdHex, EventSpec, SourceSpec, statementDigest, WebRuleSpec } from "./eventspec";
 import { fmtScaled } from "./format";
 import { LmsrState, opening, priceYes } from "./lmsr";
@@ -820,7 +820,7 @@ export class MockSource implements DataSource {
     const v = m.view;
     switch (a.type) {
       case "order": {
-        if (this.now() >= v.close_ts - PRE_CLOSE_HALT_SECS) throw new Error(`Orders stop ${PRE_CLOSE_HALT_SECS} seconds before close.`);
+        if (this.now() >= marketTradingEnd(v)) throw new Error("Orders have stopped for this market.");
         this.usdc -= v.order_fee ?? 0;
         let open = m.batches.find((b) => b.status === "open" && slot < b.close_slot);
         if (!open) open = this.openBatch(m, []);

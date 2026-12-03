@@ -19,7 +19,7 @@ export interface WarningView {
   text: string;
 }
 
-export const SHORT_CHALLENGE_SLOTS = 1_500;
+export const SHORT_CHALLENGE_SLOTS = 3_000;
 export const SHORT_GRACE_SECS = 3_600;
 export const WIDE_CONF_BPS = 100;
 export const LATE_READING_SECS = 300;
@@ -227,7 +227,7 @@ export function marketWarnings(m: MarketView, ctx: WarningContext = {}): Warning
       );
     }
     if (m.challenge_slots < SHORT_CHALLENGE_SLOTS) {
-      const minutes = Math.floor(m.challenge_slots / 150);
+      const minutes = Math.floor(m.challenge_slots / 300);
       add(
         "short_challenge_window",
         "caution",

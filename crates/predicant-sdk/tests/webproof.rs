@@ -14,7 +14,7 @@ use solana_signer::Signer;
 const URL: &str = "https://statsapi.mlb.com/api/v1.1/game/776496/feed/live";
 const WON: &str = "true";
 const LOST: &str = "false";
-const CHALLENGE_SLOTS: u32 = 300;
+const CHALLENGE_SLOTS: u32 = 600;
 const GRACE: u32 = 3_600;
 const MAX_AGE: u32 = 300;
 const WITNESS_FEE: u64 = USDC / 2;
@@ -71,8 +71,12 @@ fn spec_with(ws: &[&W], threshold: u8, close: i64, mode: WebMode, observe_after:
     }
 }
 
+/// Final-result markets stop trading at observe_after, which must be set: by
+/// default here, 80 s after creation (time to trade, then evidence counts).
+const RESULT_FROM: i64 = NOW + 80;
+
 fn spec(ws: &[&W], threshold: u8, close: i64, mode: WebMode) -> EventSpec {
-    spec_with(ws, threshold, close, mode, 0)
+    spec_with(ws, threshold, close, mode, if mode == WebMode::FinalResult { RESULT_FROM } else { 0 })
 }
 
 fn params() -> MarketParams {
@@ -87,7 +91,7 @@ fn params() -> MarketParams {
         witness_fee: WITNESS_FEE,
         clear_reward: 0,
         clear_reserve: 0,
-        order_fee: 0,
+        order_fee: USDC / 100,
     }
 }
 
@@ -367,24 +371,53 @@ fn an_unbonding_witness_still_serves_the_markets_it_joined() {
     h.ok(&[ix::withdraw_stake(&op.pubkey(), &ws[0].addr)], &op, &[]);
 }
 
+fn retraction(k: &MarketKeys, by: &Keypair, readings: Vec<(&W, i64)>) -> anchor_lang::solana_program::instruction::Instruction {
+    let s = readings.iter().map(|(w, t)| no(w, *t)).collect();
+    let who: Vec<[u8; 20]> = readings.iter().map(|(w, _)| w.addr).collect();
+    ix::report_retraction(&by.pubkey(), &k.market, URL, 0, s, &who)
+}
+
 #[test]
-fn retractions_need_a_yes_settled_market_and_one_of_its_witnesses() {
+fn retractions_need_a_yes_settled_market_and_f_plus_one_of_its_witnesses() {
     let mut h = H::new();
     let creator = h.user(1_000 * USDC);
     let poster = h.user(0);
     let reporter = h.user(0);
-    let ws = witnesses(&mut h, 2);
+    let ws = witnesses(&mut h, 4);
+    let k = create(&mut h, &creator, spec(&refs(&ws), 3, NOW + 3_600, WebMode::FinalResult));
+    h.set_time(NOW + 100);
+    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 90), (&ws[1], NOW + 91), (&ws[2], NOW + 92)])], &poster, &[]);
+    h.set_time(NOW + 600);
+    h.fails_with(&[retraction(&k, &reporter, vec![(&ws[0], NOW + 500), (&ws[3], NOW + 501)])], &reporter, &[], "NotSettled");
+    h.warp(CHALLENGE_SLOTS as u64);
+    settle_web(&mut h, &k, &poster, &poster.pubkey());
+    // One witness isn't enough (f + 1 = 2), nor a reading from before the evidence was posted.
+    h.fails_with(&[retraction(&k, &reporter, vec![(&ws[0], NOW + 500)])], &reporter, &[], "NotEnoughWitnesses");
+    h.fails_with(&[retraction(&k, &reporter, vec![(&ws[0], NOW + 99), (&ws[3], NOW + 500)])], &reporter, &[], "StatementTooOld");
+    h.ok(&[retraction(&k, &reporter, vec![(&ws[0], NOW + 500), (&ws[3], NOW + 501)])], &reporter, &[]);
+    assert_eq!(source(&h).retractions, 1);
+    // Counted once per market and source.
+    h.warp(1);
+    assert!(h.send(&[retraction(&k, &reporter, vec![(&ws[1], NOW + 502), (&ws[2], NOW + 503)])], &reporter, &[]).is_err());
+    assert_eq!(source(&h).retractions, 1);
+}
+
+#[test]
+fn a_panel_with_no_fault_tolerance_moves_no_source_record() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let poster = h.user(0);
+    let reporter = h.user(0);
+    let ws = witnesses(&mut h, 1);
     let k = create(&mut h, &creator, spec(&[&ws[0]], 1, NOW + 3_600, WebMode::FinalResult));
     h.set_time(NOW + 100);
     h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 90)])], &poster, &[]);
-    let later = statement(NOW + 500, LOST, web_result::DOES_NOT_HOLD, 7);
-    h.set_time(NOW + 600);
-    h.fails_with(&[ix::report_retraction(&reporter.pubkey(), &k.market, later.clone(), sign_statement(&ws[0].key, &later), &ws[0].addr)], &reporter, &[], "NotSettled");
+    let before = source(&h);
+    assert_eq!((before.proofs, before.sightings[web_result::HOLDS as usize]), (0, 0), "a 1-of-1 market doesn't count");
     h.warp(CHALLENGE_SLOTS as u64);
+    h.set_time(NOW + 600);
     settle_web(&mut h, &k, &poster, &poster.pubkey());
-    h.fails_with(&[ix::report_retraction(&reporter.pubkey(), &k.market, later.clone(), sign_statement(&ws[1].key, &later), &ws[1].addr)], &reporter, &[], "NotEnoughWitnesses");
-    h.ok(&[ix::report_retraction(&reporter.pubkey(), &k.market, later.clone(), sign_statement(&ws[0].key, &later), &ws[0].addr)], &reporter, &[]);
-    assert_eq!(source(&h).retractions, 1);
+    h.fails_with(&[retraction(&k, &reporter, vec![(&ws[0], NOW + 500)])], &reporter, &[], "NotEnoughWitnesses");
 }
 
 #[test]
@@ -443,6 +476,83 @@ fn market_rules_are_validated() {
     try_spec(&mut h, spec(&all, 3, NOW + 600, WebMode::FinalResult), MarketParams { clear_reward: 2, clear_reserve: 1, ..params() });
     let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec(&all, 3, NOW + 600, WebMode::FinalResult), &MarketParams { fee_bps: 701, ..params() }, &usdc, &predicant_sdk::TOKEN_PROGRAM);
     h.fails_with(&ixs, &creator, &[], "FeeTooHigh");
+    // Every order pays at least 0.01 to be placed (a batch can't be stuffed for free).
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec(&all, 3, NOW + 600, WebMode::FinalResult), &MarketParams { order_fee: USDC / 100 - 1, ..params() }, &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.fails_with(&ixs, &creator, &[], "OrderFeeTooLow");
+    // A final-result market needs observe_after set, after it opens (it stops trading then).
+    try_spec(&mut h, edit(&|r| if let Rule::WebProof { observe_after, .. } = r { *observe_after = 0 }), params());
+    // At creation it leaves no trading time at all.
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &edit(&|r| if let Rule::WebProof { observe_after, .. } = r { *observe_after = NOW }), &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.fails_with(&ixs, &creator, &[], "BadCloseTime");
+    // Before-deadline: a NO claim needs at least five minutes after the last
+    // reading that could still show YES.
+    let bd = |grace: u32| {
+        let mut s = spec(&all, 3, NOW + 600, WebMode::BeforeDeadline);
+        if let Rule::WebProof { grace_secs, .. } = &mut s.rule {
+            *grace_secs = grace;
+        }
+        s
+    };
+    try_spec(&mut h, bd(MAX_AGE + 299), params());
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &bd(MAX_AGE + 300), &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.ok(&ixs, &creator, &[]);
+    // Trading must last at least a minute.
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec(&all, 3, NOW + 70, WebMode::BeforeDeadline), &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.fails_with(&ixs, &creator, &[], "BadCloseTime");
+}
+
+#[test]
+fn a_claim_carries_exactly_k_readings() {
+    // Extra readings would let a poster pick which ones set the refund cutoff.
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let poster = h.user(0);
+    let ws = witnesses(&mut h, 4);
+    let k = create(&mut h, &creator, spec(&refs(&ws), 3, NOW + 3_600, WebMode::FinalResult));
+    h.set_time(NOW + 100);
+    let four = vec![(&ws[0], NOW + 90), (&ws[1], NOW + 91), (&ws[2], NOW + 92), (&ws[3], NOW + 93)];
+    h.fails_with(&[claim(&k, &poster, web_result::HOLDS, four)], &poster, &[], "NotEnoughWitnesses");
+    h.fails_with(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 90), (&ws[1], NOW + 91)])], &poster, &[], "NotEnoughWitnesses");
+    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], NOW + 90), (&ws[1], NOW + 91), (&ws[2], NOW + 92)])], &poster, &[]);
+}
+
+#[test]
+fn one_backdated_reading_does_not_move_the_refund_cutoff() {
+    // n = 4, k = 3, f = 1: the cutoff is the second-earliest fetch, so one
+    // faulty witness dating its reading early can't refund honest orders.
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let trader = h.user(100 * USDC);
+    let keeper = h.user(0);
+    let ws = witnesses(&mut h, 4);
+    let k = create(&mut h, &creator, spec(&refs(&ws), 3, NOW + 3_600, WebMode::BeforeDeadline));
+    h.set_time(NOW + 200);
+    h.ok(&[ix::place_order(&k, &trader.pubkey(), 0, predicant_sdk::side::YES, true, 10 * USDC, 10 * USDC)], &trader, &[]);
+    h.warp(10);
+    h.set_time(NOW + 230);
+    h.ok(&[claim(&k, &keeper, web_result::HOLDS, vec![(&ws[0], NOW + 100), (&ws[1], NOW + 225), (&ws[2], NOW + 226)])], &keeper, &[]);
+    assert_eq!(h.market(&k.market).obs_first_fetched, NOW + 225);
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::clear_batch(&k, &keeper.pubkey(), 0)], &keeper, &[]);
+    assert_eq!(h.batch(&k.market, 0).orders[0].state, predicant_sdk::order_state::FILLED, "placed before the supported fetch time");
+}
+
+#[test]
+fn tokens_sent_straight_to_the_vault_do_not_fill_its_cap() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let trader = h.user(100 * USDC);
+    let ws = witnesses(&mut h, 1);
+    let s = spec(&[&ws[0]], 1, NOW + 3_600, WebMode::FinalResult);
+    let usdc = h.usdc;
+    let p = MarketParams { max_vault: 200 * USDC, ..params() };
+    let (m, ixs) = ix::create_and_open(&creator.pubkey(), &s, &p, &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.ok(&ixs, &creator, &[]);
+    let k = MarketKeys::from_market(m, &h.market(&m));
+    // Someone sends the vault enough to reach the cap.
+    let auth = h.mint_authority.insecure_clone();
+    h.ok(&[common::spl_mint_to(&usdc, &predicant_sdk::pda::vault(&m), &auth.pubkey(), 200 * USDC)], &auth, &[]);
+    h.ok(&[ix::place_order(&k, &trader.pubkey(), 0, predicant_sdk::side::YES, true, 10 * USDC, 10 * USDC)], &trader, &[]);
 }
 
 #[test]
@@ -480,14 +590,16 @@ fn questions_decided_by_votes_are_retired() {
 
 #[test]
 fn an_order_in_the_same_transaction_as_the_evidence_is_refunded() {
-    // The snipe: see the final result, then in one transaction buy the winner
-    // and post the evidence that stops everyone else trading.
+    // The snipe: see the condition hold, then in one transaction buy the
+    // winner and post the evidence that stops everyone else trading. (A
+    // final-result market can't be sniped this way: it stops trading before
+    // the first reading that counts.)
     let mut h = H::new();
     let creator = h.user(1_000 * USDC);
     let sniper = h.user(100 * USDC);
     let keeper = h.user(0);
     let ws = witnesses(&mut h, 1);
-    let k = create(&mut h, &creator, spec(&[&ws[0]], 1, NOW + 3_600, WebMode::FinalResult));
+    let k = create(&mut h, &creator, spec(&[&ws[0]], 1, NOW + 3_600, WebMode::BeforeDeadline));
     h.set_time(NOW + 100);
     let buy = ix::place_order(&k, &sniper.pubkey(), 0, predicant_sdk::side::YES, true, 50 * USDC, 50 * USDC);
     h.ok(&[buy, claim(&k, &sniper, web_result::HOLDS, vec![(&ws[0], NOW + 95)])], &sniper, &[]);
@@ -500,14 +612,14 @@ fn an_order_in_the_same_transaction_as_the_evidence_is_refunded() {
 
 #[test]
 fn orders_placed_after_the_evidence_was_fetched_are_refunded() {
-    // The result is visible on the source at T; a trader buys at T + 5, its
-    // batch closes, and only then is evidence fetched at T posted.
+    // The condition is visible on the source at T; a trader buys at T + 5,
+    // its batch closes, and only then is evidence fetched at T posted.
     let mut h = H::new();
     let creator = h.user(1_000 * USDC);
     let trader = h.user(100 * USDC);
     let keeper = h.user(0);
     let ws = witnesses(&mut h, 1);
-    let k = create(&mut h, &creator, spec(&[&ws[0]], 1, NOW + 3_600, WebMode::FinalResult));
+    let k = create(&mut h, &creator, spec(&[&ws[0]], 1, NOW + 3_600, WebMode::BeforeDeadline));
     h.set_time(NOW + 105);
     h.ok(&[ix::place_order(&k, &trader.pubkey(), 0, predicant_sdk::side::YES, true, 50 * USDC, 50 * USDC)], &trader, &[]);
     h.warp(10);
@@ -552,9 +664,47 @@ fn a_before_deadline_yes_cant_be_voided_by_readings_after_close() {
     let k = create(&mut h, &creator, spec(&refs(&ws), 3, close, WebMode::BeforeDeadline));
     h.set_time(close + 10);
     h.ok(&[claim(&k, &claimant, web_result::HOLDS, vec![(&ws[0], close - 30), (&ws[1], close - 29), (&ws[2], close - 28)])], &claimant, &[]);
-    // The condition stopped holding after the deadline: that's not a contradiction.
-    h.fails_with(&[challenge(&k, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[3], close + 5), (&ws[0], close + 6)])], &challenger, &[], "StatementTooOld");
-    h.ok(&[challenge(&k, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[3], close - 20), (&ws[0], close - 19)])], &challenger, &[]);
+    // The question was whether it held at some point before the deadline: a
+    // page that later stops showing it (or a source that lags) contradicts
+    // nothing, before or after close. The claim settles at once.
+    h.fails_with(&[challenge(&k, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[3], close + 5), (&ws[0], close + 6)])], &challenger, &[], "NotChallengeable");
+    h.fails_with(&[challenge(&k, &challenger, web_result::DOES_NOT_HOLD, vec![(&ws[3], close - 20), (&ws[0], close - 19)])], &challenger, &[], "NotChallengeable");
+    settle_web(&mut h, &k, &claimant, &claimant.pubkey());
+    assert_eq!(h.market(&k.market).outcome, outcome::YES);
+}
+
+#[test]
+fn a_before_deadline_no_is_challenged_by_a_pre_close_holds_reading() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let claimant = h.user(0);
+    let challenger = h.user(0);
+    let ws = witnesses(&mut h, 4);
+    let close = NOW + 600;
+    let k = create(&mut h, &creator, spec(&refs(&ws), 3, close, WebMode::BeforeDeadline));
+    let grace = close + 400;
+    h.set_time(grace);
+    h.ok(&[claim(&k, &claimant, web_result::DOES_NOT_HOLD, vec![(&ws[0], grace - 30), (&ws[1], grace - 29), (&ws[2], grace - 28)])], &claimant, &[]);
+    // A HOLDS reading after close proves nothing about the deadline...
+    h.fails_with(&[challenge(&k, &challenger, web_result::HOLDS, vec![(&ws[3], close + 5), (&ws[0], close + 6)])], &challenger, &[], "StatementTooOld");
+    // ...but f + 1 witnesses who saw it hold before close do.
+    h.ok(&[challenge(&k, &challenger, web_result::HOLDS, vec![(&ws[3], close - 60), (&ws[0], close - 59)])], &challenger, &[]);
+}
+
+#[test]
+fn a_final_result_market_stops_trading_before_its_first_reading_counts() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let trader = h.user(100 * USDC);
+    let ws = witnesses(&mut h, 1);
+    let k = create(&mut h, &creator, spec(&[&ws[0]], 1, NOW + 3_600, WebMode::FinalResult));
+    let end = h.market(&k.market).trading_end();
+    assert_eq!(end, RESULT_FROM - predicant::state::PRE_CLOSE_HALT_SECS - predicant::state::batch_secs_bound(params().batch_slots));
+    h.set_time(end - 1);
+    h.ok(&[ix::place_order(&k, &trader.pubkey(), 0, predicant_sdk::side::YES, true, USDC, USDC)], &trader, &[]);
+    h.set_time(end);
+    h.warp(1);
+    h.fails_with(&[ix::place_order(&k, &trader.pubkey(), 0, predicant_sdk::side::YES, true, USDC, USDC)], &trader, &[], "TradingClosed");
 }
 
 #[test]
@@ -563,17 +713,15 @@ fn a_before_deadline_market_records_no_retractions() {
     let creator = h.user(1_000 * USDC);
     let poster = h.user(0);
     let reporter = h.user(0);
-    let ws = witnesses(&mut h, 1);
+    let ws = witnesses(&mut h, 4);
     let close = NOW + 600;
-    let k = create(&mut h, &creator, spec(&[&ws[0]], 1, close, WebMode::BeforeDeadline));
+    let k = create(&mut h, &creator, spec(&refs(&ws), 3, close, WebMode::BeforeDeadline));
     h.set_time(close + 10);
-    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], close - 30)])], &poster, &[]);
-    h.warp(CHALLENGE_SLOTS as u64);
+    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], close - 30), (&ws[1], close - 29), (&ws[2], close - 28)])], &poster, &[]);
     settle_web(&mut h, &k, &poster, &poster.pubkey());
     assert_eq!(h.market(&k.market).outcome, outcome::YES);
-    let later = statement(close + 500, LOST, web_result::DOES_NOT_HOLD, 7);
     h.set_time(close + 600);
-    h.fails_with(&[ix::report_retraction(&reporter.pubkey(), &k.market, later.clone(), sign_statement(&ws[0].key, &later), &ws[0].addr)], &reporter, &[], "WrongRule");
+    h.fails_with(&[retraction(&k, &reporter, vec![(&ws[0], close + 500), (&ws[3], close + 501)])], &reporter, &[], "WrongRule");
 }
 
 // ---------------------------------------------------------------- several sources

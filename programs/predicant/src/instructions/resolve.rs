@@ -1,6 +1,7 @@
-//! Settlement by code: Pyth readings verified on-chain, or SPL token state read
-//! on-chain. Anyone can post an observation and anyone can settle; nobody holds
-//! a key that decides an outcome.
+//! Settlement by code: Pyth readings verified on-chain, or witness evidence
+//! for web markets (web.rs). Anyone can post an observation and anyone can
+//! settle; nobody holds a key that decides an outcome. (Markets on SPL token
+//! state are retired; `observe_account` remains for ones created before.)
 
 use anchor_lang::prelude::*;
 use anchor_spl::token_2022::Token2022;
@@ -50,6 +51,7 @@ pub fn observe_pyth(ctx: Context<ObservePyth>, slot_index: u8) -> Result<()> {
     let clock = Clock::get()?;
     let observer = ctx.accounts.observer.key();
     let m = &mut ctx.accounts.market;
+    require!(m.opened, PredicantError::WrongPhase);
     require!(m.status == status::TRADING || m.status == status::OBSERVED, PredicantError::AlreadySettled);
     require!((slot_index as usize) < PRICE_READINGS, PredicantError::BadReadingSlot);
     let (feed_id, expo, max_conf_bps, max_delay_secs) = match &m.rule {
@@ -101,7 +103,9 @@ pub fn observe_pyth(ctx: Context<ObservePyth>, slot_index: u8) -> Result<()> {
     if canonical {
         a.end_slot = clock.slot;
     } else if !replaced {
-        a.end_slot = clock.slot + m.challenge_slots as u64;
+        // At least the minimum window, also for markets created with less.
+        let window = m.challenge_slots.max(crate::instructions::create_market::MIN_PRICE_CHALLENGE_SLOTS);
+        a.end_slot = clock.slot + window as u64;
     }
     let end_slot = a.end_slot;
 

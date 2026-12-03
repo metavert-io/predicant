@@ -6,7 +6,7 @@ import { cents, duration, fmtScaled, parseAmount, relative, shares as fmtShares,
 import { priceTestWords, testOf } from "../lib/price";
 import { CMP_WORDS, feedName, sourceLine, tokenAmount, webRule } from "../lib/render";
 import type { MarketView, PortfolioView } from "../lib/types";
-import { agreementLine, evidenceBySource, evidenceComplete, fmtDuration, ruleSources, sourcesNeeded } from "../lib/webproof";
+import { agreementLine, challengeWhen, evidenceBySource, evidenceComplete, fmtDuration, ruleSources, sourcesNeeded } from "../lib/webproof";
 import { ExplorerLink, Hint, SlotCountdown } from "./bits";
 import { FinalityTimer, useTx } from "./tx";
 import { CliCommand, TsCountdown, WitnessLink } from "./WebProof";
@@ -72,9 +72,13 @@ function WebRows({ m }: { m: MarketView }) {
         </span>
       </Row>
       <Row k="If it's challenged">
-        During the challenge window ({duration(slotsToSeconds(m.challenge_slots))}
+        {r.mode === "before_deadline" && "A YES claim can't be challenged: its readings already show the check held before close, and nothing seen later undoes that. Against a NO claim, d"}
+        {r.mode === "before_deadline" ? "uring" : "During"} the challenge window ({duration(slotsToSeconds(m.challenge_slots))}
         {sources.length > 1 ? ", which starts once enough sources have shown the claim" : ""}), f + 1 = {r.challenge_threshold} listed witness
-        {r.challenge_threshold === 1 ? "" : "es"} who signed the opposite reading{sources.length > 1 ? " on any listed source" : ""} within the same minute as the claim make the market
+        {r.challenge_threshold === 1 ? "" : "es"} who signed{" "}
+        {r.mode === "before_deadline" ? "a reading showing the check hold" : "the opposite reading"}
+        {sources.length > 1 ? " on any listed source" : ""}{" "}
+        {r.mode === "before_deadline" ? "before close" : "from a minute before the claim's readings until a minute after it was posted"} make the market
         settle INVALID: at least one honest witness disagrees, so the source or the claim is in doubt. Nothing is forfeited.
         {sources.length > 1 && " A challenge before enough sources have shown the claim settles it INVALID at once."}
       </Row>
@@ -249,7 +253,7 @@ function WebSettle({ m, onDone }: { m: MarketView; onDone: () => void }) {
         {windowOpen ? (
           e.challenged ? (
             <>
-              {e.challenge_sightings.length} listed witnesses saw the opposite within the same minute. Anyone can settle once the window ends in{" "}
+              {e.challenge_sightings.length} listed witnesses saw the opposite {challengeWhen(webRule(m.rule).mode)}. Anyone can settle once the window ends in{" "}
               <SlotCountdown until={m.observation!.challenge_end_slot} />.
             </>
           ) : (
@@ -293,7 +297,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
             {m.rule_kind === "web_proof" &&
               m.evidence &&
               (m.evidence.challenged
-                ? ` A claim of ${m.evidence.claim_outcome.toUpperCase()} was challenged by ${m.evidence.challenge_sightings.length} listed witnesses who saw the opposite in the same minute.`
+                ? ` A claim of ${m.evidence.claim_outcome.toUpperCase()} was challenged by ${m.evidence.challenge_sightings.length} listed witnesses who saw the opposite ${challengeWhen(webRule(m.rule).mode)}.`
                 : !evidenceComplete(m.evidence)
                   ? ` Only ${evidenceBySource(m.evidence).length} of the ${sourcesNeeded(webRule(m.rule))} sources needed showed the claim in time.`
                   : ` Settled on ${evidenceBySource(m.evidence).reduce((a, g) => a + g.sightings.length, 0)} signed witness readings${

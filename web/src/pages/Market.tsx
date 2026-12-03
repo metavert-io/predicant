@@ -7,7 +7,7 @@ import { OrderTicket } from "../components/OrderTicket";
 import { ClaimList, CompleteSets, HowItSettles, SettlePanel } from "../components/Resolution";
 import { WarningsPanel } from "../components/Warnings";
 import { EvidencePanel, RulesAsCode, SettleExamples, SourcesPanel, TrustPanel } from "../components/WebProof";
-import { PRE_CLOSE_HALT_SECS } from "../lib/constants";
+import { marketTradingEnd } from "../lib/constants";
 import { useLoad, useSlot } from "../lib/data";
 import { cents, duration, slotsToSeconds, usd, usdCompact, utcDate } from "../lib/format";
 import { worstCaseLoss } from "../lib/lmsr";
@@ -19,7 +19,7 @@ import { CASH } from "../lib/cash";
 function OpenBatch({ m, batches }: { m: MarketView; batches: BatchView[] }) {
   const slot = useSlot(200);
   const open = m.open_batch;
-  const closed = m.close_ts - PRE_CLOSE_HALT_SECS <= Date.now() / 1000 || m.status !== "trading";
+  const closed = marketTradingEnd(m) <= Date.now() / 1000 || m.status !== "trading";
   if (closed) return null;
   const left = open ? open.close_slot - slot : 0;
   const live = open && left > 0;

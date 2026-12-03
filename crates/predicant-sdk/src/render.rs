@@ -290,20 +290,24 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             } else {
                 format!("It stays correct if at most {f} of the {n} witnesses are faulty or dishonest.")
             };
-            // challenge_window: a before-deadline YES can only be contradicted by
-            // readings from its first reading on (and before close); every other
-            // claim by readings within 60 seconds either side of its own.
-            let opposite = match mode {
-                crate::WebMode::FinalResult => "who saw the opposite on any listed source within 60 seconds of the claim's readings".to_string(),
+            // web::challenge_window: a final result is challenged by readings from
+            // around the claim; a before-deadline NO by readings that it held
+            // before close; a before-deadline YES can't be challenged.
+            let challenge_rule = match mode {
+                crate::WebMode::FinalResult => format!(
+                    "During the challenge window, {challenge} listed witnesses who saw the opposite on any listed source, from 60 \
+                     seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing \
+                     is forfeited."
+                ),
                 crate::WebMode::BeforeDeadline => format!(
-                    "who saw the opposite on any listed source (against a YES claim, fetched from the claim's first reading until 60 seconds \
-                     after its last, and before {when}; against a NO claim, within 60 seconds of the claim's readings)"
+                    "A YES claim can't be challenged: its readings already show the check held at that moment, and a later or \
+                     different reading can't undo that. Against a NO claim, {challenge} listed witnesses who saw the check hold on \
+                     any listed source before {when} settle the market INVALID during the challenge window; nothing is forfeited."
                 ),
             };
             format!(
-                "{when_evidence} Readings must be posted within {max_age_secs} seconds of being fetched. {tolerance} During \
-                 the challenge window, {challenge} listed witnesses {opposite} settle the market INVALID; nothing is \
-                 forfeited. If no readable evidence arrives in time (for example the site was down), the market settles \
+                "{when_evidence} Readings must be posted within {max_age_secs} seconds of being fetched. {tolerance} \
+                 {challenge_rule} If no readable evidence arrives in time (for example the site was down), the market settles \
                  INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed \
                  witnesses' signatures. Witnesses: {list}."
             )

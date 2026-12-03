@@ -139,10 +139,10 @@ def fig_lifecycle():
     b = [text(24, 40, "A market's life", 18, INK, weight=600)]
     stages = [
         ("Create", "The creator funds the subsidy; the most it can lose is fixed now.", False, STRONG),
-        ("Opening checks", "Price markets only: $50M daily volume, opening price bound to Pyth.", True, ACCENT),
+        ("Opening checks", "Price markets only: a listed feed, $50M a day, a plausible opening price.", True, ACCENT),
         ("Trading", "Orders collect in batches and clear at one price every few seconds.", False, STRONG),
         ("Close", "Orders stop 15 seconds before; the rule's moment arrives.", False, STRONG),
-        ("Evidence", "A verified Pyth reading, or n − f witness readings for each source.", False, ACCENT),
+        ("Evidence", "The median of three Pyth readings, or n − f witness readings per source.", False, ACCENT),
         ("Challenge window", "f + 1 opposite readings from the same minute void the claim.", False, ACCENT),
         ("Settle", "", False, STRONG),
         ("Redeem", "Winning shares pay 1; after INVALID every share pays 0.5.", False, STRONG),
@@ -286,19 +286,19 @@ def fig_price_open():
     b.append(arrow(lx + cw / 2, 150, lx + cw / 2, 172))
     b += labeled(lx, 176, cw, 58, "n − f witness readings", ("of 24-hour volume, at most 10 minutes old",), stroke=ACCENT)
     b.append(arrow(lx + cw / 2, 234, lx + cw / 2, 256))
-    b += labeled(lx, 260, cw, 58, "≥ $50 million a day", ("a constant in the program, the same for all",), stroke=YES, head_color=YES)
+    b += labeled(lx, 260, cw, 58, "≥ $50 million a day", ("an eligibility screen, the same for all",), stroke=YES, head_color=YES)
     b += labeled(rx, 92, 150, 58, "Pyth price", ("verified, ≤ 60 s old",))
     b += labeled(rx + 168, 92, 150, 58, "n − f witnesses", ("read the token's price",), stroke=ACCENT)
     b.append(arrow(rx + 75, 150, rx + 130, 172))
     b.append(arrow(rx + 243, 150, rx + 190, 172))
-    b += labeled(rx, 176, cw, 58, "Each within 2% of Pyth", ("ties the feed to the token's mint",), stroke=ACCENT)
+    b += labeled(rx, 176, cw, 58, "Each within 2% of Pyth", ("a plausibility check on the opening price",), stroke=ACCENT)
     b.append(arrow(rx + cw / 2, 234, rx + cw / 2, 256))
     b += labeled(rx, 260, cw, 58, "Opening price recorded", ("a “move” market measures from it",), stroke=YES, head_color=YES)
     b.append(path(f"M {lx + cw / 2} 318 L {lx + cw / 2} 344 L 340 344 L 352 360", "y"))
     b.append(path(f"M {rx + cw / 2} 318 L {rx + cw / 2} 344 L 380 344 L 368 360", "y"))
     b += labeled(250, 364, 220, 48, "Market opens", (), stroke=YES, head_color=YES)
     b.append(arrow(360, 412, 360, 436))
-    b += labeled(130, 440, 460, 58, "At close", ("the first Pyth update published after close settles it at once",))
+    b += labeled(130, 440, 460, 58, "At close, +30 s and +60 s", ("three Pyth readings; the market settles on the median",))
     svg("fig-price-open", 518, "Before a price market opens: the volume check and the opening price", b)
 
 

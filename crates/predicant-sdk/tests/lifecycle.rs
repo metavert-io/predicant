@@ -25,13 +25,13 @@ fn params() -> MarketParams {
         initial_price_bps: 5000,
         fee_bps: 100,
         batch_slots: 5,
-        challenge_slots: 20,
+        challenge_slots: predicant::instructions::create_market::MIN_PRICE_CHALLENGE_SLOTS,
         keeper_bounty: 2 * USDC,
         max_vault: 0,
         witness_fee: 0,
         clear_reward: 0,
         clear_reserve: 0,
-        order_fee: 0,
+        order_fee: USDC / 100,
     }
 }
 
@@ -91,11 +91,11 @@ fn price_market_full_lifecycle() {
     assert!(b.price_yes_e12 > 500_000_000_000 && b.price_yes_e12 < 1_000_000_000_000);
     assert_eq!(h.token_balance(&pda::outcome_ata(&alice.pubkey(), &k.yes_mint)), 50 * USDC);
     assert_eq!(h.token_balance(&pda::outcome_ata(&bob.pubkey(), &k.no_mint)), 20 * USDC);
-    assert_eq!(h.usdc_of(&carol.pubkey()), 500 * USDC, "Carol is refunded in full");
+    assert_eq!(h.usdc_of(&carol.pubkey()), 500 * USDC - USDC / 100, "Carol is refunded all but the placement fee");
     assert!(h.usdc_of(&keeper.pubkey()) > 0, "keeper earns a share of fees");
     let alice_paid = 500 * USDC - h.usdc_of(&alice.pubkey());
     let b0 = h.batch(&k.market, 0);
-    assert_eq!(alice_paid, b0.orders[0].amount + b0.orders[0].fee);
+    assert_eq!(alice_paid, b0.orders[0].amount + b0.orders[0].fee + USDC / 100, "fill, trading fee and placement fee");
 
     // Complete sets never move the price.
     let p_before = predicant_sdk::price_yes(&h.market(&k.market));
@@ -148,7 +148,7 @@ fn price_market_full_lifecycle() {
     h.fails_with(&[ix::settle_price(&k, &alice.pubkey(), &keeper.pubkey())], &alice, &[], "ChallengeWindowOpen");
     // Leaving the readings out can't skip them.
     h.fails_with(&[ix::settle(&k, &alice.pubkey(), &keeper.pubkey())], &alice, &[], "WrongPhase");
-    h.warp(20);
+    h.warp(predicant::instructions::create_market::MIN_PRICE_CHALLENGE_SLOTS as u64);
     // The bounty goes to whoever posted the median reading.
     h.fails_with(&[ix::settle_price(&k, &alice.pubkey(), &bob.pubkey())], &alice, &[], "WrongOwner");
     let keeper_before = h.usdc_of(&keeper.pubkey());
@@ -376,12 +376,12 @@ fn dust_orders_are_refused_and_a_stale_batch_refunds_everyone() {
     // Less than one whole share can't take one of the batch's 32 places.
     h.fails_with(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, USDC - 1, USDC)], &alice, &[], "ZeroAmount");
     h.ok(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, 50 * USDC, 40 * USDC)], &alice, &[]);
-    // Nobody cleared it for ten minutes (say the search kept running out of
+    // Nobody cleared it for five minutes (say the search kept running out of
     // compute): anyone can then clear it with every order refunded.
     h.warp(5 + 1_500 + 1);
     let left_out = clear_and_claim(&mut h, &k, &keeper, 0);
     assert_eq!(left_out, vec![0]);
-    assert_eq!(h.usdc_of(&alice.pubkey()), 500 * USDC, "refunded in full");
+    assert_eq!(h.usdc_of(&alice.pubkey()), 500 * USDC - USDC / 100, "refunded all but the placement fee");
     assert_eq!(h.market(&k.market).next_to_clear, 1, "the market moves on");
 }
 

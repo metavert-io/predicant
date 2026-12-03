@@ -153,7 +153,7 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Web-proof markets: contradict a posted claim with f + 1 witnesses' readings from the same minute (settles INVALID).
+    /// Web-proof markets: contradict a posted claim with f + 1 witnesses' readings (final result: around the claim; before deadline: the check holding before close, against a NO). Settles INVALID.
     Challenge { market: String },
     /// Web-proof markets: pay each listed witness its fee for a timely signed reading (any result).
     PayWitnesses { market: String },
@@ -881,10 +881,15 @@ async fn main() -> Result<()> {
                     };
                     // Default: the largest f with n ≥ 3f + 1, claim with n − f.
                     let threshold = threshold.unwrap_or((witnesses.len() - (witnesses.len().saturating_sub(1)) / 3) as u8);
-                    let observe_after = match observe_after { Some(t) => parse_time(&t, now)?, None => 0 };
                     let mode = match mode {
                         ModeArg::FinalResult => WebMode::FinalResult,
                         ModeArg::BeforeDeadline => WebMode::BeforeDeadline,
+                    };
+                    // Final-result markets stop trading at observe_after (default: close).
+                    let observe_after = match observe_after {
+                        Some(t) => parse_time(&t, now)?,
+                        None if mode == WebMode::FinalResult => close_ts,
+                        None => 0,
                     };
                     let mut sources = vec![predicant_sdk::SourceSpec { url, check }];
                     for e in &extra_sources {
@@ -911,7 +916,11 @@ async fn main() -> Result<()> {
                 initial_price_bps: (p.open * 10_000.0).round() as u16,
                 fee_bps: p.fee_bps,
                 batch_slots: p.batch_slots,
-                challenge_slots: p.challenge_slots.unwrap_or(if web { 300 } else { 150 }),
+                challenge_slots: p.challenge_slots.unwrap_or(if web {
+                    predicant::instructions::MIN_WEB_CHALLENGE_SLOTS
+                } else {
+                    predicant::instructions::create_market::MIN_PRICE_CHALLENGE_SLOTS
+                }),
                 keeper_bounty: units(p.bounty, decimals),
                 max_vault,
                 witness_fee: if web { units(p.witness_fee, decimals) } else { 0 },
@@ -1202,7 +1211,7 @@ async fn main() -> Result<()> {
                 }
             }
             let Some(s) = sent else {
-                bail!("{}\nnot enough witnesses saw the opposite on any listed source within a minute of the claim's readings", answers.join("\n"));
+                bail!("{}\nnot enough witnesses saw the opposite on any listed source when it counts (a before-deadline YES can't be challenged)", answers.join("\n"));
             };
             c.out(|| format!("Challenge posted: the market will settle INVALID.\n{}", sent_line(&s)), json!({"tx": sent_json(&s)}));
         }
@@ -1245,9 +1254,9 @@ async fn main() -> Result<()> {
         Cmd::Keeper { interval_ms, once } => {
             let kp = c.signer()?;
             eprintln!("keeper {} watching program {}", kp.pubkey(), predicant_sdk::PROGRAM_ID);
-            let mut asked = HashMap::new();
+            let mut memo = WebMemo::default();
             loop {
-                if let Err(e) = keeper_pass(&c, &kp, &mut asked).await {
+                if let Err(e) = keeper_pass(&c, &kp, &mut memo).await {
                     eprintln!("keeper pass failed: {e:#}");
                 }
                 if once {
@@ -1747,22 +1756,42 @@ async fn witness_cmd(c: &Ctx, action: WitnessAction) -> Result<()> {
     Ok(())
 }
 
+/// What the keeper remembers between passes for web markets: when it last
+/// asked each market's witnesses, and (before-deadline markets) readings that
+/// the condition held taken before close, which are what can challenge a NO.
+#[derive(Default)]
+struct WebMemo {
+    asked: HashMap<Pubkey, i64>,
+    held: HashMap<(Pubkey, u8), Vec<attest::Attestation>>,
+}
+
 /// Web-proof markets the keeper looks after: post evidence once enough
-/// witnesses agree, and post re-check readings during a challenge.
-/// Web-proof markets the keeper looks after: post evidence once enough
-/// witnesses agree, challenge a claim when f + 1 witnesses saw the opposite
-/// at the same moment, and pay witnesses for their readings.
-async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, asked: &mut HashMap<Pubkey, i64>) -> Result<()> {
+/// witnesses agree, challenge a claim when f + 1 witnesses' readings put it in
+/// doubt (see `attest::challenge`), and pay witnesses for their readings.
+async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, memo: &mut WebMemo) -> Result<()> {
     if !matches!(m.rule, Rule::WebProof { .. }) || !m.opened || m.status == status::SETTLED {
         return Ok(());
     }
     let every = if m.status == status::OBSERVED { 20 } else { 120 };
-    if asked.get(key).is_some_and(|t| now - t < every) {
+    if memo.asked.get(key).is_some_and(|t| now - t < every) {
         return Ok(());
     }
-    asked.insert(*key, now);
+    memo.asked.insert(*key, now);
     let Rule::WebProof { sources, sources_needed, .. } = &m.rule else { return Ok(()) };
-    let gs = attest::gather_all(&c.rpc, &c.http, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+    let mut gs = attest::gather_all(&c.rpc, &c.http, m, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+    let before_deadline = matches!(m.rule, Rule::WebProof { mode: WebMode::BeforeDeadline, .. });
+    if before_deadline {
+        // Keep readings that it held, taken before close (one per witness and source).
+        for (i, g) in gs.iter_mut().enumerate() {
+            let kept = memo.held.entry((*key, i as u8)).or_default();
+            for a in &g.attestations {
+                if a.result == web_result::HOLDS && a.sighting.fetched_at < m.close_ts && kept.iter().all(|k| k.address != a.address) {
+                    kept.push(a.clone());
+                }
+            }
+            g.attestations.extend(kept.iter().cloned());
+        }
+    }
     let k = MarketKeys::from_market(*key, m);
     let rec = c.rpc.account(&pda::web_proof(key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data));
     let open_for_evidence = (m.status == status::TRADING && !m.has_observation)
@@ -1788,7 +1817,7 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, a
     }
     if m.status == status::OBSERVED {
         if let Some(rec) = rec.as_ref().filter(|r| !r.challenged) {
-            // Any listed source showing the opposite voids the claim.
+            // f + 1 readings that put the claim in doubt void it.
             for (i, g) in gs.iter().enumerate() {
                 if let Some((sightings, signers)) = attest::challenge(m, rec, i as u8, g) {
                     c.send(vec![ix::contradict_web(&k, &sources[i].url, i as u8, &kp.pubkey(), sightings, &signers)], kp, &[]).await?;
@@ -1805,7 +1834,7 @@ async fn keeper_web(c: &Ctx, kp: &Keypair, key: &Pubkey, m: &Market, now: i64, a
     Ok(())
 }
 
-async fn keeper_pass(c: &Ctx, kp: &Keypair, asked: &mut HashMap<Pubkey, i64>) -> Result<()> {
+async fn keeper_pass(c: &Ctx, kp: &Keypair, memo: &mut WebMemo) -> Result<()> {
     let (slot, now) = c.clock().await?;
     for (key, m) in client::markets(&c.rpc).await? {
         // Never opened (a price market that never qualified, or one still
@@ -1813,7 +1842,7 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, asked: &mut HashMap<Pubkey, i64>) ->
         if !m.opened {
             continue;
         }
-        if let Err(e) = keeper_web(c, kp, &key, &m, now, asked).await {
+        if let Err(e) = keeper_web(c, kp, &key, &m, now, memo).await {
             eprintln!("{}  web evidence: {e:#}", &key.to_string()[..8]);
         }
         let actions = client::keeper_actions(&c.rpc, &kp.pubkey(), &key, &m, slot, now).await?;

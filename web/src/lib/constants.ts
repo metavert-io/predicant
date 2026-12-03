@@ -22,14 +22,31 @@ export const PRICE_UPDATE_V2_DISCRIMINATOR = [34, 241, 35, 99, 157, 126, 244, 20
 /** Legacy transaction size limit (bytes on the wire). */
 export const TX_LIMIT = 1232;
 
-/** trade::PRE_CLOSE_HALT_SECS: new orders stop this many seconds before close. */
+/** state::PRE_CLOSE_HALT_SECS: new orders stop this many seconds before the end of trading, beyond the batch length. */
 export const PRE_CLOSE_HALT_SECS = 15;
+
+/** state::batch_secs_bound: a batch's length in seconds, counted at 0.5 s a slot. */
+export function batchSecsBound(batchSlots: number): number {
+  return Math.floor((batchSlots + 1) / 2);
+}
+
+/**
+ * state::trading_end: orders stop early enough that the last batch finishes
+ * before trading ends, which is close, or for a final-result web market
+ * observe_after if earlier.
+ */
+export function tradingEnd(closeTs: number, batchSlots: number, finalResultObserveAfter?: number): number {
+  let end = closeTs;
+  if (finalResultObserveAfter && finalResultObserveAfter > 0) end = Math.min(end, finalResultObserveAfter);
+  return end - PRE_CLOSE_HALT_SECS - batchSecsBound(batchSlots);
+}
 /** create_market::MIN_BATCH_SLOTS: batches collect for at least this many slots. */
 export const MIN_BATCH_SLOTS = 5;
 export const MAX_BATCH_SLOTS = 150;
 
-/** Approximate slot time on Solana, used only to turn slot counts into seconds for display. */
-export const SLOT_MS = 400;
+/** Approximate slot time on Solana (about 200 ms on devnet, measured December 2026), used only to
+ * turn slot counts into seconds for display. */
+export const SLOT_MS = 200;
 
 export const STATUS = { trading: 0, observed: 1, proposed: 2, voting: 3, settled: 4 } as const;
 export const OUTCOME = { none: 0, yes: 1, no: 2, invalid: 3 } as const;
@@ -83,4 +100,16 @@ export const FEEDS: FeedInfo[] = [
 
 export function feedById(hex: string): FeedInfo | undefined {
   return FEEDS.find((f) => f.feedIdHex === hex.toLowerCase());
+}
+
+/** A market's trading end: the view's field, or worked out from the market for views without it. */
+export function marketTradingEnd(m: {
+  trading_end?: number;
+  close_ts: number;
+  batch_slots: number;
+  rule: { kind?: string; mode?: string; observe_after?: number } | unknown;
+}): number {
+  if (typeof m.trading_end === "number") return m.trading_end;
+  const r = m.rule as { mode?: string; observe_after?: number };
+  return tradingEnd(m.close_ts, m.batch_slots, r?.mode === "final_result" ? r.observe_after : undefined);
 }

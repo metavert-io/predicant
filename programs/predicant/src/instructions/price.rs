@@ -173,10 +173,12 @@ pub struct CheckVolume<'info> {
 }
 
 /// Show, with n − f of the market's witnesses, that its token traded at
-/// least the minimum over the last day. Anyone may submit; before opening.
+/// least the minimum over the last day. The creator submits; before opening
+/// (so nobody else can roll the check back to an older one).
 pub fn check_volume<'info>(ctx: Context<'info, CheckVolume<'info>>, source: u8, sightings: Vec<Sighting>) -> Result<()> {
     let clock = Clock::get()?;
     require!(!ctx.accounts.market.opened, PredicantError::WrongPhase);
+    require_keys_eq!(ctx.accounts.submitter.key(), ctx.accounts.market.creator, PredicantError::WrongOwner);
     require!(source < PRICE_SOURCES, PredicantError::BadRule);
     let r = price_rule(&ctx.accounts.market)?;
     let rule = witness_rule(&r, source, volume_check(&r.mint, source));
@@ -211,11 +213,14 @@ pub struct RecordOpenPrice<'info> {
 
 /// Record a fresh verified Pyth reading as the market's opening price, with
 /// n − f of its witnesses' readings of the token's price from the same few
-/// minutes, each within `MAX_PRICE_GAP_BPS` of it. Before opening.
+/// minutes, each within `MAX_PRICE_GAP_BPS` of it. The creator submits (so
+/// nobody else can swap in another reading before the market opens); before
+/// opening.
 pub fn record_open_price<'info>(ctx: Context<'info, RecordOpenPrice<'info>>, source: u8, sightings: Vec<Sighting>) -> Result<()> {
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
     require!(!ctx.accounts.market.opened, PredicantError::WrongPhase);
+    require_keys_eq!(ctx.accounts.submitter.key(), ctx.accounts.market.creator, PredicantError::WrongOwner);
     require!(source < PRICE_SOURCES, PredicantError::BadRule);
     let r = price_rule(&ctx.accounts.market)?;
     let reading = pyth::read_price_update(&ctx.accounts.price_update.to_account_info())?;
@@ -245,7 +250,8 @@ pub fn record_open_price<'info>(ctx: Context<'info, RecordOpenPrice<'info>>, sou
     let pyth_price = reading.price as i128;
     for w in &recorded {
         let seen = decimal_in_expo(&w.sighting.extracted, r.expo).ok_or(PredicantError::StatementMismatch)?;
-        require!((seen - pyth_price).abs() * 10_000 <= MAX_PRICE_GAP_BPS * pyth_price, PredicantError::PriceMismatch);
+        let gap = (seen - pyth_price).checked_abs().and_then(|g| g.checked_mul(10_000)).ok_or(PredicantError::PriceMismatch)?;
+        require!(gap <= MAX_PRICE_GAP_BPS * pyth_price, PredicantError::PriceMismatch);
     }
     let m = &mut ctx.accounts.market;
     m.open_price = reading.price;

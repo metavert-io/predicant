@@ -240,19 +240,19 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
                      \x20           posted in [close + {max_age_secs}s, close + {grace_secs}s]"
                 ),
             };
-            // web::challenge_window: a before-deadline YES only from its first
-            // reading on (and before close); otherwise 60s either side.
+            // web::challenge_window: a final result from around the claim; a
+            // before-deadline NO from before close; a before-deadline YES never.
             let c = crate::challenge_threshold(n, *threshold);
             let challenge = match mode {
                 crate::WebMode::FinalResult => format!(
-                    "challenge   >= {c} (f + 1) witnesses sign check == opposite on any listed source, fetched >= {created} and within\n\
-                     \x20           60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)"
+                    "challenge   >= {c} (f + 1) witnesses sign check == opposite on any listed source, fetched >= {created} and in\n\
+                     \x20           [claim's first reading - 60s, max(its last reading, completion) + 60s],\n\
+                     \x20           during the challenge window -> INVALID (nothing forfeited)"
                 ),
                 crate::WebMode::BeforeDeadline => format!(
-                    "challenge   >= {c} (f + 1) witnesses sign check == opposite on any listed source, fetched >= {created} and\n\
-                     \x20           against YES: in [claim's first reading, its last + 60s], before {close}\n\
-                     \x20           against NO:  within 60s of the claim's readings\n\
-                     \x20           during the challenge window -> INVALID (nothing forfeited)"
+                    "challenge   against YES: none (its readings show the check held at that moment)\n\
+                     \x20           against NO:  >= {c} (f + 1) witnesses sign check == true on any listed source,\n\
+                     \x20           fetched in [{created}, {close}), during the challenge window -> INVALID (nothing forfeited)"
                 ),
             };
             format!(
@@ -303,6 +303,7 @@ pub fn market_view_with(
         "rule_text": render::rule_text(&m.rule, m.close_ts),
         "rule_symbolic": rule_symbolic(&m.rule, m.close_ts, m.created_ts),
         "close_ts": m.close_ts,
+        "trading_end": m.trading_end(),
         "created_ts": m.created_ts,
         "status": status_name(m.status),
         "outcome": outcome_name(m.outcome),

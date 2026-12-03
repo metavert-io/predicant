@@ -704,7 +704,13 @@ pub fn check_from_json(c: &Value) -> Result<WebCheck, ApiError> {
 
 pub async fn build_create(st: &Shared, b: CreateBody) -> R {
     let creator = key(&b.creator)?;
-    let rule = rule_from_json(&b.rule)?;
+    let mut rule = rule_from_json(&b.rule)?;
+    // Final-result markets stop trading at observe_after; unset, that's close.
+    if let Rule::WebProof { mode: WebMode::FinalResult, observe_after, .. } = &mut rule {
+        if *observe_after == 0 {
+            *observe_after = b.close_ts;
+        }
+    }
     let mint = match b.collateral_mint.as_deref() {
         Some(s) => key(s)?,
         None => st.cfg.collateral_mint.ok_or_else(|| bad("collateral_mint required"))?,
@@ -725,7 +731,11 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
         // Web-proof markets need a challenge window long enough for a contradiction.
         challenge_slots: narrow32(
             "challenge_slots",
-            if matches!(rule, Rule::WebProof { .. }) { predicant::instructions::MIN_WEB_CHALLENGE_SLOTS as u64 } else { 150 },
+            if matches!(rule, Rule::WebProof { .. }) {
+                predicant::instructions::MIN_WEB_CHALLENGE_SLOTS as u64
+            } else {
+                predicant::instructions::MIN_PRICE_CHALLENGE_SLOTS as u64
+            },
         )?,
         keeper_bounty: pu("keeper_bounty", 1_000_000),
         max_vault: pu("max_vault", 0),
@@ -999,6 +1009,9 @@ pub async fn build_check_volume(st: &Shared, b: PriceStepBody) -> R {
     let submitter = key(&b.submitter)?;
     let mk = key(&b.market)?;
     let m = unopened_price_market(st, &mk).await?;
+    if m.creator != submitter {
+        return Err(bad(format!("only the market's creator ({}) can submit its volume check", m.creator)));
+    }
     let Rule::PythPrice { mint, threshold, .. } = &m.rule else { unreachable!() };
     // Any one of the fixed sources is enough.
     let mut found = None;
@@ -1043,6 +1056,9 @@ pub async fn build_open_price(st: &Shared, b: PriceStepBody) -> R {
     let submitter = key(&b.submitter)?;
     let mk = key(&b.market)?;
     let m = unopened_price_market(st, &mk).await?;
+    if m.creator != submitter {
+        return Err(bad(format!("only the market's creator ({}) can submit its opening price", m.creator)));
+    }
     let Rule::PythPrice { threshold, expo, max_conf_bps, mint, .. } = m.rule.clone() else { unreachable!() };
     let acct = match b.price_update.as_deref() {
         Some(s) => key(s)?,

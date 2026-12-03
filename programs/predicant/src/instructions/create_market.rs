@@ -17,14 +17,28 @@ pub const MAX_FEE_RATE_BPS: u16 = 700;
 /// After close + grace, how long a market may still need its witnesses
 /// (a challenge window and a re-check).
 pub const OBLIGATION_MARGIN_SECS: i64 = 3_600;
-/// Batches collect for at least this many slots (~2 s), so one order can't
-/// race another into the same slot boundary.
+/// Batches collect for at least this many slots (~1 s at 200 ms slots), so
+/// one order can't race another into the same slot boundary.
 pub const MIN_BATCH_SLOTS: u16 = 5;
-pub const MIN_WEB_CHALLENGE_SLOTS: u32 = 300;
-pub const MAX_CHALLENGE_SLOTS: u32 = 864_000; // ~48 hours at 200 ms
+/// Long enough to gather and post a contradiction: ~2 minutes at 200 ms slots.
+pub const MIN_WEB_CHALLENGE_SLOTS: u32 = 600;
+pub const MAX_CHALLENGE_SLOTS: u32 = 864_000; // ~48 hours at 200 ms slots
 
-/// Price markets need a real window for an earlier reading to replace a later one.
-pub const MIN_PRICE_CHALLENGE_SLOTS: u32 = 10;
+/// Price markets need a real window for an earlier reading to replace a later
+/// one (~2 minutes at 200 ms slots). Also applied when a reading is posted,
+/// so markets created with less get it too.
+pub const MIN_PRICE_CHALLENGE_SLOTS: u32 = 600;
+/// Before-deadline markets: how long, at least, NO evidence can be posted
+/// (from close + max_age to close + grace).
+pub const MIN_NO_WINDOW_SECS: u32 = 300;
+/// A market must leave at least this long for trading when it's created.
+pub const MIN_TRADING_SECS: i64 = 60;
+
+/// The smallest placement fee: a hundredth of one unit of collateral (at
+/// least one base unit), so filling a batch with junk orders costs something.
+pub fn min_order_fee(decimals: u8) -> u64 {
+    (10u64.pow(decimals as u32) / 100).max(1)
+}
 /// A price market's readings are taken at close, +30 s and +60 s; the last
 /// one needs at least 30 s to find an update.
 pub const MIN_PRICE_DELAY_SECS: u32 = (PRICE_SPACING_SECS as u32) * (PRICE_READINGS as u32);
@@ -96,6 +110,7 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
         PredicantError::BadBatchLength
     );
     require!(params.challenge_slots <= MAX_CHALLENGE_SLOTS, PredicantError::BadRule);
+    require!(trading_end(spec.close_ts, &spec.rule, params.batch_slots) >= now + MIN_TRADING_SECS, PredicantError::BadCloseTime);
     require!(params.clear_reward <= params.clear_reserve, PredicantError::BadRule);
     // Otherwise a keeper could place one tiny order per batch, clear it and
     // drain the reserve.
@@ -143,9 +158,18 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
             require!((60..=604_800).contains(grace_secs), PredicantError::BadRule);
             require!(*grace_secs >= *max_age_secs, PredicantError::BadRule);
             require!(*observe_after >= 0 && *observe_after <= spec.close_ts + *grace_secs as i64, PredicantError::BadRule);
-            // A before-deadline YES needs readings from before close.
-            require!(*mode != WebMode::BeforeDeadline || *observe_after < spec.close_ts, PredicantError::BadRule);
-            // Long enough for a contradiction to be posted (~2 minutes at 400 ms slots).
+            match mode {
+                // A before-deadline YES needs readings from before close, and a
+                // NO a real window to be posted in.
+                WebMode::BeforeDeadline => {
+                    require!(*observe_after < spec.close_ts, PredicantError::BadRule);
+                    require!(*grace_secs >= *max_age_secs + MIN_NO_WINDOW_SECS, PredicantError::BadRule);
+                }
+                // Trading ends by observe_after (see state::trading_end), so it
+                // must be set, after the market opens.
+                WebMode::FinalResult => require!(*observe_after > now, PredicantError::BadRule),
+            }
+            // Long enough for a contradiction to be posted.
             require!(params.challenge_slots >= MIN_WEB_CHALLENGE_SLOTS, PredicantError::BadRule);
             require!(!witnesses.is_empty() && witnesses.len() <= 5, PredicantError::BadRule);
             for (i, w) in witnesses.iter().enumerate() {
@@ -206,7 +230,7 @@ pub fn handler<'info>(
     let (q_yes, q_no, subsidy) = lmsr::opening(params.b, params.initial_price_bps);
 
     let m = &mut ctx.accounts.market;
-    m.version = 1;
+    m.version = 2;
     m.bump = ctx.bumps.market;
     m.event_id = event_id;
     m.creator = ctx.accounts.creator.key();
@@ -218,6 +242,7 @@ pub fn handler<'info>(
     m.collateral_mint = ctx.accounts.collateral_mint.key();
     // Whole shares must fit the per-order cap (see clearing::MAX_ORDER_SHARES).
     require!(ctx.accounts.collateral_mint.decimals <= 6, PredicantError::TooManyDecimals);
+    require!(params.order_fee >= min_order_fee(ctx.accounts.collateral_mint.decimals), PredicantError::OrderFeeTooLow);
     m.collateral_decimals = ctx.accounts.collateral_mint.decimals;
     m.collateral_program = ctx.accounts.collateral_program.key();
     m.yes_mint = ctx.accounts.yes_mint.key();
@@ -362,8 +387,12 @@ pub struct OpenMarket<'info> {
 }
 
 pub fn open_handler(ctx: Context<OpenMarket>) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
     require!(!ctx.accounts.market.opened, PredicantError::WrongPhase);
-    crate::instructions::price::require_qualified(&ctx.accounts.market, Clock::get()?.unix_timestamp)?;
+    // A market that can no longer trade can't be opened (nor observed and
+    // then opened to hand its bounty to an early observer).
+    require!(ctx.accounts.market.status == status::TRADING && now < ctx.accounts.market.trading_end(), PredicantError::TradingClosed);
+    crate::instructions::price::require_qualified(&ctx.accounts.market, now)?;
     let decimals = ctx.accounts.collateral_mint.decimals;
     let subsidy = ctx.accounts.market.subsidy;
     let m0 = &ctx.accounts.market;
@@ -395,6 +424,7 @@ pub fn open_handler(ctx: Context<OpenMarket>) -> Result<()> {
     // Bounty, witness budget and clearing reserve wait in escrow.
     let m = &mut ctx.accounts.market;
     m.escrow_reserved = bounty;
+    m.vault_tracked = subsidy;
     m.opened = true;
     Ok(())
 }

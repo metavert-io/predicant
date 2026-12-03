@@ -2,7 +2,7 @@ import { CheckCircle, Code, FileMagnifyingGlass, Globe, Robot, SealCheck, Shield
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useData, useLoad } from "../lib/data";
-import { duration, relative, shortAddr, usd, utcDate } from "../lib/format";
+import { duration, relative, shortAddr, slotsToSeconds, usd, utcDate } from "../lib/format";
 import { ruleSymbolic, webRule } from "../lib/render";
 import type { EvidenceView, MarketView, SightingView, SourceEvidenceView, SourceView, WebSourceView, WitnessView } from "../lib/types";
 import { config } from "../lib/config";
@@ -19,6 +19,7 @@ import {
   sourcesNeeded,
   urlHost,
   verifySightings,
+  challengeWhen,
   WITNESS_PAY_WINDOW_SECS,
 } from "../lib/webproof";
 import { ExplorerLink, Hint } from "./bits";
@@ -217,7 +218,7 @@ function phase(m: MarketView, e: EvidenceView, slot: number, now: number): { tit
     return {
       title: e.challenged ? "Settled INVALID after a challenge" : !complete ? "Settled INVALID: too few sources" : `Settled ${m.outcome.toUpperCase()}`,
       body: e.challenged
-        ? `${e.challenge_sightings.length} listed witnesses signed the opposite reading${challengedOn} within the same minute as the claim, so at least one honest witness disagreed. Nothing was forfeited.`
+        ? `${e.challenge_sightings.length} listed witnesses signed the opposite reading${challengedOn} ${challengeWhen(r.mode)}, so at least one honest witness disagreed. Nothing was forfeited.`
         : !complete
           ? `Only ${shown} of the ${need} sources needed showed the claim before the evidence deadline, so nobody showed the outcome. Every token pays 0.50.`
           : "No f + 1 listed witnesses contradicted the claim in its window.",
@@ -230,11 +231,11 @@ function phase(m: MarketView, e: EvidenceView, slot: number, now: number): { tit
       title: "Challenged: settles INVALID",
       body: open ? (
         <>
-          {e.challenge_sightings.length} listed witnesses signed the opposite{challengedOn} within the same minute as the claim. Anyone can settle once the window ends in{" "}
-          <TsCountdown until={now + ((end - slot) * 400) / 1000} />; every token then pays 0.50.
+          {e.challenge_sightings.length} listed witnesses signed the opposite{challengedOn} {challengeWhen(r.mode)}. Anyone can settle once the window ends in{" "}
+          <TsCountdown until={now + slotsToSeconds(end - slot)} />; every token then pays 0.50.
         </>
       ) : (
-        `${e.challenge_sightings.length} listed witnesses signed the opposite${challengedOn} within the same minute as the claim. Anyone can settle now; every token pays 0.50.`
+        `${e.challenge_sightings.length} listed witnesses signed the opposite${challengedOn} ${challengeWhen(r.mode)}. Anyone can settle now; every token pays 0.50.`
       ),
       cmd: open ? undefined : `predicant settle ${m.address}`,
     };
@@ -262,8 +263,9 @@ function phase(m: MarketView, e: EvidenceView, slot: number, now: number): { tit
       body: (
         <>
           {count > 1 && <>{need === count ? `All ${count}` : `${shown} of ${count}`} sources have shown it. </>}
-          For about <TsCountdown until={now + ((end - slot) * 400) / 1000} />, {r.challenge_threshold} listed witness{r.challenge_threshold === 1 ? "" : "es"} who saw the opposite
-          {count > 1 ? " on any listed source" : ""} within the same minute can challenge it. A challenge makes the market settle INVALID.
+          For about <TsCountdown until={now + slotsToSeconds(end - slot)} />, {r.challenge_threshold} listed witness{r.challenge_threshold === 1 ? "" : "es"} who saw{" "}
+          {r.mode === "before_deadline" ? "the check hold" : "the opposite"}
+          {count > 1 ? " on any listed source" : ""} {challengeWhen(r.mode)} can challenge it. A challenge makes the market settle INVALID.
         </>
       ),
       cmd: `predicant challenge ${m.address}`,

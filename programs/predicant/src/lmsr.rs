@@ -1,5 +1,6 @@
 //! Logarithmic market scoring rule (Hanson, 2002) in deterministic fixed point,
-//! plus the batch cost split used by Predicant's fair batches.
+//! and the single batch price Predicant's fair batches clear at
+//! (`net_price_yes`).
 //!
 //! Cost function for a binary market with liquidity parameter `b`:
 //!
@@ -7,14 +8,17 @@
 //!             = max(qY, qN) + b · ln(1 + e^(-|qY - qN| / b))      (stable form)
 //!
 //! Buying Δ shares moves the state from q to q + Δ and costs C(q + Δ) − C(q).
-//! The cost depends only on the start and end states, not on the path. That is
-//! what makes an exact, order-independent split of one batch possible: the YES
-//! group pays the average of "YES trades first" and "YES trades second" (its
-//! Shapley value in a two-player game), the NO group pays the rest, and the two
-//! shares always add up to the batch's total cost.
+//! The cost depends only on the start and end states, not on the path, so a
+//! batch's cost doesn't depend on the order of its trades.
 //!
-//! Every value that leaves this module is rounded in the market's favour by the
-//! caller, and the caller re-checks solvency against real token supplies.
+//! Rounding: fixed-point steps here truncate, so a computed price can sit a
+//! few units of 2^-48 below the exact one. The caller rounds the per-share
+//! price up for net buyers and down for net sellers on a 1e-12 grid, the
+//! subsidy carries a 2-unit margin, and every clear re-checks solvency against
+//! real token supplies, so the market never pays out more than it holds.
+//!
+//! `split` (the earlier two-group Shapley split) is no longer used on-chain;
+//! the simulator and test-vector tools keep it for comparison.
 
 use fixed::types::I80F48;
 

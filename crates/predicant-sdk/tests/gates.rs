@@ -65,7 +65,7 @@ fn price_params(b: u64, fee_bps: u16, order_fee: u64, clear_reward: u64) -> Mark
         initial_price_bps: 5000,
         fee_bps,
         batch_slots: 5,
-        challenge_slots: 20,
+        challenge_slots: predicant::instructions::create_market::MIN_PRICE_CHALLENGE_SLOTS,
         keeper_bounty: USDC,
         max_vault: 0,
         witness_fee: 0,
@@ -611,7 +611,6 @@ fn g1_review_example_replayed_exactly() {
     println!("|---|---|---|---|---|");
     println!("| review's idealized model (f64, no rounding) | {:+.6} | {:+.6} | yes | - |", model_attacker, model_victim);
     for (label, order_fee, clear_reward, roles) in [
-        ("program, no placement fee", 0, 0, TRADER),
         ("program, placement fee 0.01", USDC / 100, USDC / 100, TRADER),
         ("program, placement fee 0.01, attacker also clears", USDC / 100, USDC / 100, Roles { clears: true, lp: false }),
     ] {
@@ -619,16 +618,19 @@ fn g1_review_example_replayed_exactly() {
         let base = baseline(&s, v, max_limit(v));
         let r = sandwich(Variant::Across3, &s, roles, a, max_limit(a), v, None, Exit::SellYes, 1, &base);
         println!("| {label} | {} | {} | {} | {} |", usd(r.attacker_net), usd(r.victim_extra), if r.victim_filled { "yes" } else { "no" }, r.attacker_sol);
-        if order_fee == 0 {
-            // The program reproduces the idealized arithmetic to within rounding.
-            assert!((r.attacker_net as f64 / 1e6 - model_attacker).abs() < 0.000_05, "{} vs {model_attacker}", r.attacker_net);
+        if !roles.clears {
+            // The program reproduces the idealized arithmetic to within
+            // rounding, once the attacker's two placement fees are added back
+            // (every order pays one; the victim's is in the baseline too).
+            let net = r.attacker_net + 2 * order_fee as i128;
+            assert!((net as f64 / 1e6 - model_attacker).abs() < 0.000_05, "{net} vs {model_attacker}");
             assert!((r.victim_extra as f64 / 1e6 - model_victim).abs() < 0.000_05, "{} vs {model_victim}", r.victim_extra);
         }
     }
 
     // Claim delivery precedes the sale: tokens from batch N can't be sold
     // until that order is claimed (by anyone).
-    let s = Setup { b, fee_bps: 200, order_fee: 0, clear_reward: 0 };
+    let s = Setup { b, fee_bps: 200, order_fee: USDC / 100, clear_reward: 0 };
     let mut w = Sand::new(&s, TRADER);
     let id = w.attacker_order(side::YES, true, a, max_limit(a));
     let k = w.m.keeper.insecure_clone();
@@ -1113,7 +1115,7 @@ fn g2_the_cap_admits_by_arrival_and_stuffing_costs_placement_fees() {
     println!("\nG2.S stuffing a batch: 32 one-share buys at 1 base unit each (can't fill); a victim then tries to order");
     println!("| placement fee | attacker collateral cost per batch | attacker SOL per batch (lamports, after closing the batch) | victim's order | clear compute units | clearing reward paid |");
     println!("|---|---|---|---|---|---|");
-    for order_fee in [0u64, USDC / 1_000, USDC / 100, USDC / 10] {
+    for order_fee in [USDC / 100, USDC / 10] {
         let mut m = Mkt::new(&price_params(50 * USDC, 200, order_fee, order_fee));
         let att = m.h.user(100 * USDC);
         let victim = m.h.user(100 * USDC);
@@ -1146,7 +1148,7 @@ fn g2_the_cap_admits_by_arrival_and_stuffing_costs_placement_fees() {
             usd0(reward as i128)
         );
     }
-    println!("(per hour, if the attacker wins every race to open a batch and batches are 5 slots at 400 ms: 1,800 batches × 32 × placement fee)");
+    println!("(per hour, if the attacker wins every race to open a batch and batches are 5 slots at 200 ms: 3,600 batches × 32 × placement fee)");
 }
 
 #[test]
@@ -1270,7 +1272,7 @@ fn g2_bug_every_full_batch_clears_within_compute() {
 // ====================================================================== gate 3
 
 const URL: &str = "https://statsapi.mlb.com/api/v1.1/game/776496/feed/live";
-const CH_SLOTS: u32 = 300;
+const CH_SLOTS: u32 = 600;
 const GRACE: u32 = 3_600;
 const MAX_AGE: u32 = 300;
 const WITNESS_FEE: u64 = USDC / 2;
@@ -1305,7 +1307,8 @@ fn web_spec(ws: &[W], threshold: u8, close: i64, mode: WebMode) -> EventSpec {
             max_age_secs: MAX_AGE,
             grace_secs: GRACE,
             mode,
-            observe_after: 0,
+            // Final-result markets stop trading by observe_after, which must be set.
+            observe_after: if mode == WebMode::FinalResult { NOW + 80 } else { 0 },
         },
         close_ts: close,
     }
@@ -1323,7 +1326,7 @@ fn web_params() -> MarketParams {
         witness_fee: WITNESS_FEE,
         clear_reward: 0,
         clear_reserve: 0,
-        order_fee: 0,
+        order_fee: USDC / 100,
     }
 }
 
@@ -1453,7 +1456,7 @@ fn print_wrows(title: &str, rows: &[WRow]) {
 }
 
 fn slots_text(s: u64) -> String {
-    format!("{s} slots after the claim (~{} s at 400 ms)", s * 2 / 5)
+    format!("{s} slots after the claim (~{} s at 200 ms)", s / 5)
 }
 
 /// One scenario on one configuration. Times: the result is final on the
@@ -1634,7 +1637,8 @@ fn g3_collusion_thresholds() {
             let (p, anyone) = (w.h.user(0), w.h.user(0));
             let t = NOW + 100;
             w.h.set_time(t + 20);
-            let liars: Vec<(usize, i64)> = (0..c.min(4)).map(|i| (i, t + i as i64)).collect();
+            // A claim carries exactly k readings.
+            let liars: Vec<(usize, i64)> = (0..c.min(thr as usize)).map(|i| (i, t + i as i64)).collect();
             let i = w.claim(&p.pubkey(), web_result::HOLDS, &liars);
             let posted = w.try_tx(i, &p).is_ok();
             assert_eq!(posted, c >= thr as usize, "n={n} k={thr} c={c}");
@@ -1769,7 +1773,10 @@ fn g3_timing_late_submission_stake_reuse_and_restart() {
     );
     // Horizon: nobody can list a witness further ahead than it allowed.
     let short = register(&mut h, 9, 7 * 86_400);
-    let far = web_spec(std::slice::from_ref(&short), 1, NOW + 30 * 86_400, WebMode::FinalResult);
+    let mut far = web_spec(std::slice::from_ref(&short), 1, NOW + 30 * 86_400, WebMode::FinalResult);
+    if let Rule::WebProof { observe_after, .. } = &mut far.rule {
+        *observe_after = far.close_ts;
+    }
     let (_, ixs) = ix::create_and_open(&creator.pubkey(), &far, &web_params(), &usdc, &TOKEN_PROGRAM);
     h.fails_with(&ixs, &creator, &[], "WitnessHorizon");
     println!("| witness with a 7-day horizon listed by a market closing in 30 days | refused (WitnessHorizon) |");

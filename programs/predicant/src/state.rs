@@ -113,7 +113,8 @@ pub enum Rule {
         /// How many listed sources must each show the claimed result (with
         /// n − f readings each): 1 = any one source (another can stand in when
         /// one is down), all = every source agrees. Any listed source showing
-        /// the opposite (f + 1 readings, same minute) voids the claim.
+        /// the opposite (f + 1 readings in the challenge window; see
+        /// `instructions::web::challenge_window`) voids the claim.
         sources_needed: u8,
         /// Ethereum-style secp256k1 addresses of registered witnesses.
         #[max_len(5)]
@@ -406,9 +407,9 @@ pub struct WebProofRecord {
     pub posted_by: Pubkey,
     pub posted_slot: u64,
     pub posted_ts: i64,
-    /// f + 1 listed witnesses saw the opposite within a minute of the claim's
-    /// readings: at least one honest witness disagrees, so the market settles
-    /// INVALID. Nothing is forfeited.
+    /// f + 1 listed witnesses saw the opposite when it matters (see
+    /// `web::challenge_window`): at least one honest witness disagrees, so the
+    /// market settles INVALID. Nothing is forfeited.
     pub challenged: bool,
     pub challenger: Pubkey,
     pub challenged_ts: i64,
@@ -416,6 +417,9 @@ pub struct WebProofRecord {
     pub challenge_source: u8,
     #[max_len(5)]
     pub challenge_sightings: Vec<WitnessSighting>,
+    /// Appended (older records read it as zero): when enough sources had shown
+    /// the claim.
+    pub completed_ts: i64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Debug, InitSpace)]
@@ -451,7 +455,7 @@ pub struct WebSource {
     pub proofs: u64,
     /// Reported witness sightings, indexed by `web_result::*` (index 0 unused).
     pub sightings: [u64; 5],
-    /// Two registered witnesses, fetching within a minute, saw different things.
+    /// Claims on this source that f + 1 listed witnesses contradicted.
     pub disagreements: u64,
     /// After a market settled YES, a witness later found the value gone or changed.
     pub retractions: u64,
@@ -545,7 +549,7 @@ pub struct MarketParams {
     /// It goes to the market's liquidity provider (the creator, who funds the
     /// subsidy), less the keeper's share.
     pub fee_bps: u16,
-    /// Slots each batch collects orders for before it can be cleared (1..=150).
+    /// Slots each batch collects orders for before it can be cleared (5..=150).
     pub batch_slots: u16,
     /// Slots after an observation during which an earlier reading can replace it.
     pub challenge_slots: u32,
@@ -675,6 +679,10 @@ pub struct Market {
     /// exponent) and its publish time (0 = not yet).
     pub open_price: i64,
     pub open_publish_time: i64,
+    /// Version 2 markets: collateral the vault took in through the market's
+    /// own instructions (opening subsidy, cleared batches, complete sets), so
+    /// a transfer straight into the vault can't use up the vault cap.
+    pub vault_tracked: u64,
 }
 
 impl Market {
@@ -692,6 +700,43 @@ impl Market {
     pub fn fee_rate_bps(&self) -> u16 {
         self.fee_bps
     }
+
+    /// The last moment an order can be placed (see `trading_end`).
+    pub fn trading_end(&self) -> i64 {
+        trading_end(self.close_ts, &self.rule, self.batch_slots)
+    }
+
+    /// The vault balance the vault cap counts: what the market's own
+    /// instructions put in (version 2), not what anyone sent to the account.
+    pub fn vault_counted(&self, vault_amount: u64) -> u64 {
+        if self.version >= 2 { self.vault_tracked } else { vault_amount }
+    }
+}
+
+/// Seconds before the end of trading when new orders stop, beyond the batch
+/// length: a lagging cluster clock can't let anyone trade on a published result.
+pub const PRE_CLOSE_HALT_SECS: i64 = 15;
+
+/// Seconds a batch of `batch_slots` slots is assumed to take at most: 0.5 s a
+/// slot, 2.5 times the nominal 200 ms.
+pub fn batch_secs_bound(batch_slots: u16) -> i64 {
+    (batch_slots as i64 + 1) / 2
+}
+
+/// When orders stop: early enough that the last batch has finished
+/// collecting (see `batch_secs_bound`) before trading ends, so no batch
+/// straddles it. Trading ends at close, or for a final-result web market at
+/// `observe_after` if earlier: from then a final result may already be
+/// published, so nobody may still be trading.
+pub fn trading_end(close_ts: i64, rule: &Rule, batch_slots: u16) -> i64 {
+    let mut end = close_ts;
+    if let Rule::WebProof { mode: WebMode::FinalResult, observe_after, .. } = rule {
+        // 0: a market created before observe_after was required here.
+        if *observe_after > 0 {
+            end = end.min(*observe_after);
+        }
+    }
+    end - PRE_CLOSE_HALT_SECS - batch_secs_bound(batch_slots)
 }
 
 pub mod side {
@@ -759,3 +804,42 @@ impl Batch {
     pub const SEED: &'static [u8] = b"batch";
 }
 
+
+#[cfg(test)]
+mod trading_end_tests {
+    use super::*;
+
+    fn web(mode: WebMode, observe_after: i64) -> Rule {
+        Rule::WebProof {
+            sources: vec![],
+            sources_needed: 1,
+            witnesses: vec![[0; 20]],
+            threshold: 1,
+            max_age_secs: 300,
+            grace_secs: 3_600,
+            mode,
+            observe_after,
+        }
+    }
+
+    #[test]
+    fn trading_stops_a_halt_and_one_batch_before_the_end() {
+        // 10 slots: at most 5.5 s (0.5 s a slot, rounded up).
+        assert_eq!(batch_secs_bound(10), 5);
+        assert_eq!(batch_secs_bound(150), 75);
+        let close = 100_000;
+        assert_eq!(trading_end(close, &web(WebMode::BeforeDeadline, 0), 10), close - PRE_CLOSE_HALT_SECS - 5);
+    }
+
+    #[test]
+    fn a_final_result_market_stops_at_observe_after() {
+        let close = 100_000;
+        assert_eq!(trading_end(close, &web(WebMode::FinalResult, 90_000), 10), 90_000 - PRE_CLOSE_HALT_SECS - 5);
+        // observe_after after close: close still ends it.
+        assert_eq!(trading_end(close, &web(WebMode::FinalResult, 110_000), 10), close - PRE_CLOSE_HALT_SECS - 5);
+        // Before-deadline markets read before close; observe_after doesn't end trading.
+        assert_eq!(trading_end(close, &web(WebMode::BeforeDeadline, 90_000), 10), close - PRE_CLOSE_HALT_SECS - 5);
+        // 0: a market from before observe_after was required trades to close.
+        assert_eq!(trading_end(close, &web(WebMode::FinalResult, 0), 10), close - PRE_CLOSE_HALT_SECS - 5);
+    }
+}

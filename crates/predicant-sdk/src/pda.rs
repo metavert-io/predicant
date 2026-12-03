@@ -70,8 +70,9 @@ pub fn receipt(key: &[u8; 32]) -> Pubkey {
     Pubkey::find_program_address(&[b"receipt", key], &PROGRAM_ID).0
 }
 
-pub fn retraction_receipt(market: &Pubkey) -> Pubkey {
-    Pubkey::find_program_address(&[b"receipt", b"retraction", market.as_ref()], &PROGRAM_ID).0
+/// One retraction counted per market and listed source.
+pub fn retraction_receipt(market: &Pubkey, source_index: u8) -> Pubkey {
+    Pubkey::find_program_address(&[b"receipt", b"retraction", market.as_ref(), &[source_index]], &PROGRAM_ID).0
 }
 
 

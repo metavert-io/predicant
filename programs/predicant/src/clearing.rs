@@ -28,6 +28,7 @@ impl GroupPrice {
     }
 }
 
+/// (Earlier two-group pricing, kept for the simulator; clearing uses `side_price`.)
 /// Price per share for a group that moved `net` shares and pays `cost`
 /// (signed), on a 1e-12 grid. It is rounded in the market's favour: up when
 /// the group buys on net (buyers pay at least the LMSR cost), down when it

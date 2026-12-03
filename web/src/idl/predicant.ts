@@ -532,7 +532,9 @@ export type Predicant = {
       "name": "contradictWeb",
       "docs": [
         "During the challenge window, post f + 1 listed witnesses' opposite",
-        "readings from the same minute: the market will settle INVALID."
+        "readings (final result: from around the claim; before-deadline NO: that",
+        "the condition held before close). The market will settle INVALID. A",
+        "before-deadline YES can't be challenged."
       ],
       "discriminator": [
         106,
@@ -547,6 +549,7 @@ export type Predicant = {
       "accounts": [
         {
           "name": "challenger",
+          "writable": true,
           "signer": true
         },
         {
@@ -580,6 +583,10 @@ export type Predicant = {
         },
         {
           "name": "source",
+          "docs": [
+            "The challenged source's integrity record; created here if no market has",
+            "used this host yet."
+          ],
           "writable": true,
           "pda": {
             "seeds": [
@@ -600,6 +607,10 @@ export type Predicant = {
               }
             ]
           }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
@@ -1852,7 +1863,8 @@ export type Predicant = {
     {
       "name": "reportRetraction",
       "docs": [
-        "After a market settled YES, the source no longer shows what settled it."
+        "After a final-result market settled YES, f + 1 of its witnesses show a",
+        "source that supplied the evidence no longer shows what settled it."
       ],
       "discriminator": [
         206,
@@ -1898,9 +1910,6 @@ export type Predicant = {
           }
         },
         {
-          "name": "witness"
-        },
-        {
           "name": "source",
           "writable": true,
           "pda": {
@@ -1926,44 +1935,9 @@ export type Predicant = {
         {
           "name": "receipt",
           "docs": [
-            "One retraction counted per market."
+            "One retraction counted per market and source."
           ],
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
-                  101,
-                  99,
-                  101,
-                  105,
-                  112,
-                  116
-                ]
-              },
-              {
-                "kind": "const",
-                "value": [
-                  114,
-                  101,
-                  116,
-                  114,
-                  97,
-                  99,
-                  116,
-                  105,
-                  111,
-                  110
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "market"
-              }
-            ]
-          }
+          "writable": true
         },
         {
           "name": "systemProgram",
@@ -1981,20 +1955,17 @@ export type Predicant = {
           }
         },
         {
-          "name": "statement",
-          "type": {
-            "defined": {
-              "name": "webStatement"
-            }
-          }
+          "name": "sourceIndex",
+          "type": "u8"
         },
         {
-          "name": "sig",
+          "name": "sightings",
           "type": {
-            "array": [
-              "u8",
-              65
-            ]
+            "vec": {
+              "defined": {
+                "name": "sighting"
+              }
+            }
           }
         }
       ]
@@ -2870,7 +2841,7 @@ export type Predicant = {
     {
       "code": 6001,
       "name": "badCloseTime",
-      "msg": "Close time must be at least 60 seconds in the future and within 5 years"
+      "msg": "Close time must leave at least a minute of trading and be within 5 years"
     },
     {
       "code": 6002,
@@ -2885,12 +2856,12 @@ export type Predicant = {
     {
       "code": 6004,
       "name": "feeTooHigh",
-      "msg": "Fee must be at most 200 basis points"
+      "msg": "Fee must be at most 700 basis points"
     },
     {
       "code": 6005,
       "name": "badBatchLength",
-      "msg": "Batch length must be between 1 and 150 slots"
+      "msg": "Batch length must be between 5 and 150 slots"
     },
     {
       "code": 6006,
@@ -3201,6 +3172,11 @@ export type Predicant = {
       "code": 6067,
       "name": "badReadingSlot",
       "msg": "no such reading time: price markets take readings at close, +30 s and +60 s"
+    },
+    {
+      "code": 6068,
+      "name": "notChallengeable",
+      "msg": "a before-deadline YES can't be challenged: its readings already show the condition held at that moment"
     }
   ],
   "types": [
@@ -3843,6 +3819,15 @@ export type Predicant = {
           {
             "name": "openPublishTime",
             "type": "i64"
+          },
+          {
+            "name": "vaultTracked",
+            "docs": [
+              "Version 2 markets: collateral the vault took in through the market's",
+              "own instructions (opening subsidy, cleared batches, complete sets), so",
+              "a transfer straight into the vault can't use up the vault cap."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -3923,7 +3908,7 @@ export type Predicant = {
           {
             "name": "batchSlots",
             "docs": [
-              "Slots each batch collects orders for before it can be cleared (1..=150)."
+              "Slots each batch collects orders for before it can be cleared (5..=150)."
             ],
             "type": "u16"
           },
@@ -5035,9 +5020,9 @@ export type Predicant = {
           {
             "name": "challenged",
             "docs": [
-              "f + 1 listed witnesses saw the opposite within a minute of the claim's",
-              "readings: at least one honest witness disagrees, so the market settles",
-              "INVALID. Nothing is forfeited."
+              "f + 1 listed witnesses saw the opposite when it matters (see",
+              "`web::challenge_window`): at least one honest witness disagrees, so the",
+              "market settles INVALID. Nothing is forfeited."
             ],
             "type": "bool"
           },
@@ -5065,6 +5050,14 @@ export type Predicant = {
                 }
               }
             }
+          },
+          {
+            "name": "completedTs",
+            "docs": [
+              "Appended (older records read it as zero): when enough sources had shown",
+              "the claim."
+            ],
+            "type": "i64"
           }
         ]
       }

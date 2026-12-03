@@ -83,8 +83,8 @@ pub const CODES: &[&str] = &[
     "thin_liquidity",
 ];
 
-/// A web market's challenge window shorter than this (~10 minutes at 400 ms slots) gets a warning.
-pub const SHORT_CHALLENGE_SLOTS: u32 = 1_500;
+/// A web market's challenge window shorter than this (~10 minutes at 200 ms slots) gets a warning.
+pub const SHORT_CHALLENGE_SLOTS: u32 = 3_000;
 /// Grace shorter than this (one hour) gets a warning.
 pub const SHORT_GRACE_SECS: u32 = 3_600;
 /// Pyth markets accepting a confidence interval wider than this (1% of the price).
@@ -400,7 +400,7 @@ pub fn warnings(s: &Subject, ctx: &Context) -> Vec<Warning> {
                 );
             }
             if s.challenge_slots < SHORT_CHALLENGE_SLOTS {
-                let minutes = (s.challenge_slots / 150) as usize;
+                let minutes = (s.challenge_slots / 300) as usize;
                 add(
                     "short_challenge_window",
                     Severity::Caution,
@@ -674,7 +674,7 @@ mod tests {
     fn fragile_and_mutable_sources() {
         let text = WebCheck::TextContains { text: "W".into(), marker: "Box score".into(), visible: true, case_insensitive: true };
         let mut m = market(web(4, 3, text, WebMode::BeforeDeadline, 0));
-        m.challenge_slots = 300;
+        m.challenge_slots = 600;
         let got = market_warnings(&m, &Context::default());
         assert_eq!(codes(&got), vec!["text_check", "short_match_text", "before_deadline", "short_challenge_window"]);
         assert!(got[3].text.contains("about 2 minutes"));
@@ -775,7 +775,7 @@ mod tests {
         out.push(vector("two on one server, one unregistered", &good_web(), Some(&pair), Some(10_000_000_000), Some(80.5)));
         let text = WebCheck::TextContains { text: "W".into(), marker: "Box score".into(), visible: true, case_insensitive: true };
         let mut m = market(web(3, 3, text, WebMode::BeforeDeadline, 0));
-        m.challenge_slots = 300;
+        m.challenge_slots = 600;
         if let Rule::WebProof { grace_secs, .. } = &mut m.rule {
             *grace_secs = 1_800;
         }

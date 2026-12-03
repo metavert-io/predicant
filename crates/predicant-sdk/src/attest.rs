@@ -297,15 +297,18 @@ pub fn claimable(m: &Market, source: u8, g: &Gathered, now: i64) -> Option<u8> {
 }
 
 /// A challenge the program will accept against `rec` from listed source
-/// `source`: f + 1 readings of the opposite result from the same minute as
-/// the claim's readings.
+/// `source`: f + 1 readings of the opposite result inside the window the
+/// market's question allows (`challenge_window`). None if there is none, or
+/// the claim can't be challenged (a before-deadline YES). A before-deadline NO
+/// is challenged with readings fetched before close, so pass readings kept
+/// from then.
 pub fn challenge(m: &Market, rec: &crate::WebProofRecord, source: u8, g: &Gathered) -> Option<(Vec<Sighting>, Vec<[u8; 20]>)> {
     use predicant::instructions::web as w;
     let rule = w::web_rule(m).ok()?.with_source(source).ok()?;
     let need = w::challenge_threshold(rule.witnesses.len(), rule.threshold);
     let (first, last) = rec.fetched_span()?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    let window = w::challenge_window(&rule, rec.claim, first, last, m.created_ts, m.close_ts, now);
+    let window = w::challenge_window(&rule, rec.claim, first, last, rec.completed_ts, m.created_ts, m.close_ts, now)?;
     let opposite = if rec.claim == web_result::HOLDS { web_result::DOES_NOT_HOLD } else { web_result::HOLDS };
     let (s, a) = g.saying_within(opposite, window, need);
     (a.len() >= need).then_some((s, a))

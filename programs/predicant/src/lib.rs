@@ -4,8 +4,9 @@
 //! - Markets are defined by an immutable rule whose hash is the event id.
 //! - Trading happens in fair batches against an LMSR market maker funded by the
 //!   creator, whose worst-case loss is fixed before the market opens.
-//! - Outcomes are settled from Pyth readings verified on-chain or from SPL token
-//!   state, by anyone, with no admin key anywhere in the program.
+//! - Outcomes are settled from Pyth readings verified on-chain or from web
+//!   pages read by staked witnesses under a declared fault tolerance, by
+//!   anyone, with no admin key anywhere in the program.
 
 #![allow(unexpected_cfgs)]
 #![allow(clippy::result_large_err)]
@@ -164,7 +165,9 @@ pub mod predicant {
     }
 
     /// During the challenge window, post f + 1 listed witnesses' opposite
-    /// readings from the same minute: the market will settle INVALID.
+    /// readings (final result: from around the claim; before-deadline NO: that
+    /// the condition held before close). The market will settle INVALID. A
+    /// before-deadline YES can't be challenged.
     pub fn contradict_web<'info>(
         ctx: Context<'info, ContradictWeb<'info>>,
         host_hash: [u8; 32],
@@ -190,14 +193,15 @@ pub mod predicant {
         web::pay_witness(ctx, address, result, sighting, source)
     }
 
-    /// After a market settled YES, the source no longer shows what settled it.
+    /// After a final-result market settled YES, f + 1 of its witnesses show a
+    /// source that supplied the evidence no longer shows what settled it.
     pub fn report_retraction<'info>(
         ctx: Context<'info, ReportRetraction<'info>>,
         host_hash: [u8; 32],
-        statement: state::WebStatement,
-        sig: [u8; 65],
+        source_index: u8,
+        sightings: Vec<state::Sighting>,
     ) -> Result<()> {
-        source::report_retraction(ctx, host_hash, statement, sig)
+        source::report_retraction(ctx, host_hash, source_index, sightings)
     }
 
     /// Creator takes fees, and after settlement any collateral beyond what winners can claim.

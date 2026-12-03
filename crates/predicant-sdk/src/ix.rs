@@ -477,8 +477,10 @@ pub fn observe_web(
     ix(metas, data::ObserveWeb { host_hash, source: source_index, claim, sightings }.data())
 }
 
-/// Challenge a posted claim with f + 1 opposite sightings from the same minute:
-/// the market will settle INVALID.
+/// Challenge a posted claim with f + 1 opposite sightings of listed source
+/// `source_index` (see `predicant::instructions::web::challenge_window` for
+/// which readings count): the market will settle INVALID. The challenger pays
+/// for the source's record if no market has used its host yet.
 pub fn contradict_web(
     k: &MarketKeys,
     url: &str,
@@ -488,9 +490,14 @@ pub fn contradict_web(
     signers: &[[u8; 20]],
 ) -> Instruction {
     let (source, host_hash) = source_of(url);
-    let mut metas =
-        acc::ContradictWeb { challenger: *challenger, market: k.market, record: pda::web_proof(&k.market), source }
-            .to_account_metas(None);
+    let mut metas = acc::ContradictWeb {
+        challenger: *challenger,
+        market: k.market,
+        record: pda::web_proof(&k.market),
+        source,
+        system_program: system_program::ID,
+    }
+    .to_account_metas(None);
     witness_metas(&mut metas, signers);
     ix(metas, data::ContradictWeb { host_hash, source: source_index, sightings }.data())
 }
@@ -528,22 +535,29 @@ fn source_of(url: &str) -> (Pubkey, [u8; 32]) {
     (pda::web_source(&host), predicant::state::host_hash(&host))
 }
 
-/// After a market settled YES, the value that settled it is gone or changed.
-pub fn report_retraction(reporter: &Pubkey, market: &Pubkey, statement: crate::WebStatement, sig: [u8; 65], witness: &[u8; 20]) -> Instruction {
-    let (source, host_hash) = source_of(&statement.url);
-    ix(
-        acc::ReportRetraction {
-            reporter: *reporter,
-            market: *market,
-            record: pda::web_proof(market),
-            witness: pda::witness(witness),
-            source,
-            receipt: pda::retraction_receipt(market),
-            system_program: system_program::ID,
-        }
-        .to_account_metas(None),
-        data::ReportRetraction { host_hash, statement, sig }.data(),
-    )
+/// After a final-result market settled YES, f + 1 of its witnesses show that
+/// listed source `source_index` (one that supplied the evidence) no longer
+/// shows what settled it. `signers` in sighting order.
+pub fn report_retraction(
+    reporter: &Pubkey,
+    market: &Pubkey,
+    url: &str,
+    source_index: u8,
+    sightings: Vec<predicant::state::Sighting>,
+    signers: &[[u8; 20]],
+) -> Instruction {
+    let (source, host_hash) = source_of(url);
+    let mut metas = acc::ReportRetraction {
+        reporter: *reporter,
+        market: *market,
+        record: pda::web_proof(market),
+        source,
+        receipt: pda::retraction_receipt(market, source_index),
+        system_program: system_program::ID,
+    }
+    .to_account_metas(None);
+    witness_metas(&mut metas, signers);
+    ix(metas, data::ReportRetraction { host_hash, source_index, sightings }.data())
 }
 
 

@@ -21,7 +21,12 @@ export const CONTRADICTION_WINDOW_SECS = 60;
 export const MAX_WITNESSES = 5;
 /** At most 4 readings per claim, so the evidence fits in one transaction. */
 export const MAX_THRESHOLD = 4;
-export const MIN_WEB_CHALLENGE_SLOTS = 300;
+/** ~2 minutes at 200 ms slots. */
+export const MIN_WEB_CHALLENGE_SLOTS = 600;
+/** create_market::MIN_PRICE_CHALLENGE_SLOTS */
+export const MIN_PRICE_CHALLENGE_SLOTS = 600;
+/** create_market::MIN_NO_WINDOW_SECS: a before-deadline NO's posting window, at least. */
+export const MIN_NO_WINDOW_SECS = 300;
 export const MAX_FEE_RATE_BPS = 700;
 /** After close + grace, how long listed witnesses may still be paid before the creator takes back the rest. */
 export const WITNESS_PAY_WINDOW_SECS = 86_400;
@@ -170,13 +175,28 @@ export function sourcesNeeded(r: { sources_needed?: number; sources?: unknown[] 
   return r.sources_needed ?? Math.max(r.sources?.length ?? 1, 1);
 }
 
-/** The agreement of sources in one line: "Settles when 2 of 2 sources agree; any listed source showing the opposite voids it." */
-export function agreementLine(r: Pick<WebRuleView, "url" | "check"> & { sources?: SourceView[]; sources_needed?: number }): string {
+/** The agreement of sources in one line: "Settles when 2 of 2 sources agree; …". */
+/** When opposite readings count against a claim, as a phrase after "saw the opposite": final-result
+ * claims are contradicted around the claim, before-deadline NO claims by the check holding before
+ * close (a before-deadline YES can't be challenged). */
+export function challengeWhen(mode: WebMode | undefined): string {
+  return mode === "before_deadline" ? "before close" : "around the claim";
+}
+
+export function agreementLine(r: Pick<WebRuleView, "url" | "check"> & { sources?: SourceView[]; sources_needed?: number; mode?: WebMode }): string {
   const count = ruleSources(r).length;
   const need = sourcesNeeded(r);
-  if (count <= 1) return "Settles on this one source; witnesses seeing the opposite on it (f + 1 of them, same minute) void a claim.";
-  if (need === 1) return `Settles when any 1 of ${count} sources shows the result; any listed source showing the opposite voids it.`;
-  return `Settles when ${need} of ${count} sources agree; any listed source showing the opposite voids it.`;
+  const voids =
+    r.mode === "before_deadline"
+      ? "a YES can't be voided once shown; a NO is voided if witnesses saw it hold on any listed source before close"
+      : "any listed source showing the opposite around the claim voids it";
+  if (count <= 1) {
+    return r.mode === "before_deadline"
+      ? "Settles on this one source; a YES can't be voided once shown, and f + 1 witnesses who saw it hold before close void a NO."
+      : "Settles on this one source; witnesses seeing the opposite on it (f + 1 of them, around the claim) void a claim.";
+  }
+  if (need === 1) return `Settles when any 1 of ${count} sources shows the result; ${voids}.`;
+  return `Settles when ${need} of ${count} sources agree; ${voids}.`;
 }
 
 /** render::title for a web-proof rule. */
@@ -234,17 +254,18 @@ export function webRuleText(r: WebRuleFields, closeTs: number): string {
     f === 0
       ? `Every listed witness must sign, so the market trusts all ${n} of them; any one dissenting reading voids it.`
       : `It stays correct if at most ${f} of the ${n} witnesses are faulty or dishonest.`;
-  // web::challenge_window: a before-deadline YES can only be contradicted by readings
-  // from its first reading on (and before close); every other claim by readings
-  // within 60 seconds either side of its own.
-  const opposite =
+  // web::challenge_window: a final result is challenged by readings from around the
+  // claim; a before-deadline NO by readings that it held before close; a
+  // before-deadline YES can't be challenged.
+  const challengeRule =
     r.mode === "final_result"
-      ? "who saw the opposite on any listed source within 60 seconds of the claim's readings"
-      : `who saw the opposite on any listed source (against a YES claim, fetched from the claim's first reading until 60 seconds after its last, and before ${when}; ` +
-        "against a NO claim, within 60 seconds of the claim's readings)";
+      ? `During the challenge window, ${challenge} listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings ` +
+        "until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited."
+      : "A YES claim can't be challenged: its readings already show the check held at that moment, and a later or different reading can't undo that. " +
+        `Against a NO claim, ${challenge} listed witnesses who saw the check hold on any listed source before ${when} settle the market INVALID during the challenge window; nothing is forfeited.`;
   return (
-    `${evidence} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} During the challenge window, ${challenge} listed witnesses ${opposite} ` +
-    `settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market ` +
+    `${evidence} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} ${challengeRule} ` +
+    `If no readable evidence arrives in time (for example the site was down), the market ` +
     `settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: ${list}.`
   );
 }
@@ -294,14 +315,14 @@ export function webRuleSymbolic(r: WebRuleFields, closeTs: number, createdTs: nu
     windows,
     ...(r.mode === "final_result"
       ? [
-          `challenge   >= ${challengeThreshold(n, k)} (f + 1) witnesses sign check == opposite on any listed source, fetched >= ${created} and within`,
-          "            60s of the claim's readings, during the challenge window -> INVALID (nothing forfeited)",
+          `challenge   >= ${challengeThreshold(n, k)} (f + 1) witnesses sign check == opposite on any listed source, fetched >= ${created} and in`,
+          "            [claim's first reading - 60s, max(its last reading, completion) + 60s],",
+          "            during the challenge window -> INVALID (nothing forfeited)",
         ]
       : [
-          `challenge   >= ${challengeThreshold(n, k)} (f + 1) witnesses sign check == opposite on any listed source, fetched >= ${created} and`,
-          `            against YES: in [claim's first reading, its last + 60s], before ${close}`,
-          "            against NO:  within 60s of the claim's readings",
-          "            during the challenge window -> INVALID (nothing forfeited)",
+          "challenge   against YES: none (its readings show the check held at that moment)",
+          `            against NO:  >= ${challengeThreshold(n, k)} (f + 1) witnesses sign check == true on any listed source,`,
+          `            fetched in [${created}, ${close}), during the challenge window -> INVALID (nothing forfeited)`,
         ]),
     `INVALID     no evidence by close + ${r.grace_secs}s`,
   ].join("\n");
@@ -728,6 +749,12 @@ export function webRuleProblem(
   const observeAfter = r.observeAfter ?? 0;
   if (!Number.isSafeInteger(observeAfter) || observeAfter < 0) return "The earliest final time must be a valid date (or none).";
   if (closeTs !== undefined && observeAfter > closeTs + r.graceSecs) return "The earliest final time must come before the end of the grace period after close.";
+  // create_market::validate: a final-result market stops trading at observe_after,
+  // and a before-deadline NO needs a real window to be posted in.
+  if (r.mode === "final_result" && observeAfter === 0) return "Set the earliest time a final result can appear (trading stops then).";
+  if (r.mode === "before_deadline" && r.graceSecs < r.maxAgeSecs + MIN_NO_WINDOW_SECS) {
+    return `For a before-deadline market the grace period must be at least ${MIN_NO_WINDOW_SECS / 60} minutes longer than the posting delay, so a NO can be posted.`;
+  }
   const n = r.witnesses.length;
   if (n < 1 || n > MAX_WITNESSES) return "Pick 1 to 5 witnesses.";
   if (new Set(r.witnesses.map((w) => w.toLowerCase())).size !== n) return "A witness is listed twice.";
@@ -901,14 +928,18 @@ export function settleExamples(r: WebRuleView, closeTs: number): SettleExample[]
           : ` The same on ${need} of the ${count} sources, each with its own readings.`;
   const others = `${c} witness${c === 1 ? "" : "es"}`;
   const anySource = count === 1 ? "" : " on any listed source";
-  // web::challenge_window: a before-deadline YES is contradicted only by readings
-  // from its first reading on (until 60 seconds after its last, and before close).
+  // web::challenge_window: a final result is challenged by readings from around the
+  // claim; a before-deadline NO by readings that it held before close; a
+  // before-deadline YES can't be challenged.
   const sinceAfter = r.observe_after ? ` (and after ${fmtTimeUtc(r.observe_after)})` : "";
-  const nearYes =
+  const yesGuard =
     r.mode === "before_deadline"
-      ? `between that reading and 60 seconds after it, before ${when}${sinceAfter}`
-      : `within 60 seconds of it${sinceAfter}`;
-  const nearNo = `within 60 seconds of it${sinceAfter}`;
+      ? " Nothing seen later or on another source can undo it."
+      : ` No ${others} saw the opposite${anySource} from 60 seconds before that reading until 60 seconds after the claim was posted${sinceAfter}.`;
+  const noGuard =
+    r.mode === "before_deadline"
+      ? ` No ${others} saw the check hold${anySource} before ${when}${sinceAfter}.`
+      : ` No ${others} saw the opposite${anySource} from 60 seconds before that reading until 60 seconds after the claim was posted${sinceAfter}.`;
   const hosts = [...new Set(sources.map((x) => x.host))];
   const down =
     count === 1
@@ -918,18 +949,20 @@ export function settleExamples(r: WebRuleView, closeTs: number): SettleExample[]
     {
       outcome: "yes",
       title: "Settles YES",
-      body: `${cap(yesCase)}. ${k} of the ${n} witnesses sign that reading${after}; anyone posts it, and no ${others} saw the opposite${anySource} ${nearYes}.${agree}`,
+      body: `${cap(yesCase)}. ${k} of the ${n} witnesses sign that reading${after}; anyone posts it.${yesGuard}${agree}`,
     },
     {
       outcome: "no",
       title: "Settles NO",
-      body: `${cap(noCase)}. ${k} of the ${n} witnesses sign that the check did not hold${after}; anyone posts it, and no ${others} saw the opposite${anySource} ${nearNo}.${agree}`,
+      body: `${cap(noCase)}. ${k} of the ${n} witnesses sign that the check did not hold${after}; anyone posts it.${noGuard}${agree}`,
     },
     {
       outcome: "invalid",
       title: "Settles INVALID",
       body: `${down}. Or, after a claim, ${others} sign the opposite reading${anySource} ${
-        r.mode === "before_deadline" ? "close enough to the claim's (for a YES, after it and before close)" : "within 60 seconds of the claim's"
+        r.mode === "before_deadline"
+          ? `against a NO: the check held before ${when} (a YES can't be challenged)`
+          : "from around the claim's readings"
       }${f === 0 ? " (every witness must sign, so one dissent is enough)" : ""}. Every YES and NO token then pays 0.50.`,
     },
   ];

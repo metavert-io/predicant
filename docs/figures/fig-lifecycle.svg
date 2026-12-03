@@ -15,7 +15,7 @@
 <text x="250" y="87" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">The creator funds the subsidy; the most it can lose is fixed now.</text>
 <circle cx="50" cy="132" r="8" fill="#181512" stroke="#c9a45a" stroke-width="2" stroke-dasharray="3 3"/>
 <text x="74" y="137" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Opening checks</text>
-<text x="250" y="137" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">Price markets only: $50M daily volume, opening price bound to Pyth.</text>
+<text x="250" y="137" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">Price markets only: a listed feed, $50M a day, a plausible opening price.</text>
 <circle cx="50" cy="182" r="8" fill="#181512" stroke="#cdc9c4" stroke-width="2"/>
 <text x="74" y="187" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Trading</text>
 <text x="250" y="187" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">Orders collect in batches and clear at one price every few seconds.</text>
@@ -24,7 +24,7 @@
 <text x="250" y="237" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">Orders stop 15 seconds before; the rule's moment arrives.</text>
 <circle cx="50" cy="282" r="8" fill="#c9a45a" stroke="#c9a45a" stroke-width="2"/>
 <text x="74" y="287" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Evidence</text>
-<text x="250" y="287" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">A verified Pyth reading, or n − f witness readings for each source.</text>
+<text x="250" y="287" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">The median of three Pyth readings, or n − f witness readings per source.</text>
 <circle cx="50" cy="332" r="8" fill="#c9a45a" stroke="#c9a45a" stroke-width="2"/>
 <text x="74" y="337" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Challenge window</text>
 <text x="250" y="337" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">f + 1 opposite readings from the same minute void the claim.</text>

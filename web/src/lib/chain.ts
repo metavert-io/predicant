@@ -32,6 +32,7 @@ import {
   TOKEN_PROGRAM,
   ATA_PROGRAM,
   TX_LIMIT,
+  tradingEnd,
 } from "./constants";
 import { gather, gatheredLines } from "./attest";
 import { addressBytes, bytesToHex, CMP_BY_INDEX, encodeEventSpec, eventId, hexToBytes } from "./eventspec";
@@ -297,6 +298,7 @@ export class ChainSource implements DataSource {
       rule_text: ruleText(kind, rule, closeTs),
       rule_symbolic: ruleSymbolic(kind, rule, closeTs, n(m.createdTs)),
       close_ts: closeTs,
+      trading_end: tradingEnd(closeTs, m.batchSlots, kind === "web_proof" && (rule as { mode?: string }).mode === "final_result" ? (rule as { observe_after?: number }).observe_after : undefined),
       created_ts: n(m.createdTs),
       status,
       outcome: OUTCOME_NAMES[m.outcome] ?? "none",

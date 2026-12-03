@@ -1,7 +1,7 @@
 import { CheckCircle, Receipt } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
 import { MAX_ORDER_SHARES, maxBuyLimit, minShares, quote, sharesForBudget } from "../lib/clearing";
-import { PRE_CLOSE_HALT_SECS } from "../lib/constants";
+import { marketTradingEnd } from "../lib/constants";
 import { useSlot } from "../lib/data";
 import { cents, duration, parseAmount, shares as fmtShares, shortAddr, slotsToSeconds, usd } from "../lib/format";
 import { lmsrState, pendingOrders } from "../lib/orderplan";
@@ -82,8 +82,9 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
             : `Not enough ${CASH}.`
           : null;
   const closed = m.status !== "trading" || m.close_ts <= now;
-  // Orders stop 15 seconds before close (the program refuses them).
-  const halted = !closed && now >= m.close_ts - PRE_CLOSE_HALT_SECS;
+  // Orders stop at the trading end (the program refuses them after it).
+  const tradingEnd = marketTradingEnd(m);
+  const halted = !closed && now >= tradingEnd;
   const batchLeft = pend.joining && m.open_batch ? m.open_batch.close_slot - slot : m.batch_slots;
   const payout = q ? Number(q.shares) / 10 ** m.collateral_decimals : 0;
 
@@ -132,7 +133,8 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
       <div className="card p-5" id="trade">
         <p className="text-[18px]">Orders have stopped</p>
         <p className="mt-2 text-[15px] text-soft">
-          New orders stop {PRE_CLOSE_HALT_SECS} seconds before close, so a clock that lags real time can't let anyone trade on a result that is already out. The market closes in{" "}
+          New orders stop {Math.max(0, m.close_ts - tradingEnd)} seconds before close (or before a result can be published, if that comes first), so the last batch
+          finishes before anyone could trade on a result that is already out. The market closes in{" "}
           <span className="num text-ink">{Math.max(0, Math.ceil(m.close_ts - now))} s</span>.
         </p>
       </div>

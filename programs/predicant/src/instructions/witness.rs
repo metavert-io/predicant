@@ -14,7 +14,7 @@ use crate::errors::PredicantError;
 use crate::events::*;
 use crate::state::*;
 
-/// Stake unlocks this many slots after the operator asks to withdraw (~7 days at 200 ms).
+/// Stake unlocks this many slots after the operator asks to withdraw (~7 days at 200 ms slots).
 pub const UNBOND_SLOTS: u64 = 3_024_000;
 pub const MIN_STAKE_LAMPORTS: u64 = 100_000_000; // 0.1 SOL
 pub const INCINERATOR: Pubkey = pubkey!("1nc1nerator11111111111111111111111111111111");

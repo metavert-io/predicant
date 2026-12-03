@@ -4,15 +4,15 @@ use anchor_lang::prelude::*;
 pub enum PredicantError {
     #[msg("The event spec does not hash to this market's event id")]
     EventIdMismatch,
-    #[msg("Close time must be at least 60 seconds in the future and within 5 years")]
+    #[msg("Close time must leave at least a minute of trading and be within 5 years")]
     BadCloseTime,
     #[msg("Liquidity parameter b is too small")]
     LiquidityTooSmall,
     #[msg("Opening price must be between 100 and 9900 basis points")]
     BadOpeningPrice,
-    #[msg("Fee must be at most 200 basis points")]
+    #[msg("Fee must be at most 700 basis points")]
     FeeTooHigh,
-    #[msg("Batch length must be between 1 and 150 slots")]
+    #[msg("Batch length must be between 5 and 150 slots")]
     BadBatchLength,
     #[msg("Rule parameters are invalid")]
     BadRule,
@@ -138,4 +138,6 @@ pub enum PredicantError {
     FeedNotForMint,
     #[msg("no such reading time: price markets take readings at close, +30 s and +60 s")]
     BadReadingSlot,
+    #[msg("a before-deadline YES can't be challenged: its readings already show the condition held at that moment")]
+    NotChallengeable,
 }
