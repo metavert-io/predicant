@@ -236,26 +236,49 @@ async fn main() -> anyhow::Result<()> {
             let addr: SocketAddr = bind.parse()?;
             tracing::info!("Predicant gateway on http://{addr}");
             let listener = tokio::net::TcpListener::bind(addr).await?;
-            axum::serve(listener, app).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
+            axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
         }
     }
     Ok(())
 }
 
+/// The client's address as the witness should count it: the connection's
+/// own address, or, behind a proxy, the header that proxy sets (named by
+/// `PREDICANT_CLIENT_IP_HEADER`, e.g. `fly-client-ip`; for a list such as
+/// `x-forwarded-for`, its last entry). A configured header that is missing
+/// or unreadable gives "unknown", which the witness counts as one caller.
+fn client_ip(header: Option<&str>, peer: SocketAddr, headers: &axum::http::HeaderMap) -> String {
+    match header.filter(|h| !h.is_empty()) {
+        None => peer.ip().to_string(),
+        Some(h) => headers
+            .get(h)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit(',').next())
+            .and_then(|v| v.trim().parse::<std::net::IpAddr>().ok())
+            .map(|ip| ip.to_string())
+            .unwrap_or_else(|| "unknown".into()),
+    }
+}
+
 /// Forward a witness request to the witness service running beside the
 /// gateway (devnet hosting: several witness keys in one process). Each
-/// witness's registered endpoint is https://<host>/witness/<N>.
-async fn witness_forward(index: u32, path: &str, body: Option<axum::body::Bytes>) -> axum::response::Response {
+/// witness's registered endpoint is https://<host>/witness/<N>. `client` is
+/// the caller's address, passed on so the witness can limit each caller.
+async fn witness_forward(index: u32, path: &str, client: String, body: Option<axum::body::Bytes>) -> axum::response::Response {
     use axum::response::IntoResponse;
     let Ok(upstream) = std::env::var("PREDICANT_WITNESS_UPSTREAM") else {
         return (axum::http::StatusCode::NOT_FOUND, "no witnesses here").into_response();
     };
     let url = format!("{}/w/{index}/{path}", upstream.trim_end_matches('/'));
+    let forwarded_for = client;
     let client = reqwest::Client::new();
+    // The witness counts requests per client, and believes this header only
+    // from this machine.
     let req = match body {
         Some(b) => client.post(url).header("content-type", "application/json").body(b),
         None => client.get(url),
-    };
+    }
+    .header("x-forwarded-for", forwarded_for);
     match req.timeout(std::time::Duration::from_secs(60)).send().await {
         Ok(r) => {
             let status = axum::http::StatusCode::from_u16(r.status().as_u16()).unwrap_or(axum::http::StatusCode::BAD_GATEWAY);
@@ -266,14 +289,47 @@ async fn witness_forward(index: u32, path: &str, body: Option<axum::body::Bytes>
     }
 }
 
-async fn witness_identity(axum::extract::Path(index): axum::extract::Path<u32>) -> axum::response::Response {
-    witness_forward(index, "identity", None).await
+fn forwarded_client(peer: SocketAddr, headers: &axum::http::HeaderMap) -> String {
+    client_ip(std::env::var("PREDICANT_CLIENT_IP_HEADER").ok().as_deref(), peer, headers)
 }
 
-async fn witness_attest(axum::extract::Path(index): axum::extract::Path<u32>, body: axum::body::Bytes) -> axum::response::Response {
+async fn witness_identity(
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(index): axum::extract::Path<u32>,
+) -> axum::response::Response {
+    witness_forward(index, "identity", forwarded_client(peer, &headers), None).await
+}
+
+async fn witness_attest(
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(index): axum::extract::Path<u32>,
+    body: axum::body::Bytes,
+) -> axum::response::Response {
     if body.len() > 16 * 1024 {
         use axum::response::IntoResponse;
         return (axum::http::StatusCode::PAYLOAD_TOO_LARGE, "request too large").into_response();
     }
-    witness_forward(index, "attest", Some(body)).await
+    witness_forward(index, "attest", forwarded_client(peer, &headers), Some(body)).await
+}
+
+#[cfg(test)]
+mod witness_forward_tests {
+    use super::*;
+
+    #[test]
+    fn the_witness_is_told_the_client_address() {
+        let peer: SocketAddr = "198.51.100.4:5000".parse().unwrap();
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("fly-client-ip", "203.0.113.9".parse().unwrap());
+        h.insert("x-forwarded-for", "1.1.1.1, 203.0.113.10".parse().unwrap());
+        assert_eq!(client_ip(None, peer, &h), "198.51.100.4", "no proxy configured: the connection counts, headers don't");
+        assert_eq!(client_ip(Some(""), peer, &h), "198.51.100.4");
+        assert_eq!(client_ip(Some("fly-client-ip"), peer, &h), "203.0.113.9");
+        assert_eq!(client_ip(Some("x-forwarded-for"), peer, &h), "203.0.113.10", "the nearest proxy's entry");
+        assert_eq!(client_ip(Some("cf-connecting-ip"), peer, &h), "unknown", "missing header: one shared caller, never this machine");
+        h.insert("fly-client-ip", "not an address".parse().unwrap());
+        assert_eq!(client_ip(Some("fly-client-ip"), peer, &h), "unknown");
+    }
 }

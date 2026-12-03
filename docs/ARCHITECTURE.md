@@ -216,6 +216,27 @@ retry by a fallback route if the page looks blocked).
 - **One statement per second.** Requests for one URL and check wait their
   turn, and each starts in a later second than the last statement signed for
   them, so no two statements share a URL, check and second.
+- **Admission.** Anyone can ask a witness, and a market whose evidence comes
+  too late settles INVALID, so one caller mustn't be able to crowd out the
+  rest. The service answers at once rather than queueing without end:
+  - each caller (an IPv4 address or an IPv6 /64) has at most 8 requests in
+    flight (429 past that);
+  - at most 8 different requests for one URL are in flight (429), and
+    identical requests (same witness, URL and check) share one fetch and one
+    statement;
+  - 16 fetches run at once, of which callers from elsewhere hold at most 12;
+    the rest are kept for the operator's own requests (the keeper). At most 32
+    callers wait for a slot (503 past that);
+  - a source host is fetched at most once a second, and a caller from
+    elsewhere whose turn is more than 10 s away is told to come back (503).
+
+  The gateway forwards `/witness/N/*` with the client's address in
+  `X-Forwarded-For` (from `PREDICANT_CLIENT_IP_HEADER`, `fly-client-ip` in the
+  container, or else the connection's address). The witness believes that
+  header only from its own machine. A request from its own machine without it
+  is the operator's: in the container the keeper reaches the witnesses that
+  way (`PREDICANT_WITNESS_URLS`), so it keeps working while strangers fill the
+  public share.
 
 ## Keepers
 

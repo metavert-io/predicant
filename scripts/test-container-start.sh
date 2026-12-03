@@ -10,7 +10,8 @@ trap 'docker rm -f "$tag" >/dev/null 2>&1 || true; rm -rf "$ctx"' EXIT INT TERM
 
 stub='#!/bin/sh
 exec sleep 100000'
-for b in predicant predicant-witness predicant-gateway; do printf '%s\n' "$stub" > "$ctx/$b"; done
+for b in predicant predicant-gateway; do printf '%s\n' "$stub" > "$ctx/$b"; done
+printf '%s\n' '#!/bin/sh' 'if [ "${1:-}" = --address ]; then echo "0xW1 /w/0"; echo "0xW2 /w/1"; exit 0; fi' 'exec sleep 100000' > "$ctx/predicant-witness"
 printf '%s\n' '#!/bin/sh' '[ "$1" = generate ] && touch wgcf-profile.conf' 'exit 0' > "$ctx/wgcf"
 printf '%s\n' '#!/bin/sh' 'exec sleep 100001' > "$ctx/wireproxy"
 printf '%s\n' '#!/bin/sh' 'if [ "${3:-}" = addresses ]; then echo "SwarmTreasury1111111111111111111111111111111  # swarm treasury"; exit 0; fi' 'exec sleep 100000' > "$ctx/node"
@@ -27,7 +28,8 @@ docker build -q -t "$tag" "$ctx" >/dev/null
 docker run -d --name "$tag" \
   -e PREDICANT_WITNESS_KEYS=WITNESS-SECRET -e SWARM_SEED=SWARM-SECRET -e KEEPER_KEYPAIR=KEEPER-SECRET \
   -e MM_KEYPAIR=MM-SECRET -e FAUCET_KEYPAIR=FAUCET-SECRET -e ANTHROPIC_API_KEY=GATEWAY-SECRET \
-  -e MONGODB_URI=MONGO-SECRET -e PREDICANT_RPC=http://rpc.example -e WARP_ENABLE=1 "$tag" >/dev/null
+  -e MONGODB_URI=MONGO-SECRET -e PREDICANT_RPC=http://rpc.example -e WARP_ENABLE=1 \
+  -e PREDICANT_KEEPER_SPONSORS=Sponsor1 -e PREDICANT_MM_CREATORS=Creator1 "$tag" >/dev/null
 sleep 3
 
 # One line per part: read as that part's own user (Docker gives root no ptrace, and a
@@ -75,6 +77,23 @@ docker exec -u witness "$tag" env -i sh -c 'for d in /proc/[0-9]*; do [ "$(tr "\
   && echo "ok   wireproxy runs as the witness" || { echo "FAIL wireproxy isn't running as the witness"; fail=1; }
 docker exec -u witness "$tag" env -i sh -c 'for d in /proc/[0-9]*; do tr "\0" "\n" < $d/environ 2>/dev/null; done' | grep -q "PREDICANT_WITNESS_FALLBACK_PROXY=socks5://127.0.0.1:40000" \
   && echo "ok   the witness gets the WARP fallback route" || { echo "FAIL the witness has no fallback route"; fail=1; }
+# Settings each part needs, and only that part.
+envof() { # envof <user>: the environment of <user>'s stand-in process
+  docker exec -u "$1" "$tag" env -i sh -c 'me=$(id -u); for d in /proc/[0-9]*; do
+    [ "$(awk "/^Uid:/{print \$2}" $d/status 2>/dev/null)" = "$me" ] || continue
+    [ "$(tr "\0" " " < $d/cmdline 2>/dev/null)" = "sleep 100000 " ] && { tr "\0" "\n" < $d/environ; break; }; done' 2>/dev/null
+}
+has() { # has <user> <VAR=value> <description>
+  if envof "$1" | grep -qx "$2"; then echo "ok   $3"; else echo "FAIL $3"; fail=1; fi
+}
+lacks() { # lacks <user> <VAR> <description>
+  if envof "$1" | grep -q "^$2="; then echo "FAIL $3"; fail=1; else echo "ok   $3"; fi
+}
+has keeper "PREDICANT_WITNESS_URLS=0xW1=http://127.0.0.1:8790/w/0,0xW2=http://127.0.0.1:8790/w/1" "the keeper gets the local witness URLs"
+has keeper "PREDICANT_KEEPER_SPONSORS=Sponsor1" "the keeper gets its sponsors"
+has mm "PREDICANT_MM_CREATORS=Creator1" "the market maker gets its creators"
+lacks mm PREDICANT_WITNESS_URLS "only the keeper gets the witness URLs"
+has gateway "PREDICANT_CLIENT_IP_HEADER=fly-client-ip" "the gateway reads the client address from Fly's header"
 # No part keeps capabilities or can gain privileges.
 caps=$(docker exec "$tag" sh -c 'for d in /proc/[0-9]*; do u=$(awk "/^Uid:/{print \$2}" $d/status 2>/dev/null); [ "${u:-0}" = 0 ] && continue; awk "/^CapEff:|^NoNewPrivs:/{printf \"%s \", \$2}" $d/status; echo; done | sort -u')
 [ "$caps" = "0000000000000000 1 " ] && echo "ok   no part has capabilities; none can gain privileges" || { echo "FAIL capabilities/no_new_privs: $caps"; fail=1; }

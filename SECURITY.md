@@ -31,3 +31,8 @@ more detail in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - Witness endpoints are registered by anyone, so the gateway, CLI and keeper
   reach them only over https on port 443, at public addresses they checked,
   without following redirects, and read at most 64 KB of each answer.
+- A witness dates each statement when the page's answer finished arriving,
+  so a slow answer can't be signed with an earlier time.
+- The witness service limits each caller and each URL, shares one fetch
+  between identical requests, keeps slots for the operator's keeper, and
+  answers 429 or 503 at once when full instead of queueing without end.

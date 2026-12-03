@@ -54,20 +54,14 @@ forever() { # restart a part if it exits
   while true; do ( "$@" ) || true; sleep 5; done
 }
 
-# Keeper and market maker: their own users and keys.
-if [ -n "$KEEPER_JSON" ]; then
-  KD="$(home_of keeper)"
-  KEEPER="$(write_key keeper "$KD" keeper "$KEEPER_JSON")"
-  forever as keeper PREDICANT_RPC PREDICANT_GATEWAY PREDICANT_COLLATERAL -- \
-    predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-1500}" &
-fi
+# Market maker: its own user and key. PREDICANT_MM_CREATORS (optional) names the market
+# creators it quotes for.
 if [ -n "$MM_JSON" ] && [ "${RUN_MM:-1}" = "1" ]; then
   MD="$(home_of mm)"
   MM="$(write_key mm "$MD" mm "$MM_JSON")"
-  forever as mm PREDICANT_RPC PREDICANT_GATEWAY PREDICANT_COLLATERAL -- \
+  forever as mm PREDICANT_RPC PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_MM_CREATORS -- \
     predicant --keypair "$MM" mm --interval-ms "${MM_INTERVAL_MS:-6000}" &
 fi
-KEEPER_JSON=
 MM_JSON=
 
 # The gateway's own folder: the faucet key and the known-keys list.
@@ -98,10 +92,30 @@ if [ -n "$WK" ]; then
   PREDICANT_WITNESS_STATE_DIR="$WD"
   forever as witness PREDICANT_WITNESS_KEYS PREDICANT_WITNESS_BIND PREDICANT_WITNESS_STATE_DIR PREDICANT_WITNESS_NAME \
     PREDICANT_WITNESS_FALLBACK_PROXY -- predicant-witness &
+  # The keeper asks these witnesses here directly. The witness counts that as this
+  # machine's own traffic and keeps slots for it, so strangers filling the public share
+  # can't hold up settlement. Only the keeper gets this.
+  PREDICANT_WITNESS_URLS=$( ( as witness PREDICANT_WITNESS_KEYS -- predicant-witness --address ) \
+    | awk '{printf "%s%s=http://127.0.0.1:8790%s", (NR > 1 ? "," : ""), $1, $2}' ) || PREDICANT_WITNESS_URLS=
   unset PREDICANT_WITNESS_KEYS
   export PREDICANT_WITNESS_UPSTREAM=http://127.0.0.1:8790
 fi
 WK=
+
+# Keeper: its own user and key, started after the witnesses so it knows where they are.
+# PREDICANT_KEEPER_SPONSORS (optional) names the creators whose markets it pays rent for.
+if [ -n "$KEEPER_JSON" ]; then
+  KD="$(home_of keeper)"
+  KEEPER="$(write_key keeper "$KD" keeper "$KEEPER_JSON")"
+  forever as keeper PREDICANT_RPC PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_KEEPER_SPONSORS -- \
+    predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-1500}" &
+fi
+KEEPER_JSON=
+
+# The gateway tells the witness each client's address. Behind Fly's proxy that is the
+# Fly-Client-IP header; set PREDICANT_CLIENT_IP_HEADER to another header, or to empty to
+# use the connection's address, when hosted elsewhere.
+export PREDICANT_CLIENT_IP_HEADER="${PREDICANT_CLIENT_IP_HEADER-fly-client-ip}"
 
 # Devnet test apparatus: thirty procedural agents trading through the gateway's MCP tools
 # and Swig mandates (web/tools/agent/swarm). Only when SWARM_SEED is set and SWARM_ENABLE
