@@ -1,5 +1,5 @@
 import { Drop, Gift, List, SignOut, TrendDown, TrendUp, Wallet, X } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { config, explorerUrl } from "../lib/config";
 import { PROGRAM_ID } from "../lib/constants";
@@ -36,6 +36,9 @@ const FOOTER_USE = [
   ...(HAS_FAUCET ? ([["/faucet", "Faucet"]] as const) : []),
 ] as const;
 
+/** A header item with no room in the row: out of the flow and unseen, but still measurable. */
+const offRow = "invisible pointer-events-none absolute left-0 top-0";
+
 /** Links that leave the app open in a new tab. */
 const EXT = { target: "_blank", rel: "noopener noreferrer" } as const;
 
@@ -48,6 +51,39 @@ function NavLabel({ to, label }: { to: string; label: string }) {
       {label}
     </>
   );
+}
+
+/**
+ * How many of the header's items fit in `nav`, in order. Items that don't fit
+ * are taken out of the row (they stay measurable off to the side) and live in
+ * the menu, which opens from the menu button.
+ */
+function useFit(nav: React.RefObject<HTMLElement | null>, count: number, gapPx: number): number {
+  const [fit, setFit] = useState(count);
+  useLayoutEffect(() => {
+    const el = nav.current;
+    if (!el) return;
+    const measure = () => {
+      const room = el.clientWidth;
+      const items = Array.from(el.children) as HTMLElement[];
+      let used = 0;
+      let n = 0;
+      for (const item of items) {
+        const w = item.getBoundingClientRect().width;
+        const next = used + (n > 0 ? gapPx : 0) + w;
+        if (next > room) break;
+        used = next;
+        n += 1;
+      }
+      setFit(n);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    void document.fonts?.ready.then(measure);
+    return () => ro.disconnect();
+  }, [nav, count, gapPx]);
+  return fit;
 }
 
 function Logo() {
@@ -206,28 +242,32 @@ export function Layout() {
   const [menu, setMenu] = useState(false);
   const loc = useLocation();
   const toggle = useRef<HTMLButtonElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  // The page links and the Protocol menu, as many as the row has room for.
+  const items = NAV.length + 1;
+  const fit = useFit(navRef, items, 24);
+  const allFit = fit >= items;
+  useEffect(() => {
+    if (allFit) setMenu(false);
+  }, [allFit]);
   useEffect(() => {
     setMenu(false);
     window.scrollTo(0, 0);
   }, [loc.pathname]);
 
-  // The open menu sheet: Escape closes it, the page behind stays put, and it
-  // closes itself once the window is wide enough for the full nav.
+  // The open menu sheet: Escape closes it and the page behind stays put. (It
+  // closes itself once the row has room for every item, above.)
   useEffect(() => {
     if (!menu) return;
-    const wide = window.matchMedia("(min-width: 1280px)");
-    const onWide = () => wide.matches && setMenu(false);
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || document.querySelector("[aria-modal='true']")) return;
       setMenu(false);
       toggle.current?.focus();
     };
     document.documentElement.classList.add("modal-open");
-    wide.addEventListener("change", onWide);
     document.addEventListener("keydown", onKey);
     return () => {
       document.documentElement.classList.remove("modal-open");
-      wide.removeEventListener("change", onWide);
       document.removeEventListener("keydown", onKey);
     };
   }, [menu]);
@@ -238,7 +278,9 @@ export function Layout() {
         {/*
           One row that never wraps. The menu button and everything on the right
           never shrink; only the logo's name may (it truncates before anything
-          is pushed off screen). Below 1280px the page links live in the menu.
+          is pushed off screen). The page links take the room left over: those
+          that don't fit drop off from the right, and the menu button (shown
+          whenever one is hidden) has them all.
         */}
         <div className="wrap flex h-full items-center gap-3 sm:gap-6">
           <a
@@ -254,13 +296,15 @@ export function Layout() {
           </a>
           <Logo />
           <ClusterPill className="max-[359px]:hidden" />
-          <nav className="hidden shrink-0 items-center gap-6 xl:flex" aria-label="Main">
-            {NAV.map(([to, label]) => (
-              <NavLink key={to} to={to} end={to === "/"} className="navlink">
+          <nav ref={navRef} className="relative hidden min-w-0 flex-1 basis-0 items-center gap-6 sm:flex" aria-label="Main">
+            {NAV.map(([to, label], i) => (
+              <NavLink key={to} to={to} end={to === "/"} className={`navlink shrink-0 whitespace-nowrap ${i < fit ? "" : offRow}`} aria-hidden={i < fit ? undefined : true} tabIndex={i < fit ? undefined : -1}>
                 <NavLabel to={to} label={label} />
               </NavLink>
             ))}
-            <ProtocolMenu />
+            <div className={`shrink-0 ${NAV.length < fit ? "" : offRow}`} aria-hidden={NAV.length < fit ? undefined : true} inert={NAV.length < fit ? undefined : true}>
+              <ProtocolMenu />
+            </div>
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
             <div className="hidden md:block">
@@ -276,7 +320,7 @@ export function Layout() {
             <button
               ref={toggle}
               type="button"
-              className="btn btn--secondary h-11 w-11 shrink-0 px-0 xl:hidden"
+              className={`btn btn--secondary h-11 w-11 shrink-0 px-0 ${allFit ? "hidden" : ""}`}
               aria-label={menu ? "Close menu" : "Open menu"}
               aria-expanded={menu}
               aria-controls="menu-sheet"
@@ -289,7 +333,7 @@ export function Layout() {
       </header>
 
       {menu && (
-        <div id="menu-sheet" className="fixed inset-0 top-[56px] z-20 overflow-y-auto overscroll-contain sm:top-[72px] xl:hidden" style={{ background: "var(--p-bg)" }}>
+        <div id="menu-sheet" className="fixed inset-0 top-[56px] z-20 overflow-y-auto overscroll-contain sm:top-[72px]" style={{ background: "var(--p-bg)" }}>
           <nav className="wrap grid py-4" aria-label="Main">
             {NAV.map(([to, label]) => (
               <NavLink key={to} to={to} end={to === "/"} className="sheet-link">
