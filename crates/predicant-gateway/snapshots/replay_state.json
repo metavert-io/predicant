@@ -1,0 +1,334 @@
+{
+  "events": [
+    {
+      "slot": 100,
+      "ts": 1799000000,
+      "signature": "s01",
+      "event": "MarketCreated(MarketCreated { market: EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd, event_id: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], creator: Eechuq54TEzmBHXX7Ltbmpu6K5Vf3qgdsRdYmn41vJ9o, close_ts: 1799172800, b: 100000000, subsidy: 69314718, initial_price_bps: 5000 })"
+    },
+    {
+      "slot": 101,
+      "ts": 1799000002,
+      "signature": "s02",
+      "event": "MarketCreated(MarketCreated { market: EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL, event_id: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2], creator: Eechuq54TEzmBHXX7Ltbmpu6K5Vf3qgdsRdYmn41vJ9o, close_ts: 1799043200, b: 100000000, subsidy: 69314718, initial_price_bps: 5000 })"
+    },
+    {
+      "slot": 102,
+      "ts": 1799000004,
+      "signature": "s03",
+      "event": "MarketTagged(MarketTagged { market: EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd, tags: [\"crypto\", \"sol\"] })"
+    },
+    {
+      "slot": 110,
+      "ts": 1799000020,
+      "signature": "s04",
+      "event": "OrderPlaced(OrderPlaced { market: EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd, batch: 3NekCHV531iTRRSmAATVoxmAhf6pxaNbWdB5CLVovAzr, batch_id: 0, index: 0, owner: EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW, side: 1, is_buy: true, shares: 10000000, limit: 10000000, close_slot: 130 })"
+    },
+    {
+      "slot": 110,
+      "ts": 1799000020,
+      "signature": "s04",
+      "event": "OrderPlaced(OrderPlaced { market: EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd, batch: 3NekCHV531iTRRSmAATVoxmAhf6pxaNbWdB5CLVovAzr, batch_id: 0, index: 1, owner: EnTJCS15dqbDTU2XywYSMaScoPv4Py4GzExrtY9DQxoD, side: 0, is_buy: true, shares: 5000000, limit: 5000000, close_slot: 130 })"
+    },
+    {
+      "slot": 130,
+      "ts": 1799000060,
+      "signature": "s05",
+      "event": "BatchCleared(BatchCleared { market: EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd, batch: 3NekCHV531iTRRSmAATVoxmAhf6pxaNbWdB5CLVovAzr, batch_id: 0, filled: 2, excluded: 0, net_yes: 0, net_no: 0, price_yes_e12: 520000000000, price_no_e12: 480000000000, marginal_yes_e12: 520000000000, volume: 7600000, fees: 152000, keeper: ErNbLjU6E8tSbZH3REsMeTDP3Z8G52k6YedWwvBpAJ7v, keeper_reward: 10000 })"
+    },
+    {
+      "slot": 131,
+      "ts": 1799000062,
+      "signature": "s06",
+      "event": "OrderClaimed(OrderClaimed { market: EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd, batch_id: 0, index: 0, owner: EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW, state: 1, side: 1, is_buy: true, shares: 10000000, filled_amount: 5200000, paid_out: 0, fee: 99840 })"
+    },
+    {
+      "slot": 131,
+      "ts": 1799000062,
+      "signature": "s06",
+      "event": "OrderClaimed(OrderClaimed { market: EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd, batch_id: 0, index: 1, owner: EnTJCS15dqbDTU2XywYSMaScoPv4Py4GzExrtY9DQxoD, state: 1, side: 0, is_buy: true, shares: 5000000, filled_amount: 2400000, paid_out: 0, fee: 49920 })"
+    },
+    {
+      "slot": 140,
+      "ts": 1799000080,
+      "signature": "s09",
+      "event": "SetsMinted(SetsMinted { market: EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL, owner: EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW, amount: 3000000, minted: true })"
+    },
+    {
+      "slot": 150,
+      "ts": 1799000100,
+      "signature": "s10",
+      "event": "OrderPlaced(OrderPlaced { market: EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL, batch: C7y8WsHdaCQPDoofbM24StXb9kA8WGNse9nrBqRDLamb, batch_id: 0, index: 0, owner: EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW, side: 0, is_buy: false, shares: 3000000, limit: 1, close_slot: 170 })"
+    },
+    {
+      "slot": 150,
+      "ts": 1799000100,
+      "signature": "s10",
+      "event": "OrderPlaced(OrderPlaced { market: EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL, batch: C7y8WsHdaCQPDoofbM24StXb9kA8WGNse9nrBqRDLamb, batch_id: 0, index: 1, owner: EnTJCS15dqbDTU2XywYSMaScoPv4Py4GzExrtY9DQxoD, side: 1, is_buy: true, shares: 50000000, limit: 50000000, close_slot: 170 })"
+    },
+    {
+      "slot": 171,
+      "ts": 1799000142,
+      "signature": "s11",
+      "event": "BatchCleared(BatchCleared { market: EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL, batch: C7y8WsHdaCQPDoofbM24StXb9kA8WGNse9nrBqRDLamb, batch_id: 0, filled: 1, excluded: 1, net_yes: 0, net_no: 0, price_yes_e12: 0, price_no_e12: 450000000000, marginal_yes_e12: 1, volume: 1350000, fees: 26730, keeper: ErNbLjU6E8tSbZH3REsMeTDP3Z8G52k6YedWwvBpAJ7v, keeper_reward: 10000 })"
+    },
+    {
+      "slot": 172,
+      "ts": 1799000144,
+      "signature": "s12",
+      "event": "OrderClaimed(OrderClaimed { market: EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL, batch_id: 0, index: 0, owner: EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW, state: 1, side: 0, is_buy: false, shares: 3000000, filled_amount: 1350000, paid_out: 1323270, fee: 26730 })"
+    },
+    {
+      "slot": 172,
+      "ts": 1799000144,
+      "signature": "s12",
+      "event": "OrderClaimed(OrderClaimed { market: EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL, batch_id: 0, index: 1, owner: EnTJCS15dqbDTU2XywYSMaScoPv4Py4GzExrtY9DQxoD, state: 2, side: 1, is_buy: true, shares: 50000000, filled_amount: 0, paid_out: 0, fee: 0 })"
+    },
+    {
+      "slot": 200,
+      "ts": 1799000200,
+      "signature": "s13",
+      "event": "Settled(Settled { market: EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL, outcome: 1, value: 1, settled_by: ErNbLjU6E8tSbZH3REsMeTDP3Z8G52k6YedWwvBpAJ7v, bounty_to: ErNbLjU6E8tSbZH3REsMeTDP3Z8G52k6YedWwvBpAJ7v, bounty: 250000 })"
+    },
+    {
+      "slot": 200,
+      "ts": 1799000200,
+      "signature": "s13",
+      "event": "WitnessPaid(WitnessPaid { market: EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL, address: [17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17], result: 1, amount: 1000000 })"
+    },
+    {
+      "slot": 210,
+      "ts": 1799000220,
+      "signature": "s14",
+      "event": "Redeemed(Redeemed { market: EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL, owner: EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW, yes: 3000000, no: 0, paid: 3000000 })"
+    },
+    {
+      "slot": 220,
+      "ts": 1799000240,
+      "signature": "s15",
+      "event": "OrderPlaced(OrderPlaced { market: EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd, batch: BdwmgGx8qxbzGYS7KL43ijGoAiqsjfC4CY2c5mvBnnUd, batch_id: 1, index: 0, owner: EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW, side: 1, is_buy: false, shares: 4000000, limit: 1, close_slot: 240 })"
+    }
+  ],
+  "trades": [
+    {
+      "id": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd:0:0",
+      "market": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd",
+      "batch_id": 0,
+      "index": 0,
+      "trader": "EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW",
+      "side": "yes",
+      "action": "buy",
+      "shares": 10000000,
+      "price": 0.52,
+      "amount": 5200000,
+      "fee": 99840,
+      "status": "filled",
+      "slot": 110,
+      "ts": 1799000020,
+      "signature": "s04",
+      "updated_slot": 131,
+      "title": "SOL/USD ≥ 180.00 at 2027-01-05 18:13:20 UTC",
+      "kind": "pyth_price"
+    },
+    {
+      "id": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd:0:1",
+      "market": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd",
+      "batch_id": 0,
+      "index": 1,
+      "trader": "EnTJCS15dqbDTU2XywYSMaScoPv4Py4GzExrtY9DQxoD",
+      "side": "no",
+      "action": "buy",
+      "shares": 5000000,
+      "price": 0.48,
+      "amount": 2400000,
+      "fee": 49920,
+      "status": "filled",
+      "slot": 110,
+      "ts": 1799000020,
+      "signature": "s04",
+      "updated_slot": 131,
+      "title": "SOL/USD ≥ 180.00 at 2027-01-05 18:13:20 UTC",
+      "kind": "pyth_price"
+    },
+    {
+      "id": "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL:0:0",
+      "market": "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL",
+      "batch_id": 0,
+      "index": 0,
+      "trader": "EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW",
+      "side": "no",
+      "action": "sell",
+      "shares": 3000000,
+      "price": 0.45,
+      "amount": 1350000,
+      "fee": 26730,
+      "status": "filled",
+      "slot": 150,
+      "ts": 1799000100,
+      "signature": "s10",
+      "updated_slot": 172,
+      "title": "api.example.org — page shows \"Final\" by 2027-01-04 06:13:20 UTC",
+      "kind": "web_proof"
+    },
+    {
+      "id": "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL:0:1",
+      "market": "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL",
+      "batch_id": 0,
+      "index": 1,
+      "trader": "EnTJCS15dqbDTU2XywYSMaScoPv4Py4GzExrtY9DQxoD",
+      "side": "yes",
+      "action": "buy",
+      "shares": 50000000,
+      "price": null,
+      "amount": 0,
+      "fee": 0,
+      "status": "refunded",
+      "slot": 150,
+      "ts": 1799000100,
+      "signature": "s10",
+      "updated_slot": 172,
+      "title": "api.example.org — page shows \"Final\" by 2027-01-04 06:13:20 UTC",
+      "kind": "web_proof"
+    },
+    {
+      "id": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd:1:0",
+      "market": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd",
+      "batch_id": 1,
+      "index": 0,
+      "trader": "EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW",
+      "side": "yes",
+      "action": "sell",
+      "shares": 4000000,
+      "price": null,
+      "amount": null,
+      "fee": null,
+      "status": "placed",
+      "slot": 220,
+      "ts": 1799000240,
+      "signature": "s15",
+      "updated_slot": 220,
+      "title": "SOL/USD ≥ 180.00 at 2027-01-05 18:13:20 UTC",
+      "kind": "pyth_price"
+    }
+  ],
+  "fills": {
+    "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd": [
+      {
+        "market": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd",
+        "batch_id": 0,
+        "index": 0,
+        "owner": "EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW",
+        "side": "yes",
+        "action": "buy",
+        "shares": 10000000,
+        "amount": 5200000,
+        "fee": 99840,
+        "filled": true,
+        "slot": 131,
+        "ts": 1799000062,
+        "signature": "s06"
+      },
+      {
+        "market": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd",
+        "batch_id": 0,
+        "index": 1,
+        "owner": "EnTJCS15dqbDTU2XywYSMaScoPv4Py4GzExrtY9DQxoD",
+        "side": "no",
+        "action": "buy",
+        "shares": 5000000,
+        "amount": 2400000,
+        "fee": 49920,
+        "filled": true,
+        "slot": 131,
+        "ts": 1799000062,
+        "signature": "s06"
+      }
+    ],
+    "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL": [
+      {
+        "market": "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL",
+        "batch_id": 0,
+        "index": 0,
+        "owner": "EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW",
+        "side": "no",
+        "action": "sell",
+        "shares": 3000000,
+        "amount": 1350000,
+        "fee": 26730,
+        "filled": true,
+        "slot": 172,
+        "ts": 1799000144,
+        "signature": "s12"
+      },
+      {
+        "market": "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL",
+        "batch_id": 0,
+        "index": 1,
+        "owner": "EnTJCS15dqbDTU2XywYSMaScoPv4Py4GzExrtY9DQxoD",
+        "side": "yes",
+        "action": "buy",
+        "shares": 50000000,
+        "amount": 0,
+        "fee": 0,
+        "filled": false,
+        "slot": 172,
+        "ts": 1799000144,
+        "signature": "s12"
+      }
+    ]
+  },
+  "history": {
+    "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd": [
+      {
+        "market": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd",
+        "batch_id": 0,
+        "slot": 130,
+        "ts": 1799000060,
+        "price_yes": 0.52,
+        "price_yes_paid": 0.52,
+        "price_no_paid": 0.48,
+        "volume": 7600000,
+        "filled": 2,
+        "signature": "s05"
+      }
+    ],
+    "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL": [
+      {
+        "market": "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL",
+        "batch_id": 0,
+        "slot": 171,
+        "ts": 1799000142,
+        "price_yes": 1e-12,
+        "price_yes_paid": null,
+        "price_no_paid": 0.45,
+        "volume": 1350000,
+        "filled": 1,
+        "signature": "s11"
+      }
+    ]
+  },
+  "tags": {
+    "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd": [
+      "crypto",
+      "sol"
+    ]
+  },
+  "last_signature": "s15",
+  "recent_signatures": {
+    "s01": 100,
+    "s02": 101,
+    "s03": 102,
+    "s04": 110,
+    "s05": 130,
+    "s06": 131,
+    "s07": 132,
+    "s08": 133,
+    "s09": 140,
+    "s10": 150,
+    "s11": 171,
+    "s12": 172,
+    "s13": 200,
+    "s14": 210,
+    "s15": 220
+  }
+}

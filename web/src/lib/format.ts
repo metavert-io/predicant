@@ -109,7 +109,13 @@ export function parseAmount(text: string, decimals = 6): bigint | null {
 /** A scaled integer with exponent: (8000000000, -8) → "80.00". Same as render::fmt_scaled. */
 export function fmtScaled(v: number | bigint, expo: number): string {
   const big = BigInt(v);
-  if (expo >= 0) return (big * 10n ** BigInt(expo)).toString();
+  // As the Rust: exponents past ±30, and whole numbers past i128, print as `<v>e<expo>`.
+  if (expo < -30 || expo > 30) return `${big}e${expo}`;
+  if (expo >= 0) {
+    const whole = big * 10n ** BigInt(expo);
+    const I128_MAX = (1n << 127n) - 1n;
+    return whole > I128_MAX || whole < -I128_MAX - 1n ? `${big}e${expo}` : whole.toString();
+  }
   const d = -expo;
   const base = 10n ** BigInt(d);
   const neg = big < 0n;

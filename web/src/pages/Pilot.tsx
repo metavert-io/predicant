@@ -23,7 +23,7 @@ interface Section {
   sources: Array<{ host: string; readings: number; success_rate: number | null }>;
 }
 
-interface Stats {
+export interface Stats {
   slot: number;
   known_keys: number;
   share_ours: { markets: number | null; orders: number | null; volume: number | null; witness_readings: number | null };

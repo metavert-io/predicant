@@ -445,7 +445,9 @@ pub async fn get_quote(State(st): State<Shared>, Query(q): Query<QuoteQ>) -> R {
 
 pub async fn positions(State(st): State<Shared>, Path(owner): Path<String>) -> R {
     let o = key(&owner)?;
-    let markets: Vec<(Pubkey, Market)> = st.cache.read().await.markets.iter().map(|(k, m)| (*k, m.clone())).collect();
+    let mut markets: Vec<(Pubkey, Market)> = st.cache.read().await.markets.iter().map(|(k, m)| (*k, m.clone())).collect();
+    // The cache is a HashMap: sort so the rows come out in the same order on every gateway.
+    markets.sort_by_key(|(k, _)| k.to_string());
     let mut keys = vec![];
     for (_, m) in &markets {
         keys.push(pda::outcome_ata(&o, &m.yes_mint));
@@ -555,7 +557,9 @@ fn own_orders(c: &crate::state::Cache, owner: &Pubkey) -> (Vec<Value>, Vec<Value
 pub async fn pnl(State(st): State<Shared>, Path(owner): Path<String>) -> R {
     use predicant_sdk::events::Event;
     let o = key(&owner)?;
-    let markets: Vec<(Pubkey, Market)> = st.cache.read().await.markets.iter().map(|(k, m)| (*k, m.clone())).collect();
+    let mut markets: Vec<(Pubkey, Market)> = st.cache.read().await.markets.iter().map(|(k, m)| (*k, m.clone())).collect();
+    // The cache is a HashMap: sort so the rows come out in the same order on every gateway.
+    markets.sort_by_key(|(k, _)| k.to_string());
     let mut keys = vec![];
     for (_, m) in &markets {
         keys.push(pda::outcome_ata(&o, &m.yes_mint));
