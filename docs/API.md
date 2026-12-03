@@ -37,6 +37,22 @@ address is used and any such header is ignored.
 indexer's copy of the registry, refreshed about every 30 seconds. `/v1/stats`
 is recomputed at most every 5 seconds.
 
+## CORS and browser headers
+
+The API answers any origin (`Access-Control-Allow-Origin: *`) and never allows
+credentials; it uses no cookies. `PAYMENT-REQUIRED`, `PAYMENT-RESPONSE` and
+`Retry-After` are readable cross-origin.
+
+Every response, the web app's included, carries `Content-Security-Policy`,
+`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin` and
+`Strict-Transport-Security: max-age=31536000`. The policy loads scripts from the
+gateway only and styles and fonts from it and Google Fonts, forbids framing
+and plugins, and lets the app connect to any https or wss origin (Solana RPC,
+and witnesses, whose endpoints are registered on chain). A gateway whose RPC isn't https (a local validator)
+also allows that RPC and its WebSocket port; `PREDICANT_CSP_CONNECT` adds more
+sources (space-separated).
+
 ## Types
 
 ```jsonc

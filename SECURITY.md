@@ -44,3 +44,30 @@ more detail in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - The market-maker bot trades only markets from creators it is given, with
   capped fees, fresh Pyth prices, an edge that counts the fees, and a cap on
   what it holds in each market.
+
+## The gateway
+
+The gateway is optional and holds no user keys. Its API is public and
+unauthenticated, so it protects itself and the services behind it:
+
+- **Rate limits.** A token bucket per client address for each kind of route,
+  stricter where a request reaches Solana RPC, witnesses or a paid service;
+  capped WebSocket connections; 429 with `Retry-After`
+  ([docs/API.md](docs/API.md#rate-limits)).
+- **Faucet (devnet only).** It runs only when the RPC's genesis hash is
+  devnet's, and is capped per wallet, per client address and per hour in all,
+  in claims and in SOL spent.
+- **x402.** A payment carries a gateway-issued nonce for one resource in a
+  memo, expires after five minutes, is simulated before the gateway sends it,
+  and is served once.
+- **Text written by others.** Market creators choose a market's text and
+  source pages; witness operators choose their names and answers. The AI
+  description treats them as data, must state the rule's own deciding value,
+  links only to the market's source hosts, and is shown as an AI-written
+  summary under the rule. MCP results put such text under `untrusted` fields
+  and bound its length.
+- **Browser headers.** A Content-Security-Policy (scripts from the gateway
+  only, styles and fonts from it and Google Fonts; no framing),
+  `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a referrer
+  policy and HSTS. CORS allows any origin for the public API and never
+  credentials.

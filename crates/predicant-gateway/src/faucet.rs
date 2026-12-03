@@ -145,6 +145,7 @@ impl Ledger {
         }
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.claims.len()
     }

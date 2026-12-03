@@ -6,6 +6,7 @@
 mod api;
 mod explainer;
 mod faucet;
+mod headers;
 mod indexer;
 mod integrity;
 mod limits;
@@ -29,7 +30,6 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use clap::{Parser, Subcommand};
 use predicant_sdk::rpc::Rpc;
-use tower_http::cors::CorsLayer;
 
 use state::{AppState, Config, Shared};
 
@@ -191,15 +191,17 @@ async fn main() -> anyhow::Result<()> {
                 .route("/witness/{index}/identity", get(witness_identity))
                 .route("/witness/{index}/attest", post(witness_attest))
                 .layer(axum::middleware::from_fn_with_state(st.clone(), limits::admit))
-                .layer(CorsLayer::permissive().expose_headers([
-                    axum::http::HeaderName::from_static("payment-required"),
-                    axum::http::HeaderName::from_static("payment-response"),
-                ]))
+                .layer(headers::cors())
                 .with_state(st);
             if let Some(dir) = web_dir {
                 let index = dir.join("index.html");
                 app = app.fallback_service(tower_http::services::ServeDir::new(dir).fallback(tower_http::services::ServeFile::new(index)));
             }
+            // Security headers on the web app and the API. A non-https RPC (a local
+            // validator) and PREDICANT_CSP_CONNECT (space-separated) widen connect-src.
+            let mut connect = headers::rpc_connect_sources(&cli.rpc);
+            connect.extend(std::env::var("PREDICANT_CSP_CONNECT").unwrap_or_default().split_whitespace().map(String::from));
+            let app = headers::secure(app, &headers::content_security_policy(&connect));
             let addr: SocketAddr = bind.parse()?;
             tracing::info!("Predicant gateway on http://{addr}");
             let listener = tokio::net::TcpListener::bind(addr).await?;
