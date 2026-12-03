@@ -107,6 +107,7 @@ Run a gateway (MongoDB is optional):
 cargo run --release -p predicant-gateway -- serve      # http://127.0.0.1:4881
 curl -s 127.0.0.1:4881/v1/markets | jq
 predicant stats                                         # pilot metrics from the gateway (GET /v1/stats)
+predicant trades --limit 20                             # recent trades, newest first (GET /v1/trades)
 ```
 
 List your own demo, bot and operator keys in `PREDICANT_KNOWN_KEYS` (comma-separated) or
@@ -121,7 +122,7 @@ Connect an AI agent over MCP, using an MCP client config like this:
 
 The MCP tools include `find_markets`, `describe_market`, `quote`, `build_order`,
 `build_create_market`, `build_settle`, `witnesses`, `web_sources`, `positions`,
-`live_prices` and `pilot_stats`. Build tools return unsigned transactions, which the agent
+`recent_trades`, `live_prices` and `pilot_stats`. Build tools return unsigned transactions, which the agent
 signs with its own key.
 
 To let an agent trade for you, give it a budget on the web app's Agents page: a Swig smart

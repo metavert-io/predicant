@@ -11,6 +11,7 @@ mod mcp;
 mod openapi;
 mod state;
 mod stats;
+mod trades;
 mod x402;
 
 use std::collections::HashMap;
@@ -204,6 +205,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/sources", get(api::sources))
                 .route("/v1/sources/{host}", get(api::get_source))
                 .route("/v1/stats", get(stats::stats))
+                .route("/v1/trades", get(trades::list))
                 .route("/v1/tx/create-market", post(api::tx_create))
                 .route("/v1/tx/check-volume", post(api::tx_check_volume))
                 .route("/v1/tx/open-price", post(api::tx_open_price))

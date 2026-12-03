@@ -42,7 +42,7 @@ struct Cli {
     /// Ask a witness at another URL than the one it registered, as 0xADDRESS=URL (repeatable).
     #[arg(long = "witness-url", global = true)]
     witness_urls: Vec<String>,
-    /// A Predicant gateway (only `stats` and `faucet claim` use one; everything else reads the chain).
+    /// A Predicant gateway (only `stats`, `trades` and `faucet claim` use one; everything else reads the chain).
     #[arg(long, env = "PREDICANT_GATEWAY", default_value = "https://predicant.metavert.io", global = true)]
     gateway: String,
     #[command(subcommand)]
@@ -194,6 +194,19 @@ enum Cmd {
     /// times, disputes, refunds, execution cost, witnesses and sources, split into
     /// the gateway's known demo/bot/operator keys ("ours") and everyone else.
     Stats,
+    /// Recent trades from a gateway (GET /v1/trades), newest first: who bought or sold
+    /// what, at what price, and whether it filled or was refunded.
+    Trades {
+        /// Only this market (address).
+        #[arg(long)]
+        market: Option<String>,
+        /// How many rows (1-200).
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+        /// Older than this trade id (the `next` of a previous page).
+        #[arg(long)]
+        before: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -620,6 +633,45 @@ fn stats_human(v: &Value) -> String {
     out
 }
 
+/// GET /v1/trades as lines: time, trader, what, price, status, market.
+fn trades_human(v: &Value) -> String {
+    let s = &v["summary"];
+    let mut out = format!(
+        "{} trades in the last hour · {:.2} traded in 24 h · {} traders in 24 h\n",
+        s["trades_1h"], s["volume_24h"].as_u64().unwrap_or(0) as f64 / 1e6, s["traders_24h"]
+    );
+    let rows = v["trades"].as_array().cloned().unwrap_or_default();
+    if rows.is_empty() {
+        out += "No trades yet.\n";
+    }
+    let now = v["now"].as_i64().unwrap_or(0);
+    for t in rows {
+        let when = match t["ts"].as_i64() {
+            Some(ts) if now > 0 => format!("{} ago", render::fmt_duration((now - ts).max(0))),
+            Some(ts) => ts.to_string(),
+            None => "?".into(),
+        };
+        let trader = t["trader"].as_str().unwrap_or("?");
+        let short = if trader.len() > 10 { format!("{}…{}", &trader[..4], &trader[trader.len() - 4..]) } else { trader.to_string() };
+        let price = t["price"].as_f64().map(|p| format!(" @ {:.1}¢", p * 100.0)).unwrap_or_default();
+        out += &format!(
+            "{:>12}  {:<10} {} {:.2} {}{}  {}  {}\n",
+            when,
+            short,
+            t["action"].as_str().unwrap_or("?"),
+            t["shares"].as_u64().unwrap_or(0) as f64 / 1e6,
+            t["side"].as_str().unwrap_or("?").to_uppercase(),
+            price,
+            t["status"].as_str().unwrap_or("?"),
+            t["title"].as_str().or(t["market"].as_str()).unwrap_or("?"),
+        );
+    }
+    if let Some(next) = v["next"].as_str() {
+        out += &format!("More: --before {next}\n");
+    }
+    out
+}
+
 pub fn market_json(key: &Pubkey, m: &Market) -> Value {
     let d = m.collateral_decimals;
     json!({
@@ -736,6 +788,30 @@ async fn main() -> Result<()> {
                 bail!("{url}: {}", v["error"].as_str().unwrap_or(status.as_str()));
             }
             c.out(|| stats_human(&v), v.clone());
+        }
+        Cmd::Trades { market, limit, before } => {
+            if let Some(m) = &market {
+                parse_pubkey(m).map_err(|e| anyhow!(e))?;
+            }
+            let mut url = reqwest::Url::parse(&format!("{}/v1/trades", cli.gateway.trim_end_matches('/'))).context("--gateway is not a URL")?;
+            {
+                let mut q = url.query_pairs_mut();
+                q.append_pair("limit", &limit.clamp(1, 200).to_string());
+                if let Some(m) = &market {
+                    q.append_pair("market", m);
+                }
+                if let Some(b) = &before {
+                    q.append_pair("before", b);
+                }
+            }
+            let resp = c.http.get(url.clone()).timeout(Duration::from_secs(30)).send().await.with_context(|| format!("no gateway at {url} (set --gateway or PREDICANT_GATEWAY)"))?;
+            let status = resp.status();
+            let body = resp.text().await?;
+            let v: Value = serde_json::from_str(&body).with_context(|| format!("{url} answered {status} with something that isn't JSON"))?;
+            if !status.is_success() {
+                bail!("{url}: {}", v["error"].as_str().unwrap_or(status.as_str()));
+            }
+            c.out(|| trades_human(&v), v.clone());
         }
         Cmd::Info => {
             let slot = c.rpc.slot("confirmed").await?;
@@ -1953,6 +2029,26 @@ mod tests {
 
     fn s(x: &str) -> Option<String> {
         Some(x.to_string())
+    }
+
+    #[test]
+    fn trades_as_lines() {
+        let v = json!({
+            "now": 1000,
+            "summary": {"trades_1h": 2, "volume_24h": 3_500_000, "traders_24h": 1},
+            "trades": [
+                {"ts": 940, "trader": "AbCdEfGhIjKlMn", "action": "buy", "shares": 2_000_000, "side": "yes", "price": 0.615, "status": "filled", "title": "SOL/USD ≥ 80", "market": "M"},
+                {"ts": null, "trader": "Zz", "action": "sell", "shares": 500_000, "side": "no", "price": null, "status": "placed", "title": null, "market": "M2"}
+            ],
+            "next": "M2:1:0"
+        });
+        let out = trades_human(&v);
+        assert!(out.starts_with("2 trades in the last hour · 3.50 traded in 24 h · 1 traders in 24 h"), "{out}");
+        assert!(out.contains("AbCd…KlMn"), "{out}");
+        assert!(out.contains("buy 2.00 YES @ 61.5¢  filled  SOL/USD ≥ 80"), "{out}");
+        assert!(out.contains("sell 0.50 NO  placed  M2"), "{out}");
+        assert!(out.ends_with("More: --before M2:1:0\n"), "{out}");
+        assert!(trades_human(&json!({"trades": [], "summary": {}})).contains("No trades yet."));
     }
 
     #[test]

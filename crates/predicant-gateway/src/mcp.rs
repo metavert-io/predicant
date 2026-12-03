@@ -52,6 +52,11 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"host": {"type": "string", "description": "e.g. statsapi.mlb.com"}}}},
         {"name": "positions", "description": "An address's YES/NO holdings, unclaimed orders, redeemable winnings and USDC.",
          "inputSchema": {"type": "object", "required": ["owner"], "properties": {"owner": {"type": "string"}}}},
+        {"name": "recent_trades", "description": "Recent trades on every market (or one), newest first: one row per order with trader address, side, buy/sell, shares, price per share, amount, and status placed (batch not cleared yet), filled or refunded (left out of its batch). Also summary counters: trades in the last hour, 24-hour volume and active traders. Page with before = the previous page's next.",
+         "inputSchema": {"type": "object", "properties": {
+            "market": {"type": "string", "description": "Market address (default: all markets)"},
+            "limit": {"type": "integer", "default": 25, "description": "1-200"},
+            "before": {"type": "string", "description": "Cursor: the next value of the previous page"}}}},
         {"name": "live_prices", "description": "Live Pyth prices for the feeds markets can settle on.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "pilot_stats", "description": "Pilot metrics from indexed chain activity: market lifecycles (created, settled YES/NO/INVALID, INVALID rate), time from close to settlement and to first payout, challenges and disputes, batch fills and refunds by reason, execution cost against the price before each batch, witness readings (FETCH_FAILED share, latency) and source success rates. Every figure is split into 'ours' (the gateway's known demo, bot and operator keys) and 'others', so test activity isn't reported as organic.",
@@ -93,6 +98,10 @@ async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
         },
         "positions" => api::positions(State(st.clone()), axum::extract::Path(s(a, "owner").ok_or("owner is required")?)).await,
         "live_prices" => api::feeds_live(State(st.clone())).await,
+        "recent_trades" => {
+            let q = crate::trades::TradesQ { limit: Some(u(a, "limit").unwrap_or(25) as usize), before: s(a, "before"), market: s(a, "market") };
+            crate::trades::list(State(st.clone()), Query(q)).await
+        }
         "pilot_stats" => crate::stats::stats(State(st.clone())).await,
         other => return Err(format!("unknown tool {other}")),
     };

@@ -14,6 +14,7 @@ use predicant_sdk::{client, pda, PROGRAM_ID};
 use serde_json::json;
 
 use crate::state::{Fill, Point, Shared};
+use crate::trades::{self, Trade};
 
 const CLOCK: &str = "SysvarC1ock11111111111111111111111111111111";
 
@@ -134,7 +135,7 @@ pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<u
             let Some(t) = state.rpc.transaction_logs(&s.signature).await? else { break };
             for (i, e) in events::from_logs(&t.logs).into_iter().enumerate() {
                 n += 1;
-                handle_event(state, &s.signature, i, t.slot, t.block_time, e).await;
+                handle_event(state, &s.signature, i, t.slot, t.block_time, e, !full).await;
             }
         }
         cursor = Some(s.signature.clone());
@@ -145,7 +146,10 @@ pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<u
     Ok(n)
 }
 
-async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Option<i64>, e: Event) {
+/// `live` is false while replaying history (at start or in `reindex`): then no
+/// extra account reads, since most old batches are closed and their deliveries
+/// follow in the replay anyway.
+async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Option<i64>, e: Event, live: bool) {
     {
         // Keep every event in memory for /v1/stats (the chain replay at start rebuilds it).
         let mut c = state.cache.write().await;
@@ -175,6 +179,7 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
                     h.sort_by_key(|x| x.batch_id);
                 }
             }
+            update_trades_on_clear(state, b, slot, live).await;
             if let Some(db) = &state.db {
                 if let Ok(mut d) = to_document(&p) {
                     let id = format!("{}:{}", p.market, p.batch_id);
@@ -188,7 +193,16 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
             }
             (b.market, json!({"type": "batch_cleared", "batch_id": b.batch_id, "price_yes": p.price_yes, "price_yes_paid": p.price_yes_paid, "price_no_paid": p.price_no_paid, "filled": b.filled, "excluded": b.excluded, "volume": b.volume, "keeper": b.keeper.to_string(), "keeper_reward": b.keeper_reward}))
         }
-        Event::OrderPlaced(o) => (o.market, json!({"type": "order_placed", "batch_id": o.batch_id, "index": o.index, "owner": o.owner.to_string(), "side": if o.side == 1 { "yes" } else { "no" }, "action": if o.is_buy { "buy" } else { "sell" }, "shares": o.shares, "close_slot": o.close_slot})),
+        Event::OrderPlaced(o) => {
+            let t = Trade::placed(&o.market.to_string(), o.batch_id, o.index, &o.owner.to_string(), o.side == 1, o.is_buy, o.shares, slot, ts, sig);
+            {
+                let mut c = state.cache.write().await;
+                if c.trades.place(t.clone()) {
+                    let _ = state.stream.send(trades::message(&t, &c));
+                }
+            }
+            (o.market, json!({"type": "order_placed", "batch_id": o.batch_id, "index": o.index, "owner": o.owner.to_string(), "side": if o.side == 1 { "yes" } else { "no" }, "action": if o.is_buy { "buy" } else { "sell" }, "shares": o.shares, "close_slot": o.close_slot}))
+        }
         Event::Observed(o) => (o.market, json!({"type": "observed", "value": o.value.to_string(), "publish_time": o.publish_time, "by": o.by.to_string(), "replaced": o.replaced, "challenge_end_slot": o.challenge_end_slot})),
         Event::Settled(s) => (s.market, json!({"type": "settled", "outcome": predicant_sdk::outcome_name(s.outcome), "value": s.value.to_string(), "bounty_to": s.bounty_to.to_string(), "bounty": s.bounty})),
         Event::MarketCreated(m) => (m.market, json!({"type": "market_created", "creator": m.creator.to_string()})),
@@ -213,6 +227,26 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
                 let v = c.fills.entry(f.market.clone()).or_default();
                 if !v.iter().any(|x| x.batch_id == f.batch_id && x.index == f.index) {
                     v.push(f.clone());
+                }
+                let market = o.market.to_string();
+                let owner = o.owner.to_string();
+                let claim = trades::Claim {
+                    market: &market,
+                    batch_id: o.batch_id,
+                    index: o.index,
+                    trader: &owner,
+                    side_yes: o.side == 1,
+                    buy: o.is_buy,
+                    shares: o.shares,
+                    filled: f.filled,
+                    amount: o.filled_amount,
+                    fee: o.fee,
+                    slot,
+                    ts,
+                    signature: sig,
+                };
+                if let Some(t) = c.trades.claim(&claim) {
+                    let _ = state.stream.send(trades::message(&t, &c));
                 }
             }
             if let Some(db) = &state.db {
@@ -247,6 +281,34 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
     let mut msg = msg;
     msg["market"] = json!(market.to_string());
     broadcast(state, sig, index, slot, ts, msg).await;
+}
+
+/// A batch cleared: settle its trade rows. When some orders filled and some
+/// didn't, read the batch account once (cache first) for each order's outcome;
+/// failing that, the deliveries that follow settle them.
+async fn update_trades_on_clear(state: &Shared, b: &predicant::events::BatchCleared, slot: u64, live: bool) {
+    let mixed = b.filled > 0 && b.excluded > 0;
+    let mut outcomes: Option<Vec<trades::Outcome>> = None;
+    if mixed {
+        let c = state.cache.read().await;
+        outcomes = c
+            .batches
+            .get(&b.market)
+            .and_then(|v| v.iter().find(|(_, x)| x.id == b.batch_id && x.status == predicant_sdk::batch_status::CLEARED))
+            .map(|(_, x)| x.orders.iter().map(trades::Outcome::from).collect());
+    }
+    if mixed && outcomes.is_none() && live {
+        if let Ok(Some(a)) = state.rpc.account(&pda::batch(&b.market, b.batch_id)).await {
+            outcomes = predicant_sdk::decode_batch(&a.data)
+                .filter(|x| x.status == predicant_sdk::batch_status::CLEARED)
+                .map(|x| x.orders.iter().map(trades::Outcome::from).collect());
+        }
+    }
+    let clearing = trades::Clearing { price_yes_e12: b.price_yes_e12, price_no_e12: b.price_no_e12, filled: b.filled, excluded: b.excluded, slot };
+    let mut c = state.cache.write().await;
+    for t in c.trades.clear(&b.market.to_string(), b.batch_id, clearing, outcomes.as_deref()) {
+        let _ = state.stream.send(trades::message(&t, &c));
+    }
 }
 
 fn addresses(v: &[[u8; 20]]) -> Vec<String> {

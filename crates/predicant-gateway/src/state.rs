@@ -79,6 +79,8 @@ pub struct Cache {
     /// SOL/USD from Pyth's sponsored account, for the witness-stake warning.
     pub sol_price: Option<f64>,
     pub registry_loaded: bool,
+    /// One row per order, placed → filled / refunded (/v1/trades, `trade` on the stream).
+    pub trades: crate::trades::TradeBook,
 }
 
 /// One program event as indexed: when it happened.

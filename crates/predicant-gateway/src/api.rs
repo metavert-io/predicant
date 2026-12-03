@@ -29,6 +29,10 @@ impl ApiError {
     pub fn message(self) -> String {
         self.1
     }
+
+    pub fn bad_request(msg: impl Into<String>) -> ApiError {
+        bad(msg)
+    }
 }
 
 impl IntoResponse for ApiError {

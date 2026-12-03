@@ -43,6 +43,24 @@ pub fn document() -> Value {
             "/v1/quote": get("Quote an order with the program's own clearing code", json!([q("market", "string"), q("side", "string"), q("action", "string"), q("shares", "integer"), q("budget", "integer")])),
             "/v1/positions/{owner}": get("Holdings, unclaimed orders and redeemable winnings", json!([path_param("owner")])),
             "/v1/feeds": get("Live Pyth prices", json!([])),
+            "/v1/trades": {"get": {
+                "summary": "Recent trades, newest first: one row per order, placed then filled or refunded",
+                "description": "Rows appear when an order is placed (status placed) and change when its batch clears (filled at the batch's price for its side, or refunded when left out) and when it is delivered (exact amount and fee). The same rows arrive live as `trade` messages on /v1/stream. Rebuilt from the chain when the gateway starts.",
+                "parameters": [
+                    {"name": "limit", "in": "query", "required": false, "schema": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200}},
+                    {"name": "before", "in": "query", "required": false, "schema": s, "description": "Cursor: the `next` value of the previous page (a trade id)"},
+                    {"name": "market", "in": "query", "required": false, "schema": s, "description": "Only this market"}
+                ],
+                "responses": {
+                    "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "properties": {
+                        "slot": i, "now": i,
+                        "trades": {"type": "array", "items": {"$ref": "#/components/schemas/Trade"}},
+                        "next": {"type": ["string", "null"], "description": "Cursor for the next (older) page; null at the end"},
+                        "summary": {"type": "object", "properties": {"trades_1h": i, "volume_24h": i, "traders_24h": i}}
+                    }}}}},
+                    "400": {"description": "Unknown cursor or bad market address"}
+                }
+            }},
             "/v1/markets/{address}/explainer": {
                 "get": {"summary": "Neutral plain-language description of a market (AI-written, decides nothing), if one was written", "parameters": [path_param("address")], "responses": {"200": {"description": "OK", "content": {"application/json": {}}}}},
                 "post": {"summary": "Ask for the description to be written (needs a gateway with an AI key)", "parameters": [path_param("address")], "responses": {"200": {"description": "Already up to date"}, "202": {"description": "Being written"}, "501": {"description": "No AI configured"}}}
@@ -71,10 +89,22 @@ pub fn document() -> Value {
             "/v1/pnl/{owner}": {"get": {"summary": "A wallet's gain or loss: value of shares held now plus collateral received, minus collateral spent (base units)", "parameters": [{"name": "owner", "in": "path", "required": true, "schema": s}], "responses": {"200": {"description": "value, cost, received, pnl, pnl_pct, markets[]"}}}},
             "/v1/faucet/{owner}": {"get": {"summary": "The faucet's terms and when this wallet may claim next", "parameters": [{"name": "owner", "in": "path", "required": true, "schema": s}], "responses": {"200": {"description": "enabled, symbol, mint, amount, every_secs, next_claim_at (null = now), now"}}}},
             "/v1/premium/history/{address}": {"get": {"summary": "Paid (x402 V2): full fill-by-fill history", "parameters": [path_param("address")], "responses": {"200": {"description": "History"}, "402": {"description": "Payment required; see the PAYMENT-REQUIRED header"}}}},
-            "/v1/stream": {"get": {"summary": "WebSocket stream of market changes and program events", "responses": {"101": {"description": "Switching protocols"}}}},
+            "/v1/stream": {"get": {"summary": "WebSocket stream of market changes, program events and trade rows ({type: trade, market, slot, ts, trade: Trade})", "responses": {"101": {"description": "Switching protocols"}}}},
             "/mcp": {"post": {"summary": "Model Context Protocol endpoint for AI agents (JSON-RPC)", "responses": {"200": {"description": "JSON-RPC response"}}}}
         },
         "components": {"schemas": {
+            "Trade": {"type": "object", "properties": {
+                "id": {"type": "string", "description": "market:batch_id:index"},
+                "market": s, "title": {"type": ["string", "null"]}, "kind": {"type": ["string", "null"], "description": "The market's rule kind"},
+                "batch_id": i, "index": i, "trader": {"type": "string", "description": "The order's owner"},
+                "side": {"enum": ["yes", "no"]}, "action": {"enum": ["buy", "sell"]}, "shares": i,
+                "price": {"type": ["number", "null"], "description": "Per share, the batch's price for this side (filled only)"},
+                "amount": {"type": ["integer", "null"], "description": "Collateral paid (buy) or received before fee (sell); 0 when refunded"},
+                "fee": {"type": ["integer", "null"], "description": "Known once delivered"},
+                "status": {"enum": ["placed", "filled", "refunded"]},
+                "slot": i, "ts": {"type": ["integer", "null"]}, "signature": {"type": "string", "description": "The placing transaction"},
+                "updated_slot": i
+            }},
             "Warning": {"type": "object", "properties": {
                 "code": {"type": "string", "description": "Stable code, e.g. no_fault_tolerance (docs/MARKET-POLICY.md lists them)"},
                 "severity": {"enum": ["info", "caution", "serious"]},

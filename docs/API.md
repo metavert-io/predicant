@@ -115,7 +115,45 @@ Prices are floats in [0, 1].
 | GET | `/v1/sources/{host}` | `{ slot, source: WebSource }` |
 | GET | `/v1/stats` | Pilot metrics (below), split into `ours` and `others` |
 | GET | `/v1/feeds` | `{ feeds: [{ symbol, feed_id, account, price, publish_time }] }` live Pyth readings |
+| GET | `/v1/trades?limit=&before=&market=` | `{ slot, now, trades: [Trade], next, summary }` recent trades, newest first (below) |
 | GET | `/openapi.json` | OpenAPI 3.1 document |
+
+## Recent trades
+
+`GET /v1/trades` lists orders as trades, newest first, across every market or one (`market=`).
+A row appears when the order is placed (`status: "placed"`) and changes when its batch clears:
+`"filled"` at the batch's price for its side, or `"refunded"` when the order was left out (its
+escrow comes back in full). When a batch fills some orders and leaves others out, the gateway reads
+the cleared batch account once for each order's outcome; the exact amount and fee follow when the
+order is delivered. The list is rebuilt from the chain whenever the gateway starts.
+
+`limit` is 1–200 (default 50). To page back, pass the previous page's `next` as `before`; `next`
+is `null` on the last page. `summary` counts, over the same market filter and by the chain's clock
+(`now`): `trades_1h` (orders placed in the last hour that weren't refunded), `volume_24h`
+(collateral moved by filled orders placed in the last 24 hours) and `traders_24h` (distinct
+addresses that placed an order in the last 24 hours).
+
+```jsonc
+// Trade
+{
+  "id": "market:batch_id:index",   // stable; the paging cursor
+  "market": "base58", "title": "…", "kind": "pyth_price" | "web_proof" | …,
+  "batch_id": 41, "index": 3,
+  "trader": "base58",              // the order's owner
+  "side": "yes" | "no", "action": "buy" | "sell",
+  "shares": 2000000,
+  "price": 0.61 | null,            // per share, filled only
+  "amount": 1220000 | null,        // collateral paid (buy) or received before fee (sell); 0 when refunded
+  "fee": 12200 | null,             // once delivered
+  "status": "placed" | "filled" | "refunded",
+  "slot": n, "ts": unix | null, "signature": "base58",   // where the order was placed
+  "updated_slot": n                // the latest change
+}
+```
+
+Every trader is treated alike: rows carry the owner's address and nothing else about who it is.
+The same rows stream live as `trade` messages (below). CLI: `predicant trades [--market X] [--limit N] [--json]`.
+MCP: `recent_trades`.
 
 ## Pilot metrics
 
@@ -209,12 +247,16 @@ answer 422 with each witness's reading.
 
 `GET /v1/stream` (WebSocket). Messages: `{ "type": "market" | "batch_cleared" | "order_placed" | "order_claimed" | "observed" | "web_proven" | "settled" | "redeemed" | "sets" | "market_created" | "web_challenged" | "witness_paid" | "source_retraction" | "explainer_ready", "market": "base58", "slot": n, "ts": unix | null, ...payload }`, plus `witness_registered`, `witness_slashed` and `source_disagreement` (no `market`).
 
+`trade` messages carry one trade row each time it is placed or changes:
+`{ "type": "trade", "market": "base58", "slot": n (of the change), "ts": unix | null, "trade": Trade }`.
+A client keeps rows by `trade.id` and replaces a row with each newer message for the same id.
+
 ## Agents
 
 `POST /mcp` is a Model Context Protocol server (streamable HTTP, JSON responses). Tools:
 `find_markets`, `describe_market`, `quote`, `build_order`, `build_create_market`, `build_check_volume`,
 `build_record_open_price`, `build_open_market`, `build_settle`,
-`witnesses`, `web_sources`, `positions`, `live_prices`, `pilot_stats`. Build tools return unsigned transactions; agents sign with their own keys.
+`witnesses`, `web_sources`, `positions`, `recent_trades`, `live_prices`, `pilot_stats`. Build tools return unsigned transactions; agents sign with their own keys.
 
 ## Paid endpoints (x402)
 
