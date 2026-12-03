@@ -583,3 +583,21 @@ pub fn record_open_price(
     witness_metas(&mut metas, signers);
     ix(metas, data::RecordOpenPrice { source, sightings }.data())
 }
+
+/// The market's creator attaches 1–3 tags, once. The program lowercases them
+/// and refuses anything `crate::normalize_tags` refuses. `payer` pays the tags
+/// account's rent and may be the creator. Can follow `create_and_open` in the
+/// same transaction.
+pub fn tag_market<S: AsRef<str>>(payer: &Pubkey, creator: &Pubkey, market: &Pubkey, tags: &[S]) -> Instruction {
+    ix(
+        acc::TagMarket {
+            payer: *payer,
+            creator: *creator,
+            market: *market,
+            tags: pda::market_tags(market),
+            system_program: system_program::ID,
+        }
+        .to_account_metas(None),
+        data::TagMarket { tags: tags.iter().map(|t| t.as_ref().to_string()).collect() }.data(),
+    )
+}

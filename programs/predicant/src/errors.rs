@@ -140,4 +140,14 @@ pub enum PredicantError {
     BadReadingSlot,
     #[msg("a before-deadline YES can't be challenged: its readings already show the condition held at that moment")]
     NotChallengeable,
+    #[msg("a market takes 1 to 3 tags")]
+    BadTagCount,
+    #[msg("a tag is 1 to 24 characters")]
+    BadTagLength,
+    #[msg("a tag uses only letters, digits and hyphens")]
+    BadTagCharacter,
+    #[msg("a tag can't start or end with a hyphen or have two in a row")]
+    BadTagHyphen,
+    #[msg("the same tag appears twice (tags are case-insensitive)")]
+    DuplicateTag,
 }

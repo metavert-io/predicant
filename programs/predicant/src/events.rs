@@ -214,3 +214,11 @@ pub struct OpenPriceRecorded {
     pub price: i64,
     pub publish_time: i64,
 }
+
+/// A market's creator attached its tags (once; they can't change).
+#[event]
+#[derive(Debug, Clone)]
+pub struct MarketTagged {
+    pub market: Pubkey,
+    pub tags: Vec<String>,
+}

@@ -16,6 +16,71 @@ pub async fn markets(rpc: &Rpc) -> Result<Vec<(Pubkey, Market)>, RpcError> {
     Ok(out)
 }
 
+/// A market's tags; empty when its creator hasn't tagged it (or the deployed
+/// program predates tags).
+pub async fn market_tags(rpc: &Rpc, market: &Pubkey) -> Result<Vec<String>, RpcError> {
+    Ok(rpc
+        .account(&pda::market_tags(market))
+        .await?
+        .and_then(|a| crate::decode_market_tags(&a.data))
+        .filter(|t| t.market == *market)
+        .map(|t| t.tag_strings())
+        .unwrap_or_default())
+}
+
+/// The upgradeable BPF loader (program → programdata).
+const UPGRADEABLE_LOADER: Pubkey = Pubkey::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
+
+/// Whether `code` (a program's executable bytes) has the instruction whose
+/// Anchor discriminator is `discriminator`: Anchor keeps each instruction's
+/// discriminator in the binary, once.
+pub fn code_has_instruction(code: &[u8], discriminator: &[u8]) -> bool {
+    !discriminator.is_empty() && code.windows(discriminator.len()).any(|w| w == discriminator)
+}
+
+/// Whether the deployed program takes `tag_market` (programs deployed before
+/// tags don't). Reads the program's code once (~750 KB): call it rarely.
+pub async fn tags_supported(rpc: &Rpc) -> Result<bool, RpcError> {
+    use anchor_lang::Discriminator;
+    let disc = predicant::instruction::TagMarket::DISCRIMINATOR;
+    let Some(program) = rpc.account(&PROGRAM_ID).await? else { return Ok(false) };
+    if program.owner == UPGRADEABLE_LOADER && program.data.len() >= 36 && program.data[..4] == [2, 0, 0, 0] {
+        let programdata = Pubkey::new_from_array(program.data[4..36].try_into().unwrap());
+        let Some(code) = rpc.account(&programdata).await? else { return Ok(false) };
+        return Ok(code_has_instruction(&code.data, disc));
+    }
+    Ok(code_has_instruction(&program.data, disc))
+}
+
+/// Every tagged market's tags, keyed by market.
+pub async fn all_market_tags(rpc: &Rpc) -> Result<std::collections::HashMap<Pubkey, Vec<String>>, RpcError> {
+    let accs = rpc.program_accounts(&PROGRAM_ID, &[(0, crate::market_tags_discriminator().to_vec())]).await?;
+    Ok(accs
+        .into_iter()
+        .filter_map(|(k, a)| crate::decode_market_tags(&a.data).filter(|t| pda::market_tags(&t.market) == k))
+        .map(|t| (t.market, t.tag_strings()))
+        .collect())
+}
+
+/// The markets carrying `tag` (normalized first; an invalid tag matches
+/// nothing), found with one memcmp query per tag slot.
+pub async fn markets_with_tag(rpc: &Rpc, tag: &str) -> Result<Vec<Pubkey>, RpcError> {
+    let Ok(tag) = crate::normalize_tag(tag) else { return Ok(vec![]) };
+    let bytes = crate::MarketTags::memcmp_bytes(&tag);
+    let mut out = vec![];
+    for i in 0..crate::MAX_TAGS {
+        let f = vec![(0, crate::market_tags_discriminator().to_vec()), (crate::MarketTags::slot_offset(i), bytes.clone())];
+        for (k, a) in rpc.program_accounts(&PROGRAM_ID, &f).await? {
+            if let Some(t) = crate::decode_market_tags(&a.data).filter(|t| pda::market_tags(&t.market) == k) {
+                if !out.contains(&t.market) {
+                    out.push(t.market);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub async fn market(rpc: &Rpc, key: &Pubkey) -> Result<Option<Market>, RpcError> {
     Ok(rpc.account(key).await?.and_then(|a| crate::decode_market(&a.data)))
 }

@@ -344,10 +344,19 @@ pub fn market_view_with(
             "challenge_end_slot": m.challenge_end_slot,
         }) } else { Value::Null },
         "retired": is_question,
+        // Filled in by callers that read the market's MarketTags account (`set_tags`).
+        "tags": [],
         "warnings": crate::warnings::warnings_json(&warnings),
         "warnings_basis": ctx.basis(),
         "slot": slot,
     })
+}
+
+/// Put a market's tags into its view (`market_view`).
+pub fn set_tags(view: &mut Value, tags: &[String]) {
+    if let Some(o) = view.as_object_mut() {
+        o.insert("tags".into(), json!(tags));
+    }
 }
 
 fn order_state_name(s: u8) -> &'static str {

@@ -29,6 +29,8 @@ pub use predicant::state::{
     web_result, JsonGuard, JsonSelect, JsonTest, Sighting, WebMode, WebSource, WitnessSighting, WebProofRecord, WebStatement, Witness,
     PriceAnchor, PriceReadings, PRICE_READINGS, PRICE_SPACING_SECS,
 };
+pub use predicant::state::{MarketTags, TagSlot};
+pub use predicant::tags::{self, normalize_tag, normalize_tags, TagError, MAX_TAGS, MAX_TAG_LEN};
 pub use predicant::ID as PROGRAM_ID;
 pub use predicant::instructions::web::{challenge_threshold, fault_tolerance};
 
@@ -73,6 +75,15 @@ pub fn decode_price_readings(data: &[u8]) -> Option<PriceReadings> {
 pub fn decode_web_source(data: &[u8]) -> Option<WebSource> {
     let mut d = data;
     WebSource::try_deserialize(&mut d).ok()
+}
+
+pub fn decode_market_tags(data: &[u8]) -> Option<MarketTags> {
+    let mut d = data;
+    MarketTags::try_deserialize(&mut d).ok()
+}
+
+pub fn market_tags_discriminator() -> &'static [u8] {
+    MarketTags::DISCRIMINATOR
 }
 
 pub fn market_discriminator() -> &'static [u8] {
