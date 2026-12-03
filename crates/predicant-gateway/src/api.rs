@@ -14,7 +14,7 @@ use predicant_sdk::ix::{self, MarketKeys};
 use anchor_lang::{AccountDeserialize, Discriminator};
 use predicant::state::{web_result, WebMode, WebSource};
 use predicant_sdk::{
-    client, feeds, outcome, pda, quote, render, side, status, status_name, tx, view, witness, EventSpec,
+    batch_status, client, feeds, order_state, outcome, pda, quote, render, side, status, status_name, tx, view, witness, EventSpec,
     Market, MarketParams, Rule, WebCheck, WebProofRecord, Witness, WitnessSighting, TOKEN_PROGRAM,
 };
 use serde::Deserialize;
@@ -414,23 +414,42 @@ pub async fn positions(State(st): State<Shared>, Path(owner): Path<String>) -> R
         };
         out.push(json!({"market": k.to_string(), "title": render::market_title(m), "yes": yes, "no": no, "status": status_name(m.status), "outcome": predicant_sdk::outcome_name(m.outcome), "redeemable": redeemable, "price_yes": predicant_sdk::price_yes(m)}));
     }
-    // Unclaimed orders
+    // The owner's orders not yet in their wallet: filled or left out but not delivered
+    // (unclaimed), and still waiting in an open batch (pending).
     let c = st.cache.read().await;
-    let mut unclaimed = vec![];
-    for (mk, list) in &c.batches {
-        for (_, b) in list {
-            for (i, ord) in b.orders.iter().enumerate() {
-                if ord.owner == o && (ord.state == 1 || ord.state == 2) {
-                    unclaimed.push(json!({"market": mk.to_string(), "batch_id": b.id, "index": i, "state": if ord.state == 1 { "filled" } else { "excluded" }}));
-                }
-            }
-        }
-    }
+    let (unclaimed, pending) = own_orders(&c, &o);
     let usdc = match st.cfg.collateral_mint {
         Some(mint) => client::token_balance(&st.rpc, &pda::ata(&o, &mint, &TOKEN_PROGRAM)).await.unwrap_or(0),
         None => 0,
     };
-    Ok(Json(json!({"slot": c.slot, "owner": owner, "positions": out, "unclaimed": unclaimed, "usdc": usdc})))
+    Ok(Json(json!({"slot": c.slot, "owner": owner, "positions": out, "unclaimed": unclaimed, "pending": pending, "usdc": usdc})))
+}
+
+/// A wallet's orders that haven't reached it yet, in the shapes the web app reads:
+/// unclaimed `{market, title, batch_id, order, price}` (filled or left out, not yet
+/// delivered; price is the batch's price for the order's side) and pending
+/// `{market, title, batch_id, close_slot, order}` (in a batch that hasn't cleared).
+fn own_orders(c: &crate::state::Cache, owner: &Pubkey) -> (Vec<Value>, Vec<Value>) {
+    let (mut unclaimed, mut pending) = (vec![], vec![]);
+    for (mk, list) in &c.batches {
+        let title = c.markets.get(mk).map(render::market_title).unwrap_or_default();
+        for (_, b) in list {
+            for (i, ord) in b.orders.iter().enumerate() {
+                if ord.owner != *owner {
+                    continue;
+                }
+                let order = view::order_view(i, ord);
+                if ord.state == order_state::FILLED || ord.state == order_state::EXCLUDED {
+                    let e12 = if ord.side == side::YES { b.price_yes_e12 } else { b.price_no_e12 };
+                    let price = if e12 == 0 { Value::Null } else { json!(e12 as f64 / 1e12) };
+                    unclaimed.push(json!({"market": mk.to_string(), "title": title, "batch_id": b.id, "order": order, "price": price}));
+                } else if ord.state == order_state::PENDING && b.status == batch_status::OPEN {
+                    pending.push(json!({"market": mk.to_string(), "title": title, "batch_id": b.id, "close_slot": b.close_slot, "order": order}));
+                }
+            }
+        }
+    }
+    (unclaimed, pending)
 }
 
 /// GET /v1/pnl/{owner}: how a wallet's trading has gone, from the chain's own records.
@@ -1371,6 +1390,50 @@ async fn faucet_claim(st: &Shared, client: crate::limits::Client, b: &FaucetBody
 
 #[cfg(test)]
 mod tests {
+
+    fn order(owner: Pubkey, state: u8, side: u8) -> predicant_sdk::Order {
+        predicant_sdk::Order { owner, side, is_buy: true, shares: 3_000_000, limit: 2_000_000, state, amount: if state == 1 { 1_700_000 } else { 0 }, fee: 0 }
+    }
+
+    fn batch(market: Pubkey, id: u64, status: u8, orders: Vec<predicant_sdk::Order>) -> predicant_sdk::Batch {
+        predicant_sdk::Batch {
+            market, id, bump: 0, opened_by: Pubkey::default(), open_slot: 10, close_slot: 15, status, cleared_slot: 0,
+            cleared_by: Pubkey::default(), price_yes_e12: if status == 0 { 0 } else { 570_000_000_000 }, price_no_e12: 0,
+            claimed: 0, orders, order_fees: 0, last_order_ts: 0,
+        }
+    }
+
+    #[test]
+    fn a_wallets_undelivered_and_pending_orders_carry_the_whole_order() {
+        let (me, other, mk) = (Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique());
+        let mut c = crate::state::Cache::default();
+        c.batches.insert(mk, vec![
+            (Pubkey::new_unique(), batch(mk, 1, predicant_sdk::batch_status::CLEARED, vec![
+                order(me, predicant_sdk::order_state::FILLED, predicant_sdk::side::YES),
+                order(me, predicant_sdk::order_state::CLAIMED, predicant_sdk::side::YES),
+                order(other, predicant_sdk::order_state::FILLED, predicant_sdk::side::YES),
+            ])),
+            (Pubkey::new_unique(), batch(mk, 2, predicant_sdk::batch_status::OPEN, vec![
+                order(other, predicant_sdk::order_state::PENDING, predicant_sdk::side::NO),
+                order(me, predicant_sdk::order_state::PENDING, predicant_sdk::side::YES),
+            ])),
+        ]);
+        let (unclaimed, pending) = own_orders(&c, &me);
+        assert_eq!(unclaimed.len(), 1, "delivered orders and other wallets' are left out");
+        let u = &unclaimed[0];
+        assert_eq!(u["batch_id"], 1);
+        assert_eq!(u["order"]["state"], "filled");
+        assert_eq!(u["order"]["index"], 0);
+        assert_eq!(u["order"]["side"], "yes");
+        assert_eq!(u["order"]["owner"], me.to_string());
+        assert!((u["price"].as_f64().unwrap() - 0.57).abs() < 1e-9);
+        assert_eq!(pending.len(), 1);
+        let p = &pending[0];
+        assert_eq!(p["batch_id"], 2);
+        assert_eq!(p["close_slot"], 15);
+        assert_eq!(p["order"]["index"], 1);
+        assert_eq!(p["order"]["limit"], 2_000_000, "a pending buy holds its limit in escrow");
+    }
     use super::*;
     use predicant::state::JsonGuard;
     use predicant_sdk::{Cmp, JsonSelect, JsonTest};
