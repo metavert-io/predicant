@@ -197,7 +197,8 @@ pub async fn get_market(State(st): State<Shared>, Path(addr): Path<String>) -> R
 
 // ---------------------------------------------------------------- witnesses and sources
 
-fn witness_view(k: &Pubkey, w: &Witness) -> Value {
+/// A witness with its payoff (what it has earned and what it backs now; see payoff.rs).
+fn witness_view_with(k: &Pubkey, w: &Witness, payoff: Option<&crate::payoff::Payoff>) -> Value {
     json!({
         "address": witness::address_hex(&w.address),
         "account": k.to_string(),
@@ -213,6 +214,7 @@ fn witness_view(k: &Pubkey, w: &Witness) -> Value {
         "obligations_until": w.obligations_until,
         "max_obligation_secs": w.max_obligation_secs,
         "active": w.active(),
+        "payoff": crate::payoff::payoff_json(payoff),
     })
 }
 
@@ -243,9 +245,15 @@ fn source_view(k: &Pubkey, s: &WebSource) -> Value {
 /// indexer's copy of the registry (refreshed about every 30 s); straight from
 /// RPC only until the first refresh.
 pub async fn witnesses(State(st): State<Shared>) -> R {
-    let (cached, slot) = {
+    let (cached, slot, payoffs, sol_usd, indexed_slot) = {
         let c = st.cache.read().await;
-        (c.registry_loaded.then(|| c.witnesses.iter().map(|w| (pda::witness(&w.address), w.clone())).collect::<Vec<_>>()), c.slot)
+        (
+            c.registry_loaded.then(|| c.witnesses.iter().map(|w| (pda::witness(&w.address), w.clone())).collect::<Vec<_>>()),
+            c.slot,
+            crate::payoff::from_cache(&c),
+            c.sol_price,
+            c.indexed_slot,
+        )
     };
     let mut rows: Vec<(Pubkey, Witness)> = match cached {
         Some(rows) => rows,
@@ -258,22 +266,27 @@ pub async fn witnesses(State(st): State<Shared>) -> R {
             .collect(),
     };
     rows.sort_by_key(|(_, w)| w.registered_slot);
-    Ok(Json(json!({"slot": slot, "witnesses": rows.iter().map(|(k, w)| witness_view(k, w)).collect::<Vec<_>>()})))
+    Ok(Json(json!({
+        "slot": slot,
+        "sol_usd": sol_usd,
+        "indexed_slot": indexed_slot,
+        "witnesses": rows.iter().map(|(k, w)| witness_view_with(k, w, payoffs.get(&w.address))).collect::<Vec<_>>(),
+    })))
 }
 
 /// One witness: from the indexed registry, else read from chain (just registered).
 pub async fn get_witness(State(st): State<Shared>, Path(addr): Path<String>) -> R {
     let a = witness::parse_address(&addr).map_err(bad)?;
     let k = pda::witness(&a);
-    let (cached, slot) = {
+    let (cached, slot, payoff, sol_usd, indexed_slot) = {
         let c = st.cache.read().await;
-        (c.witnesses.iter().find(|w| w.address == a).cloned(), c.slot)
+        (c.witnesses.iter().find(|w| w.address == a).cloned(), c.slot, crate::payoff::from_cache(&c).remove(&a), c.sol_price, c.indexed_slot)
     };
     let w = match cached {
         Some(w) => w,
         None => st.rpc.account(&k).await?.and_then(|a| predicant_sdk::decode_witness(&a.data)).ok_or_else(|| not_found("no such witness"))?,
     };
-    Ok(Json(json!({"slot": slot, "witness": witness_view(&k, &w)})))
+    Ok(Json(json!({"slot": slot, "sol_usd": sol_usd, "indexed_slot": indexed_slot, "witness": witness_view_with(&k, &w, payoff.as_ref())})))
 }
 
 /// Integrity records of every web source seen in evidence, most proofs first
@@ -1708,7 +1721,7 @@ mod tests {
             obligations_until: 1_796_100_000,
             max_obligation_secs: 5_184_000,
         };
-        let v = witness_view(&Pubkey::new_unique(), &w);
+        let v = witness_view_with(&Pubkey::new_unique(), &w, None);
         assert_eq!(v["obligations_until"], 1_796_100_000);
         assert_eq!(v["max_obligation_secs"], 5_184_000);
     }
@@ -1738,14 +1751,27 @@ mod tests {
             c.witnesses = vec![w];
             c.sources = vec![s];
             c.registry_loaded = true;
+            c.sol_price = Some(150.5);
+            c.events.push(crate::state::Indexed {
+                slot: 7,
+                ts: Some(1_700_000_000),
+                event: predicant_sdk::events::Event::WitnessPaid(predicant::events::WitnessPaid { market: Pubkey::new_unique(), address: [9; 20], result: 1, amount: 250_000 }),
+                signature: String::new(),
+            });
         }
         let v = witnesses(State(st.clone())).await.ok().unwrap().0;
         assert_eq!(v["witnesses"][0]["name"], "w9");
+        assert_eq!(v["sol_usd"], 150.5);
+        assert_eq!(v["witnesses"][0]["payoff"]["paid_readings"], 1);
+        assert_eq!(v["witnesses"][0]["payoff"]["earned"][0]["amount"], 250_000);
+        assert_eq!(v["witnesses"][0]["payoff"]["last_paid_ts"], 1_700_000_000);
         assert_eq!(v["witnesses"][0]["account"], pda::witness(&[9; 20]).to_string());
         let v = sources(State(st.clone())).await.ok().unwrap().0;
         assert_eq!(v["sources"][0]["host"], "statsapi.mlb.com");
         assert_eq!(v["sources"][0]["account"], pda::web_source("statsapi.mlb.com").to_string());
-        assert!(get_witness(State(st.clone()), Path(witness::address_hex(&[9; 20]))).await.is_ok());
+        let one = get_witness(State(st.clone()), Path(witness::address_hex(&[9; 20]))).await.ok().unwrap().0;
+        assert_eq!(one["witness"]["payoff"]["markets_paid"], 1);
+        assert_eq!(one["sol_usd"], 150.5);
         assert!(get_source(State(st.clone()), Path("statsapi.mlb.com".into())).await.is_ok());
         // Not in the index: only then is the chain asked (and here it can't answer).
         assert!(get_source(State(st), Path("other.example".into())).await.is_err());

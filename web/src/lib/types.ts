@@ -218,6 +218,50 @@ export interface WitnessView {
   obligations_until?: number;
   /** Direct reads only: the furthest ahead (seconds) its operator lets a new market tie up its stake. */
   max_obligation_secs?: number;
+  /** What it has earned and what it backs now (GET /v1/witnesses; `witnessBoard()` fills it on every source). */
+  payoff?: WitnessPayoffView;
+}
+
+/** An amount of one collateral token, in base units (mint null: the paying market is gone). */
+export interface TokenAmountView {
+  mint: string | null;
+  decimals: number;
+  amount: number;
+}
+
+/**
+ * A witness's payoff (the gateway computes it from indexed WitnessPaid and
+ * WitnessRegistered events). Fields a source can't know are null: straight
+ * from Solana there is no event index, so payment times and results are
+ * unknown, and earnings come from witness-pay receipts if they could be read.
+ */
+export interface WitnessPayoffView {
+  /** Fees received, per collateral mint (null: unknown on this source). */
+  earned: TokenAmountView[] | null;
+  /** Paid readings (one per market at most). */
+  paid_readings: number | null;
+  paid_by_result: { holds: number; does_not_hold: number; malformed: number; fetch_failed: number } | null;
+  markets_paid: number | null;
+  first_paid_ts: number | null;
+  last_paid_ts: number | null;
+  /** Markets not yet settled whose rule lists this witness, and the collateral in the web ones (price markets' witnesses only check before opening). */
+  backing: { markets: number; web_markets: number; price_markets: number; addresses: string[]; at_stake: TokenAmountView[] };
+  /** Block time of its registration (null: unknown, estimate from registered_slot). */
+  registered_ts: number | null;
+}
+
+/** The Witnesses page's data: every witness with its payoff, and SOL/USD to value stakes. */
+export interface WitnessBoardView {
+  slot: number;
+  /** SOL/USD (the gateway's Pyth reading, else the live feed); null when unavailable. */
+  sol_usd: number | null;
+  /**
+   * Where the earnings came from: "events" (the gateway's index: exact, with times),
+   * "receipts" (straight from Solana: witness-pay receipts × each market's fee, no times),
+   * "none" (straight from Solana and the receipts couldn't be read), "demo".
+   */
+  earnings: "events" | "receipts" | "none" | "demo";
+  witnesses: WitnessView[];
 }
 
 /** A web source's public observation history (GET /v1/sources), one per host. */

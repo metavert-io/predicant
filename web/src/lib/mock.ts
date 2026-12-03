@@ -37,10 +37,12 @@ import type {
   TradesQuery,
   TradeView,
   WebSourceView,
+  WitnessBoardView,
   WitnessPaymentView,
   WitnessView,
 } from "./types";
 import { pageOf } from "./trades";
+import { payoffsFromAccounts } from "./payoff";
 import {
   defaultThreshold,
   DEFAULT_MAX_OBLIGATION_SECS,
@@ -617,6 +619,51 @@ export class MockSource implements DataSource {
 
   async witnesses(): Promise<WitnessView[]> {
     return structuredClone(this.witnessList);
+  }
+
+  /**
+   * Demo payoffs: backing and this session's payments from the fixtures, plus a
+   * made-up history of earlier paid readings so the page shows a working registry.
+   */
+  async witnessBoard(): Promise<WitnessBoardView> {
+    const now = this.now();
+    const markets = [...this.markets.values()].map((m) => m.view);
+    const paid = new Map([...this.paid].map(([m, set]) => [m, new Set([...set].map((a) => a.toLowerCase()))]));
+    const payoffs = payoffsFromAccounts(this.witnessList, markets, paid);
+    // [earlier paid readings, of which failed fetches, days since registration]
+    const history: Array<[number, number, number]> = [
+      [38, 2, 64],
+      [26, 1, 52],
+      [15, 1, 41],
+      [8, 0, 23],
+      [3, 1, 30],
+    ];
+    const fee = 250_000;
+    const witnesses = this.witnessList.map((w, i) => {
+      const p = payoffs.get(w.address.toLowerCase())!;
+      const [past, failed, days] = history[i] ?? [0, 0, 10];
+      const readings = (p.paid_readings ?? 0) + past;
+      const earned = p.earned ?? [];
+      const row = earned.find((r) => r.mint === MOCK_USDC);
+      if (row) row.amount += past * fee;
+      else earned.push({ mint: MOCK_USDC, decimals: 6, amount: past * fee });
+      const holds = Math.round((readings - failed) * 0.7);
+      return {
+        ...structuredClone(w),
+        payoff: {
+          ...p,
+          earned,
+          paid_readings: readings,
+          markets_paid: readings,
+          paid_by_result: { holds, does_not_hold: readings - failed - holds, malformed: 0, fetch_failed: failed },
+          first_paid_ts: readings ? now - (days - 2) * 86_400 : null,
+          last_paid_ts: readings ? now - (i + 1) * 5 * 3600 : null,
+          registered_ts: now - days * 86_400,
+        },
+      };
+    });
+    const feeds = await this.feeds();
+    return { slot: this.currentSlot(), sol_usd: feeds[0]?.price ?? null, earnings: "demo", witnesses };
   }
 
   async sources(): Promise<WebSourceView[]> {

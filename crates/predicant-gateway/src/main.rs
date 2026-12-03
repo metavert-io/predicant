@@ -15,6 +15,7 @@ mod integrity;
 mod limits;
 mod mcp;
 mod openapi;
+mod payoff;
 mod relay;
 mod sol_drop;
 mod state;
