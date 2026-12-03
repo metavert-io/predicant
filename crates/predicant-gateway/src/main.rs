@@ -15,6 +15,7 @@ mod feed;
 mod health;
 mod headers;
 mod history;
+mod txlog;
 mod indexer;
 mod ledger;
 mod integrity;
@@ -139,6 +140,7 @@ async fn main() -> anyhow::Result<()> {
                 for c in ["markets", "history", "events"] {
                     db.collection::<mongodb::bson::Document>(c).drop().await?;
                 }
+                txlog::drop_all(db).await?;
             }
             indexer::refresh_accounts(&st).await?;
             let n = indexer::ingest_transactions(&st, true).await?;
@@ -171,8 +173,9 @@ async fn main() -> anyhow::Result<()> {
             if let Err(e) = tags::refresh(&st, true).await {
                 tracing::warn!("initial tags refresh failed: {e:#}");
             }
-            // History: replay the chain at start (cheap for a young program); Mongo only speeds it up.
-            // PREDICANT_SKIP_HISTORY=1 (local testing) starts without it: history begins now.
+            // History: replayed from the transactions kept in MongoDB, then only newer ones
+            // read from the chain; with nothing kept (first start, or after `reindex`), the
+            // whole chain. PREDICANT_SKIP_HISTORY=1 (local testing) starts without it: history begins now.
             if std::env::var("PREDICANT_SKIP_HISTORY").is_ok_and(|v| v == "1") {
                 tracing::warn!("PREDICANT_SKIP_HISTORY: not replaying the chain's history");
                 // Start the history at the newest transaction, so later checks read only what follows.
@@ -184,8 +187,18 @@ async fn main() -> anyhow::Result<()> {
                     }
                 }
             } else {
-                match indexer::ingest_transactions(&st, true).await {
-                    Ok(n) => tracing::info!("indexed {n} events from chain ({loaded} history points from cache)"),
+                let restored = match indexer::restore(&st).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        tracing::warn!("couldn't read the kept transactions, replaying the chain: {e:#}");
+                        None
+                    }
+                };
+                match indexer::ingest_transactions(&st, restored.is_none()).await {
+                    Ok(n) => match restored {
+                        Some(t) => tracing::info!("replayed {t} kept transactions, then {n} new events from chain ({loaded} history points from cache)"),
+                        None => tracing::info!("indexed {n} events from chain ({loaded} history points from cache)"),
+                    },
                     Err(e) => tracing::warn!("initial ingest failed: {e:#}"),
                 }
             }
