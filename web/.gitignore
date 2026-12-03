@@ -8,3 +8,6 @@ tools/rust-vectors/Cargo.lock
 !.env.example
 *.tsbuildinfo
 tools/agent/fixtures/*.so
+dist-e2e/
+test-results/
+playwright-report/

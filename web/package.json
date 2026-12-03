@@ -17,7 +17,9 @@
     "agent-key": "tsx tools/agent/cli.ts key",
     "agent-trade": "tsx tools/agent/cli.ts trade",
     "swarm": "tsx tools/agent/swarm/cli.ts",
-    "build:swarm": "esbuild tools/agent/swarm/cli.ts --bundle --platform=node --target=node22 --format=cjs --log-override:empty-import-meta=silent --outfile=dist-swarm/swarm.cjs"
+    "build:swarm": "esbuild tools/agent/swarm/cli.ts --bundle --platform=node --target=node22 --format=cjs --log-override:empty-import-meta=silent --outfile=dist-swarm/swarm.cjs",
+    "e2e": "playwright test",
+    "e2e:docker": "e2e/docker.sh"
   },
   "dependencies": {
     "@anchor-lang/core": "1.2.2",
@@ -40,6 +42,7 @@
     "remark-gfm": "4.0.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@solana/kit": "8.6.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/bn.js": "5.2.0",
