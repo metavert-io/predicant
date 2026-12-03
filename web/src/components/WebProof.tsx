@@ -25,6 +25,7 @@ import {
 import { ExplorerLink, Hint } from "./bits";
 import { CopyButton } from "./CodeBlock";
 import { CASH } from "../lib/cash";
+import { EXPLAINER_LABEL, explainerLinks } from "../lib/explainer";
 
 /** Seconds until a unix time, re-rendering every second. */
 export function useClock(everyMs = 1000): number {
@@ -67,6 +68,7 @@ export function RulesAsCode({ m }: { m: MarketView }) {
   const symbolic = m.rule_symbolic ?? ruleSymbolic(m.rule_kind, m.rule, m.close_ts, m.created_ts);
   const note = useLoad((s) => s.explainer(m.address), [m.address], { refreshMs: 60_000 });
   const ex = note.data;
+  const links = ex?.note ? explainerLinks(m, ex.note.sources) : [];
   return (
     <section className="card p-5 sm:p-6" aria-labelledby="rules-code">
       <div className="flex items-center gap-2">
@@ -89,21 +91,22 @@ export function RulesAsCode({ m }: { m: MarketView }) {
       {ex?.note ? (
         <div className="mt-5 rounded-md border border-line p-4" style={{ background: "color-mix(in oklab, var(--p-ink) 3%, var(--p-surface))" }}>
           <p className="flex flex-wrap items-center gap-2 text-[14px] font-medium text-soft">
-            <Robot size={18} aria-hidden /> AI description
+            <Robot size={18} aria-hidden /> {EXPLAINER_LABEL}
             <span className="text-[13px] font-normal text-muted">
               Written by {ex.note.model}
-              {kind === "gateway" ? " on this gateway" : ""}. It explains the rule; it predicts nothing and has no say in the outcome.
+              {kind === "gateway" ? " on this gateway" : ""} from text the market's creator chose. It predicts nothing and has no say in the outcome.
             </span>
           </p>
           {ex.stale && <p className="mt-2 text-[13px]" style={{ color: "var(--p-accent)" }}>Written for an older version of the description prompt.</p>}
           <p className="mt-3 text-[15px] leading-relaxed text-soft">{ex.note.description}</p>
-          {ex.note.sources.length > 0 && (
+          {links.length > 0 && (
             <ul className="mt-3 grid gap-1 text-[13px]">
-              {ex.note.sources.map((s) => (
+              {links.map((s) => (
                 <li key={s.url}>
-                  <a className="link" href={s.url} target="_blank" rel="noreferrer">
+                  <a className="link" href={s.url} target="_blank" rel="noopener noreferrer">
                     {s.title || s.url}
-                  </a>
+                  </a>{" "}
+                  <span className="text-muted">({s.host})</span>
                 </li>
               ))}
             </ul>

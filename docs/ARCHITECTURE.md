@@ -324,6 +324,14 @@ compute budget and a memo carrying a nonce the gateway issued for that one
 resource a few minutes earlier. It simulates the payment before sending it and
 records each payment signature, so one payment buys one resource once.
 
+With an Anthropic key, the gateway can also write a plain-language description
+of an open market with liquidity. A market's text and source pages are chosen
+by its creator, so the model gets them as delimited data, a description must
+state the rule's own deciding value and may link only to the market's source
+hosts or a few reference sites, and the app shows it as an AI-written summary
+under the rule, which is what counts. A daily cap per creator keeps one person
+from using up the day's allowance.
+
 ## Agent mandates
 
 A person can let an AI agent trade for them without giving it their wallet. The limits are
