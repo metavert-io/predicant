@@ -1,5 +1,5 @@
 /**
- * swarm: thirty procedural test agents for Predicant on devnet.
+ * swarm: thirty-four procedural test agents for Predicant on devnet.
  *
  *   swarm addresses            every swarm public key and wallet, one per line (for PREDICANT_KNOWN_KEYS_FILE)
  *   swarm setup [--dry-run]    create wallets and mandates, fund them (idempotent)
@@ -30,7 +30,7 @@ const HELP = `swarm — Predicant devnet test agents (never production)
 
   addresses              print every swarm key and wallet address, one per line
   setup   [--dry-run]    create wallets and mandates, fund them (safe to repeat)
-  run     [--dry-run]    trade: one global clock, a tick every 5-10 s
+  run     [--dry-run]    trade: one global clock, a tick every 15-30 s
   status  [--json]       balances, mandates and last trades
 
 Environment: SWARM_SEED (required), SWARM_ENABLE=0 to turn off, SWARM_GATEWAY_URL,

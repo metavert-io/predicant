@@ -129,7 +129,7 @@ solana program dump -u devnet swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB web/to
 
 ## The devnet agent swarm
 
-`tools/agent/swarm/` is thirty procedural test agents that trade devnet markets through the
+`tools/agent/swarm/` is thirty-four procedural test agents that trade devnet markets through the
 gateway's MCP tools and Swig mandates, using the agent tool's code for the agent's side
 ([docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md#devnet-test-apparatus-the-agent-swarm)). It runs
 on the devnet server only: `npm run build:swarm` bundles it to `dist-swarm/swarm.cjs`, and the
@@ -137,15 +137,19 @@ container starts it when `SWARM_SEED` is set.
 
 - `personas.ts` who the agents are (edit this to change their mix, pace and habits)
 - `pacing.ts` the global clock and sessions; `strategy.ts` each persona's buy and exit rules
+- `quiet.ts` how recently each market traded (from MCP `recent_trades`), for the scouts and the quiet-market backstop
 - `fairvalue.ts` shared fair values (Pyth lognormal, NWS forecast, ESPN odds), cached
 - `keys.ts` key derivation from `SWARM_SEED`; `wallets.ts` wallets, mandates, funding, owner housekeeping
 - `orders.ts` an order through MCP `build_order` and the mandate; `swarm.ts` the loop; `cli.ts` the commands
 
 `swarm.test.ts` (no network) checks pacing over a long simulated run, persona decisions, the fair
 value models on saved NWS and ESPN responses (`fixtures/`), key derivation, the devnet refusal and
-mandate renewal. `swarm.litesvm.test.ts` runs one agent against both programs: setup, an order
-through the mandate, a refused sell, the owner merging pairs, renewal and extension, and one turn
-of the loop.
+mandate renewal and the funding policy. `swarm.quiet.test.ts` runs the whole swarm for a simulated
+day against a fake gateway (no market goes past the quiet limit, refused markets are never traded),
+and checks the scouts' choice, the treasury gate on new agents and surplus SOL going back.
+`swarm.litesvm.test.ts` runs one agent against both programs: setup, an order through the mandate,
+a refused sell, the owner merging pairs, renewal and extension, what each step costs in SOL,
+handing surplus SOL back, and one turn of the loop.
 
 ## Code map
 

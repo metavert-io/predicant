@@ -1,6 +1,6 @@
 /**
- * Pacing: one global clock for the whole swarm. It fires every 5-10 s
- * (uniform, mean 7.5 s, so about 480 ticks an hour in all, not per agent).
+ * Pacing: one global clock for the whole swarm. It fires every 15-30 s
+ * (uniform, mean 22.5 s, so about 160 ticks an hour in all, not per agent).
  * Each tick picks one agent, weighted by its activity level and by whether
  * it is in a session: each agent has 10-60 minute sessions that start at
  * random inside its local active hours, a few to several times a day.
@@ -8,8 +8,8 @@
 import type { Persona } from "./personas";
 import { Rng, rngFrom, uniform, weightedIndex } from "./rng";
 
-export const MIN_GAP_SECS = 5;
-export const MAX_GAP_SECS = 10;
+export const MIN_GAP_SECS = 15;
+export const MAX_GAP_SECS = 30;
 /** Weight multiplier for an agent outside its sessions (an occasional off-hours trade). */
 export const OFF_SESSION = 0.02;
 

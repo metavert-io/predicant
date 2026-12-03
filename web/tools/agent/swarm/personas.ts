@@ -1,5 +1,5 @@
 /**
- * The swarm's thirty agents. Each is one of nine kinds of trader (an
+ * The swarm's thirty-four agents. Each is one of ten kinds of trader (an
  * archetype, with its rules and default settings) plus its own pace, time zone
  * and quirks. Edit this file to change who trades what; order matters, because
  * agent i's keys are derived from its position in PERSONAS.
@@ -8,7 +8,7 @@
  */
 import type { Category } from "./fairvalue";
 
-export type Archetype = "longshot" | "grinder" | "value" | "momentum" | "contrarian" | "sports_fan" | "weather" | "crypto" | "casual";
+export type Archetype = "longshot" | "grinder" | "value" | "momentum" | "contrarian" | "sports_fan" | "weather" | "crypto" | "casual" | "scout";
 
 export interface Persona {
   name: string;
@@ -74,6 +74,10 @@ export const ARCHETYPES: Record<Archetype, Defaults> = {
   crypto: { sessionMinutes: [15, 60], activeHours: [0, 24], stake: { median: 10, sigma: 0.6 }, noise: 0.05, categories: { price: 10, sports: 0.3 }, edge: 0.02, volMult: 1.5, takeProfit: 0.15, stopLoss: 0.2, maxExposure: 0.15 },
   // A bit of everything, small stakes, follows its nose.
   casual: { sessionMinutes: [10, 30], activeHours: [9, 23], stake: { median: 1.8, sigma: 0.5 }, noise: 0.08, categories: { price: 1, weather: 1, sports: 1, unknown: 0.5 }, edge: 0, takeProfit: 0.15, stopLoss: 0.2, maxExposure: 0.15 },
+  // Seeks out quiet markets (the fewest recent trades) and buys the side its estimate says is
+  // priced at or below fair; small stakes, tight spread of opinion. Also the swarm's backstop:
+  // when a market has gone an hour without a trade, a scout is sent to it (see swarm.ts).
+  scout: { sessionMinutes: [20, 60], activeHours: [7, 23], stake: { median: 1.2, sigma: 0.35 }, noise: 0.015, categories: { price: 1, weather: 1, sports: 1, unknown: 1 }, edge: 0, takeProfit: 0.12, stopLoss: 0.15, maxExposure: 0.1 },
 };
 
 /** Pace presets: heavy agents trade every minute or two in a session; light ones a few times a day. */
@@ -125,6 +129,11 @@ export const PERSONAS: Persona[] = [
   // Casuals (2)
   p("casual-pip", "casual", LIGHT, -5),
   p("casual-quin", "casual", LIGHT, 1),
+  // Quiet-market scouts (4), spread round the clock. Added last: earlier agents keep their keys.
+  p("scout-rue", "scout", MEDIUM, -5),
+  p("scout-tam", "scout", MEDIUM, 1),
+  p("scout-wen", "scout", MEDIUM, 8),
+  p("scout-yara", "scout", MEDIUM, -8),
 ];
 
 export function checkPersonas(list: Persona[] = PERSONAS): void {

@@ -24,7 +24,7 @@ import { placeOrder } from "./orders";
 import { PERSONAS } from "./personas";
 import { rngFrom } from "./rng";
 import { Swarm } from "./swarm";
-import { ensureMandate, ensureSol, ensureWallet, mandateOf, ownerTidy, POLICY, WalletCtx } from "./wallets";
+import { BATCH_RENT, RENT_EXEMPT_EMPTY, ensureMandate, ensureSol, ensureWallet, mandateOf, ownerTidy, POLICY, returnExcessSol, SETUP_RENT, setupCost, SIGNATURE_FEE, WalletCtx } from "./wallets";
 
 const SEED = "litesvm-swarm-test-seed-0123456789";
 const FEE = 10_000;
@@ -120,6 +120,8 @@ describe.skipIf(!programsReady)("a swarm agent in LiteSVM (Predicant + Swig prog
 
     // The owner puts 10 YES + NO pairs in the wallet (as if the agent had bought one side and closed it with the other).
     const owner = () => ({ payer: k.agent.publicKey, signingFn: getSigningFnForSecp256r1PrivateKey(k.owner.secret), currentSlot: h.slot() });
+    // Minting creates the wallet's YES and NO accounts, paid from its SOL (the batch's rent is out now).
+    h.airdrop(k.wallet, 10_000_000);
     const [[mintSets]] = await h.chain().instructions({ type: "sets", owner: k.wallet.toBase58(), market, amount: 10n * USDC, mint: true });
     h.ok([ComputeBudgetProgram.setComputeUnitLimit({ units: OWNER_COMPUTE_UNITS }), ...(await getSignInstructions(h.swig(k.config), OWNER_ROLE_ID, [mintSets], false, owner()))], [k.agent]);
     const yesAta = pda.outcomeAta(k.wallet, new PublicKey(market.yes_mint));
@@ -151,6 +153,79 @@ describe.skipIf(!programsReady)("a swarm agent in LiteSVM (Predicant + Swig prog
     h.warp(100n);
     expect(await ensureMandate({ ...ctx, policy: late }, k, "a0", k.agent)).toBe("extend");
     expect(mandateOf(h.swig(k.config), k.agent.publicKey, mint)!.expirySlot).toBeGreaterThan(expiry);
+  });
+
+  it("what SOL goes where: setup, an order, owner chores, and handing surplus back to the treasury", async () => {
+    const h = new Harness();
+    const { mint, market } = await h.priceMarket();
+    const io = svmIO(h);
+    const treasury = treasuryKey(SEED);
+    h.airdrop(treasury.publicKey, 10 * LAMPORTS_PER_SOL);
+    const k = await agentKeys(SEED, 0);
+    const lines: string[] = [];
+    const ctx: WalletCtx = { io, treasury, mint, dryRun: false, log: (l) => lines.push(l) };
+    const t = () => h.lamports(treasury.publicKey);
+    const agent = () => h.lamports(k.agent.publicKey);
+    const wallet = () => h.lamports(k.wallet);
+
+    // Setup, as `swarm setup` and `swarm run` do it.
+    const t0 = t();
+    await ensureSol(ctx, k, "a0", false);
+    await ensureWallet(ctx, k, "a0");
+    await ensureSol(ctx, k, "a0");
+    await ensureMandate(ctx, k, "a0", treasury);
+    const setup = t0 - t();
+    expect(agent()).toBe(POLICY.agentSolTarget);
+    // Swig's create leaves a little rent of its own at the wallet address.
+    expect(wallet() - POLICY.walletSolTarget).toBeGreaterThanOrEqual(0n);
+    expect(wallet() - POLICY.walletSolTarget).toBeLessThan(RENT_EXEMPT_EMPTY);
+    const rent = setup - POLICY.agentSolTarget - POLICY.walletSolTarget;
+    // SETUP_RENT is an upper bound on the rest (Swig account and roles, pUSDC account, fees), not far above it.
+    expect(rent).toBeLessThanOrEqual(SETUP_RENT);
+    expect(rent).toBeGreaterThan(SETUP_RENT - 1_000_000n);
+    expect(setup).toBeLessThanOrEqual(setupCost());
+    // Far less than the 0.114 SOL an agent cost before (0.05 for its key, 0.06 for its wallet, the same rent).
+    expect(Number(setup) / LAMPORTS_PER_SOL).toBeLessThan(0.04);
+
+    // An order that opens a batch: the agent key pays one signature, the wallet lends the batch's rent.
+    h.ok([transferCheckedIx(h.payer.publicKey, k.wallet, mint, 50n * USDC, 6)], [h.payer]);
+    const mcp = fakeMcp(h, market);
+    let [a0, w0] = [agent(), wallet()];
+    await placeOrder(io, mcp, k, mint, { market: market.address, side: "yes", budget: 2_000_000n });
+    expect(a0 - agent()).toBe(SIGNATURE_FEE);
+    expect(w0 - wallet()).toBe(BATCH_RENT);
+    // A second order in the same batch: only the fee.
+    [a0, w0] = [agent(), wallet()];
+    await placeOrder(io, mcp, k, mint, { market: market.address, side: "no", budget: 1_500_000n });
+    expect(a0 - agent()).toBe(SIGNATURE_FEE);
+    expect(wallet()).toBe(w0);
+    // Below its floor with the rent out: the next upkeep tops the wallet up to its target.
+    expect(wallet()).toBeLessThan(POLICY.walletSolFloor);
+    await ensureSol(ctx, k, "a0");
+    expect(wallet()).toBe(POLICY.walletSolTarget);
+
+    // Owner chores the agent key pays for: renewing the mandate (stop + new + approve) costs fees only.
+    a0 = agent();
+    expect(await ensureMandate({ ...ctx, policy: { ...POLICY, renewBelow: POLICY.budget } }, k, "a0", k.agent)).toBe("replace");
+    const renew = a0 - agent();
+    expect(renew).toBeLessThanOrEqual(3n * 2n * SIGNATURE_FEE + 2_000_000n);
+
+    // The batch's rent comes back later (the keeper's close_batch): simulate it, plus an agent key
+    // funded under the old policy (0.05 SOL). Both hand their surplus back and keep their targets.
+    h.airdrop(k.wallet, Number(BATCH_RENT));
+    h.airdrop(k.agent.publicKey, Number(50_000_000n - agent()));
+    const before = t();
+    const back = await returnExcessSol(ctx, k, "a0");
+    expect(agent()).toBe(POLICY.agentSolTarget);
+    expect(wallet()).toBe(POLICY.walletSolTarget);
+    expect(t() - before).toBe(back);
+    expect(back).toBeGreaterThan(50_000_000n - POLICY.agentSolTarget - 50_000n + BATCH_RENT - 1n);
+    expect(lines.join("\n")).toMatch(/a0: hand back 0\.0124 SOL from its wallet to the treasury \(keeps 0\.0150\)/);
+    expect(lines.join("\n")).toMatch(/a0: hand back 0\.0420 SOL from its key to the treasury \(keeps 0\.0080\)/);
+    // Nothing above the margins: nothing moves.
+    expect(await returnExcessSol(ctx, k, "a0")).toBe(0n);
+    // The agent still trades afterwards.
+    await placeOrder(io, mcp, k, mint, { market: market.address, side: "yes", budget: 1_000_000n });
   });
 
   it("the swarm loop: a value trader sees a mispriced market over MCP and buys through its mandate", async () => {

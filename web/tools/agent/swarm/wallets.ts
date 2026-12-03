@@ -39,6 +39,18 @@ import type { AgentKeys } from "./keys";
 const SOL = BigInt(LAMPORTS_PER_SOL);
 const PUSDC = 1_000_000n;
 
+/**
+ * Rent of one batch account (0.0124 SOL, measured in swarm.litesvm.test.ts).
+ * The order that opens a batch pays it from the wallet; the keeper's
+ * close_batch pays it back to the wallet once every order in the batch is
+ * claimed. It is a loan, not a cost.
+ */
+export const BATCH_RENT = 12_430_760n;
+/** Fee per signature (the swarm sets no priority fee). */
+export const SIGNATURE_FEE = 5_000n;
+/** Least balance an account with no data may hold (rent exemption). */
+export const RENT_EXEMPT_EMPTY = 890_880n;
+
 export const POLICY = {
   /** Budget given with each mandate (pUSDC base units). */
   budget: 150n * PUSDC,
@@ -46,9 +58,9 @@ export const POLICY = {
   renewBelow: 15n * PUSDC,
   /**
    * SOL the mandate may spend. Each order that opens a batch pays the batch
-   * account's rent (~0.017 SOL) from the wallet; it comes back when a keeper
-   * closes the batch, but Swig still counts it, so a busy agent needs more than
-   * the page's 0.05 SOL default between renewals.
+   * account's rent from the wallet; it comes back when a keeper closes the
+   * batch, but Swig still counts it, so the allowance is far larger than the
+   * SOL the wallet ever holds. It is a limit, not money.
    */
   solAllowance: 1n * SOL,
   /** Give a new mandate when less SOL allowance than this is left (~3 batch rents). */
@@ -59,12 +71,28 @@ export const POLICY = {
   extendWhenLeftSecs: 12 * 3_600,
   /** Longest window the owner key may approve at once (as on the Agents page). */
   maxWindowSecs: 90 * 86_400,
-  /** The agent key's SOL (it pays every transaction fee): topped up to target when below floor. */
-  agentSolFloor: 20_000_000n,
-  agentSolTarget: 50_000_000n,
-  /** The wallet's SOL (it pays batch rent, refunded later). */
-  walletSolFloor: 30_000_000n,
-  walletSolTopUp: 30_000_000n,
+  /**
+   * The agent key's SOL. It pays every fee: 5,000 lamports an order, 10,000 an
+   * owner transaction (the owner's P-256 signature counts as a second
+   * signature). The busiest agent is picked about 360 times a day at the
+   * swarm's pace (at most 0.0018 SOL of order fees), so the target covers three
+   * such days plus owner chores and the key's rent exemption (swarm.test.ts
+   * checks this against a simulated week). Topped up to the target when below
+   * the floor (about a day's worth).
+   */
+  agentSolFloor: 3_000_000n,
+  agentSolTarget: 8_000_000n,
+  /** Hand back what the agent key holds above target + this. */
+  agentReturnAbove: 4_000_000n,
+  /**
+   * The wallet's SOL: one batch's rent (lent while the batch is open), the
+   * wallet's own rent exemption and a little room. A new wallet gets the target;
+   * it is topped up to the target when below the floor.
+   */
+  walletSolFloor: BATCH_RENT + RENT_EXEMPT_EMPTY + 500_000n,
+  walletSolTarget: 15_000_000n,
+  /** Hand back what the wallet holds above target + this (rent that came back after a top-up). */
+  walletReturnAbove: 10_000_000n,
   /** Claim from the faucet when the wallet holds less pUSDC than this. */
   faucetBelow: 25n * PUSDC,
 };
@@ -156,10 +184,11 @@ export async function ensureMandate(ctx: WalletCtx, k: AgentKeys, name: string, 
   return d.action;
 }
 
-/** Create the wallet if it does not exist (treasury pays the rent and the SOL deposit). */
+/** Create the wallet if it does not exist (the treasury pays the rent and the wallet's SOL target). */
 export async function ensureWallet(ctx: WalletCtx, k: AgentKeys, name: string): Promise<boolean> {
   if (await ctx.io.swig(k.config)) return false;
-  const made = await createWalletIxs({ payer: ctx.treasury.publicKey, id: k.swigId, ownerPublicKey: k.owner.publicKey, mint: ctx.mint });
+  const policy = ctx.policy ?? POLICY;
+  const made = await createWalletIxs({ payer: ctx.treasury.publicKey, id: k.swigId, ownerPublicKey: k.owner.publicKey, mint: ctx.mint, solDeposit: policy.walletSolTarget });
   if (!made.configAddress.equals(k.config) || !made.walletAddress.equals(k.wallet)) throw new Error(`${name}: derived wallet addresses do not match`);
   if (ctx.dryRun) {
     ctx.log(`${name}: would create wallet ${k.wallet.toBase58()} (dry run)`);
@@ -170,7 +199,7 @@ export async function ensureWallet(ctx: WalletCtx, k: AgentKeys, name: string): 
   return true;
 }
 
-/** Top up SOL: the agent key to its target, the wallet by a fixed amount, both from the treasury. */
+/** Top up SOL from the treasury: the agent key and the wallet each to its target, when below its floor. */
 export async function ensureSol(ctx: WalletCtx, k: AgentKeys, name: string, walletToo = true): Promise<void> {
   const policy = ctx.policy ?? POLICY;
   const ixs: TransactionInstruction[] = [];
@@ -178,7 +207,7 @@ export async function ensureSol(ctx: WalletCtx, k: AgentKeys, name: string, wall
   if (agentSol < policy.agentSolFloor) ixs.push(SystemProgram.transfer({ fromPubkey: ctx.treasury.publicKey, toPubkey: k.agent.publicKey, lamports: policy.agentSolTarget - agentSol }));
   if (walletToo && (await ctx.io.swig(k.config))) {
     const walletSol = await ctx.io.lamports(k.wallet);
-    if (walletSol < policy.walletSolFloor) ixs.push(SystemProgram.transfer({ fromPubkey: ctx.treasury.publicKey, toPubkey: k.wallet, lamports: policy.walletSolTopUp }));
+    if (walletSol < policy.walletSolFloor) ixs.push(SystemProgram.transfer({ fromPubkey: ctx.treasury.publicKey, toPubkey: k.wallet, lamports: policy.walletSolTarget - walletSol }));
   }
   if (!ixs.length) return;
   if (ctx.dryRun) {
@@ -188,6 +217,66 @@ export async function ensureSol(ctx: WalletCtx, k: AgentKeys, name: string, wall
   const r = await ctx.io.submit(new Transaction({ feePayer: ctx.treasury.publicKey }).add(...ixs), [ctx.treasury]);
   ctx.log(`${name}: SOL top-up from the treasury ${r.signature}`);
 }
+
+const sol = (l: bigint) => (Number(l) / LAMPORTS_PER_SOL).toFixed(4);
+
+/**
+ * Hand SOL the agent no longer needs back to the treasury: whatever the wallet
+ * holds above its target (plus a margin) and whatever the agent key holds above
+ * its target (plus a margin). Each keeps its target, which covers its fees and
+ * the next batch's rent. Rent lent to open batches is in the batch accounts, not
+ * here, so it is never touched; it comes back to the wallet when the batch
+ * closes, and a later pass returns it if it is then surplus. The wallet's SOL
+ * moves under the owner role (as "Withdraw" would on the Agents page); the agent
+ * key sends its own. Returns the lamports handed back.
+ */
+export async function returnExcessSol(ctx: WalletCtx, k: AgentKeys, name: string): Promise<bigint> {
+  const policy = ctx.policy ?? POLICY;
+  const to = ctx.treasury.publicKey;
+  let back = 0n;
+  const swig = await ctx.io.swig(k.config);
+  if (swig) {
+    const walletSol = await ctx.io.lamports(k.wallet);
+    if (walletSol > policy.walletSolTarget + policy.walletReturnAbove) {
+      const amount = walletSol - policy.walletSolTarget;
+      const agentSol = await ctx.io.lamports(k.agent.publicKey);
+      // The agent key pays the fee when it can spare it; the treasury otherwise.
+      const payer = agentSol >= policy.agentSolFloor ? k.agent : ctx.treasury;
+      const what = `hand back ${sol(amount)} SOL from its wallet to the treasury (keeps ${sol(policy.walletSolTarget)})`;
+      if (ctx.dryRun) ctx.log(`${name}: would ${what} (dry run)`);
+      else {
+        const inner = SystemProgram.transfer({ fromPubkey: k.wallet, toPubkey: to, lamports: amount });
+        const ixs = await getSignInstructions(swig, OWNER_ROLE_ID, [inner], false, ownerSig(k, payer.publicKey, await ctx.io.slot()));
+        await sendOwner(ctx, ixs, `${name}: ${what}`, payer);
+        back += amount;
+      }
+    }
+  }
+  const agentSol = await ctx.io.lamports(k.agent.publicKey);
+  if (agentSol > policy.agentSolTarget + policy.agentReturnAbove) {
+    // The key pays this transfer's fee too and ends at its target.
+    const amount = agentSol - policy.agentSolTarget - SIGNATURE_FEE;
+    const what = `hand back ${sol(amount)} SOL from its key to the treasury (keeps ${sol(policy.agentSolTarget)})`;
+    if (ctx.dryRun) ctx.log(`${name}: would ${what} (dry run)`);
+    else {
+      const r = await ctx.io.submit(new Transaction({ feePayer: k.agent.publicKey }).add(SystemProgram.transfer({ fromPubkey: k.agent.publicKey, toPubkey: to, lamports: amount })), [k.agent]);
+      ctx.log(`${name}: ${what} ${r.signature}`);
+      back += amount;
+    }
+  }
+  return back;
+}
+
+/**
+ * Rent the treasury pays once per new agent besides the SOL it hands over: the
+ * Swig account with its owner role, the wallet's pUSDC account, the mandate
+ * role and session, the little rent Swig leaves at the wallet address, and the
+ * setup fees: 0.0044 SOL measured in swarm.litesvm.test.ts, rounded up.
+ */
+export const SETUP_RENT = 5_000_000n;
+
+/** What setting up one new agent costs the treasury, in lamports. */
+export const setupCost = (policy: Policy = POLICY) => policy.agentSolTarget + policy.walletSolTarget + SETUP_RENT;
 
 export const walletUsdc = (io: ChainIO, k: AgentKeys, mint: PublicKey) => io.tokens(ata(k.wallet, mint, TOKEN_PROGRAM));
 
