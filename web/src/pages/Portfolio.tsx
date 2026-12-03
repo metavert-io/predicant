@@ -8,7 +8,7 @@ import { usePortfolioUpdates } from "../components/MyPosition";
 import { REDEEM_PER_TX } from "../lib/actions";
 import { marketTradingEnd } from "../lib/constants";
 import { useLoad } from "../lib/data";
-import { cents, shares, signedPct, signedUsd, usd } from "../lib/format";
+import { cents, shares, signedPct, signedUsd, usd, utcDate } from "../lib/format";
 import { settlesKey, Sort, sortRows } from "../lib/history";
 import { headline } from "../lib/render";
 import type { MarketView, PositionView } from "../lib/types";
@@ -357,7 +357,8 @@ function settlesText(p: PositionView, m: MarketView | undefined): string {
   if (p.status === "settled") return `Settled ${p.outcome === "invalid" ? "INVALID" : p.outcome.toUpperCase()}`;
   if (!m) return "–";
   const now = Date.now() / 1000;
-  const when = new Date(m.close_ts * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  // UTC with its label, as every other date in the app (the viewer's zone, unlabelled, read as a different time).
+  const when = utcDate(m.close_ts);
   return m.close_ts > now ? when : `Closed ${when}, awaiting result`;
 }
 

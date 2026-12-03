@@ -184,11 +184,21 @@ program's own `EventSpec::event_id`, `lmsr`, `clearing` (including `clearing::fe
 statement digests and signature recovery, the tag normalizer and the `MarketTags` layout, and the
 SDK's `render::title`, `render::rule_text`,
 `view::rule_symbolic` and `view::rule_json`, so the TypeScript ports are checked against the code
-that runs on-chain and the text the CLI prints:
+that runs on-chain and the text the CLI prints. Its `wire` section holds what crosses between
+the SDK and the app: every PDA, each instruction's data and accounts as the SDK builds them
+(`wire.test.ts` encodes the same arguments through the app's Anchor coder and checks the IDL's
+signer and writable flags; `protocol.test.ts` sends every EventSpec through `createMarketArgs`),
+every program event as logged, which log lines count as Predicant's events, and the shared text
+(`fmt_dollars`, `fmt_scaled`, schedules, stake caps, times, durations):
 
 ```sh
 cd web/tools/rust-vectors && cargo run --release -q > ../../src/lib/rust-vectors.json
+cargo test --release   # fails while the committed file is out of date (CI: contracts.yml)
 ```
+
+`contract.test.ts` compiles the gateway's JSON snapshots (`crates/predicant-gateway/snapshots`,
+recorded by its contract tests) against the types in `types.ts`, so a renamed or retyped field
+fails on one side or the other.
 
 `src/lib/warning-vectors.json` is written by the SDK's warning tests and checked on both sides
 (the Rust test fails when the file is out of date; `warnings.test.ts` checks the port against it):

@@ -13,6 +13,7 @@ import { ChartRange, countByResult, filterHistory, gainSeries, HistoryFilter, hi
 import type { HistoryFill, HistoryMarket, WalletHistoryView } from "../lib/types";
 import { Seg } from "../pages/Markets";
 import { Skeleton, Stat } from "./bits";
+import { pollVisible } from "../lib/visible";
 
 export const pnlColor = (n: number) => (n > 0 ? "var(--yes)" : n < 0 ? "var(--no)" : "var(--soft)");
 
@@ -44,10 +45,10 @@ export function useWalletHistory(owner: string | null, bump: number, refreshMs =
           if (live) setState((s) => ({ owner, data: s.owner === owner ? s.data : undefined, error: e instanceof Error ? e.message : String(e) }));
         });
     void load();
-    const t = setInterval(load, refreshMs);
+    const stopPoll = pollVisible(load, refreshMs);
     return () => {
       live = false;
-      clearInterval(t);
+      stopPoll();
     };
   }, [owner, walletHistory, epoch, bump, refreshMs]);
   return state.owner === owner ? { data: state.data, error: state.error } : { data: undefined, error: null };

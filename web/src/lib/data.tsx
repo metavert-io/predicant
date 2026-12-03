@@ -19,6 +19,7 @@ import { gatewayRelay, Relay } from "./relay";
 import { SendProgress, setDefaultRelay, Signer, signAndSend, TxTiming } from "./send";
 import type { DataSource, SourceKind } from "./source";
 import type { FaucetClaim, FaucetStatus, HealthView, PnlView, TotalsView, WalletHistoryView, StreamMessage, TradesPage, TradesQuery, WalletBalances } from "./types";
+import { isHidden, onShown, pollVisible } from "./visible";
 
 export type Preference = "auto" | "gateway" | "chain";
 export type GatewayState = "none" | "checking" | "up" | "down";
@@ -131,8 +132,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!gatewaySrc || mock) return;
     void check();
-    const t = setInterval(check, 4000);
-    return () => clearInterval(t);
+    const stopPoll = pollVisible(check, 4000);
+    return () => stopPoll();
   }, [check, gatewaySrc, mock]);
 
   const kind: SourceKind = mock
@@ -195,10 +196,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
     };
     void refresh();
-    const t = setInterval(refresh, kind === "mock" ? 2000 : 8000);
+    const stopPoll = pollVisible(refresh, kind === "mock" ? 2000 : 8000);
     return () => {
       alive = false;
-      clearInterval(t);
+      stopPoll();
     };
   }, [read, kind]);
 
@@ -385,21 +386,38 @@ export function useLoad<T>(
 
   useEffect(() => {
     const ms = opts.refreshMs ?? (kind === "mock" ? 1000 : kind === "chain" ? 5000 : 10_000);
-    const t = setInterval(reload, ms);
-    return () => clearInterval(t);
+    const stopPoll = pollVisible(reload, ms);
+    return () => stopPoll();
   }, [reload, opts.refreshMs, kind]);
 
   useEffect(() => {
     if (!opts.market) return;
     let pending: ReturnType<typeof setTimeout> | null = null;
-    return onStream((m) => {
+    // A hidden tab doesn't reload on each update; it reloads once when shown again.
+    let missed = false;
+    const offShown = onShown(() => {
+      if (missed) {
+        missed = false;
+        reload();
+      }
+    });
+    const offStream = onStream((m) => {
       if (opts.market !== "*" && m.market !== opts.market) return;
+      if (isHidden()) {
+        missed = true;
+        return;
+      }
       if (pending) return;
       pending = setTimeout(() => {
         pending = null;
         reload();
       }, 250);
     });
+    return () => {
+      offShown();
+      offStream();
+      if (pending) clearTimeout(pending);
+    };
   }, [onStream, opts.market, reload]);
 
   return { data, error, loading, reload };

@@ -1,0 +1,411 @@
+{
+  "slot": 230,
+  "generated_ts": 1799003600,
+  "known_keys": 0,
+  "split": "\"ours\" counts activity by the gateway's known demo, bot and operator keys; \"others\" is everyone else. Markets, settlement, disputes, batches and sources are split by the market's creator; orders and execution by the trader; witnesses by the witness's operator (or its listed address).",
+  "share_ours": {
+    "markets": 0.0,
+    "orders": 0.0,
+    "volume": 0.0,
+    "witness_readings": 0.0
+  },
+  "ours": {
+    "markets": {
+      "created": 0,
+      "opened": 0,
+      "trading": 0,
+      "awaiting_result": 0,
+      "settled": 0,
+      "yes": 0,
+      "no": 0,
+      "invalid": 0,
+      "invalid_rate": null
+    },
+    "settlement": {
+      "close_to_settle_secs": {
+        "n": 0,
+        "mean": null,
+        "median": null,
+        "p90": null,
+        "max": null
+      },
+      "close_to_first_payout_secs": {
+        "n": 0,
+        "mean": null,
+        "median": null,
+        "p90": null,
+        "max": null
+      },
+      "settle_to_first_payout_secs": {
+        "n": 0,
+        "mean": null,
+        "median": null,
+        "p90": null,
+        "max": null
+      }
+    },
+    "disputes": {
+      "web_challenges": 0,
+      "price_readings_replaced": 0,
+      "retractions": 0
+    },
+    "batches": {
+      "cleared": 0,
+      "with_fills": 0,
+      "orders_filled": 0,
+      "orders_left_out": 0,
+      "whole_batch_refunds": {
+        "result": 0,
+        "stale": 0,
+        "limit": 0
+      }
+    },
+    "orders": {
+      "placed": 0,
+      "delivered": 0,
+      "filled": 0,
+      "refunded": 0,
+      "refunds_by_reason": {
+        "limit": 0,
+        "result": 0,
+        "stale": 0,
+        "cap": null
+      },
+      "fill_rate": null,
+      "unique_traders": 0,
+      "volume": 0
+    },
+    "execution": {
+      "fills_measured": 0,
+      "cost_vs_pre_batch_price_bps": {
+        "n": 0,
+        "mean": null,
+        "median": null,
+        "p90": null,
+        "max": null
+      },
+      "fee_bps": {
+        "n": 0,
+        "mean": null,
+        "median": null,
+        "p90": null,
+        "max": null
+      },
+      "limit_headroom_bps": {
+        "n": 0,
+        "mean": null,
+        "median": null,
+        "p90": null,
+        "max": null
+      }
+    },
+    "witnesses": {
+      "readings_paid": 0,
+      "by_result": {
+        "holds": 0,
+        "does_not_hold": 0,
+        "malformed": 0,
+        "fetch_failed": 0
+      },
+      "fetch_failed_share": null,
+      "claim_signatures": 0,
+      "challenge_signatures": 0,
+      "reading_to_post_secs": {
+        "n": 0,
+        "mean": null,
+        "median": null,
+        "p90": null,
+        "max": null
+      },
+      "per_witness": []
+    },
+    "sources": []
+  },
+  "others": {
+    "markets": {
+      "created": 2,
+      "opened": 2,
+      "trading": 1,
+      "awaiting_result": 0,
+      "settled": 1,
+      "yes": 1,
+      "no": 0,
+      "invalid": 0,
+      "invalid_rate": 0.0
+    },
+    "settlement": {
+      "close_to_settle_secs": {
+        "n": 1,
+        "mean": -43000.0,
+        "median": -43000.0,
+        "p90": -43000.0,
+        "max": -43000.0
+      },
+      "close_to_first_payout_secs": {
+        "n": 1,
+        "mean": -42980.0,
+        "median": -42980.0,
+        "p90": -42980.0,
+        "max": -42980.0
+      },
+      "settle_to_first_payout_secs": {
+        "n": 1,
+        "mean": 20.0,
+        "median": 20.0,
+        "p90": 20.0,
+        "max": 20.0
+      }
+    },
+    "disputes": {
+      "web_challenges": 0,
+      "price_readings_replaced": 0,
+      "retractions": 0
+    },
+    "batches": {
+      "cleared": 2,
+      "with_fills": 2,
+      "orders_filled": 3,
+      "orders_left_out": 1,
+      "whole_batch_refunds": {
+        "result": 0,
+        "stale": 0,
+        "limit": 0
+      }
+    },
+    "orders": {
+      "placed": 5,
+      "delivered": 4,
+      "filled": 3,
+      "refunded": 1,
+      "refunds_by_reason": {
+        "limit": 1,
+        "result": 0,
+        "stale": 0,
+        "cap": null
+      },
+      "fill_rate": 0.75,
+      "unique_traders": 2,
+      "volume": 8950000
+    },
+    "execution": {
+      "fills_measured": 3,
+      "cost_vs_pre_batch_price_bps": {
+        "n": 3,
+        "mean": 333.33,
+        "median": 400.0,
+        "p90": 1000.0,
+        "max": 1000.0
+      },
+      "fee_bps": {
+        "n": 3,
+        "mean": 199.33,
+        "median": 198.0,
+        "p90": 208.0,
+        "max": 208.0
+      },
+      "limit_headroom_bps": {
+        "n": 3,
+        "mean": 4410899933.44,
+        "median": 5100.16,
+        "p90": 13232690000.0,
+        "max": 13232690000.0
+      }
+    },
+    "witnesses": {
+      "readings_paid": 1,
+      "by_result": {
+        "holds": 1,
+        "does_not_hold": 0,
+        "malformed": 0,
+        "fetch_failed": 0
+      },
+      "fetch_failed_share": 0.0,
+      "claim_signatures": 0,
+      "challenge_signatures": 0,
+      "reading_to_post_secs": {
+        "n": 0,
+        "mean": null,
+        "median": null,
+        "p90": null,
+        "max": null
+      },
+      "per_witness": [
+        {
+          "address": "0x1111111111111111111111111111111111111111",
+          "name": null,
+          "readings_paid": 1,
+          "fetch_failed": 0,
+          "claim_signatures": 0,
+          "challenge_signatures": 0,
+          "reading_to_post_secs": {
+            "n": 0,
+            "mean": null,
+            "median": null,
+            "p90": null,
+            "max": null
+          }
+        }
+      ]
+    },
+    "sources": [
+      {
+        "host": "api.example.org",
+        "readings": 1,
+        "readable": 1,
+        "malformed": 0,
+        "fetch_failed": 0,
+        "success_rate": 1.0
+      }
+    ]
+  },
+  "all": {
+    "markets": {
+      "created": 2,
+      "opened": 2,
+      "trading": 1,
+      "awaiting_result": 0,
+      "settled": 1,
+      "yes": 1,
+      "no": 0,
+      "invalid": 0,
+      "invalid_rate": 0.0
+    },
+    "settlement": {
+      "close_to_settle_secs": {
+        "n": 1,
+        "mean": -43000.0,
+        "median": -43000.0,
+        "p90": -43000.0,
+        "max": -43000.0
+      },
+      "close_to_first_payout_secs": {
+        "n": 1,
+        "mean": -42980.0,
+        "median": -42980.0,
+        "p90": -42980.0,
+        "max": -42980.0
+      },
+      "settle_to_first_payout_secs": {
+        "n": 1,
+        "mean": 20.0,
+        "median": 20.0,
+        "p90": 20.0,
+        "max": 20.0
+      }
+    },
+    "disputes": {
+      "web_challenges": 0,
+      "price_readings_replaced": 0,
+      "retractions": 0
+    },
+    "batches": {
+      "cleared": 2,
+      "with_fills": 2,
+      "orders_filled": 3,
+      "orders_left_out": 1,
+      "whole_batch_refunds": {
+        "result": 0,
+        "stale": 0,
+        "limit": 0
+      }
+    },
+    "orders": {
+      "placed": 5,
+      "delivered": 4,
+      "filled": 3,
+      "refunded": 1,
+      "refunds_by_reason": {
+        "limit": 1,
+        "result": 0,
+        "stale": 0,
+        "cap": null
+      },
+      "fill_rate": 0.75,
+      "unique_traders": 2,
+      "volume": 8950000
+    },
+    "execution": {
+      "fills_measured": 3,
+      "cost_vs_pre_batch_price_bps": {
+        "n": 3,
+        "mean": 333.33,
+        "median": 400.0,
+        "p90": 1000.0,
+        "max": 1000.0
+      },
+      "fee_bps": {
+        "n": 3,
+        "mean": 199.33,
+        "median": 198.0,
+        "p90": 208.0,
+        "max": 208.0
+      },
+      "limit_headroom_bps": {
+        "n": 3,
+        "mean": 4410899933.44,
+        "median": 5100.16,
+        "p90": 13232690000.0,
+        "max": 13232690000.0
+      }
+    },
+    "witnesses": {
+      "readings_paid": 1,
+      "by_result": {
+        "holds": 1,
+        "does_not_hold": 0,
+        "malformed": 0,
+        "fetch_failed": 0
+      },
+      "fetch_failed_share": 0.0,
+      "claim_signatures": 0,
+      "challenge_signatures": 0,
+      "reading_to_post_secs": {
+        "n": 0,
+        "mean": null,
+        "median": null,
+        "p90": null,
+        "max": null
+      },
+      "per_witness": [
+        {
+          "address": "0x1111111111111111111111111111111111111111",
+          "name": null,
+          "readings_paid": 1,
+          "fetch_failed": 0,
+          "claim_signatures": 0,
+          "challenge_signatures": 0,
+          "reading_to_post_secs": {
+            "n": 0,
+            "mean": null,
+            "median": null,
+            "p90": null,
+            "max": null
+          }
+        }
+      ]
+    },
+    "sources": [
+      {
+        "host": "api.example.org",
+        "readings": 1,
+        "readable": 1,
+        "malformed": 0,
+        "fetch_failed": 0,
+        "success_rate": 1.0
+      }
+    ]
+  },
+  "network": {
+    "source_records": [],
+    "source_disagreements": 0,
+    "witness_slashings": 0,
+    "registered_witnesses": 0
+  },
+  "notes": [
+    "Times are seconds, from on-chain block times; payout is the first redemption that paid anything.",
+    "Orders count when delivered (claimed); refunds_by_reason: limit = the batch price passed the order's limit, result = the batch was still collecting when the result arrived, stale = nobody cleared the batch in time. Orders over a vault cap fail when placed, so they are never refunds and aren't counted (cap is null).",
+    "cost_vs_pre_batch_price_bps compares each fill's price per share with the market price before its batch (where a quote starts), fees excluded; fee_bps is the fee as a share of the fill; limit_headroom_bps is how much of the order's price protection was left unused. Quotes themselves are off-chain and not recorded.",
+    "reading_to_post_secs is from a witness fetching the page to the evidence (or challenge) carrying its reading being posted. Witness readings are those paid with pay_witness; FETCH_FAILED readings are paid too but are never outcome evidence.",
+    "Source records in network are the on-chain per-host counters and are not split."
+  ]
+}

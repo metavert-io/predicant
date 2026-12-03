@@ -147,10 +147,24 @@ pub fn report(name: &str, pubkey: Option<String>) -> Report {
 /// Calls made to the fallback endpoint are counted as `fallback:<method>`.
 pub const FALLBACK_PREFIX: &str = "fallback:";
 
+/// Calls to the gateway's own localhost endpoint (answered from its memory, or
+/// passed on and counted by the gateway): `local:<method>`, free here.
+pub const LOCAL_PREFIX: &str = "local:";
+
+/// Calls the gateway passed on for another process: `<process>><method>`.
+pub const FORWARD_SEP: char = '>';
+
+/// WebSocket traffic, recorded as one unit per 50 KB received: Helius bills
+/// streamed data at 2 credits per 0.1 MB, so one credit a unit.
+pub const WS_UNIT: &str = "websocket (50 KB)";
+pub const WS_UNIT_BYTES: u64 = 50_000;
+
 pub fn credits(method: &str) -> u64 {
-    if method.starts_with(FALLBACK_PREFIX) {
-        0 // not the billed plan
-    } else if method == "getProgramAccounts" {
+    if method.starts_with(FALLBACK_PREFIX) || method.starts_with(LOCAL_PREFIX) {
+        return 0; // not the billed plan, or not a call to it
+    }
+    let method = method.rsplit(FORWARD_SEP).next().unwrap_or(method);
+    if method == "getProgramAccounts" {
         10
     } else {
         1

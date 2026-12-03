@@ -119,6 +119,9 @@ fn base() -> Value {
         },
         "paths": {
             "/v1/health": get("Gateway and chain status", json!([])),
+            "/v1/health/detail": get("The deployment's health: issues, RPC use and projected credits, processes, overdue markets, wallets", json!([])),
+            "/witness/{index}/identity": get("A hosted witness's identity (forwarded to the witness service; 404 when there is none)", json!([path_param("index")])),
+            "/witness/{index}/attest": {"post": {"summary": "A hosted witness's signed reading of a market's source (forwarded to the witness service; body at most 16 KB)", "parameters": [path_param("index")], "requestBody": {"required": true, "content": {"application/json": {}}}, "responses": {"200": {"description": "The witness's signed statement", "content": {"application/json": {}}}}}},
             "/v1/markets": get("List markets", json!([q("status", "string"), q("kind", "string"), q("q", "string"), q("limit", "integer")])),
             "/v1/markets/{address}": get("One market with its batches", json!([path_param("address")])),
             "/v1/markets/{address}/history": get("YES price after each cleared batch", json!([path_param("address")])),

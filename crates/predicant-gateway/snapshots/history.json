@@ -1,0 +1,245 @@
+{
+  "slot": 230,
+  "now": 1799003600,
+  "owner": "EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW",
+  "summary": {
+    "value": 5099987,
+    "cost": 8359840,
+    "received": 4323270,
+    "pnl": 1063417,
+    "pnl_pct": 0.12720538536618212,
+    "realized": 1303270,
+    "open_pnl": -239853,
+    "fees": 186570
+  },
+  "record": {
+    "markets": 2,
+    "settled": 1,
+    "won": 1,
+    "lost": 0,
+    "even": 0,
+    "win_rate": 1.0,
+    "avg_settled_pnl": 1303270,
+    "best": {
+      "market": "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL",
+      "title": "api.example.org — page shows \"Final\" by 2027-01-04 06:13:20 UTC",
+      "pnl": 1303270
+    },
+    "worst": null
+  },
+  "daily": [
+    {
+      "day": 1798934400,
+      "pnl": 1303270,
+      "cumulative": 1303270
+    }
+  ],
+  "calibration": {
+    "buckets": [
+      {
+        "from": 0.0,
+        "to": 0.2,
+        "orders": 0,
+        "won_orders": 0,
+        "shares": 0,
+        "won_shares": 0,
+        "avg_price": null,
+        "won_rate": null
+      },
+      {
+        "from": 0.2,
+        "to": 0.4,
+        "orders": 0,
+        "won_orders": 0,
+        "shares": 0,
+        "won_shares": 0,
+        "avg_price": null,
+        "won_rate": null
+      },
+      {
+        "from": 0.4,
+        "to": 0.6,
+        "orders": 0,
+        "won_orders": 0,
+        "shares": 0,
+        "won_shares": 0,
+        "avg_price": null,
+        "won_rate": null
+      },
+      {
+        "from": 0.6,
+        "to": 0.8,
+        "orders": 0,
+        "won_orders": 0,
+        "shares": 0,
+        "won_shares": 0,
+        "avg_price": null,
+        "won_rate": null
+      },
+      {
+        "from": 0.8,
+        "to": 1.0,
+        "orders": 0,
+        "won_orders": 0,
+        "shares": 0,
+        "won_shares": 0,
+        "avg_price": null,
+        "won_rate": null
+      }
+    ],
+    "shares": 0,
+    "won_rate": null,
+    "avg_price": null
+  },
+  "income": {
+    "settle_bounties": {
+      "amount": 0,
+      "count": 0
+    },
+    "keeper_rewards": {
+      "amount": 0,
+      "count": 0
+    },
+    "witness_pay": {
+      "amount": 0,
+      "count": 0
+    },
+    "slash_rewards_lamports": {
+      "amount": 0,
+      "count": 0
+    },
+    "creator": {
+      "markets": 0,
+      "subsidy": 0,
+      "fees_earned": 0
+    },
+    "items": []
+  },
+  "markets": [
+    {
+      "market": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd",
+      "title": "SOL/USD ≥ 180.00 at 2027-01-05 18:13:20 UTC",
+      "status": "trading",
+      "outcome": null,
+      "settled_ts": null,
+      "close_ts": 1799172800,
+      "first_ts": 1799000020,
+      "last_ts": 1799000240,
+      "result": "open",
+      "side": "yes",
+      "held": {
+        "yes": 10000000,
+        "no": 0
+      },
+      "bought": {
+        "yes": 10000000,
+        "no": 0
+      },
+      "avg_price": {
+        "yes": 0.529984,
+        "no": null
+      },
+      "orders": 2,
+      "fees": 139840,
+      "cost": 5339840,
+      "received": 0,
+      "value": 5099987,
+      "pnl": -239853,
+      "pnl_pct": -0.04491770000606331,
+      "fills": [
+        {
+          "kind": "buy",
+          "action": "buy",
+          "side": "yes",
+          "shares": 10000000,
+          "price": 0.52,
+          "amount": 5200000,
+          "fee": 99840,
+          "placement_fee": 20000,
+          "batch_id": 0,
+          "ts": 1799000020,
+          "slot": 110,
+          "signature": "s04"
+        },
+        {
+          "kind": "placed",
+          "action": "sell",
+          "side": "yes",
+          "shares": 4000000,
+          "price": null,
+          "amount": null,
+          "fee": null,
+          "placement_fee": 20000,
+          "batch_id": 1,
+          "ts": 1799000240,
+          "slot": 220,
+          "signature": "s15"
+        }
+      ]
+    },
+    {
+      "market": "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL",
+      "title": "api.example.org — page shows \"Final\" by 2027-01-04 06:13:20 UTC",
+      "status": "settled",
+      "outcome": "yes",
+      "settled_ts": 1799000200,
+      "close_ts": 1799043200,
+      "first_ts": 1799000080,
+      "last_ts": 1799000220,
+      "result": "won",
+      "side": "none",
+      "held": {
+        "yes": 0,
+        "no": 0
+      },
+      "bought": {
+        "yes": 0,
+        "no": 0
+      },
+      "avg_price": {
+        "yes": null,
+        "no": null
+      },
+      "orders": 1,
+      "fees": 46730,
+      "cost": 3020000,
+      "received": 4323270,
+      "value": 0,
+      "pnl": 1303270,
+      "pnl_pct": 0.43154635761589405,
+      "fills": [
+        {
+          "kind": "sets_in",
+          "shares": 3000000,
+          "amount": 3000000,
+          "ts": 1799000080,
+          "slot": 140,
+          "signature": "s09"
+        },
+        {
+          "kind": "sell",
+          "action": "sell",
+          "side": "no",
+          "shares": 3000000,
+          "price": 0.45,
+          "amount": 1350000,
+          "fee": 26730,
+          "placement_fee": 20000,
+          "batch_id": 0,
+          "ts": 1799000100,
+          "slot": 150,
+          "signature": "s10"
+        },
+        {
+          "kind": "redeem",
+          "yes": 3000000,
+          "no": 0,
+          "amount": 3000000,
+          "ts": 1799000220,
+          "slot": 210,
+          "signature": "s14"
+        }
+      ]
+    }
+  ]
+}

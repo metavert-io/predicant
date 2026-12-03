@@ -383,6 +383,23 @@ own invocation frames, so another program in the same transaction can't forge
 history. `predicant-gateway reindex` rebuilds the cache from the chain. The web
 app falls back to reading Solana directly when no gateway answers.
 
+RPC providers bill per call, so the gateway follows the chain by subscription
+rather than by polling. One WebSocket subscribes to the logs of every
+transaction that mentions the program. The program's events come straight from
+those logs, and the accounts are read again only when a transaction has landed
+(at most every 2 s), plus every 30 s for the clock. Between full reads (every
+75 s) only the vaults of markets those transactions name are read again. The
+history is checked against the chain every minute for anything the socket
+missed. If the socket drops, the gateway polls every 3 s until it's back. Each
+transaction's event data is kept in MongoDB, so a restart replays history from
+there and reads only newer transactions from the chain. A wallet's token
+balances are kept until an event names the wallet. The bots on the same machine
+(keeper, market maker, swarm) use a JSON-RPC endpoint the gateway serves on
+localhost. It answers from memory what memory covers, keeps wallet accounts
+(token, SOL, Swig) for up to five minutes until a bot's transaction or an event
+names them, and passes the rest on, counted per bot. Idle cost no longer grows
+with the number of browsers or bots.
+
 An operator may sell bulk data (every fill) with **x402 V2** on Solana,
 self-facilitated. The gateway only co-signs a transaction that transfers the
 exact price in USDC from someone else's account to the operator, with a capped

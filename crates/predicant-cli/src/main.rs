@@ -204,6 +204,9 @@ enum Cmd {
         /// Most SOL an hour on other people's token accounts in sponsored markets.
         #[arg(long, default_value_t = 0.25)]
         max_rent_sol_per_hour: f64,
+        /// How long one market's witnesses may take in a pass, in seconds (for tests).
+        #[arg(long, hide = true, default_value_t = bots::WEB_DEADLINE.as_secs())]
+        web_deadline_secs: u64,
     },
     /// Run a market-maker bot on SOL/USD price markets (fair value from Pyth and volatility).
     Mm {
@@ -234,6 +237,9 @@ enum Cmd {
         /// Most held in one market, valued at the market's price.
         #[arg(long, default_value_t = 50.0)]
         max_exposure: f64,
+        /// Run one pass and exit.
+        #[arg(long)]
+        once: bool,
     },
     /// Devnet test USDC: create the mint (`init`) or mint to an address.
     Faucet {
@@ -1746,7 +1752,7 @@ async fn main() -> Result<()> {
             }
             c.out(|| rows.iter().map(|r| format!("{} {} (published {})", r["symbol"].as_str().unwrap(), r["price"].as_str().unwrap(), r["publish_time"])).collect::<Vec<_>>().join("\n"), json!({"feeds": rows}));
         }
-        Cmd::Keeper { interval_ms, idle_ms, once, sponsors, max_sol_per_pass, max_sol_per_hour, max_rent_sol_per_hour } => {
+        Cmd::Keeper { interval_ms, idle_ms, once, sponsors, max_sol_per_pass, max_sol_per_hour, max_rent_sol_per_hour, web_deadline_secs } => {
             let kp = c.signer()?;
             eprintln!("keeper {} watching program {}", kp.pubkey(), predicant_sdk::PROGRAM_ID);
             let lamports = |sol: f64| (sol * 1e9).round() as u64;
@@ -1757,6 +1763,7 @@ async fn main() -> Result<()> {
                 backoff: Default::default(),
                 noted_budget: Default::default(),
                 sent: Default::default(),
+                web_deadline: Duration::from_secs(web_deadline_secs.max(1)),
             };
             predicant_sdk::health::spawn_writer("keeper", Some(kp.pubkey().to_string()));
             // First status check after 800 ms, then every 400 (not every 40), and a
@@ -1803,7 +1810,7 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        Cmd::Mm { vol, edge, max_spend, interval_ms, creators, max_order_fee, max_fee_bps, max_price_age_secs, max_exposure } => {
+        Cmd::Mm { vol, edge, max_spend, interval_ms, creators, max_order_fee, max_fee_bps, max_price_age_secs, max_exposure, once } => {
             let kp = c.signer()?;
             let guards = bots::MmGuards {
                 allow: bots::Allowlist::new(kp.pubkey(), &creators).map_err(|e| anyhow!("--creator: {e}"))?,
@@ -1825,6 +1832,9 @@ async fn main() -> Result<()> {
                         eprintln!("mm pass failed: {e:#}");
                         predicant_sdk::health::pass_failed(&format!("{e:#}"));
                     }
+                }
+                if once {
+                    break;
                 }
                 tokio::time::sleep(Duration::from_millis(interval_ms)).await;
             }
@@ -2388,6 +2398,8 @@ struct KeeperState {
     noted_budget: std::sync::atomic::AtomicBool,
     /// Transactions this pass sent (any means more work may follow at once).
     sent: std::sync::atomic::AtomicUsize,
+    /// How long one market's witnesses may take in a pass (`bots::WEB_DEADLINE`).
+    web_deadline: Duration,
 }
 
 /// How the keeper weighs one market's work: whether it sponsors the market,
@@ -2637,7 +2649,7 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<bool> {
             .collect()
     };
     locked(&st.backoff).order(&mut web);
-    let web = bots::bounded(web, bots::KEEPER_CONCURRENCY, bots::WEB_DEADLINE, |key| {
+    let web = bots::bounded(web, bots::KEEPER_CONCURRENCY, st.web_deadline, |key| {
         let m = &markets[&key];
         async move {
             if let Err(e) = keeper_web(c, kp, &key, m, now, st, sol_usd, known).await {
@@ -2652,7 +2664,7 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<bool> {
             backoff.finished(&key);
         } else {
             let wait = backoff.timed_out(key, now);
-            eprintln!("{}  witnesses took longer than {} s; trying again in {wait} s", &key.to_string()[..8], bots::WEB_DEADLINE.as_secs());
+            eprintln!("{}  witnesses took longer than {} s; trying again in {wait} s", &key.to_string()[..8], st.web_deadline.as_secs());
         }
     }
     Ok(near || st.sent.load(std::sync::atomic::Ordering::Relaxed) > 0)

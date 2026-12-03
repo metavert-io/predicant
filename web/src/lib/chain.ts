@@ -21,7 +21,7 @@ import {
 } from "@solana/web3.js";
 import idlJson from "../idl/predicant.json";
 import type { Predicant } from "../idl/predicant";
-import type { Action } from "./actions";
+import type { Action, CreateParams } from "./actions";
 import { REDEEM_PER_TX } from "./actions";
 import { config } from "./config";
 import {
@@ -40,6 +40,7 @@ import {
 } from "./constants";
 import { gather, gatheredLines } from "./attest";
 import { addressBytes, bytesToHex, CMP_BY_INDEX, encodeEventSpec, eventId, hexToBytes } from "./eventspec";
+import type { EventSpec } from "./eventspec";
 import {
   marketDataUrl,
   MAX_PRICE_GAP_BPS,
@@ -103,6 +104,65 @@ const ORDER_STATES = ["pending", "filled", "excluded", "claimed"] as const;
 type Decoded = any;
 
 /** Token balance markets are gone: anyone can move tokens into an account around the reading. Existing ones still settle. */
+/**
+ * create_market's spec and params as the Anchor coder takes them, built from the
+ * same fields `eventId` hashes (rust-vectors.json checks the encoded bytes against
+ * the Rust SDK's). Non-web markets pay no witness fee.
+ */
+export function createMarketArgs(eventSpec: EventSpec, p: CreateParams): { spec: Decoded; params: Decoded } {
+  const r = eventSpec.rule;
+  const rule =
+    r.kind === "pyth_price"
+      ? {
+          pythPrice: {
+            feedId: Array.from(hexToBytes(r.feedId)),
+            expo: r.expo,
+            mint: new PublicKey(r.mint),
+            test:
+              r.test.type === "level"
+                ? { level: { cmp: { [r.test.cmp]: {} }, level: new BN(r.test.level.toString()) } }
+                : r.test.type === "move"
+                  ? { move: { bps: r.test.bps } }
+                  : { range: { low: new BN(r.test.low.toString()), high: new BN(r.test.high.toString()) } },
+            maxConfBps: r.maxConfBps,
+            maxDelaySecs: r.maxDelaySecs,
+            witnesses: r.witnesses.map((w) => Array.from(addressBytes(w))),
+            threshold: r.threshold,
+          },
+        }
+      : r.kind === "token_supply"
+        ? { tokenSupply: { mint: new PublicKey(r.mint), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()) } }
+        : r.kind === "token_balance"
+          ? retiredBalance()
+          : {
+              webProof: {
+                sources: r.sources.map((x) => ({ url: x.url, check: checkTo(x.check) })),
+                sourcesNeeded: r.sourcesNeeded,
+                witnesses: r.witnesses.map((w) => Array.from(addressBytes(w))),
+                threshold: r.threshold,
+                maxAgeSecs: r.maxAgeSecs,
+                graceSecs: r.graceSecs,
+                mode: r.mode === "before_deadline" ? { beforeDeadline: {} } : { finalResult: {} },
+                observeAfter: new BN(r.observeAfter),
+              },
+            };
+  const spec = { version: 1, rule, closeTs: new BN(eventSpec.closeTs) };
+  const params = {
+    b: new BN(p.b.toString()),
+    initialPriceBps: p.initialPriceBps,
+    feeBps: p.feeBps,
+    batchSlots: p.batchSlots,
+    challengeSlots: p.challengeSlots,
+    keeperBounty: new BN(p.keeperBounty.toString()),
+    maxVault: new BN(p.maxVault.toString()),
+    witnessFee: new BN((r.kind === "web_proof" ? p.witnessFee : 0n).toString()),
+    clearReward: new BN(p.clearReward.toString()),
+    clearReserve: new BN(p.clearReserve.toString()),
+    orderFee: new BN(p.orderFee.toString()),
+  };
+  return { spec, params };
+}
+
 function retiredBalance(): never {
   throw new Error("Token balance markets are retired; existing ones still trade and settle.");
 }
@@ -1183,60 +1243,10 @@ export class ChainSource implements DataSource {
         const market = pda.marketPda(id, creator);
         const yesMint = pda.yesMintPda(market);
         const noMint = pda.noMintPda(market);
-        // Build the spec through the Anchor coder from the same fields we hash.
         const r = a.spec.rule;
-        const rule =
-          r.kind === "pyth_price"
-            ? {
-                pythPrice: {
-                  feedId: Array.from(hexToBytes(r.feedId)),
-                  expo: r.expo,
-                  mint: new PublicKey(r.mint),
-                  test:
-                    r.test.type === "level"
-                      ? { level: { cmp: { [r.test.cmp]: {} }, level: new BN(r.test.level.toString()) } }
-                      : r.test.type === "move"
-                        ? { move: { bps: r.test.bps } }
-                        : { range: { low: new BN(r.test.low.toString()), high: new BN(r.test.high.toString()) } },
-                  maxConfBps: r.maxConfBps,
-                  maxDelaySecs: r.maxDelaySecs,
-                  witnesses: r.witnesses.map((w) => Array.from(addressBytes(w))),
-                  threshold: r.threshold,
-                },
-              }
-            : r.kind === "token_supply"
-              ? { tokenSupply: { mint: new PublicKey(r.mint), cmp: { [r.cmp]: {} }, threshold: new BN(r.threshold.toString()) } }
-              : r.kind === "token_balance"
-                ? retiredBalance()
-                : {
-                    webProof: {
-                      sources: r.sources.map((x) => ({ url: x.url, check: checkTo(x.check) })),
-                      sourcesNeeded: r.sourcesNeeded,
-                      witnesses: r.witnesses.map((w) => Array.from(addressBytes(w))),
-                      threshold: r.threshold,
-                      maxAgeSecs: r.maxAgeSecs,
-                      graceSecs: r.graceSecs,
-                      mode: r.mode === "before_deadline" ? { beforeDeadline: {} } : { finalResult: {} },
-                      observeAfter: new BN(r.observeAfter),
-                    },
-                  };
+        const { spec, params } = createMarketArgs(a.spec, a.params);
         // Web-proof markets list their witnesses' accounts (writable): each takes on the market's obligations.
         const witnessAccounts = r.kind === "web_proof" ? r.witnesses.map((w) => ({ pubkey: pda.witnessPda(w), isSigner: false, isWritable: true })) : [];
-        const spec = { version: 1, rule, closeTs: new BN(a.spec.closeTs) };
-        const p = a.params;
-        const params = {
-          b: new BN(p.b.toString()),
-          initialPriceBps: p.initialPriceBps,
-          feeBps: p.feeBps,
-          batchSlots: p.batchSlots,
-          challengeSlots: p.challengeSlots,
-          keeperBounty: new BN(p.keeperBounty.toString()),
-          maxVault: new BN(p.maxVault.toString()),
-          witnessFee: new BN((r.kind === "web_proof" ? p.witnessFee : 0n).toString()),
-          clearReward: new BN(p.clearReward.toString()),
-          clearReserve: new BN(p.clearReserve.toString()),
-          orderFee: new BN(p.orderFee.toString()),
-        };
         const create = await methods
           .createMarket(Array.from(id), spec, params)
           .accountsStrict({
