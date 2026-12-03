@@ -11,6 +11,7 @@ import { DisclaimerPage } from "./pages/Disclaimer";
 import { FaucetPage } from "./pages/Faucet";
 import { MarketPage } from "./pages/Market";
 import { MarketsPage } from "./pages/Markets";
+import { LivePage } from "./pages/Live";
 import { PilotPage } from "./pages/Pilot";
 import { PolicyPage } from "./pages/Policy";
 import { PortfolioPage } from "./pages/Portfolio";
@@ -62,6 +63,7 @@ const router = createHashRouter([
     children: [
       { path: "/", element: <MarketsPage /> },
       { path: "/m/:address", element: <MarketPage /> },
+      { path: "/live", element: <LivePage /> },
       { path: "/create", element: <CreatePage /> },
       { path: "/portfolio", element: <PortfolioPage /> },
       { path: "/witnesses", element: <WitnessesPage /> },

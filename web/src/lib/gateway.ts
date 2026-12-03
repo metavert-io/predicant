@@ -23,6 +23,8 @@ import type {
   PortfolioView,
   PositionView,
   StreamMessage,
+  TradesPage,
+  TradesQuery,
   WebSourceView,
   WitnessPaymentView,
   WitnessView,
@@ -361,6 +363,14 @@ export class GatewaySource implements DataSource {
 
   async pnl(owner: string): Promise<PnlView> {
     return this.get<PnlView>(`/v1/pnl/${owner}`);
+  }
+
+  async trades(q: TradesQuery = {}): Promise<TradesPage> {
+    const qs = new URLSearchParams();
+    if (q.market) qs.set("market", q.market);
+    if (q.limit) qs.set("limit", String(q.limit));
+    if (q.before) qs.set("before", q.before);
+    return this.get<TradesPage>(`/v1/trades?${qs}`);
   }
 
   async faucetStatus(owner: string): Promise<FaucetStatus> {

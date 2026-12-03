@@ -417,9 +417,60 @@ export interface PortfolioView {
   unclaimed: Array<{ market: string; title: string; batch_id: number; order: OrderView; price: number | null }>;
 }
 
+/** One order as a trade row (GET /v1/trades, `trade` on /v1/stream). */
+export type TradeStatus = "placed" | "filled" | "refunded";
+
+export interface TradeView {
+  /** `market:batch_id:index`: stable, and the paging cursor. */
+  id: string;
+  market: string;
+  title: string | null;
+  kind: RuleKind | null;
+  batch_id: number;
+  index: number;
+  trader: string;
+  side: "yes" | "no";
+  action: "buy" | "sell";
+  shares: number;
+  /** Per share, the batch's price for this side (filled only). */
+  price: number | null;
+  /** Collateral paid (buy) or received before fee (sell); 0 when refunded, null until known. */
+  amount: number | null;
+  fee: number | null;
+  status: TradeStatus;
+  /** Where the order was placed. */
+  slot: number;
+  ts: number | null;
+  signature: string;
+  /** Slot of the latest change. */
+  updated_slot: number;
+}
+
+export interface TradeSummary {
+  trades_1h: number;
+  volume_24h: number;
+  traders_24h: number;
+}
+
+export interface TradesPage {
+  slot: number;
+  /** The chain's clock when answered (unix seconds). */
+  now: number;
+  trades: TradeView[];
+  /** Cursor for the next, older page; null at the end. */
+  next: string | null;
+  summary: TradeSummary;
+}
+
+export interface TradesQuery {
+  market?: string;
+  limit?: number;
+  before?: string;
+}
+
 /** Messages on /v1/stream. */
 export interface StreamMessage {
-  type: "market" | "batch_cleared" | "order_placed" | "observed" | "web_proven" | "settled" | "explainer_ready";
+  type: "market" | "batch_cleared" | "order_placed" | "observed" | "web_proven" | "settled" | "explainer_ready" | "trade";
   market: string;
   slot: number;
   [k: string]: unknown;

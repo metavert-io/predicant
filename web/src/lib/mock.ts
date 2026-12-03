@@ -31,10 +31,14 @@ import type {
   PositionView,
   SightingView,
   StreamMessage,
+  TradesPage,
+  TradesQuery,
+  TradeView,
   WebSourceView,
   WitnessPaymentView,
   WitnessView,
 } from "./types";
+import { pageOf } from "./trades";
 import {
   defaultThreshold,
   DEFAULT_MAX_OBLIGATION_SECS,
@@ -94,6 +98,8 @@ export class MockSource implements DataSource {
   private usdc = 2_480 * U;
   private rand = rng(7);
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Every order as a trade row (GET /v1/trades in demo form). */
+  private tradeRows = new Map<string, TradeView>();
 
   constructor() {
     this.seed();
@@ -645,6 +651,50 @@ export class MockSource implements DataSource {
     this.listeners.forEach((l) => l(msg));
   }
 
+  /** Bring the trade rows up to date with every batch's orders; stream the ones that changed. */
+  private syncTrades(stream = true) {
+    const slot = this.currentSlot();
+    for (const m of this.markets.values()) {
+      for (const b of m.batches) {
+        for (const o of b.orders) {
+          const filled = o.state === "filled" || (o.state === "claimed" && o.amount > 0);
+          const status: TradeView["status"] = o.state === "pending" ? "placed" : filled ? "filled" : "refunded";
+          const id = `${m.view.address}:${b.id}:${o.index}`;
+          const prev = this.tradeRows.get(id);
+          if (prev && prev.status === status && prev.amount === (status === "placed" ? null : filled ? o.amount : 0)) continue;
+          const t: TradeView = {
+            id,
+            market: m.view.address,
+            title: m.view.title,
+            kind: m.view.rule_kind,
+            batch_id: b.id,
+            index: o.index,
+            trader: o.owner,
+            side: o.side,
+            action: o.action,
+            shares: o.shares,
+            price: filled ? (o.side === "yes" ? b.price_yes : b.price_no) : null,
+            amount: status === "placed" ? null : filled ? o.amount : 0,
+            fee: status === "placed" ? null : filled ? o.fee : 0,
+            status,
+            slot: b.open_slot,
+            ts: this.now() - Math.round(((slot - b.open_slot) * 400) / 1000),
+            signature: bytesToHex(sha256(new TextEncoder().encode(id))).slice(0, 64),
+            updated_slot: status === "placed" ? b.open_slot : b.cleared_slot,
+          };
+          if (prev) t.ts = prev.ts;
+          this.tradeRows.set(id, t);
+          if (stream) this.emit({ type: "trade", market: t.market, slot: t.updated_slot, ts: t.ts, trade: t });
+        }
+      }
+    }
+  }
+
+  async trades(q: TradesQuery): Promise<TradesPage> {
+    this.syncTrades(false);
+    return pageOf([...this.tradeRows.values()], q, this.now(), this.currentSlot());
+  }
+
   private tick() {
     const slot = this.currentSlot();
     for (const m of this.markets.values()) {
@@ -670,6 +720,7 @@ export class MockSource implements DataSource {
         this.emit({ type: "order_placed", market: m.view.address, slot });
       }
     }
+    this.syncTrades();
   }
 
   private deliver(m: MockMarket, o: OrderView) {
@@ -833,6 +884,7 @@ export class MockSource implements DataSource {
         open.orders.push({ index: open.orders.length, owner: a.owner, side: a.side, action: a.action, shares: Number(a.shares), limit: Number(a.limit), state: "pending", amount: 0, fee: 0 });
         v.open_batch = { id: open.id, close_slot: open.close_slot, orders: open.orders.length };
         this.emit({ type: "order_placed", market: v.address, slot });
+        this.syncTrades();
         return { extra: { batch_id: open.id } };
       }
       case "claim": {

@@ -1,0 +1,90 @@
+import { Pause, Play } from "@phosphor-icons/react";
+import { useState } from "react";
+import { Link } from "react-router";
+import { ErrorNote, Skeleton, Stat } from "../components/bits";
+import { TradeTable, useTradeFeed } from "../components/Trades";
+import { CASH } from "../lib/cash";
+import { usdCompact } from "../lib/format";
+import type { RuleKind } from "../lib/types";
+import { Seg } from "./Markets";
+
+const KINDS: Array<[RuleKind | "", string]> = [
+  ["", "All markets"],
+  ["pyth_price", "Price"],
+  ["web_proof", "Web proof"],
+];
+
+export function LivePage() {
+  const [kind, setKind] = useState<RuleKind | "">("");
+  const [paused, setPaused] = useState(false);
+  const feed = useTradeFeed({ kind, limit: 60, paused });
+  const s = feed.summary;
+
+  return (
+    <div className="wrap pb-8 pt-10">
+      <div className="enter">
+        <h1 className="flex items-center gap-4 text-[40px] sm:text-[56px]">
+          Live trades
+          {feed.state === "ready" && <span className={paused ? "h-2 w-2 rounded-full bg-[var(--p-muted)]" : "live-dot"} aria-hidden />}
+        </h1>
+        <p className="mt-3 max-w-[64ch] text-[17px] text-soft">
+          Every order on Predicant as it's placed, and what happened to it when its batch cleared: filled at the batch's one price for its side, or refunded if it was
+          left out.
+        </p>
+      </div>
+
+      {feed.state === "none" ? (
+        <div className="card mt-8 max-w-[720px] p-6">
+          <p className="text-[18px]">The live feed needs a gateway</p>
+          <p className="mt-2 text-soft">
+            This page is reading Solana directly. A Predicant gateway follows the program's transactions and streams every order as it lands; switch the data source to
+            the gateway (the switch in the header) or run one yourself. Each market's page still shows its recent batches.
+          </p>
+          <Link to="/" className="btn btn--secondary mt-5">
+            See open markets
+          </Link>
+        </div>
+      ) : (
+        <>
+          <div className="card mt-8 grid grid-cols-1 gap-6 p-6 sm:grid-cols-3">
+            <Stat label="Trades, last hour" value={s ? s.trades_1h.toLocaleString("en-US") : "…"} sub="Orders placed, not counting refunds" />
+            <Stat label="Volume, last 24 hours" value={s ? `${usdCompact(s.volume_24h)} ${CASH}` : "…"} sub="Filled orders" />
+            <Stat label="Active traders, last 24 hours" value={s ? s.traders_24h.toLocaleString("en-US") : "…"} sub="Addresses that placed an order" />
+          </div>
+
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+            <Seg value={kind} options={KINDS} onChange={setKind} label="Market kind" />
+            <button type="button" className="btn btn--secondary btn--sm" aria-pressed={paused} onClick={() => setPaused((p) => !p)}>
+              {paused ? <Play size={16} aria-hidden /> : <Pause size={16} aria-hidden />}
+              {paused ? (feed.waiting > 0 ? `Resume (${feed.waiting} new)` : "Resume") : "Pause"}
+            </button>
+          </div>
+
+          <div className="mt-4">
+            {feed.state === "loading" ? (
+              <Skeleton className="h-[360px]" />
+            ) : feed.state === "error" && !feed.rows.length ? (
+              <ErrorNote error={`Trades couldn't load: ${feed.error}`} />
+            ) : feed.rows.length === 0 ? (
+              <div className="card p-6">
+                <p className="text-soft">{kind ? "No trades on this kind of market yet." : "No trades yet."} New orders appear here the moment they land.</p>
+              </div>
+            ) : (
+              <div className="card" aria-live="off">
+                <TradeTable rows={feed.rows} fresh={feed.fresh} />
+              </div>
+            )}
+          </div>
+
+          {feed.more && feed.rows.length > 0 && (
+            <div className="mt-5 flex justify-center">
+              <button type="button" className="btn btn--secondary" disabled={feed.loadingMore} onClick={feed.loadMore}>
+                {feed.loadingMore ? "Loading…" : "Show older trades"}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

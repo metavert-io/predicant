@@ -164,6 +164,11 @@ input[type="range"] { width: 100%; accent-color: var(--p-accent); height: 28px; 
 .flash { animation: flash 1100ms var(--ease) both; }
 @keyframes dot { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .live-dot { width: 8px; height: 8px; border-radius: 99px; background: var(--yes); animation: dot 2.4s ease-in-out infinite; }
+.live-dot--sm { width: 6px; height: 6px; }
+
+/* a trade row arriving live */
+@keyframes row-in { from { opacity: 0; transform: translateY(-6px); background: color-mix(in oklab, var(--p-accent) 10%, transparent); } 60% { opacity: 1; transform: none; } to { background: transparent; } }
+.row-in { animation: row-in 900ms var(--ease-enter) both; }
 
 /* skeleton */
 @keyframes shimmer { from { background-position: -200px 0; } to { background-position: 200px 0; } }

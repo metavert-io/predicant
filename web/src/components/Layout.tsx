@@ -14,6 +14,7 @@ import { scrollToSection } from "../lib/scroll";
 
 const NAV = [
   ["/", "Markets"],
+  ["/live", "Live"],
   ["/create", "Create"],
   ["/witnesses", "Witnesses"],
   ["/sources", "Sources"],
@@ -25,6 +26,17 @@ const NAV = [
 
 /** Links that leave the app open in a new tab. */
 const EXT = { target: "_blank", rel: "noopener noreferrer" } as const;
+
+/** A nav label; Live carries a small pulsing dot. */
+function NavLabel({ to, label }: { to: string; label: string }) {
+  if (to !== "/live") return <>{label}</>;
+  return (
+    <>
+      <span className="live-dot live-dot--sm mr-1.5 inline-block align-middle" aria-hidden />
+      {label}
+    </>
+  );
+}
 
 function Logo() {
   return (
@@ -181,7 +193,7 @@ export function Layout() {
           <nav className="ml-4 hidden items-center gap-7 xl:flex" aria-label="Main">
             {NAV.map(([to, label]) => (
               <NavLink key={to} to={to} end={to === "/"} className="navlink">
-                {label}
+                <NavLabel to={to} label={label} />
               </NavLink>
             ))}
           </nav>
@@ -216,7 +228,7 @@ export function Layout() {
           <nav className="wrap grid py-4" aria-label="Main">
             {NAV.map(([to, label]) => (
               <NavLink key={to} to={to} end={to === "/"} className="flex h-14 items-center border-b border-line text-[20px] text-ink no-underline">
-                {label}
+                <NavLabel to={to} label={label} />
               </NavLink>
             ))}
             <div className="mt-6 grid gap-3">

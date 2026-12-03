@@ -15,7 +15,7 @@ import { GatewayError, gatewayHealth, GatewaySource } from "./gateway";
 import { mockSource, MockSource } from "./mock";
 import { SendProgress, Signer, signAndSend, TxTiming } from "./send";
 import type { DataSource, SourceKind } from "./source";
-import type { FaucetStatus, HealthView, PnlView, StreamMessage } from "./types";
+import type { FaucetStatus, HealthView, PnlView, StreamMessage, TradesPage, TradesQuery } from "./types";
 
 export type Preference = "auto" | "gateway" | "chain";
 export type GatewayState = "none" | "checking" | "up" | "down";
@@ -37,6 +37,8 @@ interface DataApi {
   faucetStatus: ((owner: string) => Promise<FaucetStatus>) | null;
   /** A wallet's gain or loss (needs the gateway's records; null without it). */
   pnl: ((owner: string) => Promise<PnlView>) | null;
+  /** Recent trades on every market or one (needs the gateway's records, or demo data; null otherwise). */
+  trades: ((q: TradesQuery) => Promise<TradesPage>) | null;
   /** Subscribe to live updates from whichever source is active. */
   onStream(cb: (m: StreamMessage) => void): () => void;
   /** Bumps whenever the source changes, so pages reload. */
@@ -204,6 +206,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const pnl = useMemo(() => (!mock && gatewaySrc && gateway === "up" ? (owner: string) => gatewaySrc.pnl(owner) : null), [mock, gatewaySrc, gateway]);
 
+  const trades = useMemo(() => {
+    if (mock) return (q: TradesQuery) => mock.trades(q);
+    return kind === "gateway" && gatewaySrc ? (q: TradesQuery) => gatewaySrc.trades(q) : null;
+  }, [mock, gatewaySrc, kind]);
+
   const faucetStatus = useMemo(() => {
     if (mock) return () => mock.faucetStatus();
     if (gatewaySrc && gateway === "up") return (owner: string) => gatewaySrc.faucetStatus(owner);
@@ -230,6 +237,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     faucet,
     faucetStatus,
     pnl,
+    trades,
     onStream,
     epoch,
     slotRef,

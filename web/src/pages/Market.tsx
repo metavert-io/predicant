@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { closesLine, ErrorNote, Hint, PriceChart, Skeleton, Stat, StatusBadge, YesNoBar } from "../components/bits";
 import { OrderTicket } from "../components/OrderTicket";
+import { RecentTrades } from "../components/Trades";
 import { ClaimList, CompleteSets, HowItSettles, SettlePanel } from "../components/Resolution";
 import { WarningsPanel } from "../components/Warnings";
 import { EvidencePanel, RulesAsCode, SettleExamples, SourcesPanel, TrustPanel } from "../components/WebProof";
@@ -219,6 +220,7 @@ export function MarketPage() {
             </div>
           </section>
           {!wide && trade}
+          <RecentTrades market={m.address} />
           <OpenBatch m={m} batches={batches} />
           {m.rule_kind === "pyth_price" && m.opened === false && (
             <section className="card p-5 sm:p-6" aria-labelledby="opening">
