@@ -533,6 +533,29 @@ export interface FaucetStatus {
   /** Unix seconds; null when the wallet may claim now. */
   next_claim_at: number | null;
   now: number;
+  /** The one-time devnet SOL a wallet's first claim adds. Absent from older gateways (they send no SOL). */
+  sol?: FaucetSol;
+}
+
+export interface FaucetSol {
+  /** Lamports the one-time drop sends. */
+  amount: number;
+  /** This wallet gets it with its next claim. */
+  available: boolean;
+  /** This wallet already got it. */
+  received: boolean;
+  /** Why not, in plain words, when unavailable. */
+  note: string | null;
+}
+
+/** POST /v1/faucet: what one claim sent. */
+export interface FaucetClaim {
+  signature: string;
+  next_claim_at?: number;
+  /** Lamports of SOL sent with this claim (0 or absent: none). */
+  sol_sent?: number;
+  /** Why no SOL was sent, when it wasn't. */
+  sol_note?: string | null;
 }
 
 /** GET /v1/pnl/{owner}: a wallet's gain or loss, in collateral base units. */

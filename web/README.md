@@ -36,7 +36,7 @@ Vite reads them at build time (`.env.local`, or the shell). See `.env.example`.
 | `VITE_RPC_WS_URL` | derived from the RPC URL | Websocket endpoint for live account changes in direct mode. |
 | `VITE_CLUSTER` | `devnet` | Labels and Solana Explorer links. |
 | `VITE_COLLATERAL_MINT` | none | Devnet test USDC mint (6 decimals). Needed to create markets. |
-| `VITE_DONATE_ADDRESS` | devnet swarm treasury (off mainnet) | Where the footer's Donate button sends SOL. No default on mainnet, so the button hides unless set. |
+| `VITE_DONATE_ADDRESS` | the project's devnet wallet (off mainnet), which funds new users' first SOL and the demo's bots | Where the footer's Donate button sends SOL. No default on mainnet, so the button hides unless set. |
 | `VITE_MOCK` | off | `1` shows fixtures and a simulated keeper; nothing touches the network. |
 
 ## The three data modes
@@ -46,7 +46,12 @@ gateway's JSON types from `docs/API.md` (`src/lib/types.ts`):
 
 - **Gateway** (`src/lib/gateway.ts`): REST reads, `/v1/stream` WebSocket for live updates,
   `/v1/tx/*` for unsigned transactions (every transaction in `transactions` is signed by the
-  wallet, then sent in order, each confirmed before the next), `/v1/faucet` for test USDC.
+  wallet, then sent in order, each confirmed before the next), `/v1/faucet` for test USDC (and,
+  with a wallet's first claim, a little devnet SOL). Signed transactions go out through the
+  gateway's relay (`/v1/blockhash`, `/v1/tx/send`, `/v1/tx/status`, `src/lib/relay.ts`), which
+  spares the browser the public RPC's rate limits; the app sends straight to the RPC when the
+  relay is missing (404) or unreachable, or declines a transaction (422), and shows a refusal
+  (400) or the RPC's rejection (502) as is.
 - **Direct to Solana** (`src/lib/chain.ts`): `getProgramAccounts` with the Anchor discriminator
   filter, decoded with the IDL; batches by a `memcmp` on their market; positions from Token-2022
   accounts; price history from `BatchCleared` events in recent transaction logs (falling back to
@@ -161,7 +166,8 @@ handing surplus SOL back, and one turn of the loop.
 - `src/lib/lmsr.ts`, `src/lib/clearing.ts` LMSR, the Shapley batch split, clearing, quotes,
   shares for a budget (floats and BigInt; for display and limits, the program enforces the real numbers)
 - `src/lib/render.ts` the rule in plain words, generated from the rule, never typed by a creator
-- `src/lib/send.ts` sign, send and time transactions (processed, confirmed, finalized)
+- `src/lib/send.ts` sign, send and time transactions (processed, confirmed, finalized); `src/lib/relay.ts` the gateway's send relay
+- `src/lib/marketlist.ts` the Markets page's sort and sections; `src/lib/faucet.ts` the faucet's pUSDC + one-time SOL wording
 - `src/lib/mandate.ts` agent mandates on Swig: permissions, owner actions, reading budgets, wrapping orders
 - `src/lib/passkey.ts` WebAuthn passkeys as the owner (make, find, sign)
 - `src/lib/orderplan.ts` which batch a new order joins and what it clears against

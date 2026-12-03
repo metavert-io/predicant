@@ -14,9 +14,10 @@ import { ChainSource } from "./chain";
 import { config } from "./config";
 import { GatewayError, gatewayHealth, GatewaySource } from "./gateway";
 import { mockSource, MockSource } from "./mock";
-import { SendProgress, Signer, signAndSend, TxTiming } from "./send";
+import { gatewayRelay, Relay } from "./relay";
+import { SendProgress, setDefaultRelay, Signer, signAndSend, TxTiming } from "./send";
 import type { DataSource, SourceKind } from "./source";
-import type { FaucetStatus, HealthView, PnlView, StreamMessage, TradesPage, TradesQuery, WalletBalances } from "./types";
+import type { FaucetClaim, FaucetStatus, HealthView, PnlView, StreamMessage, TradesPage, TradesQuery, WalletBalances } from "./types";
 
 export type Preference = "auto" | "gateway" | "chain";
 export type GatewayState = "none" | "checking" | "up" | "down";
@@ -35,7 +36,7 @@ interface DataApi {
   submit(action: Action, signer: Signer, onProgress: (p: SendProgress) => void): Promise<{ timings: TxTiming[]; extra?: Record<string, unknown> }>;
   /** Sign and send transactions built here (not a protocol action, e.g. a plain SOL transfer). Simulated in demo mode. */
   sendBuilt(build: (chain: ChainSource) => Promise<Transaction[]>, signer: Signer, onProgress: (p: SendProgress) => void): Promise<{ timings: TxTiming[] }>;
-  faucet: ((owner: string) => Promise<{ signature: string; next_claim_at?: number }>) | null;
+  faucet: ((owner: string) => Promise<FaucetClaim>) | null;
   /** The faucet's terms and this wallet's next claim (null without a faucet). */
   faucetStatus: ((owner: string) => Promise<FaucetStatus>) | null;
   /** A wallet's gain or loss (needs the gateway's records; null without it). */
@@ -92,6 +93,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const chain = useMemo(() => new ChainSource(), []);
   const gatewaySrc = useMemo(() => (config.gatewayUrl ? new GatewaySource(config.gatewayUrl, chain) : null), [chain]);
   const mock = useMemo<MockSource | null>(() => (config.mock ? mockSource() : null), []);
+  /** The gateway's transaction relay (send.ts falls back to the RPC when it's missing or unreachable). */
+  const relay = useMemo<Relay | null>(() => (gatewaySrc && !mock ? gatewayRelay(gatewaySrc.base) : null), [gatewaySrc, mock]);
 
   const [preference, setPreferenceState] = useState<Preference>(loadPref);
   const [gateway, setGateway] = useState<GatewayState>(gatewaySrc ? "checking" : "none");
@@ -133,6 +136,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
       ? "gateway"
       : "chain";
   const source: DataSource = kind === "mock" ? mock! : kind === "gateway" ? gatewaySrc! : chain;
+
+  // Sends made elsewhere (Donate, badges, agent budgets) use the relay too while the gateway is the source.
+  useEffect(() => {
+    setDefaultRelay(kind === "gateway" ? relay : null);
+    return () => setDefaultRelay(null);
+  }, [kind, relay]);
 
   const prevKind = useRef(kind);
   useEffect(() => {
@@ -197,18 +206,21 @@ export function DataProvider({ children }: { children: ReactNode }) {
         return { timings, extra };
       }
       let built;
+      let gatewayAnswered = source.kind === "gateway";
       try {
         built = await source.build(action);
       } catch (err) {
         if (source.kind === "gateway" && err instanceof GatewayError && err.unreachable) {
           setGateway("down");
+          gatewayAnswered = false;
           built = await chain.build(action);
         } else throw err;
       }
-      const timings = await signAndSend(chain.connection, signer, built.transactions, onProgress);
+      // Send through the gateway's relay while it answers; straight to Solana otherwise.
+      const timings = await signAndSend(chain.connection, signer, built.transactions, onProgress, { relay: gatewayAnswered ? relay : null });
       return { timings, extra: built.extra };
     },
-    [mock, source, chain],
+    [mock, source, chain, relay],
   );
 
   const sendBuilt = useCallback<DataApi["sendBuilt"]>(
@@ -235,7 +247,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [mock, gatewaySrc, kind]);
 
   const faucetStatus = useMemo(() => {
-    if (mock) return () => mock.faucetStatus();
+    if (mock) return (owner: string) => mock.faucetStatus(owner);
     if (gatewaySrc && gateway === "up") return (owner: string) => gatewaySrc.faucetStatus(owner);
     return null;
   }, [mock, gatewaySrc, gateway]);

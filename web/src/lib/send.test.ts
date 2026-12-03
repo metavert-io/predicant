@@ -1,0 +1,190 @@
+/**
+ * Sending through the gateway's relay, and when the app falls back to the RPC:
+ * only when the relay is missing (404), unreachable, or declines a transaction
+ * (422); never after a refusal (400) or the RPC's rejection through it (502).
+ */
+import { Connection, Keypair, SystemProgram, Transaction } from "@solana/web3.js";
+import { describe, expect, it, vi } from "vitest";
+import { gatewayRelay, MISSING_FOR_MS, normalizeStatus, Relay, RelayError } from "./relay";
+import { SendProgress, signAndSend } from "./send";
+
+const payer = Keypair.generate();
+const BLOCKHASH = Keypair.generate().publicKey.toBase58();
+const POLL = { fast: 1, slow: 1 };
+
+function tx(): Transaction {
+  const t = new Transaction().add(SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: Keypair.generate().publicKey, lamports: 1000 }));
+  t.feePayer = payer.publicKey;
+  return t;
+}
+
+const signer = {
+  publicKey: payer.publicKey,
+  async signTransaction(t: Transaction) {
+    t.sign(payer);
+    return t;
+  },
+};
+
+function fakeConnection(level: "processed" | "confirmed" | "finalized" = "finalized") {
+  const c = {
+    getLatestBlockhash: vi.fn(async () => ({ blockhash: BLOCKHASH, lastValidBlockHeight: 100 })),
+    sendRawTransaction: vi.fn(async () => "rpc-sig"),
+    getSignatureStatuses: vi.fn(async (sigs: string[]) => ({ context: { slot: 1 }, value: sigs.map(() => ({ slot: 1, confirmations: null, err: null, confirmationStatus: level })) })),
+  };
+  return { c, connection: c as unknown as Connection };
+}
+
+/** A fake gateway: answers per path, records what it was asked. */
+function fakeGateway(answers: Record<string, (body: unknown) => Response | Promise<Response>>) {
+  const calls: Array<{ path: string; body: unknown }> = [];
+  const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const path = String(url).replace("http://gw", "");
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ path, body });
+    const a = answers[path];
+    if (!a) return json(404, { error: "not found" });
+    return a(body);
+  }) as unknown as typeof fetch;
+  return { calls, fetchFn };
+}
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const relayUp = {
+  "/v1/blockhash": () => json(200, { blockhash: BLOCKHASH, last_valid_block_height: 100 }),
+  "/v1/tx/send": () => json(200, { signature: "relay-sig" }),
+  // Solana's camelCase fields plus confirmation_status, and a top-level slot.
+  "/v1/tx/status": (b: unknown) =>
+    json(200, { slot: 9, statuses: (b as { signatures: string[] }).signatures.map(() => ({ slot: 8, confirmations: null, err: null, confirmationStatus: "finalized", confirmation_status: "finalized" })) }),
+};
+
+async function send(relay: Relay | null, connection: Connection) {
+  const progress: SendProgress[] = [];
+  const timings = await signAndSend(connection, signer, [tx()], (p) => progress.push(p), { relay, pollMs: POLL });
+  return { timings, progress };
+}
+
+describe("the gateway relay client", () => {
+  it("names each failure", async () => {
+    const cases: Array<[Response | Error, string]> = [
+      [json(404, { error: "no route" }), "missing"],
+      [json(422, { error: "program not forwarded" }), "declined"],
+      [json(400, { error: "transaction is not signed" }), "refused"],
+      [json(502, { error: "Transaction simulation failed: custom program error: 0x1771" }), "rejected"],
+      [new Response("<html>Bad gateway</html>", { status: 502 }), "unreachable"],
+      [json(503, {}), "unreachable"],
+      [json(429, { error: "slow down" }), "unreachable"],
+      [new TypeError("fetch failed"), "unreachable"],
+    ];
+    for (const [answer, kind] of cases) {
+      const relay = gatewayRelay("http://gw", (async () => {
+        if (answer instanceof Error) throw answer;
+        return answer;
+      }) as unknown as typeof fetch);
+      const err = await relay.send(new Uint8Array([1, 2, 3])).catch((e) => e);
+      expect(err, kind).toBeInstanceOf(RelayError);
+      expect((err as RelayError).kind, `${kind}`).toBe(kind);
+    }
+  });
+
+  it("stops asking for a while after a 404", async () => {
+    let t = 1_000;
+    const relay = gatewayRelay("http://gw", (async () => json(404, {})) as unknown as typeof fetch, () => t);
+    expect(relay.available()).toBe(true);
+    await relay.blockhash().catch(() => undefined);
+    expect(relay.available()).toBe(false);
+    t += MISSING_FOR_MS;
+    expect(relay.available()).toBe(true);
+  });
+
+  it("sends base64 wire format and reads statuses in either spelling, 32 at a time", async () => {
+    const gw = fakeGateway(relayUp);
+    const relay = gatewayRelay("http://gw", gw.fetchFn);
+    expect(await relay.send(new Uint8Array([1, 2, 3]))).toBe("relay-sig");
+    expect(gw.calls[0].body).toEqual({ transaction: "AQID" });
+    const sigs = Array.from({ length: 40 }, (_, i) => `s${i}`);
+    const st = await relay.statuses(sigs);
+    expect(st).toHaveLength(40);
+    expect(gw.calls.filter((c) => c.path === "/v1/tx/status").map((c) => (c.body as { signatures: string[] }).signatures.length)).toEqual([32, 8]);
+    expect(normalizeStatus({ err: null, confirmation_status: "confirmed" })?.confirmationStatus).toBe("confirmed");
+    expect(normalizeStatus({ err: null, confirmationStatus: "processed" })?.confirmationStatus).toBe("processed");
+    expect(normalizeStatus(null)).toBeNull();
+  });
+});
+
+describe("signAndSend through the relay", () => {
+  it("uses the relay for the blockhash, the send and the statuses, and still times every stage", async () => {
+    const { c, connection } = fakeConnection();
+    const gw = fakeGateway(relayUp);
+    const { timings, progress } = await send(gatewayRelay("http://gw", gw.fetchFn), connection);
+    expect(timings[0].signature).toBe("relay-sig");
+    expect(timings[0].processedMs).toBeDefined();
+    expect(timings[0].confirmedMs).toBeDefined();
+    expect(timings[0].finalizedMs).toBeDefined();
+    expect(progress.at(-1)?.phase).toBe("done");
+    expect(gw.calls.map((x) => x.path)).toEqual(["/v1/blockhash", "/v1/tx/send", "/v1/tx/status"]);
+    expect(c.getLatestBlockhash).not.toHaveBeenCalled();
+    expect(c.sendRawTransaction).not.toHaveBeenCalled();
+    expect(c.getSignatureStatuses).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the RPC for everything when the gateway has no relay (404)", async () => {
+    const { c, connection } = fakeConnection();
+    const gw = fakeGateway({});
+    const { timings } = await send(gatewayRelay("http://gw", gw.fetchFn), connection);
+    expect(timings[0].signature).toBe("rpc-sig");
+    expect(c.getLatestBlockhash).toHaveBeenCalledTimes(1);
+    expect(c.sendRawTransaction).toHaveBeenCalledTimes(1);
+    expect(c.getSignatureStatuses).toHaveBeenCalled();
+    // After the first 404 it doesn't keep asking.
+    expect(gw.calls.map((x) => x.path)).toEqual(["/v1/blockhash"]);
+  });
+
+  it("falls back to the RPC when the relay is unreachable", async () => {
+    const { c, connection } = fakeConnection();
+    const relay = gatewayRelay("http://gw", (async () => {
+      throw new TypeError("fetch failed");
+    }) as unknown as typeof fetch);
+    const { timings } = await send(relay, connection);
+    expect(timings[0].signature).toBe("rpc-sig");
+    expect(c.sendRawTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a transaction the relay declines (422) straight to the RPC, and keeps polling through the relay", async () => {
+    const { c, connection } = fakeConnection();
+    const gw = fakeGateway({ ...relayUp, "/v1/tx/send": () => json(422, { error: "program not forwarded" }) });
+    const { timings } = await send(gatewayRelay("http://gw", gw.fetchFn), connection);
+    expect(timings[0].signature).toBe("rpc-sig");
+    expect(c.sendRawTransaction).toHaveBeenCalledTimes(1);
+    expect(c.getLatestBlockhash).not.toHaveBeenCalled();
+    expect(c.getSignatureStatuses).not.toHaveBeenCalled();
+  });
+
+  it("shows a refusal (400) and never sends it elsewhere", async () => {
+    const { c, connection } = fakeConnection();
+    const gw = fakeGateway({ ...relayUp, "/v1/tx/send": () => json(400, { error: "transaction is too large" }) });
+    const progress: SendProgress[] = [];
+    await expect(signAndSend(connection, signer, [tx()], (p) => progress.push(p), { relay: gatewayRelay("http://gw", gw.fetchFn), pollMs: POLL })).rejects.toThrow(
+      "The gateway wouldn't send it: transaction is too large.",
+    );
+    expect(progress.at(-1)).toMatchObject({ phase: "error", error: "The gateway wouldn't send it: transaction is too large." });
+    expect(c.sendRawTransaction).not.toHaveBeenCalled();
+  });
+
+  it("shows the RPC's rejection through the relay (502) in plain words, without a second try", async () => {
+    const { c, connection } = fakeConnection();
+    const gw = fakeGateway({ ...relayUp, "/v1/tx/send": () => json(502, { error: "Transaction simulation failed: Attempt to debit an account but found no record of a prior credit." }) });
+    const err = await send(gatewayRelay("http://gw", gw.fetchFn), connection).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(/^Transaction simulation failed/);
+    expect(c.sendRawTransaction).not.toHaveBeenCalled();
+  });
+
+  it("goes straight to the RPC without a relay", async () => {
+    const { c, connection } = fakeConnection();
+    const { timings } = await send(null, connection);
+    expect(timings[0].signature).toBe("rpc-sig");
+    expect(c.getLatestBlockhash).toHaveBeenCalledTimes(1);
+  });
+});

@@ -57,7 +57,8 @@ afterEach(async () => {
 });
 
 describe("the footer's Donate button", () => {
-  it("defaults to the devnet treasury off mainnet", () => {
+  it("defaults to the project's devnet wallet off mainnet", () => {
+    expect(DEVNET_DONATE_ADDRESS).toBe("2itiytomjHAhN3y6Ld7Ebu1duhb7zqHH883sr8PNX7Mb");
     expect(config.cluster).toBe("devnet");
     expect(config.donateAddress).toBe(DEVNET_DONATE_ADDRESS);
   });
@@ -77,7 +78,7 @@ describe("the footer's Donate button", () => {
     await render();
     await act(async () => button("Donate").click());
     const d = dialog()!;
-    expect(d.querySelector("[data-testid='devnet-note']")?.textContent).toMatch(/devnet tokens with no value.*bots and tests/);
+    expect(d.querySelector("[data-testid='devnet-note']")?.textContent).toMatch(/devnet tokens with no value.*first SOL.*bots/);
     expect(d.querySelector("[data-testid='donate-address']")?.textContent).toBe(DEVNET_DONATE_ADDRESS);
     expect(document.activeElement?.tagName).toBe("INPUT");
 

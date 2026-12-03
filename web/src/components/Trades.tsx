@@ -5,8 +5,8 @@ import { CASH } from "../lib/cash";
 import { useData } from "../lib/data";
 import { cents, relative, shares, shortAddr, usd, utcDate } from "../lib/format";
 import { KIND_LABEL } from "../lib/render";
-import { matches, mergeTrades, newIds, shortList, SHORT_TRADES, TradeFilter, tradeOf } from "../lib/trades";
-import type { TradeSummary, TradeView } from "../lib/types";
+import { matches, mergeTrades, newIds, shortList, SHORT_TRADES, TradeFilter, tradeOf, tradeTitle } from "../lib/trades";
+import type { MarketView, TradeSummary, TradeView } from "../lib/types";
 import { ExplorerLink, Hint } from "./bits";
 import { Modal } from "./Dialog";
 
@@ -153,7 +153,18 @@ function StatusCell({ t }: { t: TradeView }) {
 }
 
 /** The trades table shared by the Live page and a market's Recent trades. */
-export function TradeTable({ rows, fresh, showMarket = true }: { rows: TradeView[]; fresh: Set<string>; showMarket?: boolean }) {
+export function TradeTable({
+  rows,
+  fresh,
+  showMarket = true,
+  markets,
+}: {
+  rows: TradeView[];
+  fresh: Set<string>;
+  showMarket?: boolean;
+  /** Known markets by address: their rows show the market's headline. */
+  markets?: ReadonlyMap<string, MarketView>;
+}) {
   const now = useNow();
   return (
     <div className="overflow-x-auto">
@@ -170,33 +181,36 @@ export function TradeTable({ rows, fresh, showMarket = true }: { rows: TradeView
           </tr>
         </thead>
         <tbody>
-          {rows.map((t) => (
-            <tr key={t.id} className={`border-t border-line${fresh.has(t.id) ? " row-in" : ""}`}>
-              <td className="whitespace-nowrap px-5 py-3 text-soft" title={t.ts ? utcDate(t.ts) : undefined}>
-                {when(t, now)}
-              </td>
-              {showMarket && (
-                <td className="max-w-[340px] px-3 py-3">
-                  <Link className="link line-clamp-1" to={`/m/${t.market}`} title={t.title ?? t.market}>
-                    {t.title ?? shortAddr(t.market)}
-                  </Link>
-                  {t.kind && <p className="mt-0.5 text-[12px] text-muted">{KIND_LABEL[t.kind]}</p>}
+          {rows.map((t) => {
+            const name = showMarket ? tradeTitle(t, markets) : null;
+            return (
+              <tr key={t.id} className={`border-t border-line${fresh.has(t.id) ? " row-in" : ""}`}>
+                <td className="whitespace-nowrap px-5 py-3 text-soft" title={t.ts ? utcDate(t.ts) : undefined}>
+                  {when(t, now)}
                 </td>
-              )}
-              <td className="whitespace-nowrap px-3 py-3 text-[14px]">
-                <ExplorerLink id={t.trader} />
-              </td>
-              <td className="whitespace-nowrap px-3 py-3">
-                <span className="text-soft">{t.action === "buy" ? "Buy" : "Sell"}</span> <span className="num">{shares(t.shares)}</span>{" "}
-                <span style={{ color: t.side === "yes" ? "var(--yes)" : "var(--no)" }}>{t.side.toUpperCase()}</span>
-              </td>
-              <td className="num px-3 py-3">{t.price !== null ? cents(t.price) : <span className="text-muted">–</span>}</td>
-              <td className="num px-3 py-3">{t.amount ? usd(t.amount) : <span className="text-muted">–</span>}</td>
-              <td className="px-5 py-3 text-right text-[14px]">
-                <StatusCell t={t} />
-              </td>
-            </tr>
-          ))}
+                {showMarket && (
+                  <td className="max-w-[340px] px-3 py-3">
+                    <Link className="link line-clamp-1" to={`/m/${t.market}`} title={name ?? t.market}>
+                      {name ?? shortAddr(t.market)}
+                    </Link>
+                    {t.kind && <p className="mt-0.5 text-[12px] text-muted">{KIND_LABEL[t.kind]}</p>}
+                  </td>
+                )}
+                <td className="whitespace-nowrap px-3 py-3 text-[14px]">
+                  <ExplorerLink id={t.trader} />
+                </td>
+                <td className="whitespace-nowrap px-3 py-3">
+                  <span className="text-soft">{t.action === "buy" ? "Buy" : "Sell"}</span> <span className="num">{shares(t.shares)}</span>{" "}
+                  <span style={{ color: t.side === "yes" ? "var(--yes)" : "var(--no)" }}>{t.side.toUpperCase()}</span>
+                </td>
+                <td className="num px-3 py-3">{t.price !== null ? cents(t.price) : <span className="text-muted">–</span>}</td>
+                <td className="num px-3 py-3">{t.amount ? usd(t.amount) : <span className="text-muted">–</span>}</td>
+                <td className="px-5 py-3 text-right text-[14px]">
+                  <StatusCell t={t} />
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

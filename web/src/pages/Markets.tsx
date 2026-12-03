@@ -1,18 +1,22 @@
 import { config } from "../lib/config";
 import { MagnifyingGlass, Plus, X } from "@phosphor-icons/react";
-import { useEffect, useMemo, useState } from "react";
+import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { TagChips, tagHref } from "../components/Tags";
 import { normalizeTag } from "../lib/tags";
 import { closesLine, ErrorNote, PriceChart, Skeleton, StatusBadge, YesNoBar } from "../components/bits";
 import { SeriousBadge, useWarningInputs } from "../components/Warnings";
 import { useLoad } from "../lib/data";
-import { cents, usdCompact } from "../lib/format";
+import { cents, relative, usdCompact, utcDate } from "../lib/format";
+import { DEFAULT_SORT, marketSections, outcomeLabel, parseSort, SortKey, SORTS } from "../lib/marketlist";
 import { headline, KIND_LABEL, sourcesLabel, sourcesOf } from "../lib/render";
 import type { MarketFilter, MarketView, RuleKind } from "../lib/types";
 import { listedByDefault, marketWarnings, WarningView } from "../lib/warnings";
 import { scrollToSection } from "../lib/scroll";
 import { CASH } from "../lib/cash";
+
+/** Settled markets listed before "Show all". */
+const SETTLED_FIRST = 6;
 
 const KINDS: Array<[RuleKind | "", string]> = [
   ["", "All kinds"],
@@ -92,6 +96,49 @@ function MarketCard({ m, warnings, tag }: { m: MarketView; warnings: WarningView
   );
 }
 
+/** One group of market cards under its own heading (Trading; Closed, awaiting the result). */
+function MarketGroup({ id, title, count, note, empty, children }: { id: string; title: string; count: number; note?: string; empty?: string; children: ReactNode }) {
+  return (
+    <section className="mt-8 first:mt-0" aria-labelledby={`${id}-h`} data-testid={`group-${id}`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 id={`${id}-h`} className="flex items-baseline gap-3 text-[26px]">
+          {title} <span className="num text-[17px] text-muted">{count}</span>
+        </h3>
+        {note && <p className="text-[14px] text-muted">{note}</p>}
+      </div>
+      {count === 0 && empty ? (
+        <p className="mt-3 text-[15px] text-soft">{empty}</p>
+      ) : (
+        <div className="mt-4 grid gap-6 md:grid-cols-2 xl:grid-cols-3">{children}</div>
+      )}
+    </section>
+  );
+}
+
+const OUTCOME_COLOR = { YES: "var(--yes)", NO: "var(--no)", INVALID: "var(--p-accent)", "–": "var(--p-muted)" } as const;
+
+/** A settled market as one row: its question, the outcome, when it closed and what traded. */
+function SettledRow({ m, first }: { m: MarketView; first: boolean }) {
+  const o = outcomeLabel(m);
+  return (
+    <li className={`relative flex flex-wrap items-center gap-x-5 gap-y-1.5 px-5 py-4 transition-colors hover:bg-white/[.03] sm:flex-nowrap sm:px-6${first ? "" : " border-t border-line"}`}>
+      <span className="num inline-flex w-[88px] shrink-0 items-center gap-1.5 text-[14px] font-medium" style={{ color: OUTCOME_COLOR[o] }}>
+        <span className="h-1.5 w-1.5 rounded-full" style={{ background: OUTCOME_COLOR[o] }} aria-hidden />
+        {o}
+      </span>
+      <Link to={`/m/${m.address}`} className="card__link min-w-0 flex-1 text-[16px] leading-snug text-inherit no-underline max-sm:basis-full max-sm:order-first">
+        <span className="line-clamp-2">{headline(m)}</span>
+      </Link>
+      <span className="shrink-0 whitespace-nowrap text-[13px] text-muted" title={utcDate(m.close_ts)}>
+        Closed {relative(m.close_ts)}
+      </span>
+      <span className="num shrink-0 whitespace-nowrap text-[13px] text-muted sm:min-w-[150px] sm:text-right">
+        {usdCompact(m.volume)} {CASH} traded
+      </span>
+    </li>
+  );
+}
+
 function Featured({ m }: { m: MarketView }) {
   const { data: history } = useLoad((s) => s.history(m.address), [m.address], { market: m.address });
   return (
@@ -111,7 +158,6 @@ function Featured({ m }: { m: MarketView }) {
 }
 
 export function MarketsPage() {
-  const [status, setStatus] = useState<"open" | "settled" | "">("open");
   const [kind, setKind] = useState<RuleKind | "">("");
   const [q, setQ] = useState("");
   // The tag filter lives in the URL (?tag=nba), so a chip anywhere in the app links here.
@@ -129,8 +175,21 @@ export function MarketsPage() {
       },
       { preventScrollReset: true },
     );
-  const filter: MarketFilter = { status, kind, q, tag: tag ?? undefined };
-  const { data, error, loading, reload } = useLoad((s) => s.listMarkets(filter), [status, kind, q, tag], { market: "*" });
+  // The sort lives in the URL too (?sort=volume), left out when it's the default.
+  const sort = parseSort(params.get("sort"));
+  const setSort = (k: SortKey) =>
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p);
+        if (k === DEFAULT_SORT) n.delete("sort");
+        else n.set("sort", k);
+        return n;
+      },
+      { preventScrollReset: true, replace: true },
+    );
+  // Every status at once: the open sections and the Settled list come from one read.
+  const filter: MarketFilter = { status: "", kind, q, tag: tag ?? undefined };
+  const { data, error, loading, reload } = useLoad((s) => s.listMarkets(filter), [kind, q, tag], { market: "*" });
   const all = useLoad((s) => s.listMarkets({}), [], { market: "*" });
   const [showAll, setShowAll] = useShowAll();
 
@@ -152,6 +211,9 @@ export function MarketsPage() {
   // Sources that don't filter by tag (an older gateway) still show only the tag's markets.
   const shown = (data?.markets ?? []).filter((m) => (showAll || listed(m)) && (!tag || (m.tags ?? []).includes(tag)));
   const hidden = (data?.markets.length ?? 0) - shown.length;
+  const sections = marketSections(shown, sort, Math.floor(Date.now() / 1000));
+  const [allSettled, setAllSettled] = useState(false);
+  const settledShown = allSettled ? sections.settled : sections.settled.slice(0, SETTLED_FIRST);
 
   const featured = useMemo(() => {
     const list = (all.data?.markets ?? []).filter((m) => config.cluster !== "mainnet-beta" || listedByDefault(warningsOf(m)));
@@ -253,16 +315,16 @@ export function MarketsPage() {
           </label>
         </div>
         <div className="mt-6 flex flex-wrap items-center gap-3">
-          <Seg
-            label="Status"
-            value={status}
-            onChange={setStatus}
-            options={[
-              ["open", "Open"],
-              ["settled", "Settled"],
-              ["", "All"],
-            ]}
-          />
+          <label className="flex items-center gap-2 max-sm:w-full">
+            <span className="shrink-0 text-[14px] font-medium text-soft">Sort by</span>
+            <select className="input h-11 w-auto min-w-[190px] max-sm:flex-1 sm:h-10" value={sort} onChange={(e) => setSort(parseSort(e.target.value))} data-testid="market-sort">
+              {SORTS.map(([k, l]) => (
+                <option key={k} value={k}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </label>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Kind">
             {KINDS.map(([k, l]) => (
               <button
@@ -349,11 +411,42 @@ export function MarketsPage() {
               </Link>
             </div>
           ) : (
-            <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-              {shown.map((m) => (
-                <MarketCard key={m.address} m={m} warnings={warningsOf(m)} tag={tag} />
-              ))}
-            </div>
+            <>
+              <MarketGroup id="trading" title="Trading" count={sections.trading.length} empty="Nothing taking orders matches these filters right now.">
+                {sections.trading.map((m) => (
+                  <MarketCard key={m.address} m={m} warnings={warningsOf(m)} tag={tag} />
+                ))}
+              </MarketGroup>
+              {sections.awaiting.length > 0 && (
+                <MarketGroup id="awaiting" title="Closed, awaiting the result" count={sections.awaiting.length} note="Orders have stopped. Each one settles from the reading its rule names.">
+                  {sections.awaiting.map((m) => (
+                    <MarketCard key={m.address} m={m} warnings={warningsOf(m)} tag={tag} />
+                  ))}
+                </MarketGroup>
+              )}
+              {sections.settled.length > 0 && (
+                <section className="mt-14" aria-labelledby="settled-h" data-testid="settled">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                    <h3 id="settled-h" className="flex items-baseline gap-3 text-[26px]">
+                      Settled <span className="num text-[17px] text-muted">{sections.settled.length}</span>
+                    </h3>
+                    <p className="text-[14px] text-muted">Latest first. A winning token pays 1 {CASH}; INVALID pays half to every token.</p>
+                  </div>
+                  <ul className="card mt-4">
+                    {settledShown.map((m, i) => (
+                      <SettledRow key={m.address} m={m} first={i === 0} />
+                    ))}
+                  </ul>
+                  {sections.settled.length > SETTLED_FIRST && (
+                    <div className="mt-4 flex justify-center">
+                      <button type="button" className="btn btn--secondary max-sm:w-full" aria-expanded={allSettled} onClick={() => setAllSettled(!allSettled)}>
+                        {allSettled ? "Show fewer" : `Show all ${sections.settled.length} settled markets`}
+                      </button>
+                    </div>
+                  )}
+                </section>
+              )}
+            </>
           )}
         </div>
       </section>

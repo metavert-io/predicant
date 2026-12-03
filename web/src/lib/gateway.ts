@@ -9,9 +9,11 @@ import type { Action } from "./actions";
 import type { ChainSource } from "./chain";
 import { fmtScaled } from "./format";
 import { normalizePortfolio, ordersInBatches } from "./portfolio";
+import { headline } from "./render";
 import { BuiltTx, DataSource } from "./source";
 import { checkBuilt } from "./txcheck";
 import type {
+  FaucetClaim,
   FaucetStatus,
   PnlView,
   WalletBalances,
@@ -155,7 +157,7 @@ export class GatewaySource implements DataSource {
       const pending: PortfolioView["pending"] = [];
       for (const d of details) {
         if (d.status !== "fulfilled") continue;
-        const mine = ordersInBatches(owner, d.value.market.address, d.value.market.title, d.value.batches);
+        const mine = ordersInBatches(owner, d.value.market.address, headline(d.value.market), d.value.batches);
         view.unclaimed.push(...mine.unclaimed);
         pending.push(...mine.pending);
       }
@@ -363,8 +365,8 @@ export class GatewaySource implements DataSource {
     await request<unknown>(this.base, `/v1/markets/${address}/explainer`, { method: "POST", body: "{}" });
   }
 
-  async faucet(owner: string): Promise<{ signature: string; next_claim_at?: number }> {
-    return request<{ signature: string; next_claim_at?: number }>(this.base, "/v1/faucet", { method: "POST", body: JSON.stringify({ owner }) }, 30_000);
+  async faucet(owner: string): Promise<FaucetClaim> {
+    return request<FaucetClaim>(this.base, "/v1/faucet", { method: "POST", body: JSON.stringify({ owner }) }, 30_000);
   }
 
   async pnl(owner: string): Promise<PnlView> {

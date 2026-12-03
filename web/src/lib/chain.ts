@@ -55,7 +55,7 @@ import { fmtScaled } from "./format";
 import { ordersInBatches } from "./portfolio";
 import { priceYes } from "./lmsr";
 import * as pda from "./pda";
-import { ruleSymbolic, ruleText, title } from "./render";
+import { headline, ruleSymbolic, ruleText, title } from "./render";
 import { decodeMarketTags, marketTagsPda, tagsSupported } from "./tags";
 import { applyFilter, BuiltTx, DataSource } from "./source";
 import type {
@@ -644,7 +644,7 @@ export class ChainSource implements DataSource {
       if (!h || (!h.yes && !h.no)) continue;
       const redeemable =
         m.status !== "settled" ? 0 : m.outcome === "yes" ? h.yes : m.outcome === "no" ? h.no : m.outcome === "invalid" ? Math.floor((h.yes + h.no) / 2) : 0;
-      positions.push({ market: m.address, title: m.title, yes: h.yes, no: h.no, status: m.status, outcome: m.outcome, redeemable });
+      positions.push({ market: m.address, title: headline(m), yes: h.yes, no: h.no, status: m.status, outcome: m.outcome, redeemable });
     }
     let usdc = 0;
     const mint = config.collateralMint ?? markets[0]?.collateral_mint;
@@ -660,7 +660,8 @@ export class ChainSource implements DataSource {
     const pending: PortfolioView["pending"] = [];
     for (const a of batchAccounts) {
       const b = this.decodeBatch(a.pubkey, a.account.data);
-      const mine = ordersInBatches(owner, b.market, markets.find((x) => x.address === b.market)?.title ?? b.market, [b]);
+      const known = markets.find((x) => x.address === b.market);
+      const mine = ordersInBatches(owner, b.market, known ? headline(known) : b.market, [b]);
       unclaimed.push(...mine.unclaimed);
       pending.push(...mine.pending);
     }
