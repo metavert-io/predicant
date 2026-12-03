@@ -1,0 +1,39 @@
+# Fuzz targets for the program's pure math (cargo-fuzz, libFuzzer; needs nightly).
+#   cargo +nightly fuzz run lmsr      -- -max_total_time=300
+#   cargo +nightly fuzz run clearing  -- -max_total_time=300
+# Its own workspace, so the main build never compiles it.
+[package]
+name = "predicant-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+predicant = { path = "../programs/predicant", features = ["no-entrypoint"] }
+anchor-lang = "1.2.2"
+
+[[bin]]
+name = "lmsr"
+path = "fuzz_targets/lmsr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "clearing"
+path = "fuzz_targets/clearing.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+overflow-checks = true
