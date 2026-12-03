@@ -9,6 +9,7 @@ import type { Action } from "./actions";
 import type { ChainSource } from "./chain";
 import { fmtScaled } from "./format";
 import { BuiltTx, DataSource } from "./source";
+import { checkBuilt } from "./txcheck";
 import type {
   FaucetStatus,
   PnlView,
@@ -208,15 +209,18 @@ export class GatewaySource implements DataSource {
     };
   }
 
-  private async tx(path: string, body: unknown, timeoutMs = 6000): Promise<BuiltTx> {
+  /** Builds through the gateway and checks the result against `a` before anything is signed (txcheck.ts). */
+  private async tx(a: Action, path: string, body: unknown, timeoutMs = 6000): Promise<BuiltTx> {
     const res = await request<TxResponse>(this.base, `/v1/tx/${path}`, { method: "POST", body: stringifyExact(body) }, timeoutMs);
     const list = res.transactions?.length ? res.transactions : res.transaction ? [res.transaction] : [];
     if (!list.length) throw new GatewayError("The gateway returned no transaction.", 500);
     const { transactions: _t, transaction: _one, message, ...extra } = res;
     void _t;
     void _one;
+    const transactions = list.map((b64) => Transaction.from(Buffer.from(b64, "base64")));
+    checkBuilt(a, transactions);
     return {
-      transactions: list.map((b64) => Transaction.from(Buffer.from(b64, "base64"))),
+      transactions,
       message: message ?? "",
       extra,
     };
@@ -229,7 +233,7 @@ export class GatewaySource implements DataSource {
         // sells, but every order now pays the placement fee from it: build
         // sells on markets that charge one here instead.
         if (a.action === "sell" && (a.market.order_fee ?? 0) > 0) return this.chain.build(a);
-        return this.tx("order", {
+        return this.tx(a, "order", {
           owner: a.owner,
           market: a.market.address,
           side: a.side,
@@ -246,22 +250,22 @@ export class GatewaySource implements DataSource {
         const submitter = a.type === "open" ? a.creator : a.submitter;
         try {
           // Witnesses get up to 45 seconds to answer.
-          return await this.tx(path, { submitter, market: a.market.address }, a.type === "open" ? 6000 : 60_000);
+          return await this.tx(a, path, { submitter, market: a.market.address }, a.type === "open" ? 6000 : 60_000);
         } catch (e) {
           if (e instanceof GatewayError && (e.status === 404 || e.status === 405)) return this.chain.build(a);
           throw e;
         }
       }
       case "claim":
-        return this.tx("claim", { payer: a.payer, market: a.market.address, batch_id: a.batchId, index: a.index });
+        return this.tx(a, "claim", { payer: a.payer, market: a.market.address, batch_id: a.batchId, index: a.index });
       case "sets":
-        return this.tx("sets", { owner: a.owner, market: a.market.address, amount: str(a.amount), mint: a.mint });
+        return this.tx(a, "sets", { owner: a.owner, market: a.market.address, amount: str(a.amount), mint: a.mint });
       case "observe":
-        return this.tx("observe", { observer: a.observer, market: a.market.address });
+        return this.tx(a, "observe", { observer: a.observer, market: a.market.address });
       case "settle":
-        return this.tx("settle", { settler: a.settler, market: a.market.address });
+        return this.tx(a, "settle", { settler: a.settler, market: a.market.address });
       case "redeem":
-        return this.tx("redeem", { owner: a.owner, market: a.market.address });
+        return this.tx(a, "redeem", { owner: a.owner, market: a.market.address });
       case "create": {
         const r = a.spec.rule;
         const rule =
@@ -303,7 +307,7 @@ export class GatewaySource implements DataSource {
                     observe_after: r.observeAfter,
                   };
         const p = a.params;
-        return this.tx("create-market", {
+        return this.tx(a, "create-market", {
           creator: a.creator,
           rule,
           close_ts: a.spec.closeTs,
