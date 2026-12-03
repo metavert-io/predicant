@@ -185,6 +185,29 @@ export function parsePriceUpdate(data: Uint8Array): { feedId: string; price: big
   return { feedId, price, conf, expo, publishTime, prevPublishTime };
 }
 
+/**
+ * The base64 data of every event Predicant itself logged, in order. Only
+ * "Program data" lines written while Predicant is the program executing count
+ * (tracked through the invoke/success/failed frames, as events.rs does), so
+ * another program in the same transaction can't forge Predicant events.
+ */
+export function predicantEventData(logs: string[]): string[] {
+  const me = PROGRAM_ID.toBase58();
+  const stack: string[] = [];
+  const out: string[] = [];
+  for (const l of logs) {
+    // Frame lines name a program id; "Program log: ..." text a program prints can't start with one.
+    const m = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) (invoke|success|failed)/.exec(l);
+    if (m) {
+      if (m[2] === "invoke") stack.push(m[1]);
+      else stack.pop();
+      continue;
+    }
+    if (l.startsWith("Program data: ") && stack[stack.length - 1] === me) out.push(l.slice("Program data: ".length).trim());
+  }
+  return out;
+}
+
 /** A price market's reading times: close, +30 s, +60 s. */
 export { PRICE_SPACING_SECS };
 
@@ -531,10 +554,9 @@ export class ChainSource implements DataSource {
       );
       const points: HistoryPoint[] = [];
       txs.forEach((tx, i) => {
-        for (const line of tx?.meta?.logMessages ?? []) {
-          if (!line.startsWith("Program data: ")) continue;
+        for (const data of predicantEventData(tx?.meta?.logMessages ?? [])) {
           try {
-            const ev = this.program.coder.events.decode(line.slice("Program data: ".length)) as Decoded;
+            const ev = this.program.coder.events.decode(data) as Decoded;
             if (ev && /batchcleared/i.test(ev.name) && ev.data.market.toBase58() === address) {
               points.push({
                 slot: tx!.slot,

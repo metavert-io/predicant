@@ -1,7 +1,7 @@
 import { BN } from "@anchor-lang/core";
 import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
-import { ChainSource, checkTo, parsePriceUpdate } from "./chain";
+import { ChainSource, checkTo, parsePriceUpdate, predicantEventData } from "./chain";
 import { FEEDS, PRICE_UPDATE_V2_DISCRIMINATOR, PROGRAM_ID, TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from "./constants";
 import { hexToBytes } from "./eventspec";
 import { opening, priceYes } from "./lmsr";
@@ -476,5 +476,42 @@ describe("web-proof accounts", () => {
     });
     const src = chain.decodeSource(pda.sourcePda("statsapi.mlb.com"), sd);
     expect(src).toMatchObject({ host: "statsapi.mlb.com", proofs: 4, sightings: { holds: 9, does_not_hold: 2, malformed: 0, fetch_failed: 1 }, disagreements: 1 });
+  });
+});
+
+describe("events read from transaction logs", () => {
+  const me = PROGRAM_ID.toBase58();
+  const other = Keypair.generate().publicKey.toBase58();
+  const token = TOKEN_PROGRAM.toBase58();
+
+  it("keeps only data Predicant logged while it was the program running", () => {
+    const logs = [
+      `Program ${other} invoke [1]`,
+      "Program data: Zm9yZ2Vk",
+      "Program log: invoke",
+      `Program ${other} success`,
+      `Program ${me} invoke [1]`,
+      "Program data: cmVhbA==",
+      `Program ${token} invoke [2]`,
+      "Program data: dG9rZW4=",
+      `Program ${token} success`,
+      "Program data: YWZ0ZXI=",
+      `Program ${me} success`,
+      "Program data: bGF0ZQ==",
+    ];
+    expect(predicantEventData(logs)).toEqual(["cmVhbA==", "YWZ0ZXI="]);
+  });
+
+  it("ignores data from a program that calls Predicant, before and after the call", () => {
+    const logs = [
+      `Program ${other} invoke [1]`,
+      "Program data: YmVmb3Jl",
+      `Program ${me} invoke [2]`,
+      "Program data: aW5uZXI=",
+      `Program ${me} failed: custom program error: 0x1`,
+      "Program data: YWZ0ZXI=",
+      `Program ${other} success`,
+    ];
+    expect(predicantEventData(logs)).toEqual(["aW5uZXI="]);
   });
 });
