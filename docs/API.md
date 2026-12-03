@@ -80,11 +80,20 @@ sources (space-separated).
   "rule_text": "YES if the SOL/USD price is at or above 80.00 at 2026-12-05 21:00:00 UTC, judged by the median of three Pyth readings ...",
   "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\n...",   // exactly what code checks
   "close_ts": 1796000000,
-  "trading_end": 1795999980,   // orders are refused from here: close (or a final-result market's observe_after) − 15 s − one batch
+  "trading_end": 1795999980,   // orders are refused from here: close (or the creator's trading_end_ts, or a final-result market's observe_after, if earlier) − 15 s − one batch
+  "stake_cap": null,           // web markets: {multiple: 20, quorum_stake_lamports, cap, text}: the most the market may hold (collateral units at $1 each), 20× its cheapest quorum's stake when it opened; max_vault is at most this
+  "trading_end_ts": null,      // the creator's own end of trading before close (unix seconds), or null: trading runs to close
+  "schedule_text": null,       // with trading_end_ts: "Trading stops at …, before the result is read at … (orders close a few seconds earlier)." 
   "created_ts": 1795990000,
   "status": "trading" | "observed" | "settled",
   "outcome": "none" | "yes" | "no" | "invalid",
   "price_yes": 0.62,
+  "invalid": {                 // what INVALID pays
+    "terms": "closing_average" | "half",   // half: opened before the closing-price rule, or a retired question
+    "price_avg": 0.6031, "price_avg_ts": 1795990000,   // YES price averaged up to the end of trading (τ = 1 h), so far
+    "yes_pays": null, "no_pays": null,     // fixed once settled INVALID (0.5 under "half")
+    "text": "If it settles INVALID, nobody wins: each YES token redeems for …"
+  },
   "b": 100000000, "subsidy": 69314721, "initial_price_bps": 5000,
   "fee_bps": 100, "batch_slots": 5, "challenge_slots": 600, "keeper_bounty": 2000000,
   "volume": 123000000, "trades": 14,
@@ -289,11 +298,11 @@ answer 422 with each witness's reading.
 
 | Path | Body | Extra |
 |---|---|---|
-| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee }, collateral_mint? }`. Kinds: `pyth_price` and `web_proof` (`token_balance` and `token_supply` are retired). `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs?, mode?: "final_result" \| "before_deadline", observe_after? }` with `check` in the shape `rule.check` has in a MarketView: `text_contains` needs a `marker` (text that must be on the page for a reading to count), and a `json` check needs a `guard` (the page saying the result is final) when `mode` is `final_result`, whose `observe_after` defaults to `close_ts` (trading stops before it); `challenge_slots` defaults to 600 (the program's minimum) for them, and `order_fee` must be at least 0.01 of the collateral. `pyth_price` rules take `{ feed: "SOL/USD" \| "BTC/USD" (or feed_id), mint?, test, witnesses: ["0x…"], threshold?, max_conf_bps?, max_delay_secs? }`: `mint` defaults to the feed's token (wrapped SOL, cbBTC); `test` is `{type: "level", cmp, level}`, `{type: "move", bps}` or `{type: "range", low, high}` with prices as decimal text in the feed's units ("180.25"); `threshold` defaults to the one tolerating the most faulty witnesses (n ≥ 3f + 1, f = n − k, k ≤ 4); on devnet only SOL/USD and BTC/USD have fresh Pyth accounts. `tags?`: 1–3 tags, checked like `tag-market` and added as a `tag_market` instruction in the create transaction (or in its own transaction right after it when both don't fit) | `market, event_id, title, warnings` (what an interface would warn about this market); price markets also `next` (the three remaining steps); with `tags`: `tags` (normalized), or `tags: []` and `tags_skipped` (why) when the deployed program doesn't take tags yet, so the market is still created |
+| POST `/v1/tx/create-market` | `{ creator, rule: {kind, ...}, close_ts, trading_end_ts?, params: { b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee }, collateral_mint? }`. `trading_end_ts` (unix seconds, after now and at or before `close_ts`) stops trading before close, added as a `set_trading_end` instruction in the create transaction; the reading and settlement stay at close. Kinds: `pyth_price` and `web_proof` (`token_balance` is retired for good, `token_supply` for now). `web_proof` rules take `{ url, check, witnesses: ["0x…"], threshold, max_age_secs?, grace_secs?, mode?: "final_result" \| "before_deadline", observe_after? }` with `check` in the shape `rule.check` has in a MarketView: `text_contains` needs a `marker` (text that must be on the page for a reading to count), and a `json` check needs a `guard` (the page saying the result is final) when `mode` is `final_result`, whose `observe_after` defaults to `close_ts` (trading stops before it); `challenge_slots` defaults to 600 (the program's minimum) for them, and `order_fee` must be at least 0.01 of the collateral. `pyth_price` rules take `{ feed: "SOL/USD" \| "BTC/USD" (or feed_id), mint?, test, witnesses: ["0x…"], threshold?, max_conf_bps?, max_delay_secs? }`: `mint` defaults to the feed's token (wrapped SOL, cbBTC); `test` is `{type: "level", cmp, level}`, `{type: "move", bps}` or `{type: "range", low, high}` with prices as decimal text in the feed's units ("180.25"); `threshold` defaults to the one tolerating the most faulty witnesses (n ≥ 3f + 1, f = n − k, k ≤ 4); on devnet only SOL/USD and BTC/USD have fresh Pyth accounts. `tags?`: 1–3 tags, checked like `tag-market` and added as a `tag_market` instruction in the create transaction (or in its own transaction right after it when both don't fit) | `market, event_id, title, warnings` (what an interface would warn about this market); price markets also `next` (the three remaining steps); with `tags`: `tags` (normalized), or `tags: []` and `tags_skipped` (why) when the deployed program doesn't take tags yet, so the market is still created |
 | POST `/v1/tx/tag-market` | `{ creator, market, tags: ["NBA", "playoffs"], payer? }`: the market's creator tags it once. Tags are lowercased; each is 1–24 letters, digits and hyphens, with no hyphen at either end and no two in a row; 1–3 distinct tags. The creator signs, and so does `payer` (default: the creator), who pays the tags account's rent. 400 if the market is already tagged or the deployed program doesn't take tags | `market, tags, tags_account` |
 | POST `/v1/tx/check-volume` | `{ submitter, market }` (an unopened price market; the creator signs) | `readings` (each witness's answer), `source` |
 | POST `/v1/tx/open-price` | `{ submitter, market, price_update? }` (the creator signs; default: the feed's sponsored Pyth account) | `readings, price_update, pyth_price, pyth_price_display, pyth_publish_time` |
-| POST `/v1/tx/open` | `{ submitter, market }` (the market's creator; any created market that isn't open) | `market` |
+| POST `/v1/tx/open` | `{ submitter, market }` (the market's creator; any created market that isn't open). For a web market the transaction also passes Pyth's SOL/USD account and the listed witnesses, which the program uses to cap the market at 20× its cheapest quorum's stake (`stake_cap` in the market view); it fails if that price is more than 10 minutes old when it lands | `market` |
 | POST `/v1/tx/order` | `{ owner, market, side, action, shares? , budget?, limit?, slippage_bps? }`. Every order also pays the market's non-refundable `order_fee`; a `budget` includes it | `batch_id, quote, limit, order_fee, max_spend` |
 | POST `/v1/tx/claim` | `{ payer, market, batch_id, index }` | |
 | POST `/v1/tx/sets` | `{ owner, market, amount, mint: bool }` | |
@@ -341,7 +350,7 @@ A client keeps rows by `trade.id` and replaces a row with each newer message for
 ## Agents
 
 `POST /mcp` is a Model Context Protocol server (streamable HTTP, JSON responses). Tools:
-`find_markets` (filters: status, kind, query, tag), `describe_market`, `quote`, `build_order`, `build_create_market` (optional `tags`), `build_check_volume`,
+`find_markets` (filters: status, kind, query, tag), `describe_market`, `quote`, `build_order`, `build_create_market` (optional `tags`, `trading_end_ts`), `build_check_volume`,
 `build_record_open_price`, `build_open_market`, `build_settle`, `build_tag_market`,
 `witnesses`, `web_sources`, `positions`, `recent_trades`, `live_prices`, `pilot_stats`, `badges`, `build_claim_badge`. Build tools return unsigned transactions; agents sign with their own keys.
 

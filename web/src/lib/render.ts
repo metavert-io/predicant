@@ -6,8 +6,9 @@
 import { config } from "./config";
 import { feedById } from "./constants";
 import { fmtScaled, shortAddr } from "./format";
-import type { CmpName, MarketView, RuleKind, RuleView, SourceView, WebRuleView } from "./types";
-import { bpsPercent, INVALID_GRACE_SECS, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceTestSymbol, priceTestWords, PRICE_SPACING_SECS, pythRule, testOf } from "./price";
+import type { CmpName, MarketView, RuleKind, RuleView, SourceView, StakeCapView, WebRuleView } from "./types";
+import { STAKE_CAP_MULTIPLE } from "./constants";
+import { bpsPercent, durationWords, INVALID_GRACE_SECS, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceTestSymbol, priceTestWords, PRICE_SPACING_SECS, pythRule, testOf } from "./price";
 import { CMP_SYMBOL, CMP_WORDS, checkShort, fmtTimeUtc, hostOf, recognize, ruleSources, sourcesNeeded, webRuleSymbolic, webRuleText, webTitle } from "./webproof";
 
 export { CMP_SYMBOL, CMP_WORDS, fmtTimeUtc };
@@ -71,8 +72,9 @@ export function ruleText(kind: RuleKind, rule: RuleView, closeTs: number): strin
         `first update published at or after close, ${PRICE_SPACING_SECS} seconds after and ${2 * PRICE_SPACING_SECS} seconds after. Each must be ` +
         `verified on-chain by the Pyth receiver program, published no later than ${rule.max_delay_secs} seconds after close, and ` +
         `have a confidence interval no wider than ${bpsPercent(Number(rule.max_conf_bps))}% of the price. Anyone may post a reading; if all three ` +
-        `haven't been posted ${INVALID_GRACE_SECS / 60} minutes after that window, the market settles INVALID and every YES and NO ` +
-        `token redeems for half. Before it opened, ${p.threshold} of its ${(p.witnesses ?? []).length} listed witnesses ` +
+        `haven't been posted ${durationWords(INVALID_GRACE_SECS)} after that window, the market settles INVALID: nobody wins, each YES ` +
+        `token redeems for the market's own YES price averaged over the hours before trading ended, and each NO ` +
+        `token for the rest. Before it opened, ${p.threshold} of its ${(p.witnesses ?? []).length} listed witnesses ` +
         `showed that the token (Solana mint ${p.mint}) traded at least $${MIN_DAILY_VOLUME_USD} in the previous day and that its price ` +
         `agreed with the feed to within ${MAX_PRICE_GAP_BPS / 100}%; the opening price is the verified Pyth reading recorded then.`
       );
@@ -230,4 +232,36 @@ export function sourceLine(m: MarketView): string {
     case "question":
       return "No reading: question markets decided by votes are retired. This one settles INVALID after close, and every token pays half.";
   }
+}
+
+/** render::schedule_text: when trading stops and when the result is read, for a market whose creator stops trading early. */
+export function scheduleText(closeTs: number, tradingEndTs: number | null | undefined): string | null {
+  if (!tradingEndTs || tradingEndTs <= 0 || tradingEndTs >= closeTs) return null;
+  return `Trading stops at ${fmtTimeUtc(tradingEndTs)}, before the result is read at ${fmtTimeUtc(closeTs)} (orders close a few seconds earlier).`;
+}
+
+/** render::fmt_dollars: base units as dollars, rounded down to the cent, a unit taken as $1 ("$5,097.45"). */
+export function fmtDollars(units: number | bigint, decimals: number): string {
+  const cents = (BigInt(units) * 100n) / 10n ** BigInt(decimals);
+  const whole = (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `$${whole}.${(cents % 100n).toString().padStart(2, "0")}`;
+}
+
+function fmtSol(lamports: number): string {
+  return (lamports / 1e9).toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+/** render::stake_cap_text: the most a web market can hold because of its witnesses' stake. */
+export function stakeCapText(cap: number, quorumLamports: number, threshold: number, decimals: number): string {
+  return (
+    `This market can hold at most ${fmtDollars(cap, decimals)}: ${STAKE_CAP_MULTIPLE}× its witnesses' stake (the ${threshold} least-staked who can settle it put up ${fmtSol(quorumLamports)} SOL, valued when it opened). ` +
+    "The stake makes a false result costly for them; it isn't insurance and doesn't repay traders."
+  );
+}
+
+/** view::stake_cap_json from a decoded market. */
+export function stakeCapView(kind: RuleKind | string, rule: unknown, cap: number, quorumLamports: number, decimals: number): StakeCapView | null {
+  if (kind !== "web_proof" || cap <= 0) return null;
+  const threshold = (rule as { threshold?: number }).threshold ?? 0;
+  return { multiple: STAKE_CAP_MULTIPLE, quorum_stake_lamports: quorumLamports, cap, text: stakeCapText(cap, quorumLamports, threshold, decimals) };
 }

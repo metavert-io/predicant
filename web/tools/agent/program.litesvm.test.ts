@@ -140,6 +140,18 @@ describe.skipIf(!ready)("the app's transactions against the program (LiteSVM)", 
       data.copy(padded);
       h.put(pda.witnessPda(w), PROGRAM_ID, padded);
     }
+    // Pyth's SOL/USD at $146.37 ± 0.05, published 5 s ago: opening values the witnesses' stake with it.
+    const sol = FEEDS.find((f) => f.symbol === "SOL/USD")!;
+    const px = Buffer.alloc(134);
+    Buffer.from(PRICE_UPDATE_V2_DISCRIMINATOR).copy(px, 0);
+    px[40] = 1; // Full
+    Buffer.from(hexToBytes(sol.feedIdHex)).copy(px, 41);
+    px.writeBigInt64LE(14_637_000_000n, 73);
+    px.writeBigUInt64LE(5_000_000n, 81);
+    px.writeInt32LE(-8, 89);
+    px.writeBigInt64LE(BigInt(now - 5), 93);
+    px.writeBigInt64LE(BigInt(now - 6), 101);
+    h.put(new PublicKey(sol.account), PYTH_RECEIVER, px);
 
     // A game that starts in an hour: trading closes at the start, readings count from 2.5 hours after it.
     const closeTs = now + 3600;
@@ -172,6 +184,9 @@ describe.skipIf(!ready)("the app's transactions against the program (LiteSVM)", 
     const view = chain.decodeMarket(market, h.data(market)!, 0);
     expect(view).toMatchObject({ witness_fee: 250_000, witness_budget: 1_000_000, clear_reward: 10_000, clear_budget: 1_000_000, order_fee: 10_000 });
     expect(view.rule).toMatchObject({ threshold: 3, fault_tolerance: 1, challenge_threshold: 2, observe_after: closeTs + 9_000 });
+    // Its money is capped at 20× the three least-staked witnesses' 3 SOL at $146.32 (price less confidence): $8,779.20.
+    expect(view.stake_cap).toMatchObject({ multiple: 20, quorum_stake_lamports: 3 * LAMPORTS_PER_SOL, cap: 8_779_200_000 });
+    expect(view.max_vault).toBe(8_779_200_000);
     // Each listed witness now carries the market's obligation.
     const w0 = chain.decodeWitness(pda.witnessPda(witnesses[0]), h.data(pda.witnessPda(witnesses[0]))!);
     expect(w0.obligations_until).toBeGreaterThan(closeTs + d.graceSecs);

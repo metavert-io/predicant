@@ -29,7 +29,13 @@ export const CLOCK_SKEW_SECS = 30;
 /** A price market reads the feed at close, +30 s and +60 s (state::PRICE_SPACING_SECS). */
 export const PRICE_SPACING_SECS = 30;
 /** After the reading window, how long readings may still be posted before INVALID (resolve::INVALID_GRACE_SECS). */
-export const INVALID_GRACE_SECS = 600;
+export const INVALID_GRACE_SECS = 86_400;
+
+/** "24 hours", "90 minutes", "45 seconds" (render::duration_words). */
+export function durationWords(secs: number): string {
+  const [n, unit] = secs % 3600 === 0 ? [secs / 3600, "hour"] : secs % 60 === 0 ? [secs / 60, "minute"] : [secs, "second"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
 
 /** price::PRICE_SOURCES: how many fixed public sources the opening checks may read (any one is enough). */
 export const PRICE_SOURCES = 2;

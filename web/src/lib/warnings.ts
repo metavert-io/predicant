@@ -136,7 +136,7 @@ export function marketWarnings(m: MarketView, ctx: WarningContext = {}): Warning
       add(
         "no_fault_tolerance",
         "serious",
-        `All ${n} listed witnesses have to sign, so there is no room for a faulty one: any single witness can stall the market or void it (every token then pays half).`,
+        `All ${n} listed witnesses have to sign, so there is no room for a faulty one: any single witness can stall the market or void it (INVALID: nobody wins).`,
       );
     }
     if (records) {
@@ -148,7 +148,7 @@ export function marketWarnings(m: MarketView, ctx: WarningContext = {}): Warning
           add(
             "one_controller_can_void",
             "caution",
-            `${biggest} of the ${n} witnesses share one operator or one server. That is enough to void the market (every token then pays half) or stall it, though not to choose the outcome.`,
+            `${biggest} of the ${n} witnesses share one operator or one server. That is enough to void the market (INVALID: nobody wins) or stall it, though not to choose the outcome.`,
           );
         }
       }
@@ -236,7 +236,7 @@ export function marketWarnings(m: MarketView, ctx: WarningContext = {}): Warning
     }
     const grace = Number(r.grace_secs ?? 0);
     if (grace < SHORT_GRACE_SECS) {
-      add("short_grace", "info", `If the page can't be read for ${fmtDuration(grace)} after close, the market settles INVALID and every token pays half.`);
+      add("short_grace", "info", `If the page can't be read for ${fmtDuration(grace)} after close, the market settles INVALID and nobody wins.`);
     }
   } else if (m.rule_kind === "pyth_price") {
     const panel = (r.witnesses as string[] | undefined) ?? [];

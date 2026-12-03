@@ -17,7 +17,7 @@
 <text x="460.8" y="75" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#c9a45a" text-anchor="middle">P(INVALID) = 0.10</text>
 <rect x="494.4" y="92" width="201.6" height="40" fill="#ec8a76" fill-opacity="0.22" stroke="#ec8a76" stroke-width="1.2"/>
 <text x="595.1999999999999" y="117" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#ec8a76" text-anchor="middle">P(NO) = 0.30</text>
-<path d="M 24 142 L 24 150 L 460.8 150 L 460.8 142" fill="none" stroke="#ffffff" stroke-width="1.4"/>
-<text x="242.4" y="172" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="middle">A YES token is worth P(YES) + ½ · P(INVALID) = 0.60 + 0.05 = 0.65</text>
-<text x="360" y="198" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#8f8a84" text-anchor="middle">INVALID pays 0.5 for every YES and every NO token, so a price is a market price, not the probability of YES.</text>
+<path d="M 24 142 L 24 150 L 472.0 150 L 472.0 142" fill="none" stroke="#ffffff" stroke-width="1.4"/>
+<text x="360" y="172" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="middle">A YES token is worth P(YES) + p · P(INVALID), so p = 0.60 ÷ 0.90 ≈ 0.667</text>
+<text x="360" y="198" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#8f8a84" text-anchor="middle">INVALID pays each token about its closing price p, so p is the chance of YES if the market resolves.</text>
 </svg>

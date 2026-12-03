@@ -18,8 +18,10 @@ pub mod crypto;
 pub mod errors;
 pub mod events;
 pub mod instructions;
+pub mod invalid;
 pub mod lmsr;
 pub mod pyth;
+pub mod stake_cap;
 pub mod state;
 pub mod tags;
 pub mod util;
@@ -53,8 +55,17 @@ pub mod predicant {
     }
 
     /// Create the market's token accounts and fund its subsidy and keeper bounty.
+    /// Web-proof markets pass the SOL/USD price account and their listed
+    /// witnesses as remaining accounts: the market's money is capped at 20
+    /// times its cheapest quorum's stake (see `stake_cap`).
     pub fn open_market(ctx: Context<OpenMarket>) -> Result<()> {
         create_market::open_handler(ctx)
+    }
+
+    /// Before opening, the creator may stop trading before close
+    /// (`trading_end_ts`, created < it <= close; 0 = at close).
+    pub fn set_trading_end(ctx: Context<SetTradingEnd>, trading_end_ts: i64) -> Result<()> {
+        create_market::set_trading_end_handler(ctx, trading_end_ts)
     }
 
     /// Add an order to the open batch (or open the next batch).

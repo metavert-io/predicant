@@ -167,6 +167,12 @@ function checkPredicant(a: Action, d: Decoded, signer: string) {
       if (!same) throw new UnexpectedTransaction("different market settings");
       return;
     }
+    case "set_trading_end": {
+      if (a.type !== "create") break;
+      if (d.accounts.get("creator") !== a.creator) throw new UnexpectedTransaction("a market created by someone else");
+      if (Number(big(d.data.trading_end_ts)) !== (a.tradingEndTs ?? 0)) throw new UnexpectedTransaction("a different end of trading");
+      return;
+    }
     case "open_market": {
       if (a.type !== "create" && a.type !== "open") break;
       if (d.accounts.get("creator") !== signer) throw new UnexpectedTransaction("a market opened by someone else");

@@ -353,7 +353,7 @@ describe("web-proof accounts", () => {
     expect(v.rule.challenge_threshold).toBe(2);
     expect(v.rule.fault_tolerance).toBe(1);
     expect(v.rule.observe_after).toBe(1_795_999_000);
-    expect(v.title).toBe(`site.api.espn.com — /header/competitions/0/competitors[/team/abbreviation="BOS"]/winner = true by 2026-11-30 00:53:20 UTC`);
+    expect(v.title).toBe("Will BOS win ESPN NBA game 7?");
     expect(v.rule_symbolic).toContain("witnesses   n = 3, tolerates f = 1 faulty (n >= 3f + 1):");
   });
 

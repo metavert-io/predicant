@@ -5,6 +5,7 @@
  * be clicked through with no network. Everything it shows is labelled as a demo.
  */
 import { sha256 } from "@noble/hashes/sha2";
+import { invalidTerms, redeemable as redeemableAmount } from "./invalid";
 import { PublicKey } from "@solana/web3.js";
 import type { Action } from "./actions";
 import { findMask, PendingOrder, toFloat } from "./clearing";
@@ -159,6 +160,14 @@ export class MockSource implements DataSource {
       status: opts.status ?? "trading",
       outcome: opts.outcome ?? "none",
       price_yes: priceYes(q),
+      invalid: invalidTerms({
+        status: opts.status ?? "trading",
+        outcome: opts.outcome ?? "none",
+        rule_kind: kind,
+        price_avg_ppm: Math.round(priceYes(q) * 1_000_000),
+        price_avg_ts: this.now() - 600,
+        invalid_yes_ppm: Math.round(priceYes(q) * 1_000_000),
+      }),
       q_yes: String(Math.round(q.qYes)),
       q_no: "0",
       b: opts.b,
@@ -419,7 +428,7 @@ export class MockSource implements DataSource {
       "This market asks whether the team with the abbreviation BOS is marked as the winner of ESPN game 401705123 in ESPN's public game summary. " +
         "Trading stops at the scheduled tip-off. It settles YES when 3 of the 4 listed witnesses sign that the summary, fetched after the game is marked completed, shows BOS with winner set to true; " +
         "NO when 3 sign that it shows false. While the game is not marked completed the page does not count either way. If no readable evidence is posted within " +
-        "2 days after close, for example because the page changed shape, the market settles INVALID and every token pays half.",
+        "2 days after close, for example because the page changed shape, the market settles INVALID and nobody wins.",
     );
 
     // 2. An MLB game, 3 of 3 (every witness must sign): evidence posted three minutes ago, challenge window still open.
@@ -495,7 +504,7 @@ export class MockSource implements DataSource {
       w2b.m.view.address,
       "This market asks whether the away team won MLB game 778433, and it reads two sources: MLB's own Stats API and ESPN's game summary. " +
         "It settles YES only when 3 of the 4 listed witnesses sign that each source, once it marks the game final, shows the away team as the winner. " +
-        "If 2 witnesses see the opposite on either source around the claim, or if ESPN never shows the result within 2 days after close, it settles INVALID and every token pays half.",
+        "If 2 witnesses see the opposite on either source around the claim, or if ESPN never shows the result within 2 days after close, it settles INVALID and nobody wins.",
     );
 
     // 3. A NOAA station reading before a deadline, 3 of 4: claimed YES, then 2 (f + 1) witnesses
@@ -769,7 +778,7 @@ export class MockSource implements DataSource {
         }
       }
       // Bots trade on the open SOL and fundraising markets now and then.
-      if (m.view.status === "trading" && m.view.close_ts > this.now() && !m.view.open_batch && this.rand() < 0.035 && m.view.rule_kind !== "token_supply") {
+      if (m.view.status === "trading" && marketTradingEnd(m.view) > this.now() && !m.view.open_batch && this.rand() < 0.035 && m.view.rule_kind !== "token_supply") {
         const side = this.rand() < m.view.price_yes ? "yes" : "no";
         const shares = Math.round(10 + this.rand() * 80) * U;
         const p = side === "yes" ? m.view.price_yes : 1 - m.view.price_yes;
@@ -860,7 +869,7 @@ export class MockSource implements DataSource {
         const h = this.balances.get(m.view.address);
         if (h && (h.yes || h.no)) {
           const v = m.view;
-          const redeemable = v.status !== "settled" ? 0 : v.outcome === "yes" ? h.yes : v.outcome === "no" ? h.no : Math.floor((h.yes + h.no) / 2);
+          const redeemable = redeemableAmount(v, h.yes, h.no);
           positions.push({ market: v.address, title: v.title, yes: h.yes, no: h.no, status: v.status, outcome: v.outcome, redeemable });
         }
       }
@@ -983,7 +992,7 @@ export class MockSource implements DataSource {
       }
       case "redeem": {
         const h = this.balances.get(v.address) ?? { yes: 0, no: 0 };
-        const paid = v.outcome === "yes" ? h.yes : v.outcome === "no" ? h.no : Math.floor((h.yes + h.no) / 2);
+        const paid = redeemableAmount(v, h.yes, h.no);
         this.usdc += paid;
         this.balances.set(v.address, { yes: 0, no: 0 });
         return { extra: { paid } };
@@ -996,6 +1005,17 @@ export class MockSource implements DataSource {
         } else if (v.rule_kind === "web_proof" || v.rule_kind === "question") v.outcome = "invalid";
         else if (!v.observation) v.outcome = "invalid";
         v.status = "settled";
+        if (v.outcome === "invalid") {
+          const avg = v.invalid?.price_avg;
+          v.invalid = invalidTerms({
+            status: v.status,
+            outcome: v.outcome,
+            rule_kind: v.rule_kind,
+            price_avg_ppm: Math.round((avg ?? 0.5) * 1_000_000),
+            price_avg_ts: avg == null ? 0 : v.invalid?.price_avg_ts ?? 0,
+            invalid_yes_ppm: Math.round((avg ?? 0.5) * 1_000_000),
+          });
+        }
         this.emit({ type: "settled", market: v.address, slot });
         return {};
       }

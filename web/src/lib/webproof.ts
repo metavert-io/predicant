@@ -205,6 +205,9 @@ export function webTitle(r: WebRuleFields, closeTs: number): string {
   const when = fmtTimeUtc(closeTs);
   const s = sources[0];
   if (!s) return `Web market by ${when}`;
+  // render::title: a source built exactly from a template gets its plain question.
+  const known = sources.length === 1 ? recognize({ url: s.url, check: s.check, mode: r.mode }) : null;
+  if (known) return known.headline(when);
   if (sources.length > 1) return `${hostOf(s.url)} — ${checkShort(s.check)} by ${when} (and ${sources.length - 1} more source${sources.length > 2 ? "s" : ""})`;
   return `${hostOf(s.url)} — ${checkShort(s.check)} by ${when}`;
 }
@@ -266,7 +269,8 @@ export function webRuleText(r: WebRuleFields, closeTs: number): string {
   return (
     `${evidence} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} ${challengeRule} ` +
     `If no readable evidence arrives in time (for example the site was down), the market ` +
-    `settles INVALID too, and every token redeems for half. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: ${list}.`
+    `settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours ` +
+    `before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: ${list}.`
   );
 }
 

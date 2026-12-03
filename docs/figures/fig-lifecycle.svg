@@ -39,6 +39,6 @@
 <text x="446.72" y="387" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#8f8a84" text-anchor="start">by the rule, from the evidence alone</text>
 <circle cx="50" cy="432" r="8" fill="#181512" stroke="#cdc9c4" stroke-width="2"/>
 <text x="74" y="437" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="start">Redeem</text>
-<text x="250" y="437" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">Winning shares pay 1; after INVALID every share pays 0.5.</text>
+<text x="250" y="437" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#cdc9c4" text-anchor="start">Winning shares pay 1; after INVALID each pays its closing price.</text>
 <text x="250" y="468" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#8f8a84" text-anchor="start" font-style="italic">Dashed: only some markets have this step.</text>
 </svg>

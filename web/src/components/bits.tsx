@@ -1,12 +1,14 @@
 import { ArrowSquareOut, Info } from "@phosphor-icons/react";
 import { ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { explorerUrl } from "../lib/config";
+import { marketTradingEnd } from "../lib/constants";
 import { useSlot } from "../lib/data";
 import { duration, relative, shortAddr, slotsToSeconds } from "../lib/format";
 import type { HistoryPoint, MarketView } from "../lib/types";
 
 export function StatusBadge({ m }: { m: MarketView }) {
-  const closed = m.close_ts <= Date.now() / 1000;
+  // Orders have stopped: at close, or earlier when the creator set an end of trading.
+  const closed = marketTradingEnd(m) <= Date.now() / 1000;
   const [text, color] =
     m.status === "settled"
       ? [m.outcome === "invalid" ? "Settled: invalid" : `Settled: ${m.outcome.toUpperCase()}`, m.outcome === "yes" ? "var(--yes)" : m.outcome === "no" ? "var(--no)" : "var(--p-accent)"]
@@ -87,12 +89,15 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
 
 export function closesLine(m: MarketView): string {
   const now = Date.now() / 1000;
+  // A market whose creator stops trading early says so until then.
+  if (m.trading_end_ts && m.trading_end_ts < m.close_ts && m.trading_end_ts > now) return `Trading stops ${relative(m.trading_end_ts, now)}`;
   return m.close_ts > now ? `Closes ${relative(m.close_ts, now)}` : `Closed ${relative(m.close_ts, now)}`;
 }
 
 /**
  * The YES market price over time (one point per cleared batch). It is a
- * price, not a probability: INVALID pays 0.50 per token. A single series, so
+ * price, not a probability (INVALID pays tokens their averaged closing price,
+ * or 0.50 in markets opened before that rule). A single series, so
  * no legend; the last value is labelled at the end of the line.
  */
 export function PriceChart({ points, current, height = 220 }: { points: HistoryPoint[]; current: number; height?: number }) {

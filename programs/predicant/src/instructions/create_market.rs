@@ -110,7 +110,7 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
         PredicantError::BadBatchLength
     );
     require!(params.challenge_slots <= MAX_CHALLENGE_SLOTS, PredicantError::BadRule);
-    require!(trading_end(spec.close_ts, &spec.rule, params.batch_slots) >= now + MIN_TRADING_SECS, PredicantError::BadCloseTime);
+    require!(trading_end(spec.close_ts, 0, &spec.rule, params.batch_slots) >= now + MIN_TRADING_SECS, PredicantError::BadCloseTime);
     require!(params.clear_reward <= params.clear_reserve, PredicantError::BadRule);
     // Otherwise a keeper could place one tiny order per batch, clear it and
     // drain the reserve.
@@ -142,9 +142,11 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
             let f = n - *threshold as usize;
             require!(n >= 3 * f + 1, PredicantError::BadRule);
         }
-        // A balance or supply can be staged around the observation inside one
-        // bundle (move in, observe, move out); retired until a manipulation-
-        // resistant reading (e.g. a checkpoint) exists.
+        // A balance can be staged around the observation inside one bundle
+        // (anyone can move tokens in, observe, move them out): retired for
+        // good. A supply can be staged the same way by whoever controls the
+        // mint: retired until a manipulation-resistant reading exists.
+        // Existing markets of both kinds still observe and settle.
         Rule::TokenSupply { .. } | Rule::TokenBalance { .. } => return err!(PredicantError::TokenStateRetired),
         Rule::Question { .. } => return err!(PredicantError::QuestionsRetired),
         Rule::WebProof { sources, sources_needed, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after } => {
@@ -394,6 +396,37 @@ pub fn open_handler(ctx: Context<OpenMarket>) -> Result<()> {
     require!(ctx.accounts.market.status == status::TRADING && now < ctx.accounts.market.trading_end(), PredicantError::TradingClosed);
     crate::instructions::price::require_qualified(&ctx.accounts.market, now)?;
     let decimals = ctx.accounts.collateral_mint.decimals;
+    // A web-proof market's money is capped at 20× the stake of its cheapest
+    // quorum (stake_cap): an honesty device, not insurance. Remaining
+    // accounts: the SOL/USD PriceUpdateV2, then each listed witness in order.
+    // Their stake can't leave before the market's obligations end: create
+    // set each witness's obligations_until past close, grace and the
+    // challenge window, and withdraw_stake waits for it.
+    if let Rule::WebProof { witnesses, threshold, .. } = &ctx.accounts.market.rule {
+        let ra = ctx.remaining_accounts;
+        require!(ra.len() == 1 + witnesses.len(), PredicantError::StakeAccountsMissing);
+        let price = crate::stake_cap::sol_usd_floor_e8(&crate::pyth::read_price_update(&ra[0])?, now)?;
+        let mut stakes = Vec::with_capacity(witnesses.len());
+        for (address, info) in witnesses.iter().zip(ra[1..].iter()) {
+            let (want, _) = Pubkey::find_program_address(&[Witness::SEED, address.as_ref()], ctx.program_id);
+            require_keys_eq!(info.key(), want, PredicantError::StakeAccountsMissing);
+            require_keys_eq!(*info.owner, *ctx.program_id, PredicantError::StakeAccountsMissing);
+            let w = Witness::try_deserialize(&mut &info.try_borrow_data()?[..])?;
+            if w.can_attest() {
+                stakes.push(w.stake);
+            }
+        }
+        let quorum = crate::stake_cap::quorum_stake(&stakes, *threshold).ok_or(PredicantError::StakeQuorumMissing)?;
+        let cap = crate::stake_cap::cap(quorum, price, decimals);
+        // The vault starts with the subsidy: a cap at or below it leaves no
+        // room for a single order, so such a market doesn't open.
+        require!(cap > ctx.accounts.market.subsidy, PredicantError::StakeTooSmall);
+        let m = &mut ctx.accounts.market;
+        m.quorum_stake = quorum;
+        m.stake_cap = cap;
+        // Clamped, not refused: unlimited (u64::MAX) or above the cap becomes the cap.
+        m.max_vault = m.max_vault.min(cap);
+    }
     let subsidy = ctx.accounts.market.subsidy;
     let m0 = &ctx.accounts.market;
     let bounty = m0
@@ -426,6 +459,9 @@ pub fn open_handler(ctx: Context<OpenMarket>) -> Result<()> {
     m.escrow_reserved = bounty;
     m.vault_tracked = subsidy;
     m.opened = true;
+    // The INVALID price starts at the opening price (see `invalid`).
+    m.price_avg_ppm = crate::invalid::spot_ppm(&m.lmsr());
+    m.price_avg_ts = now;
     Ok(())
 }
 
@@ -465,5 +501,35 @@ fn validate_source(url: &str, check: &WebCheck, mode: WebMode) -> Result<()> {
                 }
             }
         }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- set_trading_end
+
+#[derive(Accounts)]
+pub struct SetTradingEnd<'info> {
+    pub creator: Signer<'info>,
+    #[account(mut, has_one = creator)]
+    pub market: Box<Account<'info, Market>>,
+}
+
+/// Before the market opens, its creator may stop trading before close (a
+/// game's start, a while before a price reading): `trading_end_ts` with
+/// created < trading_end_ts <= close, or 0 for "at close". Fixed once the
+/// market opens, so it can never change after anyone has traded. Only trading
+/// moves; readings, evidence, grace and settlement stay keyed on close.
+pub fn set_trading_end_handler(ctx: Context<SetTradingEnd>, trading_end_ts: i64) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let m = &mut ctx.accounts.market;
+    require!(!m.opened && m.status == status::TRADING, PredicantError::WrongPhase);
+    require!(
+        trading_end_ts == 0 || (trading_end_ts > m.created_ts && trading_end_ts <= m.close_ts),
+        PredicantError::BadCloseTime
+    );
+    require!(
+        trading_end(m.close_ts, trading_end_ts, &m.rule, m.batch_slots) >= now + MIN_TRADING_SECS,
+        PredicantError::BadCloseTime
+    );
+    m.trading_end_ts = trading_end_ts;
     Ok(())
 }

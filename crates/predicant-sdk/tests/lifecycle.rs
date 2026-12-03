@@ -176,7 +176,7 @@ fn price_market_full_lifecycle() {
 }
 
 #[test]
-fn no_reading_in_time_settles_invalid_and_pays_half() {
+fn no_reading_in_time_settles_invalid_at_the_averaged_price() {
     let mut h = H::new();
     let creator = h.user(1_000 * USDC);
     let alice = h.user(100 * USDC);
@@ -191,12 +191,169 @@ fn no_reading_in_time_settles_invalid_and_pays_half() {
     // Past the reading window but inside the grace period: still too early for INVALID.
     h.set_time(close + 121);
     h.fails_with(&[ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[], "NothingToSettle");
-    h.set_time(close + 120 + 601);
+    let m = h.market(&k.market);
+    let spot = predicant::invalid::spot_ppm(&m.lmsr());
+    let expected = predicant::invalid::advance(m.price_avg_ppm, spot, m.trading_end() - m.price_avg_ts);
+    h.set_time(close + 120 + predicant::instructions::resolve::INVALID_GRACE_SECS + 1);
     h.ok(&[ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
-    assert_eq!(h.market(&k.market).outcome, outcome::INVALID);
+    let m = h.market(&k.market);
+    assert_eq!(m.outcome, outcome::INVALID);
+    // The price held at about 0.52 for ten minutes after half all along: the
+    // average moved a little above half.
+    assert_eq!(m.invalid_yes_ppm(), expected);
+    assert!(expected > 500_000 && expected < 510_000, "{expected}");
     let a0 = h.usdc_of(&alice.pubkey());
     h.ok(&[ix::redeem(&k, &alice.pubkey(), 10 * USDC, 0)], &alice, &[]);
-    assert_eq!(h.usdc_of(&alice.pubkey()) - a0, 5 * USDC);
+    assert_eq!(h.usdc_of(&alice.pubkey()) - a0, predicant::invalid::payout(10 * USDC, 0, expected));
+}
+
+/// Settle a price market INVALID for lack of readings and return its keys.
+fn trade_then_void(h: &mut H, legacy: bool) -> (MarketKeys, Keypair, Keypair, Keypair) {
+    let creator = h.user(1_000 * USDC);
+    let alice = h.user(200 * USDC);
+    let bob = h.user(100 * USDC);
+    let keeper = h.user(0);
+    let close = NOW + 24 * 3_600;
+    let k = create(h, &creator, &price_spec(close, 90), &params());
+    if legacy {
+        // A market opened before the average existed reads it as zero.
+        let mut acct = h.svm.get_account(&k.market).unwrap();
+        let mut m = h.market(&k.market);
+        m.price_avg_ppm = 0;
+        m.price_avg_ts = 0;
+        let mut data = Vec::new();
+        anchor_lang::AccountSerialize::try_serialize(&m, &mut data).unwrap();
+        acct.data[..data.len()].copy_from_slice(&data);
+        h.svm.set_account(k.market, acct).unwrap();
+    }
+    // An hour in, the market moves to about 77% YES and stays there.
+    h.set_time(NOW + 3_600);
+    h.ok(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, 140 * USDC, 120 * USDC)], &alice, &[]);
+    h.ok(&[ix::place_order(&k, &bob.pubkey(), 0, side::NO, true, 20 * USDC, 15 * USDC)], &bob, &[]);
+    h.warp(5);
+    assert!(clear_and_claim(h, &k, &keeper, 0).is_empty());
+    h.set_time(close + 120 + predicant::instructions::resolve::INVALID_GRACE_SECS + 1);
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
+    assert_eq!(h.market(&k.market).outcome, outcome::INVALID);
+    (k, creator, alice, bob)
+}
+
+#[test]
+fn invalid_pays_what_the_market_said_tokens_were_worth() {
+    let mut h = H::new();
+    let (k, creator, alice, bob) = trade_then_void(&mut h, false);
+    let m = h.market(&k.market);
+    let spot = predicant::invalid::spot_ppm(&m.lmsr());
+    let p = m.invalid_yes_ppm();
+    assert!(spot > 760_000 && spot < 780_000, "spot {spot}");
+    // Half for an hour, then the spot for 23 hours: the spot dominates.
+    let expected = predicant::invalid::advance(500_000, spot, m.trading_end() - (NOW + 3_600));
+    assert_eq!(p, expected);
+    assert!(p > 740_000 && p < spot, "{p}");
+    let (ay, bn) = (h.token_balance(&pda::outcome_ata(&alice.pubkey(), &k.yes_mint)), h.token_balance(&pda::outcome_ata(&bob.pubkey(), &k.no_mint)));
+    assert_eq!((ay, bn), (140 * USDC, 20 * USDC));
+    let (a0, b0) = (h.usdc_of(&alice.pubkey()), h.usdc_of(&bob.pubkey()));
+    h.ok(&[ix::redeem(&k, &alice.pubkey(), ay, 0)], &alice, &[]);
+    h.ok(&[ix::redeem(&k, &bob.pubkey(), 0, bn)], &bob, &[]);
+    let (a_paid, b_paid) = (h.usdc_of(&alice.pubkey()) - a0, h.usdc_of(&bob.pubkey()) - b0);
+    assert_eq!(a_paid, ay * p as u64 / 1_000_000);
+    assert_eq!(b_paid, bn * (1_000_000 - p as u64) / 1_000_000);
+    assert!(a_paid > 100 * USDC && b_paid < 6 * USDC, "YES ~0.75, NO ~0.25: {a_paid} {b_paid}");
+    // The creator takes the rest, and the vault is never short.
+    let c0 = h.usdc_of(&creator.pubkey());
+    h.ok(&[ix::creator_withdraw(&k)], &creator, &[]);
+    assert!(h.usdc_of(&creator.pubkey()) > c0);
+    assert_eq!(h.supply(&k.yes_mint) + h.supply(&k.no_mint), 0);
+    assert!(h.token_balance(&pda::vault(&k.market)) <= 1, "at most rounding dust left");
+}
+
+#[test]
+fn markets_opened_before_the_average_still_pay_half() {
+    let mut h = H::new();
+    let (k, creator, alice, bob) = trade_then_void(&mut h, true);
+    let m = h.market(&k.market);
+    assert_eq!((m.price_avg_ts, m.invalid_yes_ppm()), (0, predicant::invalid::HALF_PPM));
+    let a0 = h.usdc_of(&alice.pubkey());
+    h.ok(&[ix::redeem(&k, &alice.pubkey(), 140 * USDC, 0)], &alice, &[]);
+    assert_eq!(h.usdc_of(&alice.pubkey()) - a0, 70 * USDC);
+    let b0 = h.usdc_of(&bob.pubkey());
+    h.ok(&[ix::redeem(&k, &bob.pubkey(), 0, 20 * USDC)], &bob, &[]);
+    assert_eq!(h.usdc_of(&bob.pubkey()) - b0, 10 * USDC);
+    h.ok(&[ix::creator_withdraw(&k)], &creator, &[]);
+    assert_eq!(h.token_balance(&pda::vault(&k.market)), 0);
+}
+
+#[test]
+fn trading_stops_at_the_creators_trading_end() {
+    use predicant::state::{batch_secs_bound, PRE_CLOSE_HALT_SECS};
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let alice = h.user(100 * USDC);
+    let keeper = h.user(0);
+    let close = NOW + 7_200;
+    let te = NOW + 3_600;
+    let k = h.open_market_with(&creator, &price_spec(close, 90), &params(), 72 * 100_000_000, Some(te));
+    let m = h.market(&k.market);
+    assert_eq!(m.trading_end_ts, te);
+    let end = m.trading_end();
+    assert_eq!(end, te - PRE_CLOSE_HALT_SECS - batch_secs_bound(params().batch_slots));
+    // Just before the end of trading an order goes in and clears.
+    h.set_time(end - 1);
+    h.ok(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, 10 * USDC, 10 * USDC)], &alice, &[]);
+    h.warp(5);
+    h.set_time(end + 30);
+    assert!(clear_and_claim(&mut h, &k, &keeper, 0).is_empty(), "a batch collected before the end clears normally");
+    assert_eq!(h.token_balance(&pda::outcome_ata(&alice.pubkey(), &k.yes_mint)), 10 * USDC);
+    // From the end of trading on, orders are refused, though close is an hour away.
+    h.set_time(end);
+    h.fails_with(&[ix::place_order(&k, &alice.pubkey(), 1, side::YES, true, USDC, USDC)], &alice, &[], "TradingClosed");
+    h.set_time(close - 600);
+    h.fails_with(&[ix::place_order(&k, &alice.pubkey(), 1, side::NO, true, USDC, USDC)], &alice, &[], "TradingClosed");
+    // The reading is still at close: no reading in time settles INVALID only
+    // after close's window and grace, and the INVALID average stopped at the
+    // end of trading.
+    h.set_time(close + 120 + predicant::instructions::resolve::INVALID_GRACE_SECS + 1);
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
+    let m = h.market(&k.market);
+    assert_eq!(m.outcome, outcome::INVALID);
+    assert_eq!(m.price_avg_ts, end);
+}
+
+#[test]
+fn the_trading_end_is_the_creators_and_fixed_at_opening() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let other = h.user(0);
+    let close = NOW + 7_200;
+    let usdc = h.usdc;
+    let (market, ixs) = ix::create_and_open(&creator.pubkey(), &price_spec(close, 90), &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.ok(&ixs[..1], &creator, &[]);
+    // Not after close, not before creation or so soon trading can't happen, not by anyone else.
+    h.fails_with(&[ix::set_trading_end(&creator.pubkey(), &market, close + 1)], &creator, &[], "BadCloseTime");
+    h.fails_with(&[ix::set_trading_end(&creator.pubkey(), &market, NOW - 10)], &creator, &[], "BadCloseTime");
+    h.fails_with(&[ix::set_trading_end(&creator.pubkey(), &market, NOW + 30)], &creator, &[], "BadCloseTime");
+    h.fails_with(&[ix::set_trading_end(&other.pubkey(), &market, NOW + 3_600)], &other, &[], "ConstraintHasOne");
+    h.ok(&[ix::set_trading_end(&creator.pubkey(), &market, NOW + 3_600)], &creator, &[]);
+    h.ok(&[ix::set_trading_end(&creator.pubkey(), &market, 0)], &creator, &[]);
+    assert_eq!(h.market(&market).trading_end_ts, 0, "0: back to trading until close");
+    // A market without one trades until close, as before.
+    let k = h.open_market(&creator, &price_spec(NOW + 600, 80), &params(), 72 * 100_000_000);
+    let m = h.market(&k.market);
+    assert_eq!((m.trading_end_ts, m.trading_end()), (0, predicant::state::trading_end(m.close_ts, 0, &m.rule, m.batch_slots)));
+    // Once open, it can't change.
+    h.warp(2);
+    h.fails_with(&[ix::set_trading_end(&creator.pubkey(), &k.market, NOW + 300)], &creator, &[], "WrongPhase");
+}
+
+#[test]
+fn price_markets_have_no_stake_cap() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let k = h.open_market(&creator, &price_spec(NOW + 3_600, 90), &params(), 72 * 100_000_000);
+    let m = h.market(&k.market);
+    assert_eq!((m.quorum_stake, m.stake_cap, m.max_vault), (0, 0, u64::MAX));
 }
 
 #[test]
@@ -253,11 +410,34 @@ fn a_missing_reading_settles_invalid_after_the_grace_period() {
     h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &first, 0)], &keeper, &[]);
     let usdc = h.usdc;
     let settle = [ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle_price(&k, &keeper.pubkey(), &keeper.pubkey())];
-    h.set_time(close + 120 + 600);
+    let grace = predicant::instructions::resolve::INVALID_GRACE_SECS;
+    h.set_time(close + 120 + grace);
     h.fails_with(&settle, &keeper, &[], "NothingToSettle");
-    h.set_time(close + 120 + 601);
+    h.set_time(close + 120 + grace + 1);
     h.ok(&settle, &keeper, &[]);
     assert_eq!(h.market(&k.market).outcome, outcome::INVALID);
+}
+
+#[test]
+fn readings_posted_hours_late_after_an_outage_still_settle_the_market() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let keeper = h.user(0);
+    let close = NOW + 600;
+    let k = create(&mut h, &creator, &price_spec(close, 80), &params());
+    // Nobody could post during the window (say the RPC was down); twenty hours later
+    // a keeper posts the three canonical updates published back then.
+    h.set_time(close + 20 * 3600);
+    for i in 0..3u8 {
+        let at = close + i as i64 * predicant_sdk::PRICE_SPACING_SECS;
+        let acct = Keypair::new().pubkey();
+        h.set_pyth(&acct, PriceReading { prev_publish_time: at - 1, ..reading((79 + i as i64) * 100_000_000, at + 1) });
+        h.ok(&[ix::observe_pyth(&k.market, &keeper.pubkey(), &acct, i)], &keeper, &[]);
+    }
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle_price(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
+    // The median (80) is at the line: YES, not INVALID.
+    assert_eq!(h.market(&k.market).outcome, outcome::YES);
 }
 
 #[test]

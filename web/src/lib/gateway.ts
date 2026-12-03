@@ -295,7 +295,9 @@ export class GatewaySource implements DataSource {
             : r.kind === "token_supply"
               ? { kind: r.kind, mint: r.mint, cmp: r.cmp, threshold: str(r.threshold) }
               : r.kind === "token_balance"
-                ? { kind: r.kind, account: r.account, cmp: r.cmp, threshold: str(r.threshold) }
+                ? (() => {
+                    throw new Error("Token balance markets are retired; existing ones still trade and settle.");
+                  })()
                 : {
                     kind: r.kind,
                     // Every source with its own check (api::rule_from_json: sources[] + sources_needed).
@@ -331,6 +333,7 @@ export class GatewaySource implements DataSource {
           },
           collateral_mint: a.collateralMint,
           ...(a.tags?.length ? { tags: a.tags } : {}),
+          ...(a.tradingEndTs ? { trading_end_ts: a.tradingEndTs } : {}),
         });
       }
     }

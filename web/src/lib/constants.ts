@@ -33,11 +33,12 @@ export function batchSecsBound(batchSlots: number): number {
 
 /**
  * state::trading_end: orders stop early enough that the last batch finishes
- * before trading ends, which is close, or for a final-result web market
- * observe_after if earlier.
+ * before trading ends, which is close, the creator's trading_end_ts if set and
+ * earlier, or for a final-result web market observe_after if earlier.
  */
-export function tradingEnd(closeTs: number, batchSlots: number, finalResultObserveAfter?: number): number {
+export function tradingEnd(closeTs: number, batchSlots: number, finalResultObserveAfter?: number, tradingEndTs?: number | null): number {
   let end = closeTs;
+  if (tradingEndTs && tradingEndTs > 0) end = Math.min(end, tradingEndTs);
   if (finalResultObserveAfter && finalResultObserveAfter > 0) end = Math.min(end, finalResultObserveAfter);
   return end - PRE_CLOSE_HALT_SECS - batchSecsBound(batchSlots);
 }
@@ -67,6 +68,12 @@ export interface FeedInfo {
   /** The token's name, for people. */
   token: string;
 }
+
+/** Pyth's sponsored SOL/USD account (same on devnet and mainnet): values a web market's witness stake when it opens. */
+export const SOL_USD_ACCOUNT = "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE";
+
+/** Program: stake_cap::STAKE_CAP_MULTIPLE. A web market holds at most this many times its cheapest quorum's stake. */
+export const STAKE_CAP_MULTIPLE = 20;
 
 /** Same table as crates/predicant-sdk/src/feeds.rs. On devnet Pyth keeps SOL/USD and BTC/USD fresh; ETH/USD's account is stale. */
 export const FEEDS: FeedInfo[] = [
@@ -106,11 +113,12 @@ export function feedById(hex: string): FeedInfo | undefined {
 /** A market's trading end: the view's field, or worked out from the market for views without it. */
 export function marketTradingEnd(m: {
   trading_end?: number;
+  trading_end_ts?: number | null;
   close_ts: number;
   batch_slots: number;
   rule: { kind?: string; mode?: string; observe_after?: number } | unknown;
 }): number {
   if (typeof m.trading_end === "number") return m.trading_end;
   const r = m.rule as { mode?: string; observe_after?: number };
-  return tradingEnd(m.close_ts, m.batch_slots, r?.mode === "final_result" ? r.observe_after : undefined);
+  return tradingEnd(m.close_ts, m.batch_slots, r?.mode === "final_result" ? r.observe_after : undefined, m.trading_end_ts);
 }

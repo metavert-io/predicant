@@ -203,9 +203,10 @@ export function MarketPage() {
           <span className="label">{KIND_LABEL[m.rule_kind]} market</span>
           <StatusBadge m={m} />
           <span className="text-[13px] text-muted">
-            {closesLine(m)} · {utcDate(m.close_ts)}
+            {closesLine(m)} · {utcDate(m.trading_end_ts && m.trading_end_ts < m.close_ts && m.trading_end_ts > Date.now() / 1000 ? m.trading_end_ts : m.close_ts)}
           </span>
         </div>
+        {m.schedule_text && <p className="mt-2 max-w-[70ch] text-[13px] text-muted">{m.schedule_text}</p>}
         <h1 className="mt-3 text-[30px] leading-[1.12] sm:text-[44px]">{headline(m)}</h1>
         <TagChips tags={m.tags} className="mt-4" />
       </header>
@@ -228,7 +229,9 @@ export function MarketPage() {
                   )}
                 </p>
                 <p className="mt-2 max-w-[46ch] text-[13px] leading-snug text-muted">
-                  Pays 1 if YES, 0 if NO, 0.50 if INVALID, so the price reflects P(YES) + ½·P(INVALID).
+                  {m.invalid?.terms === "closing_average"
+                    ? "Pays 1 if YES, 0 if NO. If INVALID, it pays about this price (averaged over the hours before trading ends), so the price reads as the chance of YES."
+                    : "Pays 1 if YES, 0 if NO, 0.50 if INVALID, so the price reflects P(YES) + ½·P(INVALID)."}
                 </p>
               </div>
               <div className="grid min-w-[220px] gap-2">
