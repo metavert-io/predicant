@@ -121,7 +121,9 @@ fn price_vectors(mint: &Pubkey) -> Value {
 }
 const CREATED_TS: i64 = 1_795_000_000;
 
-fn main() {
+mod wire;
+
+fn vectors() -> Value {
     let sol_feed = hex::decode("ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d").unwrap();
     let mut feed_id = [0u8; 32];
     feed_id.copy_from_slice(&sol_feed);
@@ -567,6 +569,27 @@ fn main() {
         "exact": exact,
         "clearings": clearings,
         "price": price_vectors(&wsol),
+        "wire": wire::wire(&specs),
     });
-    println!("{}", serde_json::to_string_pretty(&out).unwrap());
+    out
+}
+
+fn main() {
+    println!("{}", serde_json::to_string_pretty(&vectors()).unwrap());
+}
+
+#[cfg(test)]
+mod tests {
+    /// The committed vectors are what this generator prints now. When the program
+    /// or SDK changes, regenerate: cargo run --release -q > ../../src/lib/rust-vectors.json
+    #[test]
+    fn committed_vectors_are_current() {
+        let want = format!("{}\n", serde_json::to_string_pretty(&super::vectors()).unwrap());
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/lib/rust-vectors.json");
+        let have = std::fs::read_to_string(path).expect("web/src/lib/rust-vectors.json");
+        if have != want {
+            let line = have.lines().zip(want.lines()).position(|(a, b)| a != b).map(|i| i + 1).unwrap_or(have.lines().count().min(want.lines().count()) + 1);
+            panic!("web/src/lib/rust-vectors.json is stale (first difference at line {line}). Regenerate: cd web/tools/rust-vectors && cargo run --release -q > ../../src/lib/rust-vectors.json");
+        }
+    }
 }

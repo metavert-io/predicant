@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc adf1f7465b4610101e3cf48ca0e7f1444a04bfdec8a23033b0da0f4d90f46879 # shrinks to s = State { q_yes: 711460806271, q_no: 785037940963, b: 2166047723 }, fee = 0, specs = [(false, false, 1000000, 0)]
+cc ccb4eaead279e518d63355ea0c28e7f799a39175de6de09a8e3931dd0fc6ff1c # shrinks to b = 617641, bps = 4616, fee = 0, steps = [([(true, true, 640124638, 974409), (true, true, 255785015, 974409), (false, true, 817671903, 5984)], 0, false), ([(false, false, 1000000, 0)], 0, false), ([(false, false, 1000000, 0)], 0, false), ([(false, false, 712567711, 0), (false, false, 6780207, 0), (true, false, 724278143, 0), (true, false, 128731492, 0)], 0, false), ([(false, false, 2101519, 0)], 0, false), ([(true, true, 1292386, 0)], 0, false), ([(false, false, 89890532, 557624)], 0, false), ([(false, false, 7411319, 0)], 0, false), ([(false, false, 1000000, 0)], 0, false), ([(true, true, 4322105, 0)], 0, false), ([(false, false, 1000000, 0)], 0, false), ([(false, false, 1000000, 0), (false, false, 8670811, 0)], 0, false), ([(false, false, 1000000, 0)], 0, false), ([(false, false, 1000000, 0)], 0, false)]

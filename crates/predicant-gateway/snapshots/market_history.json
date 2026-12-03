@@ -1,0 +1,18 @@
+{
+  "slot": 230,
+  "points": [
+    {
+      "slot": 100,
+      "ts": 1799000000,
+      "price_yes": 0.5,
+      "volume": 0
+    },
+    {
+      "slot": 130,
+      "ts": 1799000060,
+      "price_yes": 0.52,
+      "volume": 7600000,
+      "batch_id": 0
+    }
+  ]
+}

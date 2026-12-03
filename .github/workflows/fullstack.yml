@@ -1,0 +1,93 @@
+# Nightly: the whole stack on Surfpool (scripts/fullstack/run.sh): both programs, the CLI, a
+# witness service, the keeper and the gateway, two markets traded and settled, the gateway's
+# answers checked; then the k6 load test (scripts/load/gateway.js) against that local gateway.
+# Nothing here sends a transaction to a public cluster. The witnesses fetch the live SOL
+# price and volume and a fixture from this repository on raw.githubusercontent.com.
+name: Full stack (nightly)
+
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  SOLANA_VERSION: 4.1.2
+  ANCHOR_VERSION: 1.2.2
+  ANCHOR_SHA256: e2c35a973bcfe476f3a89b120e99820f917229faf33d3e71f6625bd94199e741
+  SURFPOOL_VERSION: 1.9.0
+  SURFPOOL_SHA256: 496a87fbeb363ac38508bb7afbf643593a205b8442f8f15dd9bc900a72eb8c76
+  K6_VERSION: 2.4.0
+  K6_SHA256: 5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87
+
+jobs:
+  fullstack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # run.sh pins the web fixture to the commit that last changed it.
+          fetch-depth: 0
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Cache Solana tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.cache/solana
+          key: solana-${{ runner.os }}-${{ env.SOLANA_VERSION }}
+      - name: Install Solana, Anchor, Surfpool and k6 (pinned, checked by SHA-256)
+        run: |
+          if [ ! -x "$HOME/.local/share/solana/install/active_release/bin/solana" ]; then
+            sh -c "$(curl -sSfL "https://release.anza.xyz/v${SOLANA_VERSION}/install")"
+          fi
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.local/bin" && cd "$RUNNER_TEMP"
+          curl -sSfL -o "$HOME/.local/bin/anchor" "https://github.com/solana-foundation/anchor/releases/download/v${ANCHOR_VERSION}/anchor-${ANCHOR_VERSION}-x86_64-unknown-linux-gnu"
+          echo "${ANCHOR_SHA256}  $HOME/.local/bin/anchor" | sha256sum -c -
+          curl -sSfL -o surfpool.tgz "https://github.com/txtx/surfpool/releases/download/v${SURFPOOL_VERSION}/surfpool-linux-x64.tar.gz"
+          echo "${SURFPOOL_SHA256}  surfpool.tgz" | sha256sum -c -
+          tar -xzf surfpool.tgz && install -m 755 "$(find . -maxdepth 2 -name surfpool -type f | head -1)" "$HOME/.local/bin/surfpool"
+          curl -sSfL -o k6.tgz "https://github.com/grafana/k6/releases/download/v${K6_VERSION}/k6-v${K6_VERSION}-linux-amd64.tar.gz"
+          echo "${K6_SHA256}  k6.tgz" | sha256sum -c -
+          tar -xzf k6.tgz && install -m 755 "k6-v${K6_VERSION}-linux-amd64/k6" "$HOME/.local/bin/k6"
+          chmod +x "$HOME/.local/bin/anchor"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: fullstack
+      - name: Build the programs and the binaries
+        run: |
+          anchor build
+          cargo build -p predicant-cli -p predicant-gateway -p predicant-witness
+      - name: Full stack on Surfpool, then the load test
+        env:
+          FULLSTACK_KEEP: "1"
+          TMPDIR: ${{ runner.temp }}
+          LOAD_DURATION: 45s
+          FULLSTACK_AFTER: k6 run --summary-export "${{ runner.temp }}/k6-summary.json" scripts/load/gateway.js
+        run: scripts/fullstack/run.sh
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fullstack-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/predicant-fullstack.*/*.log
+            ${{ runner.temp }}/predicant-fullstack.*/*.json
+            !${{ runner.temp }}/predicant-fullstack.*/creator.json
+            !${{ runner.temp }}/predicant-fullstack.*/keeper.json
+            !${{ runner.temp }}/predicant-fullstack.*/alice.json
+            !${{ runner.temp }}/predicant-fullstack.*/bob.json
+            !${{ runner.temp }}/predicant-fullstack.*/operator.json
+            ${{ runner.temp }}/k6-summary.json
+          if-no-files-found: ignore
+          retention-days: 14

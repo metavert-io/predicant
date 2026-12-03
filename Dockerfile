@@ -4,6 +4,8 @@
 FROM rust:1.99-bookworm AS rust
 WORKDIR /src
 COPY . .
+# The commit being built, shown in /v1/health (deploy: --build-arg PREDICANT_COMMIT=$(git rev-parse HEAD)).
+ARG PREDICANT_COMMIT=""
 RUN cargo build --profile server -p predicant-gateway -p predicant-cli -p predicant-witness
 
 FROM node:22-bookworm-slim AS web

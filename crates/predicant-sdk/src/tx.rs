@@ -140,6 +140,17 @@ async fn blockhash(rpc: &Rpc) -> Result<Hash, RpcError> {
     Ok(h)
 }
 
+/// A send refused for its blockhash (expired, or from an RPC node a few slots behind the one
+/// that gave it) drops the reused one, so the next send fetches a fresh hash instead of
+/// failing the same way until the reuse window ends. Returns whether it did.
+fn forget_blockhash_if_refused(err: &str) -> bool {
+    let refused = err.contains("Blockhash not found") || err.contains("BlockhashNotFound");
+    if refused {
+        *BLOCKHASH.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    refused
+}
+
 /// Sign, send and wait for `confirmed` (and `finalized` when `wait_finalized`).
 pub async fn send(
     rpc: &Rpc,
@@ -153,7 +164,13 @@ pub async fn send(
     signers.extend_from_slice(extra);
     let wire = sign(&msg, &signers).map_err(SendError::Sign)?;
     let start = Instant::now();
-    let signature = rpc.send_transaction(&wire).await?;
+    let signature = match rpc.send_transaction(&wire).await {
+        Ok(s) => s,
+        Err(e) => {
+            forget_blockhash_if_refused(&e.to_string());
+            return Err(e.into());
+        }
+    };
     let mut sent = Sent { signature: signature.clone(), processed_ms: None, confirmed_ms: None, finalized_ms: None };
     let deadline = start + Duration::from_secs(if wait_finalized { 60 } else { 40 });
     let mut resent = 0u32;
@@ -206,4 +223,19 @@ pub fn load_keypair(path: &std::path::Path) -> Result<Keypair, String> {
     let raw = std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let bytes: Vec<u8> = serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?;
     Keypair::try_from(bytes.as_slice()).map_err(|e| format!("keypair {}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod blockhash_tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_blockhash_is_not_reused() {
+        let h = Hash::new_from_array([7; 32]);
+        *BLOCKHASH.lock().unwrap() = Some((Instant::now(), h));
+        assert!(!forget_blockhash_if_refused("RPC error -32002: Transaction simulation failed: insufficient funds"));
+        assert!(BLOCKHASH.lock().unwrap().is_some(), "other failures keep the hash");
+        assert!(forget_blockhash_if_refused("RPC error -32002: Transaction simulation failed: Blockhash not found"));
+        assert!(BLOCKHASH.lock().unwrap().is_none());
+    }
 }

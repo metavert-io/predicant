@@ -1,0 +1,33 @@
+{
+  "slot": 230,
+  "owner": "EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW",
+  "value": 0,
+  "cost": 8359840,
+  "received": 4323270,
+  "pnl": -4036570,
+  "pnl_pct": -0.48285254263239485,
+  "markets": [
+    {
+      "market": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd",
+      "title": "SOL/USD ≥ 180.00 at 2027-01-05 18:13:20 UTC",
+      "status": "trading",
+      "yes": 0,
+      "no": 0,
+      "value": 0,
+      "cost": 5339840,
+      "received": 0,
+      "pnl": -5339840
+    },
+    {
+      "market": "EzDBdLQ7QjUtsjn4HqXCECkuXsYfRA7jfTxq4gH1exmL",
+      "title": "api.example.org — page shows \"Final\" by 2027-01-04 06:13:20 UTC",
+      "status": "settled",
+      "yes": 0,
+      "no": 0,
+      "value": 0,
+      "cost": 3020000,
+      "received": 4323270,
+      "pnl": 1303270
+    }
+  ]
+}

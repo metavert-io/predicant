@@ -2,19 +2,42 @@
 # and web test suites against the build. "rust" and "web" are the required checks.
 # The programs are built with anchor build (the IDL too); the reproducible build that
 # matches the deployed binary is verified-build.yml.
+#
+# Scheduled, and by hand (Run workflow → run: fuzz or mutants), on the program's pure
+# math (programs/predicant/src/lmsr.rs and clearing.rs), instead of the jobs above:
+# - fuzz, nightly: cargo-fuzz on the lmsr and clearing targets (fuzz/). The corpus
+#   carries over through the cache, past crashes (fuzz/regressions) seed every run, and a
+#   crash fails the run and uploads its input.
+# - mutants, weekly: cargo-mutants checks that each mutant of the two files (a flipped
+#   comparison, a function returning a default) fails some test of the predicant or
+#   predicant-sim crates. Report only: missed mutants are listed in the run summary
+#   (some can't be caught: a faster path with the same answer, code only the simulator uses).
 name: Tests
 
 on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "17 6 * * *" # nightly: fuzz
+    - cron: "41 7 * * 0" # weekly: mutants
   workflow_dispatch:
+    inputs:
+      run:
+        description: What to run
+        type: choice
+        options: [tests, fuzz, mutants]
+        default: tests
+      fuzz_seconds:
+        description: Seconds per fuzz target
+        default: "600"
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
+  # Scheduled runs get their own group, so a long mutation run never holds up main's tests.
+  group: tests-${{ github.ref }}-${{ github.event.schedule || inputs.run || 'tests' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -31,6 +54,8 @@ env:
 jobs:
   programs:
     name: programs
+    # rust and web need this job, so they skip with it on scheduled, fuzz and mutants runs.
+    if: github.event_name != 'schedule' && inputs.run != 'fuzz' && inputs.run != 'mutants'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -152,3 +177,91 @@ jobs:
         run: |
           npx vite build
           VITE_MOCK=1 npx vite build --outDir dist-mock
+
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    if: github.event.schedule == '17 6 * * *' || inputs.run == 'fuzz'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [lmsr, clearing]
+    env:
+      SECONDS_PER_TARGET: ${{ inputs.fuzz_seconds || '600' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Nightly toolchain and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install --locked cargo-fuzz --version 0.13.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz
+          shared-key: fuzz
+      - name: Restore the corpus
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: Fuzz ${{ matrix.target }}
+        working-directory: fuzz
+        run: |
+          mkdir -p "corpus/${{ matrix.target }}" "regressions/${{ matrix.target }}"
+          cargo +nightly fuzz run "${{ matrix.target }}" "corpus/${{ matrix.target }}" "regressions/${{ matrix.target }}" -- -max_total_time="$SECONDS_PER_TARGET" -rss_limit_mb=4096
+      - name: Upload the crashing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}-${{ github.run_id }}
+          path: fuzz/artifacts/${{ matrix.target }}
+          retention-days: 30
+
+  mutants:
+    name: mutants (shard ${{ matrix.shard }})
+    if: github.event.schedule == '41 7 * * 0' || inputs.run == 'mutants'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    env:
+      # Light optimization: the property tests run far faster, the build stays quick.
+      CARGO_PROFILE_DEV_OPT_LEVEL: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: mutants
+      - name: Install cargo-mutants
+        run: cargo install --locked cargo-mutants --version 27.1.0
+      - name: Mutate lmsr.rs and clearing.rs (shard ${{ matrix.shard }} of 8)
+        run: |
+          set +e
+          cargo mutants --no-shuffle \
+            -f programs/predicant/src/lmsr.rs -f programs/predicant/src/clearing.rs \
+            --test-package predicant --test-package predicant-sim \
+            --shard ${{ matrix.shard }}/8 --sharding round-robin --timeout 600 -j 2
+          code=$?
+          {
+            echo "### Shard ${{ matrix.shard }}: $(wc -l < mutants.out/caught.txt) caught, $(wc -l < mutants.out/missed.txt) missed, $(wc -l < mutants.out/timeout.txt) timed out, $(wc -l < mutants.out/unviable.txt) unviable"
+            echo '```'
+            cat mutants.out/missed.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # 0: all caught; 2: some missed; 3: some timed out (an endless loop counts as caught).
+          [ "$code" -eq 0 ] || [ "$code" -eq 2 ] || [ "$code" -eq 3 ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: mutants.out
+          retention-days: 30
