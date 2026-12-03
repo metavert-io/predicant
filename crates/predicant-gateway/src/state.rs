@@ -78,6 +78,8 @@ pub struct Cache {
     pub sources: Vec<WebSource>,
     /// SOL/USD from Pyth's sponsored account, for the witness-stake warning.
     pub sol_price: Option<f64>,
+    /// Operators' wallets and their SOL, for the health page (read with the registry).
+    pub wallets: Vec<crate::health::Wallet>,
     pub registry_loaded: bool,
     /// One row per order, placed → filled / refunded (/v1/trades, `trade` on the stream).
     pub trades: crate::trades::TradeBook,

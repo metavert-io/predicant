@@ -103,25 +103,6 @@ const V2_UNKNOWN: u8 = 0;
 const V2_YES: u8 = 1;
 const V2_NO: u8 = 2;
 
-/// Calls made by this process, by method, since the last report. Paid RPC plans
-/// bill per call (and some methods cost more), so each process logs its own
-/// counts every ten minutes: the numbers to check against the provider's bill.
-static USAGE: std::sync::Mutex<Option<(std::time::Instant, std::collections::BTreeMap<String, u64>)>> = std::sync::Mutex::new(None);
-const USAGE_REPORT_EVERY: Duration = Duration::from_secs(600);
-
-fn count_call(method: &str) {
-    let Ok(mut g) = USAGE.lock() else { return };
-    let (since, counts) = g.get_or_insert_with(|| (std::time::Instant::now(), Default::default()));
-    *counts.entry(method.to_string()).or_insert(0) += 1;
-    if since.elapsed() >= USAGE_REPORT_EVERY {
-        let total: u64 = counts.values().sum();
-        let list: Vec<String> = counts.iter().map(|(m, n)| format!("{m} {n}")).collect();
-        eprintln!("rpc calls in the last {} s: {total} ({})", since.elapsed().as_secs(), list.join(", "));
-        *since = std::time::Instant::now();
-        counts.clear();
-    }
-}
-
 impl Rpc {
     pub fn new(url: &str) -> Self {
         Rpc {
@@ -155,7 +136,7 @@ impl Rpc {
     /// Relays a raw JSON-RPC body (for `/api/rpc`) and returns the upstream
     /// status and body unchanged.
     pub async fn forward(&self, body: Vec<u8>) -> Result<(u16, Vec<u8>), RpcError> {
-        count_call("relayed");
+        crate::health::record_call("relayed");
         let resp = self
             .http
             .post(&self.url)
@@ -170,7 +151,7 @@ impl Rpc {
     }
 
     async fn call_once(&self, body: &Value) -> Result<Value, RpcError> {
-        count_call(body.get("method").and_then(|m| m.as_str()).unwrap_or("?"));
+        crate::health::record_call(body.get("method").and_then(|m| m.as_str()).unwrap_or("?"));
         let resp = self
             .http
             .post(&self.url)
@@ -180,6 +161,7 @@ impl Rpc {
             .map_err(|e| RpcError::Transport(e.without_url().to_string()))?;
         let status = resp.status();
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            crate::health::record_limited();
             return Err(RpcError::RateLimited { retry_after: retry_after(resp.headers()) });
         }
         if status.is_server_error() {
@@ -188,6 +170,7 @@ impl Rpc {
         let v: Value = resp.json().await.map_err(|e| RpcError::Transport(format!("{status}: {}", e.without_url())))?;
         if let Some(err) = v.get("error") {
             if err.get("code").and_then(|c| c.as_i64()) == Some(429) {
+                crate::health::record_limited();
                 return Err(RpcError::RateLimited { retry_after: None });
             }
             let logs = err

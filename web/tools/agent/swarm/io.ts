@@ -7,6 +7,7 @@ import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { fetchNullableSwig, Swig } from "@swig-wallet/classic";
 import { ChainSource } from "../../../src/lib/chain";
 import { measureSlotSeconds, swigRefusal } from "../../../src/lib/mandate";
+import { countingFetch } from "./health";
 
 /** Devnet's genesis hash: the swarm refuses to run anywhere else. */
 export const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
@@ -52,7 +53,8 @@ export class RpcIO implements ChainIO {
   readonly chain: ChainSource;
   private slotSecs: { at: number; v: number } | null = null;
   constructor(rpcUrl: string) {
-    this.connection = new Connection(rpcUrl, "confirmed");
+    // Counted for the health page (RPC plans bill per call).
+    this.connection = new Connection(rpcUrl, { commitment: "confirmed", fetch: countingFetch() });
     this.chain = new ChainSource(this.connection);
   }
   genesisHash() {
