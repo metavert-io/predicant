@@ -137,9 +137,20 @@ Every order pays a small non-refundable placement fee (at least 0.01), burned at
 clearing, so filling a batch's 32 places with orders that can never fill isn't
 free. Orders stop at `trading_end` (`state::trading_end`, shown in the API): the
 end of trading minus a 15 s halt and one batch length, assumed at 0.5 s a slot,
-so no batch straddles it. Trading ends at close, or for a `FinalResult` web
-market at `observe_after` if earlier, since from then the result may already be
-published. A batch still collecting when the deciding evidence or reading was
+so no batch straddles it. Trading ends at close, at the creator's `trading_end_ts`
+if set and earlier, or for a `FinalResult` web market at `observe_after` if
+earlier, since from then the result may already be published.
+
+`trading_end_ts` (appended to `Market`; 0 means trading runs to close) is set by
+`set_trading_end(trading_end_ts)`, signed by the creator, after `create_market`
+and before `open_market`: the app, CLI and gateway put it in the create
+transaction. It must be after `created_ts`, at or before `close_ts`, and leave at
+least the minimum trading time; once the market opens it can't change. It moves
+only trading: complete sets, observation, evidence, the grace period and
+settlement are still keyed on `close_ts`. The INVALID price average
+(`Market::update_price_avg`) folds in time only up to the effective end of
+trading, so a market whose trading stopped early is valued at the prices it
+actually traded at. Older markets read the field from their account's slack as 0. A batch still collecting when the deciding evidence or reading was
 fetched is refunded whole, so nobody can trade on a result already seen; for web
 evidence that moment is the (f + 1)-th earliest fetch of the claim's readings
 (`supported_fetch_time`), so one faulty witness can't backdate it. A batch nobody

@@ -58,6 +58,12 @@ pub mod predicant {
         create_market::open_handler(ctx)
     }
 
+    /// Before opening, the creator may stop trading before close
+    /// (`trading_end_ts`, created < it <= close; 0 = at close).
+    pub fn set_trading_end(ctx: Context<SetTradingEnd>, trading_end_ts: i64) -> Result<()> {
+        create_market::set_trading_end_handler(ctx, trading_end_ts)
+    }
+
     /// Add an order to the open batch (or open the next batch).
     pub fn place_order(
         ctx: Context<PlaceOrder>,

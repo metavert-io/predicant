@@ -778,7 +778,7 @@ export class MockSource implements DataSource {
         }
       }
       // Bots trade on the open SOL and fundraising markets now and then.
-      if (m.view.status === "trading" && m.view.close_ts > this.now() && !m.view.open_batch && this.rand() < 0.035 && m.view.rule_kind !== "token_supply") {
+      if (m.view.status === "trading" && marketTradingEnd(m.view) > this.now() && !m.view.open_batch && this.rand() < 0.035 && m.view.rule_kind !== "token_supply") {
         const side = this.rand() < m.view.price_yes ? "yes" : "no";
         const shares = Math.round(10 + this.rand() * 80) * U;
         const p = side === "yes" ? m.view.price_yes : 1 - m.view.price_yes;

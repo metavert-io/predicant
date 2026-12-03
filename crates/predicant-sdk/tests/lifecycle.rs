@@ -285,6 +285,69 @@ fn markets_opened_before_the_average_still_pay_half() {
 }
 
 #[test]
+fn trading_stops_at_the_creators_trading_end() {
+    use predicant::state::{batch_secs_bound, PRE_CLOSE_HALT_SECS};
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let alice = h.user(100 * USDC);
+    let keeper = h.user(0);
+    let close = NOW + 7_200;
+    let te = NOW + 3_600;
+    let k = h.open_market_with(&creator, &price_spec(close, 90), &params(), 72 * 100_000_000, Some(te));
+    let m = h.market(&k.market);
+    assert_eq!(m.trading_end_ts, te);
+    let end = m.trading_end();
+    assert_eq!(end, te - PRE_CLOSE_HALT_SECS - batch_secs_bound(params().batch_slots));
+    // Just before the end of trading an order goes in and clears.
+    h.set_time(end - 1);
+    h.ok(&[ix::place_order(&k, &alice.pubkey(), 0, side::YES, true, 10 * USDC, 10 * USDC)], &alice, &[]);
+    h.warp(5);
+    h.set_time(end + 30);
+    assert!(clear_and_claim(&mut h, &k, &keeper, 0).is_empty(), "a batch collected before the end clears normally");
+    assert_eq!(h.token_balance(&pda::outcome_ata(&alice.pubkey(), &k.yes_mint)), 10 * USDC);
+    // From the end of trading on, orders are refused, though close is an hour away.
+    h.set_time(end);
+    h.fails_with(&[ix::place_order(&k, &alice.pubkey(), 1, side::YES, true, USDC, USDC)], &alice, &[], "TradingClosed");
+    h.set_time(close - 600);
+    h.fails_with(&[ix::place_order(&k, &alice.pubkey(), 1, side::NO, true, USDC, USDC)], &alice, &[], "TradingClosed");
+    // The reading is still at close: no reading in time settles INVALID only
+    // after close's window and grace, and the INVALID average stopped at the
+    // end of trading.
+    h.set_time(close + 120 + 601);
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::settle(&k, &keeper.pubkey(), &keeper.pubkey())], &keeper, &[]);
+    let m = h.market(&k.market);
+    assert_eq!(m.outcome, outcome::INVALID);
+    assert_eq!(m.price_avg_ts, end);
+}
+
+#[test]
+fn the_trading_end_is_the_creators_and_fixed_at_opening() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let other = h.user(0);
+    let close = NOW + 7_200;
+    let usdc = h.usdc;
+    let (market, ixs) = ix::create_and_open(&creator.pubkey(), &price_spec(close, 90), &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    h.ok(&ixs[..1], &creator, &[]);
+    // Not after close, not before creation or so soon trading can't happen, not by anyone else.
+    h.fails_with(&[ix::set_trading_end(&creator.pubkey(), &market, close + 1)], &creator, &[], "BadCloseTime");
+    h.fails_with(&[ix::set_trading_end(&creator.pubkey(), &market, NOW - 10)], &creator, &[], "BadCloseTime");
+    h.fails_with(&[ix::set_trading_end(&creator.pubkey(), &market, NOW + 30)], &creator, &[], "BadCloseTime");
+    h.fails_with(&[ix::set_trading_end(&other.pubkey(), &market, NOW + 3_600)], &other, &[], "ConstraintHasOne");
+    h.ok(&[ix::set_trading_end(&creator.pubkey(), &market, NOW + 3_600)], &creator, &[]);
+    h.ok(&[ix::set_trading_end(&creator.pubkey(), &market, 0)], &creator, &[]);
+    assert_eq!(h.market(&market).trading_end_ts, 0, "0: back to trading until close");
+    // A market without one trades until close, as before.
+    let k = h.open_market(&creator, &price_spec(NOW + 600, 80), &params(), 72 * 100_000_000);
+    let m = h.market(&k.market);
+    assert_eq!((m.trading_end_ts, m.trading_end()), (0, predicant::state::trading_end(m.close_ts, 0, &m.rule, m.batch_slots)));
+    // Once open, it can't change.
+    h.warp(2);
+    h.fails_with(&[ix::set_trading_end(&creator.pubkey(), &k.market, NOW + 300)], &creator, &[], "WrongPhase");
+}
+
+#[test]
 fn token_state_markets_are_retired() {
     // A balance or supply can be staged around the reading inside one bundle.
     let mut h = H::new();

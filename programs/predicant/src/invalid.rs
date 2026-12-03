@@ -52,6 +52,19 @@ pub fn advance(avg: u32, spot: u32, dt: i64) -> u32 {
     (avg.min(PPM) as i128 + step) as u32
 }
 
+/// One update of the running average: `spot` has held since `avg_ts`; fold it
+/// in up to `now` or `trading_end`, whichever is earlier, since after trading
+/// stops the price can't move and nothing later counts. Returns the new
+/// average and its timestamp (unchanged when there's nothing to add).
+pub fn fold(avg: u32, avg_ts: i64, spot: u32, now: i64, trading_end: i64) -> (u32, i64) {
+    let until = now.min(trading_end);
+    if until > avg_ts {
+        (advance(avg, spot, until - avg_ts), until)
+    } else {
+        (avg, avg_ts)
+    }
+}
+
 /// What redeeming `yes` and `no` tokens pays after INVALID at YES price
 /// `yes_ppm`, rounded down.
 pub fn payout(yes: u64, no: u64, yes_ppm: u32) -> u64 {
@@ -145,5 +158,20 @@ mod tests {
         assert!((s as i64 - 800_000).abs() <= 2, "{s}");
         assert_eq!(spot_ppm(&lmsr::State { q_yes: 10_000_000, q_no: 0, b: 1 }), PPM);
         assert_eq!(spot_ppm(&lmsr::State { q_yes: 0, q_no: 10_000_000, b: 1 }), 0);
+    }
+
+    #[test]
+    fn the_average_stops_at_the_end_of_trading() {
+        // Trading ends at 10_000 (an early end of trading, well before close).
+        let end = 10_000;
+        // Before the end: time up to now counts.
+        assert_eq!(fold(HALF_PPM, 6_400, 900_000, 8_000, end), (advance(HALF_PPM, 900_000, 1_600), 8_000));
+        // Settled long after: only time up to the end counts, one τ here.
+        let (avg, ts) = fold(HALF_PPM, 6_400, 900_000, 50_000, end);
+        assert_eq!((avg, ts), (700_000, end));
+        // Nothing more is added once the average has reached the end.
+        assert_eq!(fold(avg, ts, 0, 90_000, end), (avg, ts));
+        // Without the early end the same settlement would have counted far more time.
+        assert!(fold(HALF_PPM, 6_400, 900_000, 50_000, i64::MAX).0 > avg);
     }
 }

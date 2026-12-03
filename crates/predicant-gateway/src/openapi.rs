@@ -94,6 +94,10 @@ fn add_tags(d: &mut Value) {
         let mut t = tags.clone();
         t["description"] = json!("Optional 1–3 tags (lowercased; letters, digits and single hyphens; 1–24 characters), added in the create transaction; tags_skipped in the response when the deployed program doesn't take tags yet");
         props.insert("tags".into(), t);
+        props.insert(
+            "trading_end_ts".into(),
+            json!({"type": "integer", "description": "Optional: stop trading before close (unix seconds, after now, at most close_ts), e.g. a game's start or a while before a price reading. Readings and settlement stay at close. Added to the create transaction (set_trading_end)."}),
+        );
     }
     paths["/v1/tx/tag-market"] = post(
         "The market's creator tags it once with 1–3 tags (lowercased; letters, digits and single hyphens; 1–24 characters). Tags can't change",

@@ -759,6 +759,11 @@ pub struct Market {
     /// Settled INVALID: what each YES token pays (parts per million; each NO
     /// token pays the rest). Read through `invalid_yes_ppm()`.
     pub invalid_yes_ppm: u32,
+    /// When trading stops, if the creator set it earlier than close (0 = at
+    /// close, as for every market before this field). Only trading moves:
+    /// readings, evidence windows, grace periods and settlement stay keyed
+    /// on `close_ts`. Set before opening (`set_trading_end`); see `trading_end`.
+    pub trading_end_ts: i64,
 }
 
 impl Market {
@@ -776,18 +781,17 @@ impl Market {
     }
 
     /// Fold the price that held since the last update into the average, up to
-    /// `now` or the end of trading, whichever is earlier. Call before the
-    /// price changes. Does nothing for markets that predate the average.
+    /// `now` or the end of trading (`trading_end`, which honours an early
+    /// `trading_end_ts`), whichever is earlier: after trading stops the price
+    /// can't move, so nothing later counts. Call before the price changes.
+    /// Does nothing for markets that predate the average.
     pub fn update_price_avg(&mut self, now: i64) {
         if self.price_avg_ts == 0 {
             return;
         }
-        let until = now.min(self.trading_end());
-        if until > self.price_avg_ts {
-            let spot = crate::invalid::spot_ppm(&self.lmsr());
-            self.price_avg_ppm = crate::invalid::advance(self.price_avg_ppm, spot, until - self.price_avg_ts);
-            self.price_avg_ts = until;
-        }
+        // The average runs to min(now, trading_end): see invalid::fold.
+        let spot = crate::invalid::spot_ppm(&self.lmsr());
+        (self.price_avg_ppm, self.price_avg_ts) = crate::invalid::fold(self.price_avg_ppm, self.price_avg_ts, spot, now, self.trading_end());
     }
 
     pub fn lmsr(&self) -> crate::lmsr::State {
@@ -801,7 +805,7 @@ impl Market {
 
     /// The last moment an order can be placed (see `trading_end`).
     pub fn trading_end(&self) -> i64 {
-        trading_end(self.close_ts, &self.rule, self.batch_slots)
+        trading_end(self.close_ts, self.trading_end_ts, &self.rule, self.batch_slots)
     }
 
     /// The vault balance the vault cap counts: what the market's own
@@ -823,11 +827,16 @@ pub fn batch_secs_bound(batch_slots: u16) -> i64 {
 
 /// When orders stop: early enough that the last batch has finished
 /// collecting (see `batch_secs_bound`) before trading ends, so no batch
-/// straddles it. Trading ends at close, or for a final-result web market at
-/// `observe_after` if earlier: from then a final result may already be
-/// published, so nobody may still be trading.
-pub fn trading_end(close_ts: i64, rule: &Rule, batch_slots: u16) -> i64 {
+/// straddles it. Trading ends at close, at the creator's `trading_end_ts` if
+/// set and earlier (a game's start, say: most of what a market maker loses
+/// goes to traders who know more just before the result), or for a
+/// final-result web market at `observe_after` if earlier: from then a final
+/// result may already be published, so nobody may still be trading.
+pub fn trading_end(close_ts: i64, trading_end_ts: i64, rule: &Rule, batch_slots: u16) -> i64 {
     let mut end = close_ts;
+    if trading_end_ts > 0 {
+        end = end.min(trading_end_ts);
+    }
     if let Rule::WebProof { mode: WebMode::FinalResult, observe_after, .. } = rule {
         // 0: a market created before observe_after was required here.
         if *observe_after > 0 {
@@ -926,18 +935,23 @@ mod trading_end_tests {
         assert_eq!(batch_secs_bound(10), 5);
         assert_eq!(batch_secs_bound(150), 75);
         let close = 100_000;
-        assert_eq!(trading_end(close, &web(WebMode::BeforeDeadline, 0), 10), close - PRE_CLOSE_HALT_SECS - 5);
+        assert_eq!(trading_end(close, 0, &web(WebMode::BeforeDeadline, 0), 10), close - PRE_CLOSE_HALT_SECS - 5);
     }
 
     #[test]
     fn a_final_result_market_stops_at_observe_after() {
         let close = 100_000;
-        assert_eq!(trading_end(close, &web(WebMode::FinalResult, 90_000), 10), 90_000 - PRE_CLOSE_HALT_SECS - 5);
+        assert_eq!(trading_end(close, 0, &web(WebMode::FinalResult, 90_000), 10), 90_000 - PRE_CLOSE_HALT_SECS - 5);
         // observe_after after close: close still ends it.
-        assert_eq!(trading_end(close, &web(WebMode::FinalResult, 110_000), 10), close - PRE_CLOSE_HALT_SECS - 5);
+        assert_eq!(trading_end(close, 0, &web(WebMode::FinalResult, 110_000), 10), close - PRE_CLOSE_HALT_SECS - 5);
         // Before-deadline markets read before close; observe_after doesn't end trading.
-        assert_eq!(trading_end(close, &web(WebMode::BeforeDeadline, 90_000), 10), close - PRE_CLOSE_HALT_SECS - 5);
+        assert_eq!(trading_end(close, 0, &web(WebMode::BeforeDeadline, 90_000), 10), close - PRE_CLOSE_HALT_SECS - 5);
         // 0: a market from before observe_after was required trades to close.
-        assert_eq!(trading_end(close, &web(WebMode::FinalResult, 0), 10), close - PRE_CLOSE_HALT_SECS - 5);
+        assert_eq!(trading_end(close, 0, &web(WebMode::FinalResult, 0), 10), close - PRE_CLOSE_HALT_SECS - 5);
+        // A creator's earlier end of trading wins; a later one (or 0) changes nothing.
+        assert_eq!(trading_end(close, 80_000, &web(WebMode::BeforeDeadline, 0), 10), 80_000 - PRE_CLOSE_HALT_SECS - 5);
+        assert_eq!(trading_end(close, 80_000, &web(WebMode::FinalResult, 90_000), 10), 80_000 - PRE_CLOSE_HALT_SECS - 5);
+        assert_eq!(trading_end(close, 95_000, &web(WebMode::FinalResult, 90_000), 10), 90_000 - PRE_CLOSE_HALT_SECS - 5);
+        assert_eq!(trading_end(close, close + 1, &web(WebMode::BeforeDeadline, 0), 10), close - PRE_CLOSE_HALT_SECS - 5);
     }
 }

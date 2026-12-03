@@ -6,6 +6,7 @@
  */
 import { Program } from "@anchor-lang/core";
 import { invalidTerms, redeemable as redeemableAmount } from "./invalid";
+import { scheduleText } from "./render";
 // bn.js directly: under Node (the agent tool) the CommonJS build of @anchor-lang/core does not expose BN as a named export.
 import BN from "bn.js";
 import {
@@ -332,7 +333,14 @@ export class ChainSource implements DataSource {
       rule_text: ruleText(kind, rule, closeTs),
       rule_symbolic: ruleSymbolic(kind, rule, closeTs, n(m.createdTs)),
       close_ts: closeTs,
-      trading_end: tradingEnd(closeTs, m.batchSlots, kind === "web_proof" && (rule as { mode?: string }).mode === "final_result" ? (rule as { observe_after?: number }).observe_after : undefined),
+      trading_end: tradingEnd(
+        closeTs,
+        m.batchSlots,
+        kind === "web_proof" && (rule as { mode?: string }).mode === "final_result" ? (rule as { observe_after?: number }).observe_after : undefined,
+        n(m.tradingEndTs ?? 0),
+      ),
+      trading_end_ts: n(m.tradingEndTs ?? 0) > 0 ? n(m.tradingEndTs) : null,
+      schedule_text: scheduleText(closeTs, n(m.tradingEndTs ?? 0)),
       created_ts: n(m.createdTs),
       status,
       outcome: OUTCOME_NAMES[m.outcome] ?? "none",
@@ -1234,6 +1242,10 @@ export class ChainSource implements DataSource {
               .accountsStrict({ payer: creator, creator, market, tags: marketTagsPda(market), systemProgram: SYSTEM_PROGRAM })
               .instruction()
           : null;
+        // An early end of trading is set before the market opens, with create_market.
+        const tradingEnd = a.tradingEndTs
+          ? await methods.setTradingEnd(new BN(a.tradingEndTs)).accountsStrict({ creator, market }).instruction()
+          : null;
         const fits = (ixs: TransactionInstruction[]) => {
           const probe = new Transaction({ feePayer: creator, blockhash: PublicKey.default.toBase58(), lastValidBlockHeight: 0 }).add(...ixs);
           // web3.js throws (rather than returning a size) once a transaction passes the limit.
@@ -1243,8 +1255,9 @@ export class ChainSource implements DataSource {
             return false;
           }
         };
-        const first = tag && fits([budget, create, tag]) ? [budget, create, tag] : [budget, create];
-        const tagAlone = tag && first.length === 2 ? [[tag]] : [];
+        const base = tradingEnd ? [budget, create, tradingEnd] : [budget, create];
+        const first = tag && fits([...base, tag]) ? [...base, tag] : base;
+        const tagAlone = tag && first.length === base.length ? [[tag]] : [];
         // A price market opens only after its witnesses' checks: create it alone.
         if (r.kind === "pyth_price") return [first, ...tagAlone];
         // The program re-checks this hash; a mismatch here would mean our borsh differs from the program's.

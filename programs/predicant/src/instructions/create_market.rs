@@ -110,7 +110,7 @@ fn validate(spec: &EventSpec, params: &MarketParams, now: i64) -> Result<()> {
         PredicantError::BadBatchLength
     );
     require!(params.challenge_slots <= MAX_CHALLENGE_SLOTS, PredicantError::BadRule);
-    require!(trading_end(spec.close_ts, &spec.rule, params.batch_slots) >= now + MIN_TRADING_SECS, PredicantError::BadCloseTime);
+    require!(trading_end(spec.close_ts, 0, &spec.rule, params.batch_slots) >= now + MIN_TRADING_SECS, PredicantError::BadCloseTime);
     require!(params.clear_reward <= params.clear_reserve, PredicantError::BadRule);
     // Otherwise a keeper could place one tiny order per batch, clear it and
     // drain the reserve.
@@ -470,5 +470,35 @@ fn validate_source(url: &str, check: &WebCheck, mode: WebMode) -> Result<()> {
                 }
             }
         }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- set_trading_end
+
+#[derive(Accounts)]
+pub struct SetTradingEnd<'info> {
+    pub creator: Signer<'info>,
+    #[account(mut, has_one = creator)]
+    pub market: Box<Account<'info, Market>>,
+}
+
+/// Before the market opens, its creator may stop trading before close (a
+/// game's start, a while before a price reading): `trading_end_ts` with
+/// created < trading_end_ts <= close, or 0 for "at close". Fixed once the
+/// market opens, so it can never change after anyone has traded. Only trading
+/// moves; readings, evidence, grace and settlement stay keyed on close.
+pub fn set_trading_end_handler(ctx: Context<SetTradingEnd>, trading_end_ts: i64) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let m = &mut ctx.accounts.market;
+    require!(!m.opened && m.status == status::TRADING, PredicantError::WrongPhase);
+    require!(
+        trading_end_ts == 0 || (trading_end_ts > m.created_ts && trading_end_ts <= m.close_ts),
+        PredicantError::BadCloseTime
+    );
+    require!(
+        trading_end(m.close_ts, trading_end_ts, &m.rule, m.batch_slots) >= now + MIN_TRADING_SECS,
+        PredicantError::BadCloseTime
+    );
+    m.trading_end_ts = trading_end_ts;
     Ok(())
 }

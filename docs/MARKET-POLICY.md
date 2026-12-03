@@ -99,6 +99,10 @@ Warnings only use what is on chain and in the witness registry. They can't tell:
   their own game, an author on their own release date);
 - whether a source's owner can edit a page after the fact, or how widely a price feed's underlying
   asset trades;
+- whether trading stops early enough. A market that trades until its reading lets people who
+  already know the answer trade against the creator's liquidity. Creators can stop trading earlier
+  than close (`trading_end_ts`); the market page then shows both times, and the app treats the
+  market as closed from the earlier one.
 - whether different operator keys belong to the same person. Shared keys and shared servers are
   detected; separate keys on separate servers run by one person are not.
 

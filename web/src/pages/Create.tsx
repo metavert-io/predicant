@@ -83,6 +83,8 @@ export function CreatePage() {
   const onPricePick = useCallback((p: PricePick) => setPricePick(p), []);
   const [web, setWeb] = useState<WebPick | null>(null);
   const [close, setClose] = useState(defaultClose);
+  // Optional: stop trading before close (empty: trade until close).
+  const [tradingEnd, setTradingEnd] = useState("");
   const [openBps, setOpenBps] = useState(5000);
   const [liquidity, setLiquidity] = useState("100");
   const [feeRate, setFeeRate] = useState("0.02");
@@ -103,6 +105,19 @@ export function CreatePage() {
   const typedClose = Math.floor(new Date(`${close}:00Z`).getTime() / 1000);
   // Event templates close trading at the event's scheduled start.
   const closeTs = isWeb && web?.closeTs != null ? web.closeTs : typedClose;
+  // Templates already stop trading at the event's start, so they don't take an earlier end.
+  const takesTradingEnd = !(isWeb && web?.closeTs != null);
+  const tradingEndTs = takesTradingEnd && tradingEnd ? Math.floor(new Date(`${tradingEnd}:00Z`).getTime() / 1000) : undefined;
+  const tradingEndError =
+    tradingEndTs === undefined
+      ? null
+      : !Number.isFinite(tradingEndTs)
+        ? "Pick a valid time for trading to stop."
+        : tradingEndTs < Date.now() / 1000 + 180
+          ? "Trading has to run for at least a few minutes: pick a later time for it to stop."
+          : tradingEndTs > closeTs
+            ? "Trading has to stop at or before the close time."
+            : null;
   const b = parseAmount(liquidity) ?? 0n;
   const challengeSlots = isWeb ? webChallenge : MIN_PRICE_CHALLENGE_SLOTS;
   const rate = Number(feeRate);
@@ -194,7 +209,7 @@ export function CreatePage() {
   };
   const total = upfrontCost(subsidy, params, nWitnesses);
   const liquidityError = b < 1_000n ? `Liquidity must be at least 0.001 ${CASH}.` : b > 1_000_000_000_000_000n ? `Liquidity can be at most 1,000,000,000 ${CASH}.` : null;
-  const error = built?.error ?? liquidityError ?? feeError ?? moneyError;
+  const error = built?.error ?? tradingEndError ?? liquidityError ?? feeError ?? moneyError;
   const preview: Pick<MarketView, "rule_kind" | "rule" | "close_ts"> | null = built && !built.error ? { rule_kind: kind, rule: built.rule, close_ts: closeTs } : null;
   const eid = built && !built.error ? eventIdHex(built.spec) : null;
   const marketAddr = eid && actor.address ? marketPda(hexToBytes(eid), new PublicKey(actor.address)).toBase58() : null;
@@ -209,7 +224,15 @@ export function CreatePage() {
     const isPrice = built.spec.rule.kind === "pyth_price";
     const withTags = tagsOk && tags.length ? tags : undefined;
     const r = await run(
-      { type: "create", creator: actor.address, spec: built.spec, params, collateralMint, tags: withTags },
+      {
+        type: "create",
+        creator: actor.address,
+        spec: built.spec,
+        params,
+        collateralMint,
+        tags: withTags,
+        ...(tradingEndTs !== undefined && tradingEndTs < closeTs ? { tradingEndTs } : {}),
+      },
       { success: isPrice ? "Market created: now its opening checks" : "Market created and funded" },
     );
     const skipped = r?.extra?.tags_skipped as string | undefined;
@@ -274,6 +297,16 @@ export function CreatePage() {
                       ? "Trading stops here at the latest: set it before the result can be known. Evidence can still arrive during the grace period after close."
                       : "The deadline: YES needs a reading fetched before it."
                     : "Orders stop 15 seconds before close."}
+                </span>
+              </div>
+            )}
+            {takesTradingEnd && (
+              <div className="field">
+                <label htmlFor="trading-end">Stop trading early (UTC, optional)</label>
+                <input id="trading-end" type="datetime-local" className="input input--num" value={tradingEnd} onChange={(e) => setTradingEnd(e.target.value)} />
+                <span className="field__hint">
+                  Leave empty to trade until close. For a game, its start time; for a price, some time before the reading. People who learn the answer late trade against your
+                  liquidity, so stopping early protects it. The result is still read at close.
                 </span>
               </div>
             )}

@@ -203,9 +203,10 @@ export function MarketPage() {
           <span className="label">{KIND_LABEL[m.rule_kind]} market</span>
           <StatusBadge m={m} />
           <span className="text-[13px] text-muted">
-            {closesLine(m)} · {utcDate(m.close_ts)}
+            {closesLine(m)} · {utcDate(m.trading_end_ts && m.trading_end_ts < m.close_ts && m.trading_end_ts > Date.now() / 1000 ? m.trading_end_ts : m.close_ts)}
           </span>
         </div>
+        {m.schedule_text && <p className="mt-2 max-w-[70ch] text-[13px] text-muted">{m.schedule_text}</p>}
         <h1 className="mt-3 text-[30px] leading-[1.12] sm:text-[44px]">{headline(m)}</h1>
         <TagChips tags={m.tags} className="mt-4" />
       </header>

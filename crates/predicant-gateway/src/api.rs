@@ -662,6 +662,9 @@ pub struct CreateBody {
     collateral_mint: Option<String>,
     /// 1–3 tags, added with a tag_market instruction after create_market.
     tags: Option<Vec<String>>,
+    /// Stop trading before close (unix seconds, after now, at most close_ts):
+    /// a set_trading_end instruction in the create transaction.
+    trading_end_ts: Option<i64>,
 }
 
 /// A list of 1–5 distinct 0x witness addresses and a threshold k the program
@@ -850,6 +853,13 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
         return Err(bad("b (liquidity) is too small"));
     }
     let spec = EventSpec { version: 1, rule, close_ts: b.close_ts };
+    let trading_end_ts = b.trading_end_ts.filter(|t| *t > 0);
+    if let Some(t) = trading_end_ts {
+        let now = unix_now() as i64;
+        if t <= now || t > b.close_ts {
+            return Err(bad("trading_end_ts must be after now and no later than close_ts"));
+        }
+    }
     let (market, ixs) = ix::create_and_open(&creator, &spec, &params, &mint, &cmint.owner);
     let tagging = crate::tags::create_tags(&*st.cache.read().await, &creator, &market, b.tags.as_deref())?;
     let (q_yes, q_no, subsidy) = predicant_sdk::lmsr::opening(params.b, params.initial_price_bps);
@@ -869,7 +879,13 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
     };
     let mut extra = json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": title, "subsidy": subsidy, "rule_text": render::rule_text(&spec.rule, spec.close_ts), "warnings": warnings});
     let price = matches!(spec.rule, Rule::PythPrice { .. });
-    let mut groups = if price { vec![vec![ixs[0].clone()]] } else { vec![vec![ixs[0].clone()], vec![ixs[1].clone()]] };
+    let mut first = vec![ixs[0].clone()];
+    // An early end of trading is set before the market opens, with the create step.
+    if let Some(t) = trading_end_ts {
+        first.push(ix::set_trading_end(&creator, &market, t));
+        extra["trading_end_ts"] = json!(t);
+    }
+    let mut groups = if price { vec![first] } else { vec![first, vec![ixs[1].clone()]] };
     match tagging {
         Some(Ok((tag_ix, tags))) => {
             crate::tags::add_to_groups(&mut groups, tag_ix, &creator);

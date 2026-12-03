@@ -2,6 +2,7 @@ import { Drop, Wallet } from "@phosphor-icons/react";
 import { Link } from "react-router";
 import { ErrorNote, Skeleton, Stat } from "../components/bits";
 import { useTx } from "../components/tx";
+import { marketTradingEnd } from "../lib/constants";
 import { useLoad } from "../lib/data";
 import { cents, shares, signedPct, signedUsd, usd } from "../lib/format";
 import { headline } from "../lib/render";
@@ -209,7 +210,7 @@ export function PortfolioPage() {
                               </button>
                             ) : (
                               <Link className="btn btn--secondary btn--sm" to={`/m/${p.market}`}>
-                                {m && m.status === "trading" && m.close_ts > Date.now() / 1000 ? "Trade" : "See market"}
+                                {m && m.status === "trading" && marketTradingEnd(m) > Date.now() / 1000 ? "Trade" : "See market"}
                               </Link>
                             )}
                           </td>

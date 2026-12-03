@@ -2006,6 +2006,42 @@ export type Predicant = {
       "args": []
     },
     {
+      "name": "setTradingEnd",
+      "docs": [
+        "Before opening, the creator may stop trading before close",
+        "(`trading_end_ts`, created < it <= close; 0 = at close)."
+      ],
+      "discriminator": [
+        40,
+        30,
+        211,
+        183,
+        150,
+        245,
+        215,
+        39
+      ],
+      "accounts": [
+        {
+          "name": "creator",
+          "signer": true,
+          "relations": [
+            "market"
+          ]
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "tradingEndTs",
+          "type": "i64"
+        }
+      ]
+    },
+    {
       "name": "sets",
       "docs": [
         "Mint (`mint = true`) or redeem complete YES+NO sets at exactly 1 collateral each."
@@ -3975,6 +4011,16 @@ export type Predicant = {
               "token pays the rest). Read through `invalid_yes_ppm()`."
             ],
             "type": "u32"
+          },
+          {
+            "name": "tradingEndTs",
+            "docs": [
+              "When trading stops, if the creator set it earlier than close (0 = at",
+              "close, as for every market before this field). Only trading moves:",
+              "readings, evidence windows, grace periods and settlement stay keyed",
+              "on `close_ts`. Set before opening (`set_trading_end`); see `trading_end`."
+            ],
+            "type": "i64"
           }
         ]
       }

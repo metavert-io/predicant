@@ -601,3 +601,14 @@ pub fn tag_market<S: AsRef<str>>(payer: &Pubkey, creator: &Pubkey, market: &Pubk
         data::TagMarket { tags: tags.iter().map(|t| t.as_ref().to_string()).collect() }.data(),
     )
 }
+
+/// Stop trading before close (`trading_end_ts`, created < it <= close; 0 = at
+/// close). The creator signs, and only before the market opens, so it goes
+/// between `create_market` and `open_market` (e.g. `ixs.insert(1, …)` after
+/// `create_and_open`).
+pub fn set_trading_end(creator: &Pubkey, market: &Pubkey, trading_end_ts: i64) -> Instruction {
+    ix(
+        acc::SetTradingEnd { creator: *creator, market: *market }.to_account_metas(None),
+        data::SetTradingEnd { trading_end_ts }.data(),
+    )
+}

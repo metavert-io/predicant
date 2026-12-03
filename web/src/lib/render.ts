@@ -232,3 +232,9 @@ export function sourceLine(m: MarketView): string {
       return "No reading: question markets decided by votes are retired. This one settles INVALID after close, and every token pays half.";
   }
 }
+
+/** render::schedule_text: when trading stops and when the result is read, for a market whose creator stops trading early. */
+export function scheduleText(closeTs: number, tradingEndTs: number | null | undefined): string | null {
+  if (!tradingEndTs || tradingEndTs <= 0 || tradingEndTs >= closeTs) return null;
+  return `Trading stops at ${fmtTimeUtc(tradingEndTs)}, before the result is read at ${fmtTimeUtc(closeTs)} (orders close a few seconds earlier).`;
+}

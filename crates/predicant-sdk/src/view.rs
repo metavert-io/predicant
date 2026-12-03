@@ -325,6 +325,9 @@ pub fn market_view_with(
         "rule_symbolic": rule_symbolic(&m.rule, m.close_ts, m.created_ts),
         "close_ts": m.close_ts,
         "trading_end": m.trading_end(),
+        // The creator's own end of trading before close (null = at close).
+        "trading_end_ts": if m.trading_end_ts > 0 { json!(m.trading_end_ts) } else { Value::Null },
+        "schedule_text": render::schedule_text(m),
         "created_ts": m.created_ts,
         "status": status_name(m.status),
         "outcome": outcome_name(m.outcome),

@@ -333,6 +333,7 @@ export class GatewaySource implements DataSource {
           },
           collateral_mint: a.collateralMint,
           ...(a.tags?.length ? { tags: a.tags } : {}),
+          ...(a.tradingEndTs ? { trading_end_ts: a.tradingEndTs } : {}),
         });
       }
     }

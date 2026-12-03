@@ -398,6 +398,12 @@ struct CreateParams {
     /// Close time: RFC 3339, unix seconds, or relative like +10m, +2h, +3d.
     #[arg(long, global = true, default_value = "+1h")]
     at: String,
+    /// Stop trading before close: RFC 3339, unix seconds, +2h (from now) or
+    /// -1h (before close). For a game, its start; for a price, a while before
+    /// the reading. Most of what a market maker loses goes to traders who know
+    /// more just before the result. Default: trading runs to close.
+    #[arg(long, global = true, allow_hyphen_values = true)]
+    trading_end: Option<String>,
     /// Liquidity (LMSR b) in collateral units.
     #[arg(long, global = true, default_value_t = 100.0)]
     liquidity: f64,
@@ -759,6 +765,18 @@ fn parse_time(s: &str, now: i64) -> Result<i64> {
     Ok(chrono::DateTime::parse_from_rfc3339(s).context("close time")?.timestamp())
 }
 
+/// `--trading-end`: like `parse_time`, plus `-1h` meaning that long before close.
+fn parse_trading_end(s: &str, now: i64, close_ts: i64) -> Result<i64> {
+    let t = match s.strip_prefix('-') {
+        Some(rel) => close_ts - (parse_time(&format!("+{rel}"), 0)?),
+        None => parse_time(s, now)?,
+    };
+    if t <= now || t > close_ts {
+        bail!("--trading-end must be after now and no later than the close time");
+    }
+    Ok(t)
+}
+
 fn sent_json(s: &tx::Sent) -> Value {
     json!({ "signature": s.signature, "processed_ms": s.processed_ms, "confirmed_ms": s.confirmed_ms })
 }
@@ -1102,7 +1120,10 @@ async fn main() -> Result<()> {
                         status_name(m.status),
                         outcome_name(m.outcome),
                         render::rule_text(&m.rule, m.close_ts),
-                        render::invalid_text(&m),
+                        match render::schedule_text(&m) {
+                            Some(t) => format!("{t} {}", render::invalid_text(&m)),
+                            None => render::invalid_text(&m),
+                        },
                         render::fmt_time(m.close_ts),
                         if now >= m.close_ts { "closed".to_string() } else { format!("in {} s", m.close_ts - now) }
                     );
@@ -1129,6 +1150,7 @@ async fn main() -> Result<()> {
             let kp = c.signer()?;
             let (_, now) = c.clock().await?;
             let close_ts = parse_time(&p.at, now)?;
+            let trading_end_ts = p.trading_end.as_deref().map(|s| parse_trading_end(s, now, close_ts)).transpose()?;
             let collateral = parse_pubkey(c.collateral.as_deref().ok_or_else(|| anyhow!("set --collateral (devnet test USDC mint)"))?)
                 .map_err(|e| anyhow!(e))?;
             let cmint = c.rpc.account(&collateral).await?.ok_or_else(|| anyhow!("collateral mint not found"))?;
@@ -1258,6 +1280,11 @@ async fn main() -> Result<()> {
             let tag_ix = (!tags.is_empty()).then(|| ix::tag_market(&kp.pubkey(), &kp.pubkey(), &market, &tags));
             let tag_with_create = tag_ix.as_ref().is_some_and(|t| fits_one_tx(&[create.clone(), t.clone()], &kp.pubkey()));
             let mut first = vec![create];
+            // An early end of trading must be set before the market opens: with the create step.
+            if let Some(t) = trading_end_ts {
+                first.push(ix::set_trading_end(&kp.pubkey(), &market, t));
+            }
+            let tag_with_create = tag_with_create && fits_one_tx(&[first.clone(), tag_ix.clone().into_iter().collect()].concat(), &kp.pubkey());
             if tag_with_create {
                 first.extend(tag_ix.clone());
             }

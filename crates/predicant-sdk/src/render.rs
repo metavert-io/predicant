@@ -403,6 +403,18 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
     }
 }
 
+/// When a market whose creator stops trading early stops, and when its result
+/// is read; None when trading runs to close.
+pub fn schedule_text(m: &Market) -> Option<String> {
+    (m.trading_end_ts > 0 && m.trading_end_ts < m.close_ts).then(|| {
+        format!(
+            "Trading stops at {}, before the result is read at {} (orders close a few seconds earlier).",
+            fmt_time(m.trading_end_ts),
+            fmt_time(m.close_ts)
+        )
+    })
+}
+
 /// What INVALID pays in this market, in one sentence. Markets opened before
 /// the closing-price rule (and retired question markets) pay half.
 pub fn invalid_text(m: &Market) -> String {

@@ -315,6 +315,10 @@ export interface MarketView {
   close_ts: number;
   /** The last moment an order is accepted (program: Market::trading_end); absent from older gateways. */
   trading_end?: number;
+  /** The creator's own end of trading before close (null or absent: trading runs to close). Readings and settlement stay at close. */
+  trading_end_ts?: number | null;
+  /** "Trading stops at …, before the result is read at …" when trading_end_ts is set (render::schedule_text). */
+  schedule_text?: string | null;
   /** What INVALID pays; absent from older gateways (then half). */
   invalid?: InvalidTerms;
   created_ts: number;
