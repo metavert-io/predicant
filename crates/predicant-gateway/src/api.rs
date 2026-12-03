@@ -1257,26 +1257,30 @@ pub async fn tx_redeem(State(st): State<Shared>, Json(b): Json<RedeemBody>) -> R
     .await
 }
 
-/// pUSDC per faucet claim (6 decimals): 100.
-pub const FAUCET_AMOUNT: u64 = 100_000_000;
-/// One claim per address per hour.
-pub const FAUCET_EVERY_SECS: u64 = 3600;
+use crate::faucet::{Refusal, ATA_RENT_LAMPORTS, FAUCET_AMOUNT, FAUCET_EVERY_SECS, FEE_LAMPORTS};
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// When `owner` may claim next (unix seconds), or None if it may claim now.
-fn faucet_next(last: &std::collections::HashMap<Pubkey, u64>, owner: &Pubkey, now: u64) -> Option<u64> {
-    last.get(owner).map(|t| t + FAUCET_EVERY_SECS).filter(|next| *next > now)
+/// The RPC's genesis hash (read once), checked against devnet's.
+async fn faucet_cluster_ok(st: &Shared) -> Result<(), ApiError> {
+    let genesis = st
+        .faucet_guard
+        .genesis
+        .get_or_try_init(|| async { st.rpc.call("getGenesisHash", json!([])).await.map(|v| v.as_str().unwrap_or("").to_string()) })
+        .await
+        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("can't confirm which cluster this is: {e}")))?;
+    crate::faucet::cluster_allows(&st.cfg.cluster, genesis).map_err(|why| ApiError(StatusCode::FORBIDDEN, why.into()))
 }
 
 /// GET /v1/faucet/{owner}: the faucet's terms and when this address may claim next.
 pub async fn faucet_status(State(st): State<Shared>, Path(owner): Path<String>) -> Result<Json<Value>, ApiError> {
     let owner = key(&owner)?;
-    let enabled = st.faucet.is_some() && st.cfg.collateral_mint.is_some() && st.cfg.cluster != "mainnet";
+    let name_ok = crate::faucet::cluster_allows(&st.cfg.cluster, st.faucet_guard.genesis.get().map(String::as_str).unwrap_or(crate::faucet::DEVNET_GENESIS)).is_ok();
+    let enabled = st.faucet.is_some() && st.cfg.collateral_mint.is_some() && name_ok;
     let now = unix_now();
-    let next = faucet_next(&*st.faucet_last.lock().await, &owner, now);
+    let next = st.faucet_guard.ledger.lock().await.next_for_owner(&owner, now);
     Ok(Json(json!({
         "enabled": enabled,
         "symbol": "pUSDC",
@@ -1293,28 +1297,43 @@ pub struct FaucetBody {
     owner: String,
 }
 
-pub async fn faucet(State(st): State<Shared>, Json(b): Json<FaucetBody>) -> Result<Json<Value>, ApiError> {
-    let owner = key(&b.owner)?;
-    let (Some(kp), Some(mint)) = (&st.faucet, st.cfg.collateral_mint) else {
-        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "this gateway has no faucet".into()));
-    };
-    if st.cfg.cluster == "mainnet" {
-        return Err(ApiError(StatusCode::FORBIDDEN, "no faucet on mainnet".into()));
+fn minutes(secs: u64) -> String {
+    let mins = secs.div_ceil(60).max(1);
+    format!("{mins} minute{}", if mins == 1 { "" } else { "s" })
+}
+
+pub async fn faucet(State(st): State<Shared>, client: crate::limits::Client, Json(b): Json<FaucetBody>) -> Response {
+    match faucet_claim(&st, client, &b).await {
+        Ok(v) => v.into_response(),
+        Err(Ok(e)) => e.into_response(),
+        Err(Err(refused)) => refused,
     }
-    let now = unix_now();
-    let previous = {
-        let mut last = st.faucet_last.lock().await;
-        if let Some(next) = faucet_next(&last, &owner, now) {
-            let mins = (next - now).div_ceil(60);
-            return Err(ApiError(
-                StatusCode::TOO_MANY_REQUESTS,
-                format!("one claim per wallet per hour: this wallet can claim again in {mins} minute{}", if mins == 1 { "" } else { "s" }),
-            ));
-        }
-        last.insert(owner, now)
+}
+
+/// A claim, or an error, or a 429 with Retry-After.
+async fn faucet_claim(st: &Shared, client: crate::limits::Client, b: &FaucetBody) -> Result<Json<Value>, Result<ApiError, Response>> {
+    let owner = key(&b.owner).map_err(Ok)?;
+    let (Some(kp), Some(mint)) = (&st.faucet, st.cfg.collateral_mint) else {
+        return Err(Ok(ApiError(StatusCode::SERVICE_UNAVAILABLE, "this gateway has no faucet".into())));
     };
+    faucet_cluster_ok(st).await.map_err(Ok)?;
+    let now = unix_now();
+    // Reserve the worst case (fee + a new token account) before any RPC call.
+    let reserved = st.faucet_guard.ledger.lock().await.reserve(owner, client, now, FEE_LAMPORTS + ATA_RENT_LAMPORTS, &st.faucet_guard.caps);
+    if let Err(why) = reserved {
+        let (next, msg) = match why {
+            Refusal::Wallet { next } => (next, format!("one claim per wallet per hour: this wallet can claim again in {}", minutes(next.saturating_sub(now)))),
+            Refusal::Client { next } => (next, format!("at most {} claims per hour from one address: try again in {}", st.faucet_guard.caps.per_client, minutes(next.saturating_sub(now)))),
+            Refusal::Hourly { next } => (next, format!("the faucet's hourly allowance is used up: try again in {}", minutes(next.saturating_sub(now)))),
+        };
+        return Err(Err(crate::limits::refuse(StatusCode::TOO_MANY_REQUESTS, std::time::Duration::from_secs(next.saturating_sub(now)), &msg)));
+    }
     let amount = FAUCET_AMOUNT;
     let ata = pda::ata(&owner, &mint, &TOKEN_PROGRAM);
+    // A wallet that already has its token account costs only the fee.
+    if let Ok(Some(_)) = st.rpc.account(&ata).await {
+        st.faucet_guard.ledger.lock().await.settle_cost(&owner, now, FEE_LAMPORTS);
+    }
     let mut data = vec![7u8];
     data.extend_from_slice(&amount.to_le_bytes());
     let ixs = vec![
@@ -1332,13 +1351,12 @@ pub async fn faucet(State(st): State<Shared>, Json(b): Json<FaucetBody>) -> Resu
     let sent = match tx::send(&st.rpc, &ixs, kp, &[], false).await {
         Ok(s) => s,
         Err(e) => {
-            // Nothing was sent, so the hour doesn't start.
-            let mut last = st.faucet_last.lock().await;
-            match previous {
-                Some(t) => last.insert(owner, t),
-                None => last.remove(&owner),
-            };
-            return Err(ApiError(StatusCode::BAD_GATEWAY, e.to_string()));
+            // Refused before it reached the chain: nothing was spent, so the hour doesn't start.
+            // A failed or unconfirmed transaction may have cost its fee and stays counted.
+            if matches!(e, tx::SendError::Rpc(_) | tx::SendError::Sign(_)) {
+                st.faucet_guard.ledger.lock().await.release(&owner, now);
+            }
+            return Err(Ok(ApiError(StatusCode::BAD_GATEWAY, e.to_string())));
         }
     };
     Ok(Json(json!({
@@ -1357,16 +1375,51 @@ mod tests {
     use predicant::state::JsonGuard;
     use predicant_sdk::{Cmp, JsonSelect, JsonTest};
 
-    #[test]
-    fn faucet_allows_one_claim_per_hour() {
-        let a = Pubkey::new_unique();
-        let mut last = std::collections::HashMap::new();
-        assert_eq!(faucet_next(&last, &a, 1_000), None);
-        last.insert(a, 1_000);
-        assert_eq!(faucet_next(&last, &a, 1_000), Some(1_000 + FAUCET_EVERY_SECS));
-        assert_eq!(faucet_next(&last, &a, 1_000 + FAUCET_EVERY_SECS - 1), Some(1_000 + FAUCET_EVERY_SECS));
-        assert_eq!(faucet_next(&last, &a, 1_000 + FAUCET_EVERY_SECS), None);
-        assert_eq!(FAUCET_AMOUNT, 100 * 1_000_000);
+    /// A gateway with a faucet, talking to a fake RPC on 127.0.0.1.
+    async fn faucet_state(rpc: &crate::test_support::MockRpc, cluster: &str) -> Shared {
+        let cfg = crate::state::Config { cluster: cluster.into(), collateral_mint: Some(Pubkey::new_unique()), x402_pay_to: None, x402_price: 0, known: Default::default() };
+        let kp = solana_keypair::Keypair::new();
+        std::sync::Arc::new(crate::state::AppState::new(cfg, predicant_sdk::rpc::Rpc::new(&rpc.url), None, 16, Some(kp), None))
+    }
+
+    async fn claim(st: &Shared, ip: &str) -> Response {
+        let body = FaucetBody { owner: Pubkey::new_unique().to_string() };
+        faucet(State(st.clone()), crate::limits::Client::at(ip), Json(body)).await
+    }
+
+    #[tokio::test]
+    async fn faucet_refuses_fresh_wallets_past_the_per_address_limit_before_spending() {
+        let rpc = crate::test_support::MockRpc::start(&[]).await;
+        let st = faucet_state(&rpc, "devnet").await;
+        for _ in 0..crate::faucet::PER_CLIENT_PER_HOUR {
+            assert_eq!(claim(&st, "203.0.113.30").await.status(), StatusCode::OK);
+        }
+        let r = claim(&st, "203.0.113.30").await;
+        assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(r.headers().contains_key("retry-after"));
+        assert_eq!(rpc.count("sendTransaction"), crate::faucet::PER_CLIENT_PER_HOUR, "the refused claim sent nothing");
+        // Fresh wallets from many addresses stop at the hourly SOL budget (new token accounts cost rent).
+        let per_hour = (crate::faucet::DEFAULT_LAMPORTS_PER_HOUR / (FEE_LAMPORTS + ATA_RENT_LAMPORTS)) as usize;
+        let mut ok = crate::faucet::PER_CLIENT_PER_HOUR;
+        for i in 0..200 {
+            if claim(&st, &format!("10.{}.{}.1", i / 200, i % 200)).await.status() == StatusCode::OK {
+                ok += 1;
+            }
+        }
+        assert_eq!(ok, per_hour);
+        assert_eq!(rpc.count("sendTransaction"), per_hour);
+        assert!(st.faucet_guard.ledger.lock().await.len() <= crate::faucet::DEFAULT_CLAIMS_PER_HOUR);
+    }
+
+    #[tokio::test]
+    async fn faucet_checks_the_genesis_hash_not_just_the_cluster_name() {
+        let rpc = crate::test_support::MockRpc::start(&[("getGenesisHash", json!(crate::faucet::MAINNET_GENESIS))]).await;
+        let st = faucet_state(&rpc, "devnet").await;
+        assert_eq!(claim(&st, "203.0.113.31").await.status(), StatusCode::FORBIDDEN);
+        let rpc = crate::test_support::MockRpc::start(&[]).await;
+        let st = faucet_state(&rpc, "mainnet-beta").await;
+        assert_eq!(claim(&st, "203.0.113.31").await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(rpc.count("sendTransaction"), 0);
     }
 
     #[test]

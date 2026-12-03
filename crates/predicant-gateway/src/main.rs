@@ -5,6 +5,7 @@
 
 mod api;
 mod explainer;
+mod faucet;
 mod indexer;
 mod integrity;
 mod limits;
@@ -13,6 +14,8 @@ mod openapi;
 mod state;
 mod stats;
 mod stream;
+#[cfg(test)]
+mod test_support;
 mod trades;
 mod x402;
 

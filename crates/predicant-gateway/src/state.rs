@@ -133,8 +133,8 @@ pub struct AppState {
     pub cache: RwLock<Cache>,
     pub stream: broadcast::Sender<String>,
     pub faucet: Option<Keypair>,
-    /// Last faucet claim per address (unix seconds).
-    pub faucet_last: Mutex<HashMap<Pubkey, u64>>,
+    /// The faucet's claims in the last hour, its caps and the cluster check.
+    pub faucet_guard: crate::faucet::Guard,
     pub started: Instant,
     pub x402: Option<crate::x402::X402>,
     pub explainer: crate::explainer::Explainer,
@@ -155,7 +155,7 @@ impl AppState {
             cache: RwLock::new(Cache::default()),
             stream: broadcast::channel(stream_capacity).0,
             faucet,
-            faucet_last: Mutex::new(HashMap::new()),
+            faucet_guard: crate::faucet::Guard::from_env(),
             started: Instant::now(),
             x402,
             explainer: Default::default(),
