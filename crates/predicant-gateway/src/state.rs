@@ -186,6 +186,8 @@ pub struct AppState {
     pub wallet_cache: crate::wallets::WalletCache,
     /// The localhost RPC endpoint's reused answers.
     pub local_memo: crate::local_rpc::Memo,
+    /// Replaying history kept in MongoDB: nothing is mirrored back to it meanwhile.
+    pub restoring: std::sync::atomic::AtomicBool,
 }
 
 pub type Shared = Arc<AppState>;
@@ -209,6 +211,7 @@ impl AppState {
             feed: Default::default(),
             wallet_cache: Default::default(),
             local_memo: Default::default(),
+            restoring: Default::default(),
         }
     }
 

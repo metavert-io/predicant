@@ -22,7 +22,7 @@ use crate::trades::{self, Trade};
 
 /// One refresh of accounts. Broadcasts a `market` message for every market whose view changed.
 pub async fn refresh_accounts(state: &Shared) -> anyhow::Result<()> {
-    refresh(state, false).await
+    refresh(state, false, None).await
 }
 
 /// The price feeds the bots read each pass: SOL/USD first, then every Pyth feed an
@@ -42,10 +42,28 @@ fn feed_accounts(snap: &client::Snapshot) -> Vec<Pubkey> {
 /// then the clock, the vault balances, the price feeds and (with `registry`) the
 /// operators' wallets in one read. Paid RPC plans bill per call; this used to take
 /// four to seven.
-pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
+///
+/// `touched`: the events of the transactions that landed since the last read (their
+/// debug text). A vault's balance moves only in a program transaction naming its
+/// market, so only those markets' vaults are read again and the rest are kept from
+/// the last read. None reads every vault (the registry passes, every 75 s, and
+/// whenever the feed is down).
+pub async fn refresh(state: &Shared, registry: bool, touched: Option<&str>) -> anyhow::Result<()> {
     let snap = client::snapshot(&state.rpc).await?;
     let version = accounts_version(&snap);
-    let vault_keys: Vec<Pubkey> = snap.markets.iter().map(|(k, _)| pda::vault(k)).collect();
+    let pairs: Vec<(Pubkey, Pubkey)> = snap.markets.iter().map(|(k, _)| (*k, pda::vault(k))).collect();
+    let (kept_vaults, kept_accounts): (HashMap<Pubkey, u64>, HashMap<Pubkey, predicant_sdk::rpc::AccountData>) = match touched {
+        Some(text) => {
+            let c = state.cache.read().await;
+            let keep: Vec<Pubkey> = pairs.iter().filter(|(m, v)| c.vaults.contains_key(v) && !text.contains(&m.to_string())).map(|(_, v)| *v).collect();
+            (
+                keep.iter().map(|v| (*v, c.vaults[v])).collect(),
+                keep.iter().filter_map(|v| c.other_accounts.get(v).map(|a| (*v, a.clone()))).collect(),
+            )
+        }
+        None => Default::default(),
+    };
+    let vault_keys: Vec<Pubkey> = pairs.iter().map(|(_, v)| *v).filter(|v| !kept_vaults.contains_key(v)).collect();
     let mut keys = vault_keys.clone();
     let feeds = feed_accounts(&snap);
     let feeds_at = keys.len();
@@ -68,6 +86,7 @@ pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
         let bal = a.as_ref().filter(|a| a.data.len() >= 72).map(|a| u64::from_le_bytes(a.data[64..72].try_into().unwrap()));
         vaults.insert(*k, bal.unwrap_or(0));
     }
+    vaults.extend(kept_vaults);
     // Witnesses, evidence and sources come from the scan already made, so they
     // are as fresh as the markets (the API serves evidence from here, not from RPC).
     let sol_price = client::sol_feed_account()
@@ -78,6 +97,7 @@ pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
     {
         // Raw copies for the localhost RPC endpoint (bots on this machine).
         let mut other: HashMap<Pubkey, predicant_sdk::rpc::AccountData> = keys.iter().zip(got.iter()).filter_map(|(k, a)| a.clone().map(|a| (*k, a))).collect();
+        other.extend(kept_accounts);
         other.insert(client::CLOCK_SYSVAR, clock);
         let mut c = state.cache.write().await;
         c.program_accounts = snap.accounts.iter().cloned().collect();
@@ -203,15 +223,24 @@ pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<u
     // Record only transactions actually read, so one the RPC node can't serve
     // yet is retried on the next pass instead of skipped.
     let mut read: Vec<(String, u64)> = vec![];
+    let mut kept: Vec<crate::txlog::Tx> = vec![];
     for s in sigs {
         if s.err.is_none() {
             let Some(t) = state.rpc.transaction_logs(&s.signature).await? else { break };
+            kept.push(crate::txlog::record(&s.signature, t.slot, t.block_time, &t.logs));
             for (i, e) in events::from_logs(&t.logs).into_iter().enumerate() {
                 n += 1;
                 handle_event(state, &s.signature, i, t.slot, t.block_time, e, !full).await;
             }
         }
         read.push((s.signature.clone(), s.slot));
+    }
+    if full {
+        if !crate::txlog::save_complete(state, kept).await && state.db.is_some() {
+            tracing::warn!("the transactions weren't all kept: the next start replays the chain again");
+        }
+    } else {
+        crate::txlog::save(state, kept).await;
     }
     let mut c = state.cache.write().await;
     if let Some((sig, _)) = read.last() {
@@ -225,12 +254,19 @@ pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<u
     Ok(n)
 }
 
+/// MongoDB to mirror into: none while restoring from it (it already holds what the replay derives).
+fn mirror(state: &Shared) -> Option<&mongodb::Database> {
+    state.db.as_ref().filter(|_| !state.restoring.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// `live` is false while replaying history (at start or in `reindex`): then no
 /// extra account reads, since most old batches are closed and their deliveries
 /// follow in the replay anyway.
 async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Option<i64>, e: Event, live: bool) {
     // A wallet named in an event may hold different tokens now.
-    state.wallet_cache.touch_named_in(&format!("{e:?}"));
+    let named = format!("{e:?}");
+    state.wallet_cache.touch_named_in(&named);
+    state.local_memo.touch_named_in(&named);
     {
         // Keep every event in memory for /v1/stats (the chain replay at start rebuilds it).
         let mut c = state.cache.write().await;
@@ -261,7 +297,7 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
                 }
             }
             update_trades_on_clear(state, b, slot, live).await;
-            if let Some(db) = &state.db {
+            if let Some(db) = mirror(state) {
                 if let Ok(mut d) = to_document(&p) {
                     let id = format!("{}:{}", p.market, p.batch_id);
                     d.insert("_id", id.clone());
@@ -330,7 +366,7 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
                     let _ = state.stream.send(trades::message(&t, &c));
                 }
             }
-            if let Some(db) = &state.db {
+            if let Some(db) = mirror(state) {
                 if let Ok(mut d) = to_document(&f) {
                     let id = format!("{}:{}:{}", f.market, f.batch_id, f.index);
                     d.insert("_id", id.clone());
@@ -410,7 +446,7 @@ async fn broadcast(state: &Shared, sig: &str, index: usize, slot: u64, ts: Optio
     msg["ts"] = json!(ts);
     msg["signature"] = json!(sig);
     msg["log_index"] = json!(index);
-    if let Some(db) = &state.db {
+    if let Some(db) = mirror(state) {
         if let Ok(mut d) = to_document(&msg) {
             let id = format!("{sig}:{index}");
             d.insert("_id", id.clone());
@@ -418,6 +454,30 @@ async fn broadcast(state: &Shared, sig: &str, index: usize, slot: u64, ts: Optio
         }
     }
     let _ = state.stream.send(msg.to_string());
+}
+
+/// Replay the transactions kept in MongoDB (txlog.rs) instead of fetching them:
+/// the same events in the same order, so the same trades, fills, history and stats.
+/// Afterwards only newer transactions are read from the chain. Returns how many
+/// transactions were replayed, or None when there was nothing to trust (then the
+/// chain is replayed in full).
+pub async fn restore(state: &Shared) -> anyhow::Result<Option<usize>> {
+    let Some(txs) = crate::txlog::load(state).await? else { return Ok(None) };
+    let Some(last) = txs.last() else { return Ok(None) };
+    state.restoring.store(true, std::sync::atomic::Ordering::Relaxed);
+    for t in &txs {
+        for (i, e) in t.data.iter().enumerate().filter_map(|(i, b)| events::decode_b64(b).map(|e| (i, e))) {
+            handle_event(state, &t.signature, i, t.slot as u64, t.ts, e, false).await;
+        }
+    }
+    state.restoring.store(false, std::sync::atomic::Ordering::Relaxed);
+    let newest = last.slot as u64;
+    let mut c = state.cache.write().await;
+    c.last_signature = Some(last.signature.clone());
+    for t in txs.iter().rev().take_while(|t| t.slot as u64 + RESCAN_SLOTS >= newest) {
+        c.recent_signatures.insert(t.signature.clone(), t.slot as u64);
+    }
+    Ok(Some(txs.len()))
 }
 
 /// Load history mirrored in MongoDB (if any) so restarts don't need a full replay.
@@ -481,11 +541,13 @@ pub async fn process_feed(state: &Shared, items: Vec<crate::feed::LogsItem>) -> 
     // The feed's logs carry no block time; the transaction landed moments ago.
     let now = Some(predicant_sdk::health::unix_now());
     let mut n = 0;
+    let mut kept = vec![];
     for it in items {
         if state.cache.read().await.recent_signatures.contains_key(&it.signature) {
             continue;
         }
         if it.err.is_none() {
+            kept.push(crate::txlog::record(&it.signature, it.slot, now, &it.logs));
             for (i, e) in events::from_logs(&it.logs).into_iter().enumerate() {
                 n += 1;
                 handle_event(state, &it.signature, i, it.slot, now, e, true).await;
@@ -493,6 +555,7 @@ pub async fn process_feed(state: &Shared, items: Vec<crate::feed::LogsItem>) -> 
         }
         state.cache.write().await.recent_signatures.insert(it.signature, it.slot);
     }
+    crate::txlog::save(state, kept).await;
     let mut c = state.cache.write().await;
     if let Some(newest) = c.recent_signatures.values().max().copied() {
         c.recent_signatures.retain(|_, s| *s + RESCAN_SLOTS >= newest);
@@ -511,7 +574,7 @@ const REGISTRY_EVERY: Duration = Duration::from_secs(75);
 /// Transactions landing together are read together.
 const SETTLE: Duration = Duration::from_millis(300);
 
-async fn pass(state: &Shared, registry: bool, tag_check: bool) {
+async fn pass(state: &Shared, registry: bool, tag_check: bool, touched: Option<&str>) {
     if registry {
         // Tags; until the program is known to take them, re-read its code every ~10 minutes.
         let check = tag_check && state.cache.read().await.tags_supported != Some(true);
@@ -519,13 +582,18 @@ async fn pass(state: &Shared, registry: bool, tag_check: bool) {
             tracing::warn!("tags refresh failed: {e:#}");
         }
     }
-    match refresh(state, registry).await {
+    match refresh(state, registry, touched).await {
         Ok(()) => predicant_sdk::health::pass_ok(),
         Err(e) => {
             tracing::warn!("account refresh failed: {e:#}");
             predicant_sdk::health::pass_failed(&format!("{e:#}"));
         }
     }
+}
+
+/// The events of successful transactions, as text that names every account they mention.
+fn touched_text(items: &[crate::feed::LogsItem]) -> String {
+    items.iter().filter(|it| it.err.is_none()).flat_map(|it| events::from_logs(&it.logs)).map(|e| format!("{e:?}")).collect::<Vec<_>>().join("\n")
 }
 
 async fn check_history(state: &Shared) {
@@ -550,7 +618,7 @@ pub async fn run(state: Shared) {
             if registry {
                 registry_passes += 1;
             }
-            pass(&state, registry, tick % 500 == 0).await;
+            pass(&state, registry, tick % 500 == 0, None).await;
             if tick % 2 == 0 {
                 check_history(&state).await;
             }
@@ -579,7 +647,9 @@ pub async fn run(state: Shared) {
             if registry {
                 registry_passes += 1;
             }
-            pass(&state, registry, registry_passes % 8 == 1).await;
+            // Between full reads, only the vaults of markets these transactions name.
+            let touched = (!registry && !just_live).then(|| touched_text(&items));
+            pass(&state, registry, registry_passes % 8 == 1, touched.as_deref()).await;
             last_read = Instant::now();
             if registry {
                 last_registry = Some(Instant::now());

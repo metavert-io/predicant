@@ -8,6 +8,11 @@
 //! answers are reused for a moment (blockhash, block height, rent), and the rest
 //! is passed on to the RPC provider and counted as `<name>><method>`.
 //!
+//! Wallet accounts the gateway doesn't follow (token accounts, wallets' SOL, Swig
+//! wallets: what the swarm reads every tick) are kept for up to a minute. One is
+//! dropped as soon as a bot here sends a transaction naming it, or an event names
+//! its owner; for half a minute after such a send it's always read from the provider.
+//!
 //! Memory is used only while the transaction feed is live and the accounts were
 //! read in the last minute; a read waits (up to 5 s) until the transactions that
 //! have landed are reflected, so a bot sees its own transaction's effects.
@@ -43,6 +48,31 @@ const FRESH_WAIT: Duration = Duration::from_secs(5);
 /// the provider for this long after it's first asked about.
 const UNSEEN_GRACE: Duration = Duration::from_secs(20);
 use crate::state::SLOT_MS_ESTIMATE as SLOT_MS;
+/// The longest a wallet account (token, system, Swig) is kept.
+const WALLET_TTL: Duration = Duration::from_secs(60);
+/// After a bot sends a transaction naming an account, it's read from the provider for this long.
+const HOT_FOR: Duration = Duration::from_secs(30);
+
+/// Programs whose accounts change only in transactions that name them or their owner.
+fn wallet_program(owner: &Pubkey) -> bool {
+    const KEPT: [&str; 4] = [
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+        "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+        "11111111111111111111111111111111",
+        "swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB",
+    ];
+    let o = owner.to_string();
+    KEPT.contains(&o.as_str())
+}
+
+/// Whose an account is: a token account's owner (bytes 32..64), else the account itself.
+fn belongs_to(key: &Pubkey, a: &AccountData) -> Pubkey {
+    let token = a.owner.to_string().starts_with("Token");
+    match a.data.get(32..64) {
+        Some(o) if token => Pubkey::try_from(o).unwrap_or(*key),
+        _ => *key,
+    }
+}
 
 #[derive(Default)]
 pub struct Memo {
@@ -50,6 +80,101 @@ pub struct Memo {
     results: Mutex<HashMap<String, (Instant, Value)>>,
     /// Signatures asked about that the feed hasn't seen: when first asked.
     unseen: Mutex<HashMap<String, Instant>>,
+    /// Wallet accounts: key -> (when read, account, whose it is).
+    wallets: Mutex<HashMap<Pubkey, (Instant, AccountData, Pubkey)>>,
+    /// Accounts a bot just sent a transaction naming: when.
+    hot: Mutex<HashMap<Pubkey, Instant>>,
+    /// When the indexer last handled an event (a read that started before it may predate it).
+    last_event: Mutex<Option<Instant>>,
+}
+
+impl Memo {
+    fn wallet(&self, k: &Pubkey) -> Option<AccountData> {
+        if self.hot.lock().unwrap().get(k).is_some_and(|at| at.elapsed() < HOT_FOR) {
+            return None;
+        }
+        self.wallets.lock().unwrap().get(k).filter(|(at, _, _)| at.elapsed() < WALLET_TTL).map(|(_, a, _)| a.clone())
+    }
+
+    fn keep_wallet(&self, k: Pubkey, a: &AccountData, read_from: Instant) {
+        if !wallet_program(&a.owner) {
+            return;
+        }
+        // Just named in a sent transaction, or an event was handled while this read was
+        // in flight: the read may predate the change, so it isn't kept.
+        if self.hot.lock().unwrap().get(&k).is_some_and(|at| at.elapsed() < HOT_FOR) {
+            return;
+        }
+        if self.last_event.lock().unwrap().is_some_and(|at| at >= read_from) {
+            return;
+        }
+        let mut w = self.wallets.lock().unwrap();
+        if w.len() > 20_000 {
+            w.retain(|_, (at, _, _)| at.elapsed() < WALLET_TTL);
+        }
+        w.insert(k, (read_from, a.clone(), belongs_to(&k, a)));
+    }
+
+    /// A bot sent a transaction naming these accounts.
+    fn sent(&self, keys: &[Pubkey]) {
+        let now = Instant::now();
+        {
+            let mut hot = self.hot.lock().unwrap();
+            hot.retain(|_, at| at.elapsed() < HOT_FOR);
+            for k in keys {
+                hot.insert(*k, now);
+            }
+        }
+        self.wallets.lock().unwrap().retain(|k, (_, _, whose)| !keys.contains(k) && !keys.contains(whose));
+    }
+
+    /// Forget every wallet account an event names, directly or by its owner.
+    pub fn touch_named_in(&self, text: &str) {
+        *self.last_event.lock().unwrap() = Some(Instant::now());
+        let mut w = self.wallets.lock().unwrap();
+        if w.is_empty() {
+            return;
+        }
+        w.retain(|k, (_, _, whose)| !text.contains(&k.to_string()) && !text.contains(&whose.to_string()));
+    }
+}
+
+/// The accounts a transaction names (its static keys; lookup tables aren't followed).
+fn tx_keys(raw: &[u8]) -> Option<Vec<Pubkey>> {
+    fn shortvec(b: &[u8], mut i: usize) -> Option<(usize, usize)> {
+        let mut v = 0usize;
+        for shift in [0, 7, 14] {
+            let x = *b.get(i)?;
+            i += 1;
+            v |= ((x & 0x7f) as usize) << shift;
+            if x & 0x80 == 0 {
+                return Some((v, i));
+            }
+        }
+        None
+    }
+    let (sigs, mut i) = shortvec(raw, 0)?;
+    i += sigs * 64;
+    if raw.get(i)? & 0x80 != 0 {
+        i += 1; // versioned message
+    }
+    i += 3; // header
+    let (n, mut i) = shortvec(raw, i)?;
+    let mut keys = Vec::with_capacity(n);
+    for _ in 0..n {
+        keys.push(Pubkey::try_from(raw.get(i..i + 32)?).ok()?);
+        i += 32;
+    }
+    Some(keys)
+}
+
+fn sent_keys(params: &Value) -> Option<Vec<Pubkey>> {
+    let tx = params.get(0)?.as_str()?;
+    let raw = match config(params).get("encoding").and_then(|e| e.as_str()) {
+        Some("base64") => B64.decode(tx).ok()?,
+        _ => bs58::decode(tx).into_vec().ok()?,
+    };
+    tx_keys(&raw)
 }
 
 /// How long a method's answer is reused, for methods whose answers change slowly.
@@ -104,7 +229,12 @@ async fn handle(State(st): State<Shared>, Path(name): Path<String>, body: Bytes)
         return forward(&st, &name, &body).await;
     };
     let params = req.get("params").cloned().unwrap_or(Value::Array(vec![]));
-    if let Some(result) = answer(&st, method, &params).await {
+    if method == "sendTransaction" {
+        if let Some(keys) = sent_keys(&params) {
+            st.local_memo.sent(&keys);
+        }
+    }
+    if let Some(result) = answer(&st, &name, method, &params).await {
         predicant_sdk::health::record_call(&format!("{}{name}{}{method}", predicant_sdk::health::LOCAL_PREFIX, predicant_sdk::health::FORWARD_SEP));
         return reply(id, result);
     }
@@ -257,8 +387,55 @@ fn passes(a: &AccountData, fs: &[Filter]) -> bool {
     })
 }
 
+/// `keys` from memory, wallet accounts kept, and (for the rest) one read from the
+/// provider as `name`. None when that read fails.
+async fn accounts(st: &Shared, name: &str, mem: &Snapshot, keys: &[Pubkey]) -> Option<Vec<Option<AccountData>>> {
+    let mut out: Vec<Option<Option<AccountData>>> = keys.iter().map(|k| mem.get(k).cloned().or_else(|| st.local_memo.wallet(k)).map(Some)).collect();
+    let missing: Vec<Pubkey> = keys.iter().zip(&out).filter(|(_, a)| a.is_none()).map(|(k, _)| *k).collect();
+    if !missing.is_empty() {
+        let started = Instant::now();
+        let mut got = Vec::with_capacity(missing.len());
+        for chunk in missing.chunks(100) {
+            let body = json!({"jsonrpc": "2.0", "id": 1, "method": "getMultipleAccounts", "params": [chunk.iter().map(|k| k.to_string()).collect::<Vec<_>>(), {"encoding": "base64", "commitment": "confirmed"}]});
+            let (status, bytes) = st.rpc.forward_as(name, body.to_string().as_bytes()).await.ok()?;
+            if status != 200 {
+                return None;
+            }
+            let v: Value = serde_json::from_slice(&bytes).ok()?;
+            let list = v.pointer("/result/value")?.as_array()?;
+            if list.len() != chunk.len() {
+                return None;
+            }
+            for a in list {
+                got.push(if a.is_null() { None } else { Some(parse_account(a)?) });
+            }
+        }
+        let mut got = missing.iter().zip(got);
+        for slot in out.iter_mut().filter(|a| a.is_none()) {
+            let (k, a) = got.next()?;
+            if let Some(a) = &a {
+                st.local_memo.keep_wallet(*k, a, started);
+            }
+            *slot = Some(a);
+        }
+    }
+    out.into_iter().collect()
+}
+
+fn parse_account(a: &Value) -> Option<AccountData> {
+    let data = a.get("data")?.as_array()?;
+    if data.get(1)?.as_str()? != "base64" {
+        return None;
+    }
+    Some(AccountData {
+        lamports: a.get("lamports")?.as_u64()?,
+        owner: Pubkey::from_str(a.get("owner")?.as_str()?).ok()?,
+        data: B64.decode(data.first()?.as_str()?).ok()?,
+    })
+}
+
 /// A memory answer to one call, or None to pass it on.
-async fn answer(st: &Shared, method: &str, params: &Value) -> Option<Value> {
+async fn answer(st: &Shared, name: &str, method: &str, params: &Value) -> Option<Value> {
     let cfg = config(params);
     if !commitment_ok(cfg) {
         return None;
@@ -297,8 +474,8 @@ async fn answer(st: &Shared, method: &str, params: &Value) -> Option<Value> {
             }
             let slice = data_slice(cfg)?;
             let mem = memory(st).await?;
-            let a = mem.get(&k)?;
-            Some(json!({"context": {"slot": mem.slot}, "value": account_json(a, slice)}))
+            let a = accounts(st, name, &mem, &[k]).await?.pop()?;
+            Some(json!({"context": {"slot": mem.slot}, "value": a.map(|a| account_json(&a, slice))}))
         }
         "getMultipleAccounts" => {
             let keys: Vec<Pubkey> = params.get(0)?.as_array()?.iter().map(|k| k.as_str().and_then(|s| Pubkey::from_str(s).ok())).collect::<Option<_>>()?;
@@ -307,16 +484,14 @@ async fn answer(st: &Shared, method: &str, params: &Value) -> Option<Value> {
             }
             let slice = data_slice(cfg)?;
             let mem = memory(st).await?;
-            // Everything must be in memory: an account that doesn't exist (or that the
-            // gateway doesn't follow) needs the provider's word.
-            let list: Vec<Value> = keys.iter().map(|k| mem.get(k).map(|a| account_json(a, slice))).collect::<Option<_>>()?;
+            let list: Vec<Value> = accounts(st, name, &mem, &keys).await?.iter().map(|a| a.as_ref().map(|a| account_json(a, slice)).unwrap_or(Value::Null)).collect();
             Some(json!({"context": {"slot": mem.slot}, "value": list}))
         }
         "getBalance" => {
             let k = Pubkey::from_str(params.get(0)?.as_str()?).ok()?;
             let mem = memory(st).await?;
-            let a = mem.get(&k)?;
-            Some(json!({"context": {"slot": mem.slot}, "value": a.lamports}))
+            let a = accounts(st, name, &mem, &[k]).await?.pop()?;
+            Some(json!({"context": {"slot": mem.slot}, "value": a.map(|a| a.lamports).unwrap_or(0)}))
         }
         "getSlot" => {
             let mem = memory(st).await?;
@@ -385,27 +560,27 @@ mod tests {
     async fn answers_reads_from_memory_only_while_the_feed_is_live() {
         let st = AppState::for_tests();
         let p = json!([PROGRAM_ID.to_string(), {"encoding": "base64", "commitment": "confirmed", "filters": [{"memcmp": {"offset": 1, "bytes": bs58::encode([2u8, 3]).into_string()}}]}]);
-        assert!(answer(&st, "getProgramAccountsV2", &p).await.is_none(), "feed down: passed on");
+        assert!(answer(&st, "t", "getProgramAccountsV2", &p).await.is_none(), "feed down: passed on");
         let (market, vault) = ready(&st).await;
-        let r = answer(&st, "getProgramAccountsV2", &p).await.unwrap();
+        let r = answer(&st, "t", "getProgramAccountsV2", &p).await.unwrap();
         assert_eq!(r["accounts"][0]["pubkey"], market.to_string());
         assert!(r["paginationKey"].is_null());
         let none = json!([PROGRAM_ID.to_string(), {"encoding": "base64", "filters": [{"dataSize": 99}]}]);
-        assert_eq!(answer(&st, "getProgramAccounts", &none).await.unwrap(), json!([]));
+        assert_eq!(answer(&st, "t", "getProgramAccounts", &none).await.unwrap(), json!([]));
         // Finalized, other encodings and other programs go to the provider.
-        assert!(answer(&st, "getProgramAccounts", &json!([PROGRAM_ID.to_string(), {"encoding": "base64", "commitment": "finalized"}])).await.is_none());
-        assert!(answer(&st, "getProgramAccounts", &json!([PROGRAM_ID.to_string(), {"encoding": "jsonParsed"}])).await.is_none());
-        assert!(answer(&st, "getProgramAccounts", &json!([Pubkey::new_unique().to_string(), {"encoding": "base64"}])).await.is_none());
+        assert!(answer(&st, "t", "getProgramAccounts", &json!([PROGRAM_ID.to_string(), {"encoding": "base64", "commitment": "finalized"}])).await.is_none());
+        assert!(answer(&st, "t", "getProgramAccounts", &json!([PROGRAM_ID.to_string(), {"encoding": "jsonParsed"}])).await.is_none());
+        assert!(answer(&st, "t", "getProgramAccounts", &json!([Pubkey::new_unique().to_string(), {"encoding": "base64"}])).await.is_none());
 
-        let m = answer(&st, "getMultipleAccounts", &json!([[client::CLOCK_SYSVAR.to_string(), vault.to_string()], {"encoding": "base64"}])).await.unwrap();
+        let m = answer(&st, "t", "getMultipleAccounts", &json!([[client::CLOCK_SYSVAR.to_string(), vault.to_string()], {"encoding": "base64"}])).await.unwrap();
         assert_eq!(m["value"][1]["lamports"], 9);
         let clock = B64.decode(m["value"][0]["data"][0].as_str().unwrap()).unwrap();
         assert!(u64::from_le_bytes(clock[0..8].try_into().unwrap()) >= 1000);
         // An account the gateway doesn't hold: the whole call goes to the provider.
-        assert!(answer(&st, "getMultipleAccounts", &json!([[vault.to_string(), Pubkey::new_unique().to_string()], {"encoding": "base64"}])).await.is_none());
-        let one = answer(&st, "getAccountInfo", &json!([market.to_string(), {"encoding": "base64", "dataSlice": {"offset": 2, "length": 5}}])).await.unwrap();
+        assert!(answer(&st, "t", "getMultipleAccounts", &json!([[vault.to_string(), Pubkey::new_unique().to_string()], {"encoding": "base64"}])).await.is_none());
+        let one = answer(&st, "t", "getAccountInfo", &json!([market.to_string(), {"encoding": "base64", "dataSlice": {"offset": 2, "length": 5}}])).await.unwrap();
         assert_eq!(one["value"]["data"][0], B64.encode([3u8, 4]));
-        assert!(answer(&st, "getSlot", &json!([{"commitment": "confirmed"}])).await.unwrap().as_u64().unwrap() >= 1000);
+        assert!(answer(&st, "t", "getSlot", &json!([{"commitment": "confirmed"}])).await.unwrap().as_u64().unwrap() >= 1000);
     }
 
     #[tokio::test]
@@ -414,12 +589,61 @@ mod tests {
         let (market, _) = ready(&st).await;
         st.feed.push(LogsItem { signature: "landed".into(), slot: 77, err: None, logs: vec![] });
         // The accounts don't reflect that transaction yet: no memory answer.
-        assert!(answer(&st, "getAccountInfo", &json!([market.to_string(), {"encoding": "base64"}])).await.is_none());
+        assert!(answer(&st, "t", "getAccountInfo", &json!([market.to_string(), {"encoding": "base64"}])).await.is_none());
         st.feed.mark_covered(st.feed.arrived());
-        assert!(answer(&st, "getAccountInfo", &json!([market.to_string(), {"encoding": "base64"}])).await.is_some());
-        let s = answer(&st, "getSignatureStatuses", &json!([["landed", "not-yet"], {"searchTransactionHistory": true}])).await.unwrap();
+        assert!(answer(&st, "t", "getAccountInfo", &json!([market.to_string(), {"encoding": "base64"}])).await.is_some());
+        let s = answer(&st, "t", "getSignatureStatuses", &json!([["landed", "not-yet"], {"searchTransactionHistory": true}])).await.unwrap();
         assert_eq!(s["value"][0]["slot"], 77);
         assert_eq!(s["value"][0]["confirmationStatus"], "confirmed");
         assert!(s["value"][1].is_null());
+    }
+
+    #[test]
+    fn reads_the_accounts_a_sent_transaction_names() {
+        let (a, b) = (Pubkey::new_unique(), Pubkey::new_unique());
+        for versioned in [false, true] {
+            let mut raw = vec![1u8];
+            raw.extend([0u8; 64]);
+            if versioned {
+                raw.push(0x80);
+            }
+            raw.extend([1, 0, 1, 2]);
+            raw.extend(a.to_bytes());
+            raw.extend(b.to_bytes());
+            raw.extend([9u8; 40]);
+            assert_eq!(tx_keys(&raw), Some(vec![a, b]));
+            let p = json!([B64.encode(&raw), {"encoding": "base64"}]);
+            assert_eq!(sent_keys(&p), Some(vec![a, b]));
+        }
+        assert_eq!(tx_keys(&[1, 0]), None);
+    }
+
+    #[test]
+    fn keeps_wallet_accounts_until_a_send_or_an_event_names_them() {
+        let m = Memo::default();
+        let token: Pubkey = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA".parse().unwrap();
+        let (ata, owner, sol, other) = (Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique());
+        let mut data = vec![0u8; 165];
+        data[32..64].copy_from_slice(&owner.to_bytes());
+        let acct = AccountData { lamports: 2, owner: token, data };
+        let wallet = AccountData { lamports: 7, owner: Pubkey::default(), data: vec![] };
+        m.keep_wallet(ata, &acct, Instant::now());
+        m.keep_wallet(sol, &wallet, Instant::now());
+        // Anything else (a price feed, say) is never kept.
+        m.keep_wallet(other, &AccountData { lamports: 1, owner: Pubkey::new_unique(), data: vec![] }, Instant::now());
+        assert!(m.wallet(&ata).is_some() && m.wallet(&sol).is_some() && m.wallet(&other).is_none());
+        // An event naming the token account's owner drops it; the wallet stays.
+        m.touch_named_in(&format!("OrderClaimed {{ owner: {owner} }}"));
+        assert!(m.wallet(&ata).is_none());
+        assert_eq!(m.wallet(&sol).map(|a| a.lamports), Some(7));
+        // A read that started before that event isn't kept.
+        let before = Instant::now() - Duration::from_secs(1);
+        m.keep_wallet(ata, &acct, before);
+        assert!(m.wallet(&ata).is_none());
+        // A send naming the wallet drops it, and it's read from the provider for a while.
+        m.sent(&[sol]);
+        assert!(m.wallet(&sol).is_none());
+        m.keep_wallet(sol, &wallet, Instant::now());
+        assert!(m.wallet(&sol).is_none());
     }
 }

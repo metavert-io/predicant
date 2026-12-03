@@ -56,6 +56,13 @@ pub fn decode_event(data: &[u8]) -> Option<Event> {
 /// accepted (tracked through the invoke/success/failed log frames), so another
 /// program in the same transaction cannot forge events.
 pub fn from_logs(logs: &[String]) -> Vec<Event> {
+    program_data(logs).iter().filter_map(|b| decode_b64(b)).collect()
+}
+
+/// The base64 data of this program's events in a transaction's logs, in order:
+/// one entry per event `from_logs` returns. Small enough to keep, so an indexer can
+/// replay a transaction's events later without fetching it again.
+pub fn program_data(logs: &[String]) -> Vec<String> {
     let me = crate::PROGRAM_ID.to_string();
     let mut stack: Vec<String> = vec![];
     let mut out = vec![];
@@ -76,14 +83,17 @@ pub fn from_logs(logs: &[String]) -> Vec<Event> {
             }
         }
         if let Some(b) = l.strip_prefix("Program data: ") {
-            if stack.last().map(|s| s == &me).unwrap_or(false) {
-                if let Some(e) = B64.decode(b.trim()).ok().and_then(|d| decode_event(&d)) {
-                    out.push(e);
-                }
+            if stack.last().map(|s| s == &me).unwrap_or(false) && decode_b64(b.trim()).is_some() {
+                out.push(b.trim().to_string());
             }
         }
     }
     out
+}
+
+/// One event from its base64 data (a `Program data:` line's payload).
+pub fn decode_b64(b: &str) -> Option<Event> {
+    B64.decode(b).ok().and_then(|d| decode_event(&d))
 }
 
 #[cfg(test)]
