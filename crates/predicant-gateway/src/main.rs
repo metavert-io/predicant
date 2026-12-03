@@ -15,6 +15,8 @@ mod integrity;
 mod limits;
 mod mcp;
 mod openapi;
+mod relay;
+mod sol_drop;
 mod state;
 mod tags;
 mod stats;
@@ -186,6 +188,9 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/trades", get(trades::list))
                 .route("/v1/badges/{owner}", get(badges::get))
                 .route("/v1/tx/claim-badge", post(badges::tx_claim))
+                .route("/v1/tx/send", post(relay::send))
+                .route("/v1/tx/status", post(relay::status))
+                .route("/v1/blockhash", get(relay::blockhash))
                 .route("/v1/tx/create-market", post(api::tx_create))
                 .route("/v1/tx/tag-market", post(tags::tx_tag_market))
                 .route("/v1/tags", get(tags::list_tags))

@@ -1349,7 +1349,12 @@ pub async fn faucet_status(State(st): State<Shared>, Path(owner): Path<String>) 
     let enabled = st.faucet.is_some() && st.cfg.collateral_mint.is_some() && name_ok;
     let now = unix_now();
     let next = st.faucet_guard.ledger.lock().await.next_for_owner(&owner, now);
+    let sol = match &st.faucet {
+        Some(kp) if enabled => crate::sol_drop::eligibility(&st, &owner, &kp.pubkey(), now).await,
+        _ => crate::sol_drop::Eligibility { amount: 0, available: false, received: false, note: Some("this gateway has no faucet".into()) },
+    };
     Ok(Json(json!({
+        "sol": sol.json(),
         "enabled": enabled,
         "symbol": "pUSDC",
         "mint": st.cfg.collateral_mint.map(|m| m.to_string()),
@@ -1402,9 +1407,15 @@ async fn faucet_claim(st: &Shared, client: crate::limits::Client, b: &FaucetBody
     if let Ok(Some(_)) = st.rpc.account(&ata).await {
         st.faucet_guard.ledger.lock().await.settle_cost(&owner, now, FEE_LAMPORTS);
     }
+    // The first claim also brings a little SOL, once per wallet (see sol_drop).
+    let sol_client = (!client.local).then_some(client.key);
+    let (sol_sent, sol_note) = match crate::sol_drop::reserve(st, &owner, &kp.pubkey(), sol_client, now).await {
+        Ok(l) => (l, None),
+        Err(note) => (0, Some(note)),
+    };
     let mut data = vec![7u8];
     data.extend_from_slice(&amount.to_le_bytes());
-    let ixs = vec![
+    let mut ixs = vec![
         ix::create_ata_idempotent(&kp.pubkey(), &owner, &mint, &TOKEN_PROGRAM),
         Instruction {
             program_id: TOKEN_PROGRAM,
@@ -1416,23 +1427,35 @@ async fn faucet_claim(st: &Shared, client: crate::limits::Client, b: &FaucetBody
             data,
         },
     ];
+    if sol_sent > 0 {
+        ixs.push(anchor_lang::solana_program::system_instruction::transfer(&kp.pubkey(), &owner, sol_sent));
+    }
     let sent = match tx::send(&st.rpc, &ixs, kp, &[], false).await {
         Ok(s) => s,
         Err(e) => {
-            // Refused before it reached the chain: nothing was spent, so the hour doesn't start.
-            // A failed or unconfirmed transaction may have cost its fee and stays counted.
+            // Refused before it reached the chain: nothing was spent, so the hour doesn't start
+            // and the wallet can still have its SOL. A failed or unconfirmed transaction may have
+            // gone through and stays counted.
             if matches!(e, tx::SendError::Rpc(_) | tx::SendError::Sign(_)) {
                 st.faucet_guard.ledger.lock().await.release(&owner, now);
+                if sol_sent > 0 {
+                    crate::sol_drop::release(st, &owner, sol_client).await;
+                }
             }
             return Err(Ok(ApiError(StatusCode::BAD_GATEWAY, e.to_string())));
         }
     };
+    if sol_sent > 0 {
+        crate::sol_drop::sent(st, &owner, &sent.signature).await;
+    }
     Ok(Json(json!({
         "signature": sent.signature,
         "amount": amount,
         "symbol": "pUSDC",
         "mint": mint.to_string(),
         "next_claim_at": now + FAUCET_EVERY_SECS,
+        "sol_sent": sol_sent,
+        "sol_note": sol_note,
     })))
 }
 

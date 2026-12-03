@@ -172,13 +172,13 @@ fn requirements(st: &Shared, x: &X402, resource: &str, now: u64) -> Option<Value
 }
 
 /// A parsed legacy or v0 transaction (address lookup tables are not accepted).
-struct ParsedTx {
-    sig_count: usize,
-    sigs: Vec<[u8; 64]>,
-    message: Vec<u8>,
-    keys: Vec<Pubkey>,
+pub(crate) struct ParsedTx {
+    pub(crate) sig_count: usize,
+    pub(crate) sigs: Vec<[u8; 64]>,
+    pub(crate) message: Vec<u8>,
+    pub(crate) keys: Vec<Pubkey>,
     /// (program index, account indexes, data)
-    ixs: Vec<(u8, Vec<u8>, Vec<u8>)>,
+    pub(crate) ixs: Vec<(u8, Vec<u8>, Vec<u8>)>,
 }
 
 fn short_u16(b: &[u8], i: &mut usize) -> Option<usize> {
@@ -194,7 +194,7 @@ fn short_u16(b: &[u8], i: &mut usize) -> Option<usize> {
     None
 }
 
-fn parse_tx(wire: &[u8]) -> Option<ParsedTx> {
+pub(crate) fn parse_tx(wire: &[u8]) -> Option<ParsedTx> {
     let mut i = 0;
     let n = short_u16(wire, &mut i)?;
     let mut sigs = vec![];
