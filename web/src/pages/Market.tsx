@@ -1,5 +1,5 @@
 import { PriceFacts, PriceOpening } from "../components/PriceMarket";
-import { ArrowLeft, CircleNotch, Timer, UsersThree } from "@phosphor-icons/react";
+import { ArrowLeft, Timer, UsersThree } from "@phosphor-icons/react";
 import { Dispatch, SetStateAction, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { ClosesLine, ErrorNote, Hint, PriceChart, Skeleton, Stat, StatusBadge, YesNoBar } from "../components/bits";
@@ -22,6 +22,7 @@ import { TradeProgressList } from "../components/TradeProgress";
 import { useBalances } from "../lib/balances";
 import type { BatchView, MarketView, PendingOrderEntry, PortfolioView } from "../lib/types";
 import { useActor } from "../lib/wallet";
+import { PositionBanner, useMyPositions } from "../components/MyPosition";
 import { CASH } from "../lib/cash";
 
 function OpenBatch({ m, batches }: { m: MarketView; batches: BatchView[] }) {
@@ -132,6 +133,9 @@ export function MarketPage() {
   const [tracked, setTracked] = useState<TrackedOrder[]>([]);
   const seen = useRef<Record<string, Seen>>({});
   const balances = useBalances();
+  // Cost and average price come from the gateway's records (no RPC); reread after each delivery.
+  const [histBump, setHistBump] = useState(0);
+  const myPositions = useMyPositions(histBump, 30_000);
 
   const m = detail.data?.market;
   useEffect(() => {
@@ -165,6 +169,7 @@ export function MarketPage() {
     detail.reload();
     portfolio.reload();
     history.reload();
+    setHistBump((b) => b + 1);
   };
   const onPlaced = (o: JustPlaced) => {
     const at = Date.now();
@@ -230,6 +235,8 @@ export function MarketPage() {
         <h1 className="mt-3 text-[30px] leading-[1.12] sm:text-[44px]">{headline(m)}</h1>
         <TagChips tags={m.tags} className="mt-4" />
       </header>
+
+      <PositionBanner m={m} held={holdings} hist={myPositions?.get(m.address)} coming={comingWords(onTheWay(progress))} pendingOrders={pendingOthers.length} />
 
       <div className="mt-8 grid items-start gap-6 lg:grid-cols-12">
         <div className="grid min-w-0 grid-cols-1 gap-6 lg:col-span-8">
@@ -316,7 +323,6 @@ function TradeColumn({ m, batches, pos, holdings, usdc, unclaimed, pending, relo
   setTracked: Dispatch<SetStateAction<TrackedOrder[]>>;
   seen: Record<string, Seen>;
 }) {
-  const settled = m.status === "settled";
   const { hold } = useBalances();
   const stages = progress.map((p) => `${p.t.id}:${p.stage}`).join(",");
   const ids = useRef<string[]>([]);
@@ -345,9 +351,6 @@ function TradeColumn({ m, batches, pos, holdings, usdc, unclaimed, pending, relo
     hold(id, false);
     setTracked((list) => list.filter((x) => x.id !== id));
   };
-  const way = onTheWay(progress);
-  const coming = way.buying.yes + way.buying.no + way.selling.yes + way.selling.no > 0;
-  const fmt = (n: number) => (n / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 });
   return (
         <aside className="grid min-w-0 grid-cols-1 gap-6 lg:col-span-4" aria-label="Trade">
           <SettlePanel m={m} position={pos} onDone={reload} />
@@ -355,36 +358,6 @@ function TradeColumn({ m, batches, pos, holdings, usdc, unclaimed, pending, relo
           <TradeProgressList m={m} progress={progress} onDismiss={dismiss} onClaimed={reload} />
           <PendingList m={m} pending={pending} />
           {unclaimed && <ClaimList m={m} unclaimed={unclaimed} onDone={reload} />}
-          {!settled && ((pos && (pos.yes > 0 || pos.no > 0)) || coming) && (
-            <div className="card p-5" data-testid="position">
-              <p className="label">Your position</p>
-              <p className="num mt-2 text-[18px]">
-                <span style={{ color: "var(--yes)" }}>{fmt(pos?.yes ?? 0)} YES</span>
-                <span className="text-muted"> · </span>
-                <span style={{ color: "var(--no)" }}>{fmt(pos?.no ?? 0)} NO</span>
-              </p>
-              {coming && (
-                <p className="mt-1.5 flex items-center gap-1.5 text-[14px]" style={{ color: "var(--p-accent)" }} role="status">
-                  <CircleNotch size={14} className="shrink-0 animate-spin" aria-hidden />
-                  <span>
-                    {[
-                      way.buying.yes ? `+${fmt(way.buying.yes)} YES` : null,
-                      way.buying.no ? `+${fmt(way.buying.no)} NO` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(", ")}
-                    {way.buying.yes || way.buying.no ? " on the way" : ""}
-                    {(way.buying.yes || way.buying.no) && (way.selling.yes || way.selling.no) ? "; " : ""}
-                    {[way.selling.yes ? `${fmt(way.selling.yes)} YES` : null, way.selling.no ? `${fmt(way.selling.no)} NO` : null].filter(Boolean).join(", ")}
-                    {way.selling.yes || way.selling.no ? " being sold" : ""}
-                  </span>
-                </p>
-              )}
-              {pos && (pos.yes > 0 || pos.no > 0) && (
-                <p className="mt-1 text-[14px] text-muted">Worth about {usd(pos.yes * m.price_yes + pos.no * (1 - m.price_yes))} {CASH} at today's price.</p>
-              )}
-            </div>
-          )}
           <CompleteSets m={m} position={holdings} onDone={reload} />
         </aside>
   );
@@ -399,4 +372,13 @@ function useWide(query = "(min-width: 1024px)") {
     return () => mq.removeEventListener("change", on);
   }, [query]);
   return wide;
+}
+
+/** Orders on their way, as words: "+10 YES on the way; 5 NO being sold" (null when none). */
+function comingWords(way: ReturnType<typeof onTheWay>): string | null {
+  const fmt = (n: number) => (n / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const buying = [way.buying.yes ? `+${fmt(way.buying.yes)} YES` : null, way.buying.no ? `+${fmt(way.buying.no)} NO` : null].filter(Boolean).join(", ");
+  const selling = [way.selling.yes ? `${fmt(way.selling.yes)} YES` : null, way.selling.no ? `${fmt(way.selling.no)} NO` : null].filter(Boolean).join(", ");
+  const parts = [buying ? `${buying} on the way` : null, selling ? `${selling} being sold` : null].filter(Boolean);
+  return parts.length ? parts.join("; ") : null;
 }
