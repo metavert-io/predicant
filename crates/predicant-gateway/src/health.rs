@@ -341,7 +341,7 @@ fn project_month(all: &[health::Report], now: i64) -> (f64, i64) {
         // Whole minutes only, up to the process's last report (written each minute).
         let last = if r.updated_ts > 0 { r.updated_ts.min(now) } else { now };
         let end = last - last.rem_euclid(60);
-        let warm = if r.started_ts > 0 { r.started_ts + 300 } else { 0 };
+        let warm = r.warm_ts.unwrap_or(if r.started_ts > 0 { r.started_ts + 300 } else { 0 });
         let from = (end - 3600).max(warm - warm.rem_euclid(60) + 60);
         let secs = end - from;
         if secs < 120 {
@@ -384,9 +384,19 @@ mod tests {
             rpc.push(minute(t, 10));
             t += 60;
         }
-        let r = health::Report { name: "gateway".into(), pubkey: None, started_ts: start, updated_ts: now, last_ok_ts: Some(now), last_error_ts: None, last_error: None, rpc };
-        let (month, secs) = project_month(&[r], now);
+        let r = health::Report { name: "gateway".into(), pubkey: None, started_ts: start, warm_ts: None, updated_ts: now, last_ok_ts: Some(now), last_error_ts: None, last_error: None, rpc };
+        let (month, secs) = project_month(&[r.clone()], now);
         assert_eq!(secs, 3600);
+        assert!((month - 10.0 * 60.0 * 24.0 * 30.0).abs() < 1.0, "{month}");
+        // A replay that ran past five minutes: counted from when the gateway says it ended.
+        let mut long = r;
+        long.started_ts = now - 30 * 60;
+        let replay_end = long.started_ts + 12 * 60;
+        long.warm_ts = Some(replay_end);
+        for m in long.rpc.iter_mut().filter(|m| m.ts >= long.started_ts - 60 && m.ts < replay_end) {
+            m.calls.insert("getTransaction".into(), 1_000);
+        }
+        let (month, _) = project_month(&[long], now);
         assert!((month - 10.0 * 60.0 * 24.0 * 30.0).abs() < 1.0, "{month}");
     }
 

@@ -35,6 +35,11 @@ pub struct Report {
     /// The process's own wallet, when it has one (keeper, market maker, swarm treasury).
     pub pubkey: Option<String>,
     pub started_ts: i64,
+    /// When start-up work (a gateway's replay of the chain's history) ended:
+    /// calls before it say nothing about the steady rate. None: five minutes
+    /// after start is assumed.
+    #[serde(default)]
+    pub warm_ts: Option<i64>,
     pub updated_ts: i64,
     pub last_ok_ts: Option<i64>,
     pub last_error_ts: Option<i64>,
@@ -45,6 +50,7 @@ pub struct Report {
 
 struct State {
     started: i64,
+    warm: Option<i64>,
     minutes: VecDeque<Minute>,
     last_ok: Option<i64>,
     last_err: Option<(i64, String)>,
@@ -62,6 +68,7 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     let mut g = STATE.lock().ok()?;
     let s = g.get_or_insert_with(|| State {
         started: unix_now(),
+        warm: None,
         minutes: VecDeque::new(),
         last_ok: None,
         last_err: None,
@@ -102,6 +109,11 @@ pub fn record_limited() {
     with(|s| bucket(s, unix_now()).limited += 1);
 }
 
+/// Start-up work is done; from now on the calls show the steady rate.
+pub fn mark_warm() {
+    with(|s| s.warm = Some(unix_now()));
+}
+
 /// The process finished a pass of its work.
 pub fn pass_ok() {
     with(|s| s.last_ok = Some(unix_now()));
@@ -120,6 +132,7 @@ pub fn report(name: &str, pubkey: Option<String>) -> Report {
         name: name.to_string(),
         pubkey: pubkey.clone(),
         started_ts: s.started,
+        warm_ts: s.warm,
         updated_ts: unix_now(),
         last_ok_ts: s.last_ok,
         last_error_ts: s.last_err.as_ref().map(|e| e.0),

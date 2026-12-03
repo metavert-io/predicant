@@ -169,6 +169,8 @@ async fn main() -> anyhow::Result<()> {
                 Ok(n) => tracing::info!("indexed {n} events from chain ({loaded} history points from cache)"),
                 Err(e) => tracing::warn!("initial ingest failed: {e:#}"),
             }
+            // The replay above is start-up work: the Health page's projection starts after it.
+            predicant_sdk::health::mark_warm();
             tokio::spawn(indexer::run(st.clone()));
 
             let mut app = Router::new()
