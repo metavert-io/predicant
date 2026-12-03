@@ -77,6 +77,17 @@ pub fn decode_web_source(data: &[u8]) -> Option<WebSource> {
     WebSource::try_deserialize(&mut d).ok()
 }
 
+/// Why tags were refused, in words for people (the program's own messages).
+pub fn tag_error_text(e: TagError) -> &'static str {
+    match e {
+        TagError::Count => "a market takes 1 to 3 tags",
+        TagError::Length => "a tag is 1 to 24 characters",
+        TagError::Character => "a tag uses only letters, digits and hyphens",
+        TagError::Hyphen => "a tag can't start or end with a hyphen or have two in a row",
+        TagError::Duplicate => "the same tag appears twice (tags are case-insensitive)",
+    }
+}
+
 pub fn decode_market_tags(data: &[u8]) -> Option<MarketTags> {
     let mut d = data;
     MarketTags::try_deserialize(&mut d).ok()

@@ -264,6 +264,14 @@ async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Op
         Event::WebChallenged(w) => (w.market, json!({"type": "web_challenged", "challenger": w.challenger.to_string()})),
         Event::WitnessPaid(w) => (w.market, json!({"type": "witness_paid", "address": address_hex(&w.address), "result": w.result, "amount": w.amount})),
         Event::SourceRetraction(r) => (r.market, json!({"type": "source_retraction", "host": r.host, "witness": address_hex(&r.witness)})),
+        Event::MarketTagged(t) => {
+            {
+                let mut c = state.cache.write().await;
+                c.tags.insert(t.market, t.tags.clone());
+                c.tags_supported = Some(true);
+            }
+            (t.market, json!({"type": "market_tagged", "tags": t.tags}))
+        }
         Event::SourceDisagreement(d) => {
             return broadcast(state, sig, index, slot, ts, json!({"type": "source_disagreement", "host": d.host, "witness_a": address_hex(&d.witness_a), "witness_b": address_hex(&d.witness_b)})).await;
         }
@@ -393,6 +401,11 @@ pub async fn run(state: Shared) {
         if tick % 25 == 0 {
             if let Err(e) = refresh_registry(&state).await {
                 tracing::warn!("registry refresh failed: {e:#}");
+            }
+            // Tags; until the program is known to take them, re-read its code every ~10 minutes.
+            let check = tick % 500 == 0 && state.cache.read().await.tags_supported != Some(true);
+            if let Err(e) = crate::tags::refresh(&state, check).await {
+                tracing::warn!("tags refresh failed: {e:#}");
             }
         }
         if let Err(e) = refresh_accounts(&state).await {

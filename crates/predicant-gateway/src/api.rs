@@ -78,6 +78,7 @@ pub async fn health(State(st): State<Shared>) -> R {
         "mongo": st.db.is_some(),
         "collateral_mint": st.cfg.collateral_mint.map(|k| k.to_string()),
         "faucet": st.faucet.is_some(),
+        "tags_supported": c.tags_supported,
         "version": env!("CARGO_PKG_VERSION"),
         "uptime_secs": st.started.elapsed().as_secs(),
     })))
@@ -96,6 +97,8 @@ pub struct ListQ {
     q: Option<String>,
     limit: Option<usize>,
     event_id: Option<String>,
+    /// Only markets carrying this tag (normalized, so case-insensitive).
+    tag: Option<String>,
 }
 
 pub async fn list_markets(State(st): State<Shared>, Query(q): Query<ListQ>) -> R {
@@ -103,12 +106,14 @@ pub async fn list_markets(State(st): State<Shared>, Query(q): Query<ListQ>) -> R
     let mut rows: Vec<(&Pubkey, &Market)> = c.markets.iter().collect();
     rows.sort_by_key(|(_, m)| std::cmp::Reverse(m.created_slot));
     let needle = q.q.as_ref().map(|s| s.to_lowercase());
+    let tag = q.tag.as_deref().map(crate::tags::query_tag).transpose()?;
     let out: Vec<Value> = rows
         .into_iter()
         .filter(|(_, m)| q.status.as_deref().map(|s| s == status_name(m.status) || (s == "open" && m.status != status::SETTLED)).unwrap_or(true))
         .filter(|(_, m)| q.kind.as_deref().map(|k| k == render::rule_kind(&m.rule)).unwrap_or(true))
         .filter(|(_, m)| q.event_id.as_deref().map(|e| e == hex::encode(m.event_id)).unwrap_or(true))
         .filter(|(_, m)| needle.as_ref().map(|n| render::market_title(m).to_lowercase().contains(n)).unwrap_or(true))
+        .filter(|(k, _)| tag.as_ref().map(|t| c.market_tags(k).contains(t)).unwrap_or(true))
         .take(q.limit.unwrap_or(100).min(500))
         .map(|(k, m)| c.market_view(k, m, c.slot))
         .collect();
@@ -321,7 +326,7 @@ pub async fn history(State(st): State<Shared>, Path(addr): Path<String>) -> R {
 }
 
 pub async fn event_markets(State(st): State<Shared>, Path(event_id): Path<String>) -> R {
-    list_markets(State(st), Query(ListQ { status: None, kind: None, q: None, limit: Some(500), event_id: Some(event_id) })).await
+    list_markets(State(st), Query(ListQ { status: None, kind: None, q: None, limit: Some(500), event_id: Some(event_id), tag: None })).await
 }
 
 #[derive(Deserialize)]
@@ -570,7 +575,7 @@ pub async fn feeds_live(State(st): State<Shared>) -> R {
 
 // ---------------------------------------------------------------- writes
 
-async fn unsigned(st: &Shared, groups: Vec<Vec<Instruction>>, payer: &Pubkey, message: String, extra: Value) -> R {
+pub(crate) async fn unsigned(st: &Shared, groups: Vec<Vec<Instruction>>, payer: &Pubkey, message: String, extra: Value) -> R {
     let (blockhash, _) = st.rpc.latest_blockhash().await?;
     let txs: Vec<String> = groups
         .into_iter()
@@ -595,6 +600,8 @@ pub struct CreateBody {
     close_ts: i64,
     params: Option<Value>,
     collateral_mint: Option<String>,
+    /// 1–3 tags, added with a tag_market instruction after create_market.
+    tags: Option<Vec<String>>,
 }
 
 /// A list of 1–5 distinct 0x witness addresses and a threshold k the program
@@ -784,6 +791,7 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
     }
     let spec = EventSpec { version: 1, rule, close_ts: b.close_ts };
     let (market, ixs) = ix::create_and_open(&creator, &spec, &params, &mint, &cmint.owner);
+    let tagging = crate::tags::create_tags(&*st.cache.read().await, &creator, &market, b.tags.as_deref())?;
     let (q_yes, q_no, subsidy) = predicant_sdk::lmsr::opening(params.b, params.initial_price_bps);
     let _ = (q_yes, q_no);
     let title = render::title(&spec.rule, spec.close_ts, cmint.data[44]);
@@ -799,8 +807,21 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
         };
         predicant_sdk::warnings::warnings_json(&predicant_sdk::warnings::warnings(&subject, &ctx))
     };
-    let extra = json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": title, "subsidy": subsidy, "rule_text": render::rule_text(&spec.rule, spec.close_ts), "warnings": warnings});
-    if matches!(spec.rule, Rule::PythPrice { .. }) {
+    let mut extra = json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": title, "subsidy": subsidy, "rule_text": render::rule_text(&spec.rule, spec.close_ts), "warnings": warnings});
+    let price = matches!(spec.rule, Rule::PythPrice { .. });
+    let mut groups = if price { vec![vec![ixs[0].clone()]] } else { vec![vec![ixs[0].clone()], vec![ixs[1].clone()]] };
+    match tagging {
+        Some(Ok((tag_ix, tags))) => {
+            crate::tags::add_to_groups(&mut groups, tag_ix, &creator);
+            extra["tags"] = json!(tags);
+        }
+        Some(Err(why)) => {
+            extra["tags"] = json!([]);
+            extra["tags_skipped"] = json!(why);
+        }
+        None => {}
+    }
+    if price {
         // A price market opens only after its witnesses show the token
         // qualifies and an opening price is recorded: create it now, then
         // check-volume, open-price and open, each a separate request.
@@ -808,7 +829,7 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
         extra["next"] = json!(["/v1/tx/check-volume", "/v1/tx/open-price", "/v1/tx/open"]);
         return unsigned(
             st,
-            vec![vec![ixs[0].clone()]],
+            groups,
             &creator,
             format!(
                 "Create the price market \"{title}\" (step 1 of 4). It opens once its witnesses show the token trades at least ${} a day and an opening price is recorded (POST /v1/tx/check-volume, /v1/tx/open-price, then /v1/tx/open, which funds its worst-case loss of {subsidy} base units plus a keeper bounty of {}).",
@@ -821,7 +842,7 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
     }
     unsigned(
         st,
-        vec![vec![ixs[0].clone()], vec![ixs[1].clone()]],
+        groups,
         &creator,
         format!("Create the market \"{title}\" and fund its worst-case loss of {subsidy} base units plus a keeper bounty of {}.", params.keeper_bounty),
         extra,

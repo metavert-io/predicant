@@ -23,6 +23,37 @@ fn q(name: &str, ty: &str) -> Value {
 }
 
 pub fn document() -> Value {
+    let mut d = base();
+    add_tags(&mut d);
+    d
+}
+
+/// Market tags: the tag filter, GET /v1/tags, tags on create-market and
+/// POST /v1/tx/tag-market (kept apart from `base`, whose json! is at the
+/// macro recursion limit).
+fn add_tags(d: &mut Value) {
+    let s = json!({"type": "string"});
+    let tags = json!({"type": "array", "items": s, "minItems": 1, "maxItems": 3});
+    let paths = &mut d["paths"];
+    if let Some(params) = paths["/v1/markets"]["get"]["parameters"].as_array_mut() {
+        let mut t = q("tag", "string");
+        t["description"] = json!("Only markets carrying this tag (normalized as the program does, so case-insensitive)");
+        params.push(t);
+    }
+    paths["/v1/tags"] = get("Every tag in use: {tag, markets, open} (open = not settled), most used first; tags_supported says whether the deployed program takes tags", json!([]));
+    if let Some(props) = paths["/v1/tx/create-market"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"].as_object_mut() {
+        let mut t = tags.clone();
+        t["description"] = json!("Optional 1–3 tags (lowercased; letters, digits and single hyphens; 1–24 characters), added in the create transaction; tags_skipped in the response when the deployed program doesn't take tags yet");
+        props.insert("tags".into(), t);
+    }
+    paths["/v1/tx/tag-market"] = post(
+        "The market's creator tags it once with 1–3 tags (lowercased; letters, digits and single hyphens; 1–24 characters). Tags can't change",
+        &["creator", "market", "tags"],
+        json!({"creator": s, "market": s, "tags": tags, "payer": {"type": "string", "description": "Pays the tags account's rent (default: the creator); signs"}}),
+    );
+}
+
+fn base() -> Value {
     let s = json!({"type": "string"});
     let i = json!({"type": "integer"});
     json!({
@@ -136,4 +167,16 @@ pub fn document() -> Value {
             "message": {"type": "string", "description": "What the transaction does, in words"}
         }}}}
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn documents_tags() {
+        let d = super::document();
+        assert!(d["paths"]["/v1/tags"]["get"].is_object());
+        assert!(d["paths"]["/v1/tx/tag-market"]["post"].is_object());
+        assert!(d["paths"]["/v1/markets"]["get"]["parameters"].as_array().unwrap().iter().any(|p| p["name"] == "tag"));
+        assert!(d["paths"]["/v1/tx/create-market"]["post"]["requestBody"]["content"]["application/json"]["schema"]["properties"]["tags"].is_object());
+    }
 }

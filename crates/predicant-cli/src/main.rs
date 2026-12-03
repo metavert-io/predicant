@@ -721,15 +721,7 @@ fn trades_human(v: &Value) -> String {
 
 /// Check tags the way the program will, with a message for people.
 fn checked_tags(raw: &[String]) -> Result<Vec<String>> {
-    predicant_sdk::normalize_tags(raw).map_err(|e| {
-        anyhow!(match e {
-            predicant_sdk::TagError::Count => "give 1 to 3 tags",
-            predicant_sdk::TagError::Length => "each tag is 1 to 24 characters",
-            predicant_sdk::TagError::Character => "tags use only letters, digits and hyphens",
-            predicant_sdk::TagError::Hyphen => "a tag can't start or end with a hyphen or have two in a row",
-            predicant_sdk::TagError::Duplicate => "the same tag is given twice (tags are case-insensitive)",
-        })
-    })
+    predicant_sdk::normalize_tags(raw).map_err(|e| anyhow!(predicant_sdk::tag_error_text(e)))
 }
 
 /// Whether `ixs` (plus the compute-limit instruction `Ctx::send` adds) fit in one transaction.
@@ -2406,6 +2398,7 @@ mod tests {
         assert!(checked_tags(&[]).is_err());
         assert!(checked_tags(&["a b".into()]).unwrap_err().to_string().contains("letters, digits"));
         assert!(checked_tags(&["nba".into(), "NBA".into()]).unwrap_err().to_string().contains("twice"));
+        assert!(checked_tags(&["a".into(), "b".into(), "c".into(), "d".into()]).unwrap_err().to_string().contains("1 to 3"));
         assert_eq!(tags_words(&["nba".into(), "playoffs".into()]), "#nba #playoffs");
     }
 

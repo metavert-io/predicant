@@ -13,6 +13,7 @@ mod limits;
 mod mcp;
 mod openapi;
 mod state;
+mod tags;
 mod stats;
 mod stream;
 #[cfg(test)]
@@ -147,6 +148,9 @@ async fn main() -> anyhow::Result<()> {
             if let Err(e) = indexer::refresh_accounts(&st).await {
                 tracing::warn!("initial refresh failed: {e:#}");
             }
+            if let Err(e) = tags::refresh(&st, true).await {
+                tracing::warn!("initial tags refresh failed: {e:#}");
+            }
             // History: replay the chain at start (cheap for a young program); Mongo only speeds it up.
             match indexer::ingest_transactions(&st, true).await {
                 Ok(n) => tracing::info!("indexed {n} events from chain ({loaded} history points from cache)"),
@@ -173,6 +177,8 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/stats", get(stats::stats))
                 .route("/v1/trades", get(trades::list))
                 .route("/v1/tx/create-market", post(api::tx_create))
+                .route("/v1/tx/tag-market", post(tags::tx_tag_market))
+                .route("/v1/tags", get(tags::list_tags))
                 .route("/v1/tx/check-volume", post(api::tx_check_volume))
                 .route("/v1/tx/open-price", post(api::tx_open_price))
                 .route("/v1/tx/open", post(api::tx_open))
