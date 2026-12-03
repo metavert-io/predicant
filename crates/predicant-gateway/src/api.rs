@@ -659,7 +659,17 @@ pub async fn pnl(State(st): State<Shared>, Path(owner): Path<String>) -> R {
     })))
 }
 
+/// How long one read of the price feeds answers /v1/feeds (and the MCP `live_prices`
+/// tool, which every swarm agent calls each turn).
+const FEEDS_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub async fn feeds_live(State(st): State<Shared>) -> R {
+    let mut memo = st.feeds_memo.lock().await;
+    if let Some((at, v)) = memo.as_ref() {
+        if at.elapsed() < FEEDS_TTL {
+            return Ok(Json(v.clone()));
+        }
+    }
     let mut rows = vec![];
     let keys: Vec<Pubkey> = feeds::FEEDS.iter().map(|f| f.account()).collect();
     let accs = st.rpc.multiple_accounts(&keys).await?;
@@ -668,7 +678,9 @@ pub async fn feeds_live(State(st): State<Shared>) -> R {
             rows.push(json!({"symbol": f.symbol, "feed_id": f.feed_id_hex, "account": f.account, "price": render::fmt_scaled(r.price as i128, r.expo), "price_raw": r.price, "expo": r.expo, "conf": r.conf, "publish_time": r.publish_time}));
         }
     }
-    Ok(Json(json!({"feeds": rows})))
+    let v = json!({"feeds": rows});
+    *memo = Some((std::time::Instant::now(), v.clone()));
+    Ok(Json(v))
 }
 
 // ---------------------------------------------------------------- writes

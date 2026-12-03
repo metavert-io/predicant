@@ -5,8 +5,9 @@
 //! bill grew with every open tab. A wallet's tokens move only in program
 //! transactions that name it (an order placed or delivered, a redemption, sets
 //! minted) or in the gateway's own faucet; the indexer drops the wallet's entry
-//! when it sees one. A direct transfer from another app is caught by the
-//! entry's age limit.
+//! when it sees one, and so does a transaction a bot on this machine sends through
+//! the localhost endpoint (the swarm's treasury top-ups). A direct transfer from
+//! another app is caught by the entry's age limit.
 
 use std::{
     collections::HashMap,
@@ -17,8 +18,8 @@ use std::{
 use anchor_lang::prelude::Pubkey;
 use predicant_sdk::rpc::{AccountData, Rpc, RpcError};
 
-/// The longest an account read is reused.
-pub const MAX_AGE: Duration = Duration::from_secs(60);
+/// The longest an account read is reused (events and sends drop it sooner).
+pub const MAX_AGE: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
 pub struct WalletCache {
