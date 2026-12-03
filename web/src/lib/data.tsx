@@ -18,7 +18,7 @@ import { hideRetiredKinds } from "./retired";
 import { gatewayRelay, Relay } from "./relay";
 import { SendProgress, setDefaultRelay, Signer, signAndSend, TxTiming } from "./send";
 import type { DataSource, SourceKind } from "./source";
-import type { FaucetClaim, FaucetStatus, HealthView, PnlView, StreamMessage, TradesPage, TradesQuery, WalletBalances } from "./types";
+import type { FaucetClaim, FaucetStatus, HealthView, PnlView, TotalsView, StreamMessage, TradesPage, TradesQuery, WalletBalances } from "./types";
 
 export type Preference = "auto" | "gateway" | "chain";
 export type GatewayState = "none" | "checking" | "up" | "down";
@@ -42,6 +42,8 @@ interface DataApi {
   faucetStatus: ((owner: string) => Promise<FaucetStatus>) | null;
   /** A wallet's gain or loss (needs the gateway's records; null without it). */
   pnl: ((owner: string) => Promise<PnlView>) | null;
+  /** Open positions across every wallet and the money in the markets (needs the gateway's records, or demo data; null otherwise). */
+  totals: (() => Promise<TotalsView>) | null;
   /** A wallet's SOL and pUSDC from the gateway (null when reading Solana directly or in the demo). */
   balances: ((owner: string) => Promise<WalletBalances>) | null;
   /** Recent trades on every market or one (needs the gateway's records, or demo data; null otherwise). */
@@ -248,6 +250,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return kind === "gateway" && gatewaySrc ? (q: TradesQuery) => gatewaySrc.trades(q) : null;
   }, [mock, gatewaySrc, kind]);
 
+  const totals = useMemo(() => {
+    if (mock) return () => mock.totals();
+    return gatewaySrc && gateway === "up" ? () => gatewaySrc.totals() : null;
+  }, [mock, gatewaySrc, gateway]);
+
   const faucetStatus = useMemo(() => {
     if (mock) return (owner: string) => mock.faucetStatus(owner);
     if (gatewaySrc && gateway === "up") return (owner: string) => gatewaySrc.faucetStatus(owner);
@@ -277,6 +284,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     pnl,
     balances,
     trades,
+    totals,
     onStream,
     epoch,
     slotRef,

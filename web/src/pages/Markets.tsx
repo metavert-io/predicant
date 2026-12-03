@@ -6,14 +6,14 @@ import { TagChips, tagHref } from "../components/Tags";
 import { normalizeTag } from "../lib/tags";
 import { closesLine, ErrorNote, PriceChart, Skeleton, StatusBadge, YesNoBar } from "../components/bits";
 import { SeriousBadge, useWarningInputs } from "../components/Warnings";
-import { useLoad } from "../lib/data";
+import { useData, useLoad } from "../lib/data";
 import { cents, relative, usdCompact, utcDate } from "../lib/format";
 import { DEFAULT_SORT, marketSections, outcomeLabel, parseSort, SortKey, SORTS } from "../lib/marketlist";
 import { headline, KIND_LABEL, sourcesLabel, sourcesOf } from "../lib/render";
 import type { MarketFilter, MarketView, RuleKind } from "../lib/types";
 import { listedByDefault, marketWarnings, WarningView } from "../lib/warnings";
 import { scrollToSection } from "../lib/scroll";
-import { CASH } from "../lib/cash";
+import { CASH, CASH_MINT } from "../lib/cash";
 import { marketTradingEnd } from "../lib/constants";
 import { settledInvalidWords } from "../lib/invalid";
 
@@ -159,6 +159,37 @@ function Featured({ m }: { m: MarketView }) {
   );
 }
 
+/**
+ * Wallets holding shares in a market that hasn't settled, across everyone, from the
+ * gateway's records (refreshed each minute). undefined while loading, null without a gateway.
+ */
+function useOpenPositions(): number | null | undefined {
+  const { totals } = useData();
+  const [n, setN] = useState<number | null | undefined>(undefined);
+  useEffect(() => {
+    if (!totals) {
+      setN(null);
+      return;
+    }
+    let live = true;
+    const load = () =>
+      totals()
+        .then((t) => {
+          if (live) setN(t.open_positions);
+        })
+        .catch(() => {
+          if (live) setN((v) => (v === undefined ? null : v));
+        });
+    void load();
+    const t = setInterval(load, 60_000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [totals]);
+  return n;
+}
+
 export function MarketsPage() {
   const [kind, setKind] = useState<RuleKind | "">("");
   const [q, setQ] = useState("");
@@ -232,7 +263,9 @@ export function MarketsPage() {
   useEffect(() => {
     if (tag) scrollToSection("markets");
   }, [tag]);
-  const volume = (all.data?.markets ?? []).reduce((a, m) => a + m.volume, 0);
+  // Money in the markets: every vault holding the cash token (works without the gateway too).
+  const held = (all.data?.markets ?? []).reduce((a, m) => a + (m.collateral_mint === CASH_MINT ? (m.vault_balance ?? 0) : 0), 0);
+  const positions = useOpenPositions();
 
   return (
     <>
@@ -268,12 +301,12 @@ export function MarketsPage() {
               <dd className="num m-0 mt-1 text-[24px]">{all.data ? openCount : "…"}</dd>
             </div>
             <div>
-              <dt className="label">Traded, all time</dt>
-              <dd className="num m-0 mt-1 text-[24px]">{all.data ? usdCompact(volume) : "…"}</dd>
+              <dt className="label">Open positions</dt>
+              <dd className="num m-0 mt-1 text-[24px]">{positions === undefined ? "…" : positions === null ? "–" : positions.toLocaleString("en-US")}</dd>
             </div>
             <div>
-              <dt className="label">Admin keys</dt>
-              <dd className="num m-0 mt-1 text-[24px]">0</dd>
+              <dt className="label">In the markets</dt>
+              <dd className="num m-0 mt-1 text-[24px]">{all.data ? `$${usdCompact(held)}` : "…"}</dd>
             </div>
           </dl>
         </div>
