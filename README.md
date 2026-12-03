@@ -102,11 +102,18 @@ predicant buy <market> yes --budget 10
 predicant keeper              # clear batches, post readings, settle; earns fees
 ```
 
+A creator can give a market up to three tags, short lowercase words people find it by
+(`nba`, `playoffs`). They go in with the market (`create … --tag nba --tag playoffs`) or later
+(`predicant tag <market> nba playoffs`), once: tags can't change after they're set. List
+markets by tag with `predicant markets --tag nba`. Tags are the creator's labels; nothing
+checks them against the rule.
+
 Run a gateway (MongoDB is optional):
 
 ```sh
 cargo run --release -p predicant-gateway -- serve      # http://127.0.0.1:4881
 curl -s 127.0.0.1:4881/v1/markets | jq
+curl -s '127.0.0.1:4881/v1/markets?tag=nba' | jq                # one tag; GET /v1/tags lists them
 predicant stats                                         # pilot metrics from the gateway (GET /v1/stats)
 predicant trades --limit 20                             # recent trades, newest first (GET /v1/trades)
 ```
@@ -122,7 +129,7 @@ Connect an AI agent over MCP, using an MCP client config like this:
 ```
 
 The MCP tools include `find_markets`, `describe_market`, `quote`, `build_order`,
-`build_create_market`, `build_settle`, `witnesses`, `web_sources`, `positions`,
+`build_create_market`, `build_tag_market`, `build_settle`, `witnesses`, `web_sources`, `positions`,
 `recent_trades`, `live_prices` and `pilot_stats`. Build tools return unsigned transactions, which the agent
 signs with its own key.
 

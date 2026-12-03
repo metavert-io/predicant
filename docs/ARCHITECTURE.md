@@ -56,6 +56,39 @@ naming the event id. Collateral is chosen by the market's creator: any classic S
 a test mint on devnet). The reference app creates markets in USDC and warns when a market's collateral
 isn't a known dollar stablecoin.
 
+### Tags
+
+A market's creator can give it up to three tags, short words people find it by
+(`nba`, `playoffs`, `sol`). `tag_market(tags)` is signed by the market's creator
+(anyone may pay the rent) and creates the market's `MarketTags` account at the
+address derived from `["tags", market]`. It can go in the same transaction as
+`create_market` and works whatever the market's status. The account can only
+be created once, so tags are fixed once set; the `Market` account and
+`create_market` don't change.
+
+Each tag is 1–24 bytes of ASCII. The program lowercases A–Z, then accepts only
+`a–z`, `0–9` and `-`, with no hyphen at either end and no two in a row; the
+tags must be distinct after that. Errors: `BadTagCount`, `BadTagLength`,
+`BadTagCharacter`, `BadTagHyphen`, `DuplicateTag`. The event `MarketTagged
+{ market, tags }` is emitted.
+
+The account has fixed slots, so `getProgramAccounts` can find a tag with one
+`memcmp` per slot (the length byte followed by the tag's bytes):
+
+| Offset | Bytes | Field |
+|---|---|---|
+| 0 | 8 | Anchor discriminator |
+| 8 | 32 | `market` |
+| 40, 65, 90 | 1 + 24 each | three slots: `len` (0 = empty), then the tag, zero-padded |
+| 115 | 1 | `bump` |
+
+116 bytes in all. Tagging costs about 17,000 compute units. Tags are the
+creator's labels: nothing checks them against the rule, so they help people
+find markets and say nothing about how one settles. Clients treat a market
+with no `MarketTags` account as untagged, and check whether the deployed
+program has `tag_market` (by finding its instruction discriminator in the
+program's code) before offering tags.
+
 ## Pricing: LMSR with a known worst case
 
 The market maker is Hanson's logarithmic market scoring rule:
