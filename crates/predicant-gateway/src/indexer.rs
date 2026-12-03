@@ -1,9 +1,14 @@
-//! Follows the chain: market and batch accounts by polling, history by reading
-//! the program's transactions and decoding its events. MongoDB only mirrors
-//! what this derives from the chain; `reindex` rebuilds it from scratch.
+//! Follows the chain: market and batch accounts by reading every program account,
+//! history by decoding the program's events. MongoDB only mirrors what this derives
+//! from the chain; `reindex` rebuilds it from scratch.
+//!
+//! With the transaction feed up (feed.rs), accounts are read when a transaction
+//! lands, and every 30 s for the clock; events come from the feed's logs, and the
+//! history is checked against the chain every minute for anything the feed missed.
+//! Without it, everything is polled every few seconds as before.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anchor_lang::prelude::Pubkey;
 use mongodb::bson::{doc, to_document};
@@ -20,21 +25,44 @@ pub async fn refresh_accounts(state: &Shared) -> anyhow::Result<()> {
     refresh(state, false).await
 }
 
+/// The price feeds the bots read each pass: SOL/USD first, then every Pyth feed an
+/// opened, unsettled price market reads (the keeper's list). Read with the vaults,
+/// in the same call, so the localhost endpoint can answer the keeper from memory.
+fn feed_accounts(snap: &client::Snapshot) -> Vec<Pubkey> {
+    let mut feeds: Vec<Pubkey> = client::sol_feed_account().into_iter().collect();
+    for (_, m) in &snap.markets {
+        if let Some(a) = client::pyth_account_for(&m.rule).filter(|a| m.opened && m.status != predicant::state::status::SETTLED && !feeds.contains(a)) {
+            feeds.push(a);
+        }
+    }
+    feeds
+}
+
 /// One pass of the indexer in two RPC calls: every program account in one scan,
-/// then the clock, the vault balances and (with `registry`) the SOL price in one
-/// read. Paid RPC plans bill per call; this used to take four to seven.
+/// then the clock, the vault balances, the price feeds and (with `registry`) the
+/// operators' wallets in one read. Paid RPC plans bill per call; this used to take
+/// four to seven.
 pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
     let snap = client::snapshot(&state.rpc).await?;
     let version = accounts_version(&snap);
     let vault_keys: Vec<Pubkey> = snap.markets.iter().map(|(k, _)| pda::vault(k)).collect();
     let mut keys = vault_keys.clone();
-    let feed = if registry { client::sol_feed_account() } else { None };
-    keys.extend(feed);
+    let feeds = feed_accounts(&snap);
+    let feeds_at = keys.len();
+    keys.extend(feeds.iter().copied());
     // The operators' wallets ride along in the same read (for the health page).
     let watched = if registry { crate::health::watched_wallets(state) } else { vec![] };
     let wallets_at = keys.len();
     keys.extend(watched.iter().map(|(_, k, _)| *k));
-    let ((slot, ts), got) = client::clock_and(&state.rpc, &keys).await?;
+    let mut all = vec![client::CLOCK_SYSVAR];
+    all.extend_from_slice(&keys);
+    let mut got = Vec::with_capacity(all.len());
+    for chunk in all.chunks(100) {
+        got.extend(state.rpc.multiple_accounts(chunk).await?);
+    }
+    let clock = got.remove(0).filter(|a| a.data.len() >= 40).ok_or_else(|| anyhow::anyhow!("no clock"))?;
+    let slot = u64::from_le_bytes(clock.data[0..8].try_into().unwrap());
+    let ts = i64::from_le_bytes(clock.data[32..40].try_into().unwrap());
     let mut vaults = HashMap::new();
     for (k, a) in vault_keys.iter().zip(got.iter()) {
         let bal = a.as_ref().filter(|a| a.data.len() >= 72).map(|a| u64::from_le_bytes(a.data[64..72].try_into().unwrap()));
@@ -42,8 +70,20 @@ pub async fn refresh(state: &Shared, registry: bool) -> anyhow::Result<()> {
     }
     // Witnesses, evidence and sources come from the scan already made, so they
     // are as fresh as the markets (the API serves evidence from here, not from RPC).
-    let sol_price = if registry { got.get(vault_keys.len()).cloned().flatten().and_then(|a| client::sol_price_from(&a.data)) } else { None };
+    let sol_price = client::sol_feed_account()
+        .filter(|f| feeds.first() == Some(f))
+        .and_then(|_| got.get(feeds_at).cloned().flatten())
+        .and_then(|a| client::sol_price_from(&a.data));
     registry_from(state, &snap, sol_price).await;
+    {
+        // Raw copies for the localhost RPC endpoint (bots on this machine).
+        let mut other: HashMap<Pubkey, predicant_sdk::rpc::AccountData> = keys.iter().zip(got.iter()).filter_map(|(k, a)| a.clone().map(|a| (*k, a))).collect();
+        other.insert(client::CLOCK_SYSVAR, clock);
+        let mut c = state.cache.write().await;
+        c.program_accounts = snap.accounts.iter().cloned().collect();
+        c.other_accounts = other;
+        c.read_at = Some(Instant::now());
+    }
     if registry {
         let wallets = watched
             .iter()
@@ -189,6 +229,8 @@ pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<u
 /// extra account reads, since most old batches are closed and their deliveries
 /// follow in the replay anyway.
 async fn handle_event(state: &Shared, sig: &str, index: usize, slot: u64, ts: Option<i64>, e: Event, live: bool) {
+    // A wallet named in an event may hold different tokens now.
+    state.wallet_cache.touch_named_in(&format!("{e:?}"));
     {
         // Keep every event in memory for /v1/stats (the chain replay at start rebuilds it).
         let mut c = state.cache.write().await;
@@ -429,34 +471,138 @@ async fn registry_from(state: &Shared, snap: &client::Snapshot, sol_price: Optio
     c.registry_loaded = true;
 }
 
+/// Events of transactions from the feed, each once (the history check skips them).
+/// Run after an account read that started after they arrived, so a clear's batch
+/// is in the cache when its event is handled.
+pub async fn process_feed(state: &Shared, items: Vec<crate::feed::LogsItem>) -> usize {
+    if items.is_empty() {
+        return 0;
+    }
+    // The feed's logs carry no block time; the transaction landed moments ago.
+    let now = Some(predicant_sdk::health::unix_now());
+    let mut n = 0;
+    for it in items {
+        if state.cache.read().await.recent_signatures.contains_key(&it.signature) {
+            continue;
+        }
+        if it.err.is_none() {
+            for (i, e) in events::from_logs(&it.logs).into_iter().enumerate() {
+                n += 1;
+                handle_event(state, &it.signature, i, it.slot, now, e, true).await;
+            }
+        }
+        state.cache.write().await.recent_signatures.insert(it.signature, it.slot);
+    }
+    let mut c = state.cache.write().await;
+    if let Some(newest) = c.recent_signatures.values().max().copied() {
+        c.recent_signatures.retain(|_, s| *s + RESCAN_SLOTS >= newest);
+    }
+    c.indexed_slot = c.slot;
+    n
+}
+
+/// With the feed up: accounts are read at most this often while transactions land,
+/// at least this often for the clock, and the history checked this often.
+const MIN_GAP: Duration = Duration::from_millis(2000);
+const BASELINE: Duration = Duration::from_secs(30);
+const HISTORY_CHECK: Duration = Duration::from_secs(60);
+/// Registry, SOL price and operators' wallets (was every 25 passes of 3 s).
+const REGISTRY_EVERY: Duration = Duration::from_secs(75);
+/// Transactions landing together are read together.
+const SETTLE: Duration = Duration::from_millis(300);
+
+async fn pass(state: &Shared, registry: bool, tag_check: bool) {
+    if registry {
+        // Tags; until the program is known to take them, re-read its code every ~10 minutes.
+        let check = tag_check && state.cache.read().await.tags_supported != Some(true);
+        if let Err(e) = crate::tags::refresh(state, check).await {
+            tracing::warn!("tags refresh failed: {e:#}");
+        }
+    }
+    match refresh(state, registry).await {
+        Ok(()) => predicant_sdk::health::pass_ok(),
+        Err(e) => {
+            tracing::warn!("account refresh failed: {e:#}");
+            predicant_sdk::health::pass_failed(&format!("{e:#}"));
+        }
+    }
+}
+
+async fn check_history(state: &Shared) {
+    if let Err(e) = ingest_transactions(state, false).await {
+        tracing::warn!("transaction ingest failed: {e:#}");
+    }
+}
+
 pub async fn run(state: Shared) {
     let mut tick = 0u64;
+    let mut registry_passes = 0u64;
+    let mut was_live = false;
+    let mut last_read = Instant::now();
+    let mut last_history = Instant::now();
+    let mut last_registry: Option<Instant> = None;
     loop {
-        let registry = tick % 25 == 0;
-        if registry {
-            // Tags; until the program is known to take them, re-read its code every ~10 minutes.
-            let check = tick % 500 == 0 && state.cache.read().await.tags_supported != Some(true);
-            if let Err(e) = crate::tags::refresh(&state, check).await {
-                tracing::warn!("tags refresh failed: {e:#}");
+        if !state.feed.is_live() {
+            // No feed: poll as before. A pass costs two RPC calls (plus the history
+            // read every other pass), every 3 s.
+            was_live = false;
+            let registry = tick % 25 == 0;
+            if registry {
+                registry_passes += 1;
+            }
+            pass(&state, registry, tick % 500 == 0).await;
+            if tick % 2 == 0 {
+                check_history(&state).await;
+            }
+            tick += 1;
+            last_read = Instant::now();
+            last_history = Instant::now();
+            if registry {
+                last_registry = Some(Instant::now());
+            }
+            // Wake early if the feed comes up.
+            let _ = tokio::time::timeout(Duration::from_millis(3000), state.feed.notify.notified()).await;
+            continue;
+        }
+        let just_live = !was_live;
+        was_live = true;
+        let landed = state.feed.has_queued();
+        let registry = last_registry.is_none_or(|t| t.elapsed() >= REGISTRY_EVERY);
+        if just_live || landed || registry || last_read.elapsed() >= BASELINE {
+            if landed && last_read.elapsed() < MIN_GAP {
+                tokio::time::sleep(MIN_GAP - last_read.elapsed()).await;
+            }
+            // What arrived up to here is reflected by the read that follows; anything
+            // later stays queued for the next pass.
+            let target = state.feed.arrived();
+            let items = state.feed.drain();
+            if registry {
+                registry_passes += 1;
+            }
+            pass(&state, registry, registry_passes % 8 == 1).await;
+            last_read = Instant::now();
+            if registry {
+                last_registry = Some(Instant::now());
+            }
+            process_feed(&state, items).await;
+            state.feed.mark_covered(target);
+        } else {
+            // Every arrival counted here and no longer queued was drained before a read
+            // (push queues an item before counting it).
+            let n = state.feed.arrived();
+            if !state.feed.has_queued() {
+                state.feed.mark_covered(n);
             }
         }
-        match refresh(&state, registry).await {
-            Ok(()) => predicant_sdk::health::pass_ok(),
-            Err(e) => {
-                tracing::warn!("account refresh failed: {e:#}");
-                predicant_sdk::health::pass_failed(&format!("{e:#}"));
-            }
+        // Back from a gap (or every minute): read what the feed may have missed.
+        if just_live || last_history.elapsed() >= HISTORY_CHECK {
+            check_history(&state).await;
+            last_history = Instant::now();
         }
-        if tick % 2 == 0 {
-            if let Err(e) = ingest_transactions(&state, false).await {
-                tracing::warn!("transaction ingest failed: {e:#}");
-            }
+        let next = BASELINE.saturating_sub(last_read.elapsed()).min(HISTORY_CHECK.saturating_sub(last_history.elapsed()));
+        if tokio::time::timeout(next.max(Duration::from_millis(100)), state.feed.notify.notified()).await.is_ok() {
+            tokio::time::sleep(SETTLE).await;
         }
-        tick += 1;
-        // A pass costs two RPC calls (plus the history read every other pass);
-        // every 3 s keeps the site within a few seconds of the chain at about
-        // 60k calls a day.
-        tokio::time::sleep(Duration::from_millis(3000)).await;
     }
 }
 
