@@ -152,14 +152,20 @@ enum Cmd {
     Observe {
         market: String,
         /// A specific PriceUpdateV2 account (defaults to the sponsored feed account).
-        #[arg(long, conflicts_with_all = ["from_hermes", "update_file"])]
+        #[arg(long, conflicts_with_all = ["from_hermes", "from_chain", "update_file"])]
         price_update: Option<String>,
         /// Price markets: post the readings the live feed account has moved past
         /// from the feed's history (Hermes, --hermes-url): for each, the feed's
         /// first update at or after the reading's time, posted as a fully verified
         /// update and closed again after use (its rent comes back).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "from_chain")]
         from_hermes: bool,
+        /// Like --from-hermes, with no Hermes key: each update is rebuilt from the
+        /// chain's own history (the push oracle's transactions that updated the
+        /// sponsored feed account: its Merkle update and the VAA it wrote), the
+        /// first pushed update at or after the reading's time. Reads through --rpc.
+        #[arg(long, conflicts_with = "update_file")]
+        from_chain: bool,
         /// Like --from-hermes, with update data you already have instead: a Hermes
         /// answer (JSON) or its binary data (base64 or hex) in a file.
         #[arg(long)]
@@ -568,8 +574,16 @@ enum FeedsAction {
         #[arg(long, required_unless_present = "update_file", allow_hyphen_values = true)]
         at: Option<String>,
         /// Update data you already have (a Hermes answer, or its data in base64 or hex).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "from_chain")]
         update_file: Option<PathBuf>,
+        /// Rebuild the update from the chain's history instead of asking Hermes:
+        /// the first update pushed to the feed's sponsored account at or after --at.
+        #[arg(long)]
+        from_chain: bool,
+        /// With --from-chain: the update must be published at most this many
+        /// seconds after --at (a reading window is 120 s).
+        #[arg(long, default_value_t = 120)]
+        within: i64,
     },
     /// Close a price update account you posted; its rent comes back to you.
     Close { account: String },
@@ -866,6 +880,21 @@ fn read_update_file(path: &std::path::Path) -> Result<predicant_sdk::pyth_post::
 /// The feed's first update at or after `at`, from Hermes (`--hermes-url`, PYTH_API_KEY).
 async fn hermes_fetch(c: &Ctx, feed_id: &[u8; 32], at: i64) -> Result<predicant_sdk::pyth_post::AccumulatorUpdate> {
     predicant_sdk::pyth_post::hermes_update(&c.http, &c.hermes_url, c.pyth_key.as_deref(), feed_id, at).await.map_err(|e| anyhow!(e))
+}
+
+/// The first update of market `m`'s feed pushed at or after `at` (and by the
+/// end of its reading window), rebuilt from the chain's history through `--rpc`.
+async fn chain_update(
+    c: &Ctx,
+    history: &predicant_sdk::pyth_history::ChainHistory,
+    m: &Market,
+    at: i64,
+    now: i64,
+) -> Result<predicant_sdk::pyth_history::Found> {
+    let Rule::PythPrice { feed_id, .. } = &m.rule else { bail!("not a price market") };
+    let feed_account = client::pyth_account_for(&m.rule).ok_or_else(|| anyhow!("no known sponsored account for this feed"))?;
+    let until = predicant_sdk::readings::window_end(m).unwrap_or(at);
+    history.update_at(&c.rpc, &feed_account, feed_id, at, until, now, predicant_sdk::pyth_history::MAX_CALLS).await.map_err(|e| anyhow!("{} ({} RPC calls)", e.reason, e.calls))
 }
 
 enum HistoryPost {
@@ -1684,10 +1713,12 @@ async fn main() -> Result<()> {
             let s = c.send(vec![ix::sets(&k, &kp.pubkey(), units(amount, m.collateral_decimals), mint)], &kp, &[]).await?;
             c.out(|| format!("{} {amount} sets.\n{}", if mint { "Minted" } else { "Redeemed" }, sent_line(&s)), json!({"tx": sent_json(&s)}));
         }
-        Cmd::Observe { market, from_hermes, update_file, .. } if from_hermes || update_file.is_some() => {
+        Cmd::Observe { market, from_hermes, from_chain, update_file, .. } if from_hermes || from_chain || update_file.is_some() => {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
-            let Rule::PythPrice { feed_id, .. } = m.rule.clone() else { bail!("--from-hermes is for price markets") };
+            let Rule::PythPrice { feed_id, .. } = m.rule.clone() else { bail!("--from-hermes and --from-chain are for price markets") };
+            let source = if from_chain { "the chain's history" } else { "Hermes" };
+            let history = predicant_sdk::pyth_history::ChainHistory::default();
             let rd = client::price_readings(&c.rpc, &key).await?;
             let (slot, now) = c.clock().await?;
             // Each moment to post, with update data for it.
@@ -1705,18 +1736,32 @@ async fn main() -> Result<()> {
                     bail!("no reading needs the feed's history now: each is final, not due yet, or the live feed account can still post it (`predicant observe {key}`)");
                 }
                 for (i, at) in need {
-                    c.progress(&format!("Asking Hermes for the first update at or after {at} (reading {i}) ..."));
-                    // One reading Hermes can't supply doesn't stop the others.
-                    match hermes_fetch(&c, &feed_id, at).await {
+                    c.progress(&format!("Asking {source} for the first update at or after {at} (reading {i}) ..."));
+                    // One reading that can't be had doesn't stop the others.
+                    let got = if from_chain {
+                        chain_update(&c, &history, &m, at, now).await.map(|f| {
+                            c.progress(&format!(
+                                "Rebuilt the update published at {} ({}) from transaction {} in {} RPC calls.",
+                                f.message.publish_time,
+                                if f.canonical { "the first at or after the reading time" } else { "not the first: its previous update was after the reading time" },
+                                f.signature,
+                                f.calls
+                            ));
+                            f.update
+                        })
+                    } else {
+                        hermes_fetch(&c, &feed_id, at).await
+                    };
+                    match got {
                         Ok(u) => todo.push((Some(i), u)),
                         Err(e) => {
-                            c.progress(&format!("Hermes: {e:#}"));
+                            c.progress(&format!("{source}: {e:#}"));
                             skipped.push(json!({"reading": i, "why": format!("{e:#}")}));
                         }
                     }
                 }
                 if todo.is_empty() {
-                    bail!("Hermes supplied none of the readings: {}", skipped.iter().filter_map(|s| s["why"].as_str()).collect::<Vec<_>>().join("; "));
+                    bail!("{source} supplied none of the readings: {}", skipped.iter().filter_map(|s| s["why"].as_str()).collect::<Vec<_>>().join("; "));
                 }
             }
             let open = predicant_sdk::pyth_post::OpenAccounts::default();
@@ -1757,7 +1802,7 @@ async fn main() -> Result<()> {
                         .collect::<Vec<_>>()
                         .join("\n")
                 },
-                json!({"market": key.to_string(), "posted": posted, "skipped": skipped}),
+                json!({"market": key.to_string(), "source": if update_file.is_some() { "file" } else if from_chain { "chain" } else { "hermes" }, "posted": posted, "skipped": skipped}),
             );
         }
         Cmd::Observe { market, price_update, .. } => {
@@ -1938,9 +1983,11 @@ async fn main() -> Result<()> {
                 json!({"owner": owner.to_string(), "positions": rows.iter().map(|(k, m, y, n)| json!({"market": k.to_string(), "title": render::market_title(m), "yes": y, "no": n, "status": status_name(m.status), "outcome": outcome_name(m.outcome)})).collect::<Vec<_>>()}),
             );
         }
-        Cmd::Feeds { action: Some(FeedsAction::Post { feed, at, update_file }) } => {
+        Cmd::Feeds { action: Some(FeedsAction::Post { feed, at, update_file, from_chain, within }) } => {
             let kp = c.signer()?;
             let f = feeds::by_symbol(&feed).ok_or_else(|| anyhow!("no known feed called {feed}"))?;
+            let mut rebuilt: Option<predicant_sdk::pyth_history::Found> = None;
+            let mut moment = None;
             let update = match (&update_file, &at) {
                 (Some(p), _) => read_update_file(p)?,
                 (None, Some(at)) => {
@@ -1949,7 +1996,20 @@ async fn main() -> Result<()> {
                         Some(rel) => now - parse_time(&format!("+{rel}"), 0)?,
                         None => parse_time(at, now)?,
                     };
-                    hermes_fetch(&c, &f.id(), t).await?
+                    moment = Some(t);
+                    if from_chain {
+                        c.progress(&format!("Rebuilding the first update at or after {t} from the chain's history ..."));
+                        let h = predicant_sdk::pyth_history::ChainHistory::default();
+                        let found = h
+                            .update_at(&c.rpc, &f.account(), &f.id(), t, t + within.max(0), now, predicant_sdk::pyth_history::MAX_CALLS)
+                            .await
+                            .map_err(|e| anyhow!("{} ({} RPC calls)", e.reason, e.calls))?;
+                        let u = found.update.clone();
+                        rebuilt = Some(found);
+                        u
+                    } else {
+                        hermes_fetch(&c, &f.id(), t).await?
+                    }
                 }
                 (None, None) => bail!("give --at or --update-file"),
             };
@@ -1986,6 +2046,10 @@ async fn main() -> Result<()> {
                     "rent_lamports": a.lamports,
                     "encoded_vaa": p.encoded_vaa.to_string(),
                     "signatures": p.signatures,
+                    "moment": moment,
+                    "source": if update_file.is_some() { "file" } else if from_chain { "chain" } else { "hermes" },
+                    "canonical": moment.map(|t| r.prev_publish_time < t),
+                    "rebuilt_from": rebuilt.as_ref().map(|f| json!({"transaction": f.signature, "rpc_calls": f.calls})),
                 }),
             );
         }
@@ -2032,6 +2096,7 @@ async fn main() -> Result<()> {
                 readings: Default::default(),
                 hermes: Default::default(),
                 pyth_open: Default::default(),
+                history: Default::default(),
             };
             let _ = KEEPER_STARTED.set(std::time::Instant::now());
             predicant_sdk::health::spawn_writer("keeper", Some(kp.pubkey().to_string()));
@@ -2690,6 +2755,8 @@ struct KeeperState {
     hermes: std::sync::Mutex<HashMap<([u8; 32], i64), HermesMemo>>,
     /// Accounts a posting from history left open (closed on the next try).
     pyth_open: predicant_sdk::pyth_post::OpenAccounts,
+    /// Updates from the past rebuilt from the chain's history, and what it learned on the way.
+    history: predicant_sdk::pyth_history::ChainHistory,
 }
 
 /// A Hermes answer the keeper keeps: the update, or when to ask again.
@@ -3246,20 +3313,35 @@ async fn keeper_history(
             eprintln!("{tag}  closing accounts left by an earlier posting failed: {e}");
         }
     }
+    // Updates published by the window's end land up to half a minute after it:
+    // the history is looked over once that's past.
+    let settled_history = predicant_sdk::readings::window_end(m).is_some_and(|end| now >= end + predicant_sdk::pyth_history::LAND_SECS);
     for (i, at) in need {
         let cached = locked(&st.hermes).get(&(*feed_id, at)).cloned();
         let update = match cached {
             Some(Ok(u)) => u,
             Some(Err(retry_at)) if now < retry_at => continue,
-            _ => match hermes_fetch(c, feed_id, at).await {
+            _ if !settled_history && c.pyth_key.is_none() => continue,
+            _ => match history_update(c, st, key, m, i, at, now).await {
                 Ok(u) => {
                     locked(&st.hermes).insert((*feed_id, at), Ok(u.clone()));
                     u
                 }
-                Err(e) => {
-                    eprintln!("{tag}  reading {i} needs the feed's update at {at} from Hermes: {e:#}");
-                    locked(&st.readings).note(*key, format!("reading {i} needs Pyth's history (Hermes), which failed: {e:#}"), now);
-                    locked(&st.hermes).insert((*feed_id, at), Err(now + HERMES_RETRY_SECS));
+                Err((why, retry)) => {
+                    use predicant_sdk::health::{self, Level};
+                    eprintln!("{tag}  reading {i} needs the feed's update at {at} from its history: {why}");
+                    locked(&st.readings).note(*key, format!("reading {i} needs Pyth's history, which couldn't supply it: {why}"), now);
+                    if locked(&st.readings).first(*key, 100 + i, now) {
+                        health::event(
+                            "history_failed",
+                            if retry { Level::Warn } else { Level::Error },
+                            &format!("Reading {i} couldn't be taken from Pyth's history: {why}."),
+                            Some(&key.to_string()),
+                            Some(json!({"reading": i, "moment": at, "why": why, "will_retry": retry})),
+                        );
+                    }
+                    // The history won't change: a lasting no isn't asked again.
+                    locked(&st.hermes).insert((*feed_id, at), Err(if retry { now + HERMES_RETRY_SECS } else { i64::MAX }));
                     continue;
                 }
             },
@@ -3289,7 +3371,7 @@ async fn keeper_history(
             tracing::debug!(market = %key, reading = i, verdict = ?v, "history posting skipped");
             continue;
         }
-        let what = format!("post the Pyth update published at {} (from Hermes) as reading {:?}", msg.publish_time, slots);
+        let what = format!("post the Pyth update published at {} (from its history) as reading {:?}", msg.publish_time, slots);
         match predicant_sdk::pyth_post::post(&c.rpc, kp, &update, feed_id, &observe, false, &st.pyth_open).await {
             Ok(p) => {
                 st.sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3315,6 +3397,60 @@ async fn keeper_history(
     // Moments no unsettled market can use any more.
     let horizon = now - predicant::instructions::resolve::INVALID_GRACE_SECS - 3_600;
     locked(&st.hermes).retain(|(_, at), _| *at >= horizon);
+}
+
+/// The update a reading at `at` needs from the past: from Hermes when there's
+/// a key (`PYTH_API_KEY`), else, or when Hermes fails, rebuilt from the chain's
+/// history of the feed's sponsored account (through the keeper's RPC, at most
+/// `pyth_history::MAX_CALLS` calls). The error says why each source failed and
+/// whether trying again later could help.
+async fn history_update(
+    c: &Ctx,
+    st: &KeeperState,
+    key: &Pubkey,
+    m: &Market,
+    i: u8,
+    at: i64,
+    now: i64,
+) -> std::result::Result<predicant_sdk::pyth_post::AccumulatorUpdate, (String, bool)> {
+    use predicant_sdk::health::{self, Level};
+    let Rule::PythPrice { feed_id, .. } = &m.rule else { return Err(("not a price market".into(), false)) };
+    let mut why = vec![];
+    let mut retry = false;
+    if c.pyth_key.is_some() {
+        match hermes_fetch(c, feed_id, at).await {
+            Ok(u) => {
+                health::event("reading_recovered", Level::Info, &format!("Took reading {i}'s update from Hermes."), Some(&key.to_string()), Some(json!({"reading": i, "moment": at, "source": "hermes"})));
+                return Ok(u);
+            }
+            Err(e) => {
+                why.push(format!("Hermes: {e:#}"));
+                retry = true;
+            }
+        }
+    }
+    let Some(feed_account) = client::pyth_account_for(&m.rule) else {
+        why.push("no known sponsored account for this feed".into());
+        return Err((why.join("; "), retry));
+    };
+    let until = predicant_sdk::readings::window_end(m).unwrap_or(at);
+    match st.history.update_at(&c.rpc, &feed_account, feed_id, at, until, now, predicant_sdk::pyth_history::MAX_CALLS).await {
+        Ok(f) => {
+            let how = if f.canonical { "the first update at or after the reading time" } else { "not the first update at or after the reading time (its previous one came after it)" };
+            health::event(
+                "reading_recovered",
+                Level::Info,
+                &format!("Rebuilt reading {i}'s update from the chain's history: published at {}, {how}, in {} RPC calls.", f.message.publish_time, f.calls),
+                Some(&key.to_string()),
+                Some(json!({"reading": i, "moment": at, "source": "chain", "publish_time": f.message.publish_time, "canonical": f.canonical, "rpc_calls": f.calls, "transaction": f.signature})),
+            );
+            Ok(f.update)
+        }
+        Err(e) => {
+            why.push(format!("chain history: {} ({} RPC calls)", e.reason, e.calls));
+            Err((why.join("; "), retry || e.retry))
+        }
+    }
 }
 
 /// Standard normal CDF.

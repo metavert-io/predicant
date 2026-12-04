@@ -101,7 +101,8 @@ predicant create price --feed BTC/USD --move-up 5 --at +3d --liquidity 100 \
   --witness 0x… --witness 0x… --witness 0x… --witness 0x…   # volume check, opening price, open
 predicant buy <market> yes --budget 10
 predicant keeper              # clear batches, post readings, settle; earns fees
-predicant observe <market> --from-hermes   # a reading the live Pyth account moved past (PYTH_API_KEY)
+predicant observe <market> --from-chain    # a reading the live Pyth account moved past, rebuilt from chain history
+                                           # (--from-hermes takes it from Pyth's Hermes instead; needs PYTH_API_KEY)
 ```
 
 A creator can give a market up to three tags, short lowercase words people find it by
