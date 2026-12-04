@@ -479,3 +479,17 @@ describe("mandate renewal", () => {
     expect(mandateDecision({ ...ok, remaining: 0n, expirySlot: slot - 1n }, slot, secs).action).toBe("replace");
   });
 });
+
+describe("an order by shares that comes back over budget", () => {
+  it("is asked again for the whole shares that fit, with a little room", async () => {
+    const { sharesThatFit } = await import("./orders");
+    // 100 shares would spend 161.03 (fee 0.01) with 150.00 left: about 90 shares fit.
+    const fit = sharesThatFit(100_000_000n, 161_030_000n, 10_000n, 150_000_000n);
+    expect(fit % 1_000_000n).toBe(0n);
+    expect(fit).toBeGreaterThanOrEqual(89_000_000n);
+    expect((fit * 161_020_000n) / 100_000_000n + 10_000n).toBeLessThanOrEqual(150_000_000n);
+    // Nothing fits, or no room for the placement fee: 0.
+    expect(sharesThatFit(100_000_000n, 161_030_000n, 10_000n, 1_000_000n)).toBe(0n);
+    expect(sharesThatFit(100_000_000n, 161_030_000n, 10_000n, 10_000n)).toBe(0n);
+  });
+});
