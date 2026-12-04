@@ -337,7 +337,7 @@ pub fn market_view_with(
         "title": render::market_title(m),
         "rule_kind": render::rule_kind(&m.rule),
         "rule": rule_json(&m.rule),
-        "rule_text": render::rule_text(&m.rule, m.close_ts),
+        "rule_text": render::market_rule_text(m),
         "rule_symbolic": rule_symbolic(&m.rule, m.close_ts, m.created_ts),
         "close_ts": m.close_ts,
         "trading_end": m.trading_end(),

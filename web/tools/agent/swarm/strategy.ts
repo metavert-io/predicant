@@ -59,6 +59,13 @@ export type Decision =
 export const MIN_ORDER = 0.25;
 /** pUSDC kept back for exits and fees. */
 export const CASH_RESERVE = 0.5;
+/**
+ * What an order can cost beyond shares × price: the limit allows 3% slippage
+ * (orders.ts), and the trading fee is at most 7% × p(1−p), under 1.75%. The
+ * mandate counts the limit, so an exit sized without this could ask for a few
+ * cents more than the budget left, fail, and be chosen again every turn.
+ */
+export const ORDER_COST_MARGIN = 1.05;
 /** Scouts buy a side priced inside this band (with an estimate), or this narrower one (without). */
 export const SCOUT_BAND: [number, number] = [0.03, 0.97];
 export const SCOUT_BAND_UNKNOWN: [number, number] = [0.05, 0.95];
@@ -111,8 +118,8 @@ export function exitDecision(v: AgentView, m: MarketSnap, h: Holding, q: number)
   const p = v.persona;
   const qSide = priceOf(side, q);
   // Paying for the other side must be affordable; otherwise close what can be closed.
-  const cost = shares * (1 - now) + m.orderFee;
-  const affordable = cost <= v.cash ? shares : Math.floor(((v.cash - m.orderFee) / Math.max(0.01, 1 - now)) * 0.95);
+  const cost = shares * (1 - now) * ORDER_COST_MARGIN + m.orderFee;
+  const affordable = cost <= v.cash ? shares : Math.floor((v.cash - m.orderFee) / (Math.max(0.01, 1 - now) * ORDER_COST_MARGIN));
   if (affordable < 1) return null;
   const out = (reason: string): Decision => ({ kind: "exit", side: other(side), shares: affordable, opinion: q, reason });
   if (now - entry >= p.takeProfit || (p.takeProfitMultiple && now >= entry * p.takeProfitMultiple && now - entry >= 0.05)) {

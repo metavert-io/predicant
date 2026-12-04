@@ -392,7 +392,7 @@ export class ChainSource implements DataSource {
       title: title(kind, rule, closeTs),
       rule_kind: kind,
       rule,
-      rule_text: ruleText(kind, rule, closeTs),
+      rule_text: ruleText(kind, rule, closeTs, n(m.priceAvgTs ?? 0) === 0 || kind === "question"),
       rule_symbolic: ruleSymbolic(kind, rule, closeTs, n(m.createdTs)),
       close_ts: closeTs,
       trading_end: tradingEnd(

@@ -226,7 +226,15 @@ function howManySources(count: number, needed: number): string {
 }
 
 /** render::rule_text for a web-proof rule. */
-export function webRuleText(r: WebRuleFields, closeTs: number): string {
+/** What every token redeems for if a market settles INVALID (matches render.rs `invalid_payout`). */
+export function invalidPayout(half: boolean): string {
+  return half
+    ? "nobody wins, and every YES and NO token redeems for half"
+    : "nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest";
+}
+
+/** `half`: the market pays half on INVALID (opened before the price average); new markets don't. */
+export function webRuleText(r: WebRuleFields, closeTs: number, half = false): string {
   const when = fmtTimeUtc(closeTs);
   const n = r.witnesses.length;
   const k = r.threshold;
@@ -269,8 +277,7 @@ export function webRuleText(r: WebRuleFields, closeTs: number): string {
   return (
     `${evidence} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} ${challengeRule} ` +
     `If no readable evidence arrives in time (for example the site was down), the market ` +
-    `settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours ` +
-    `before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: ${list}.`
+    `settles INVALID too: ${invalidPayout(half)}. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: ${list}.`
   );
 }
 

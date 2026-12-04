@@ -1023,7 +1023,7 @@ pub fn market_json(key: &Pubkey, m: &Market) -> Value {
         "creator": m.creator.to_string(),
         "title": render::market_title(m),
         "rule_kind": render::rule_kind(&m.rule),
-        "rule_text": render::rule_text(&m.rule, m.close_ts),
+        "rule_text": render::market_rule_text(&m),
         "close_ts": m.close_ts,
         "status": status_name(m.status),
         "outcome": outcome_name(m.outcome),
@@ -1240,7 +1240,7 @@ async fn main() -> Result<()> {
                         predicant_sdk::price_yes(&m) * 100.0,
                         status_name(m.status),
                         outcome_name(m.outcome),
-                        render::rule_text(&m.rule, m.close_ts),
+                        render::market_rule_text(&m),
                         match render::schedule_text(&m) {
                             Some(t) => format!("{t} {}", render::invalid_text(&m)),
                             None => render::invalid_text(&m),
