@@ -14,10 +14,18 @@ import { SendProgress, signAndSend, TxTiming } from "./send";
 import { useActor } from "./wallet";
 import { pollVisible } from "./visible";
 
+/** A mint sent and not yet seen in the wallet: its transaction and when it was sent. */
+export interface PendingMint {
+  signature: string;
+  at: number;
+}
+
 interface BadgesApi {
   view: BadgesView | null;
   loading: boolean;
   error: string | null;
+  /** Mints sent from this browser and not yet showing as held, by badge (`stem`). */
+  pending: Record<string, PendingMint>;
   reload(): void;
   /** Mint a claimable badge. Throws with a plain sentence when anything is off. */
   mint(b: BadgeItem, onProgress: (p: SendProgress) => void): Promise<TxTiming[]>;
@@ -25,6 +33,32 @@ interface BadgesApi {
 
 const Ctx = createContext<BadgesApi | null>(null);
 const EVERY_MS = 60_000;
+/** A sent mint is shown as in progress for at most this long without proof it landed. */
+const PENDING_FOR_MS = 10 * 60_000;
+/** After this long a transaction the chain has never heard of won't land (its blockhash has expired). */
+const UNSEEN_AFTER_MS = 3 * 60_000;
+
+const pendingKey = (owner: string) => `predicant.badgeMints.${owner}`;
+
+function loadPending(owner: string | null): Record<string, PendingMint> {
+  if (!owner) return {};
+  try {
+    const raw = JSON.parse(localStorage.getItem(pendingKey(owner)) ?? "{}") as Record<string, PendingMint>;
+    const now = Date.now();
+    return Object.fromEntries(Object.entries(raw).filter(([, p]) => typeof p?.signature === "string" && now - p.at < PENDING_FOR_MS));
+  } catch {
+    return {};
+  }
+}
+
+function savePending(owner: string, p: Record<string, PendingMint>): void {
+  try {
+    if (Object.keys(p).length) localStorage.setItem(pendingKey(owner), JSON.stringify(p));
+    else localStorage.removeItem(pendingKey(owner));
+  } catch {
+    /* storage unavailable: pending marks last for this page only */
+  }
+}
 
 /** Demo mode: no network, simulated timings (labelled as such by the finality timer). */
 async function simulate(onProgress: (p: SendProgress) => void): Promise<TxTiming[]> {
@@ -51,6 +85,18 @@ export function BadgesProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<{ owner: string | null; view: BadgesView | null; error: string | null; loading: boolean }>({ owner: null, view: null, error: null, loading: false });
   const [demoHeld, setDemoHeld] = useState<Set<string>>(() => new Set(["called-it"]));
   const [demoBurned] = useState<Set<string>>(() => new Set());
+  const [pending, setPendingState] = useState<Record<string, PendingMint>>(() => loadPending(owner));
+  const setPending = useCallback(
+    (f: (p: Record<string, PendingMint>) => Record<string, PendingMint>) => {
+      setPendingState((p) => {
+        const next = f(p);
+        if (owner) savePending(owner, next);
+        return next;
+      });
+    },
+    [owner],
+  );
+  useEffect(() => setPendingState(loadPending(owner)), [owner]);
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -93,17 +139,51 @@ export function BadgesProvider({ children }: { children: ReactNode }) {
       const built = await buildClaim(config.gatewayUrl, owner, b.slug, b.tier);
       // Refuse anything but the claim the person clicked, paid by their own wallet.
       const tx = checkClaimTx(built.transaction, owner, b.id, tierNumber(b.tier));
-      const timings = await signAndSend(chain.connection, actor.signer, [tx], onProgress, { telemetry: "badge" });
+      const key = stem(b.slug, b.tier);
+      // Once it's sent, show it as on its way (even across a reload) until the wallet holds it.
+      const timings = await signAndSend(chain.connection, actor.signer, [tx], (p) => {
+        const sig = p.timings[0]?.signature;
+        if (sig && !p.timings[0]?.error) setPending((all) => (all[key]?.signature === sig ? all : { ...all, [key]: { signature: sig, at: Date.now() } }));
+        onProgress(p);
+      }, { telemetry: "badge" });
       reload();
       return timings;
     },
-    [owner, actor.signer, demo, chain, reload],
+    [owner, actor.signer, demo, chain, reload, setPending],
   );
+
+  // A pending mint ends when the badge shows as held, when the chain says it failed,
+  // when the chain has never heard of it after its blockhash expired, or after a while.
+  useEffect(() => {
+    const keys = Object.keys(pending);
+    if (!keys.length || demo) return;
+    const held = new Set((state.view?.badges ?? []).filter((x) => x.state !== "claimable").map((x) => stem(x.slug, x.tier)));
+    const done = keys.filter((k) => held.has(k) || Date.now() - pending[k].at > PENDING_FOR_MS);
+    if (done.length) {
+      setPending((all) => Object.fromEntries(Object.entries(all).filter(([k]) => !done.includes(k))));
+      return;
+    }
+    let live = true;
+    void chain.connection
+      .getSignatureStatuses(keys.map((k) => pending[k].signature), { searchTransactionHistory: true })
+      .then((r) => {
+        if (!live) return;
+        const gone = keys.filter((k, i) => {
+          const s = r.value[i];
+          return (s && s.err) || (!s && Date.now() - pending[k].at > UNSEEN_AFTER_MS);
+        });
+        if (gone.length) setPending((all) => Object.fromEntries(Object.entries(all).filter(([k]) => !gone.includes(k))));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [pending, state.view, demo, chain, setPending]);
 
   const value = useMemo<BadgesApi>(() => {
     const mineNow = state.owner === owner && !!owner;
-    return { view: mineNow ? state.view : null, loading: mineNow ? state.loading : !!owner, error: mineNow ? state.error : null, reload, mint };
-  }, [state, owner, reload, mint]);
+    return { view: mineNow ? state.view : null, loading: mineNow ? state.loading : !!owner, error: mineNow ? state.error : null, pending: mineNow ? pending : {}, reload, mint };
+  }, [state, owner, reload, mint, pending]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

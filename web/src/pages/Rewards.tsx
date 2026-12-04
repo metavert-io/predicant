@@ -1,4 +1,4 @@
-import { ArrowSquareOut, CheckCircle, Gift, LockSimple, SealCheck } from "@phosphor-icons/react";
+import { ArrowSquareOut, CheckCircle, CircleNotch, Gift, LockSimple, SealCheck } from "@phosphor-icons/react";
 import { useState } from "react";
 import { ErrorNote, Skeleton } from "../components/bits";
 import { useDialog } from "../components/Dialog";
@@ -6,7 +6,7 @@ import { FinalityTimer } from "../components/tx";
 import { allSlots, askText, BadgeItem, displayName, rewardsOrder, stem } from "../lib/badges";
 import { config, explorerUrl } from "../lib/config";
 import type { SendProgress } from "../lib/send";
-import { useBadges } from "../lib/useBadges";
+import { PendingMint, useBadges } from "../lib/useBadges";
 import { useActor } from "../lib/wallet";
 
 /** Public files are served next to the app (relative paths, so any host or IPFS path works). */
@@ -47,7 +47,7 @@ function Progress({ b }: { b: BadgeItem }) {
   );
 }
 
-function BadgeCard({ b, busy, onMint, chainOnly }: { b: BadgeItem; busy: boolean; onMint(): void; chainOnly: boolean }) {
+function BadgeCard({ b, busy, onMint, chainOnly, pending }: { b: BadgeItem; busy: boolean; onMint(): void; chainOnly: boolean; pending?: PendingMint }) {
   return (
     <li className="card badge-card p-5" data-state={b.state}>
       <div className="mx-auto w-[60%] max-w-[180px]">
@@ -62,7 +62,17 @@ function BadgeCard({ b, busy, onMint, chainOnly }: { b: BadgeItem; busy: boolean
       {b.state === "locked" && !chainOnly && b.progress.target > 1 && <Progress b={b} />}
 
       <div className="mt-5 flex min-h-[36px] flex-wrap items-center gap-3">
-        {b.state === "claimable" && (
+        {b.state === "claimable" && pending && (
+          <>
+            <span className="inline-flex items-center gap-1.5 text-[14px] text-soft" aria-live="polite">
+              <CircleNotch size={15} className="animate-spin" aria-hidden /> Minting: on its way to your wallet
+            </span>
+            <a className="link inline-flex items-center gap-1 text-[14px]" href={explorerUrl("tx", pending.signature)} target="_blank" rel="noreferrer">
+              Transaction <ArrowSquareOut size={13} aria-hidden />
+            </a>
+          </>
+        )}
+        {b.state === "claimable" && !pending && (
           <button type="button" className="btn btn--primary btn--sm" disabled={busy} onClick={onMint}>
             <Gift size={16} aria-hidden /> Mint
           </button>
@@ -90,7 +100,7 @@ function BadgeCard({ b, busy, onMint, chainOnly }: { b: BadgeItem; busy: boolean
 
 export function RewardsPage() {
   const actor = useActor();
-  const { view, loading, error, reload, mint } = useBadges();
+  const { view, loading, error, reload, mint, pending } = useBadges();
   const { toast } = useDialog();
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<SendProgress | null>(null);
@@ -187,7 +197,7 @@ export function RewardsPage() {
       {view && (
         <ul className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {items.map((b) => (
-            <BadgeCard key={stem(b.slug, b.tier)} b={b} chainOnly={chainOnly} busy={busy !== null} onMint={() => void run(b)} />
+            <BadgeCard key={stem(b.slug, b.tier)} b={b} chainOnly={chainOnly} busy={busy !== null} pending={pending[stem(b.slug, b.tier)]} onMint={() => void run(b)} />
           ))}
         </ul>
       )}
