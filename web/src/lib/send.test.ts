@@ -3,7 +3,7 @@
  * only when the relay is missing (404), unreachable, or declines a transaction
  * (422); never after a refusal (400) or the RPC's rejection through it (502).
  */
-import { Connection, Keypair, SystemProgram, Transaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Connection, Keypair, SystemProgram, Transaction } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
 import { gatewayRelay, MISSING_FOR_MS, normalizeStatus, Relay, RelayError } from "./relay";
 import { SendProgress, signAndSend } from "./send";
@@ -186,5 +186,52 @@ describe("signAndSend through the relay", () => {
     const { timings } = await send(null, connection);
     expect(timings[0].signature).toBe("rpc-sig");
     expect(c.getLatestBlockhash).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("before the wallet sees it", () => {
+  const sim = (value: Record<string, unknown>) => vi.fn(async () => ({ context: { slot: 1 }, value }));
+  const ok = { err: null, unitsConsumed: 50_000, loadedAccountsDataSize: 1_000_000 };
+
+  it("adds compute-unit and loaded-data limits measured by simulation", async () => {
+    const t = tx();
+    t.recentBlockhash = BLOCKHASH;
+    const { prepareForWallet } = await import("./send");
+    const connection = { simulateTransaction: sim(ok) } as unknown as Connection;
+    expect(await prepareForWallet(connection, t)).toBe(true);
+    const [units, data] = t.instructions;
+    expect(units.programId.equals(ComputeBudgetProgram.programId) && units.data[0]).toBe(2);
+    expect(units.data.readUInt32LE(1)).toBe(62_000);
+    expect(data.data[0]).toBe(4);
+    expect(data.data.readUInt32LE(1)).toBe(1_250_000);
+    expect(t.instructions).toHaveLength(3);
+  });
+
+  it("leaves a transaction with its own compute budget, or one that doesn't simulate, as it is", async () => {
+    const { prepareForWallet } = await import("./send");
+    const own = tx().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }));
+    own.recentBlockhash = BLOCKHASH;
+    expect(await prepareForWallet({ simulateTransaction: sim(ok) } as unknown as Connection, own)).toBe(true);
+    expect(own.instructions).toHaveLength(2);
+    const failing = tx();
+    failing.recentBlockhash = BLOCKHASH;
+    expect(await prepareForWallet({ simulateTransaction: sim({ err: { InstructionError: [0, "Custom"] } }) } as unknown as Connection, failing)).toBe(false);
+    expect(failing.instructions).toHaveLength(1);
+    const broken = { simulateTransaction: vi.fn(async () => Promise.reject(new Error("429"))) } as unknown as Connection;
+    expect(await prepareForWallet(broken, failing)).toBe(false);
+  });
+
+  it("signs together when each simulates alone, one at a time when a later one needs an earlier one", async () => {
+    const run = async (secondSimulates: boolean) => {
+      const { c } = fakeConnection();
+      let n = 0;
+      const conn = { ...c, simulateTransaction: vi.fn(async () => ({ context: { slot: 1 }, value: n++ === 1 && !secondSimulates ? { err: "AccountNotFound" } : ok })) } as unknown as Connection;
+      const all = vi.fn(async (ts: Transaction[]) => ts.map((t) => (t.sign(payer), t)));
+      const one = vi.fn(async (t: Transaction) => (t.sign(payer), t));
+      await signAndSend(conn, { publicKey: payer.publicKey, signTransaction: one, signAllTransactions: all }, [tx(), tx()], () => {}, { relay: null, pollMs: POLL });
+      return { all: all.mock.calls.length, one: one.mock.calls.length };
+    };
+    expect(await run(true)).toEqual({ all: 1, one: 0 });
+    expect(await run(false)).toEqual({ all: 0, one: 2 });
   });
 });

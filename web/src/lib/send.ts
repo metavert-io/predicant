@@ -12,7 +12,7 @@
  * refusal (400) or the RPC's rejection through the relay (502) is shown as is,
  * never retried elsewhere.
  */
-import { Connection, SendTransactionError, Transaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Connection, SendTransactionError, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
 import idl from "../idl/predicant.json";
 import { CASH } from "./cash";
 import { Relay, RelayError, RelayStatus } from "./relay";
@@ -184,6 +184,50 @@ export async function trackSignature(
   onUpdate();
 }
 
+/** Headroom over what simulation measured, and the most a transaction may ask for. */
+const UNITS_HEADROOM = 1.2;
+const MAX_UNITS = 1_400_000;
+const DATA_HEADROOM = 1.25;
+const MAX_LOADED_DATA = 64 * 1024 * 1024;
+
+/**
+ * Simulate `tx` (signatures not checked) before the wallet sees it, and when it
+ * carries no compute-budget instruction of its own, add explicit compute-unit
+ * and loaded-account-data limits from what the simulation measured. Wallets
+ * (Phantom) warn when they can't predict a transaction; their guidance is to
+ * simulate first and set these limits explicitly. Returns whether it simulated
+ * cleanly; false also when the RPC couldn't simulate at all (nothing changes then).
+ */
+export async function prepareForWallet(connection: Connection, tx: Transaction): Promise<boolean> {
+  if (typeof connection.simulateTransaction !== "function" || !tx.feePayer || !tx.recentBlockhash) return false;
+  try {
+    const sim = await connection.simulateTransaction(new VersionedTransaction(tx.compileMessage()), {
+      sigVerify: false,
+      replaceRecentBlockhash: true,
+      commitment: "confirmed",
+    });
+    const v = sim.value as { err: unknown; unitsConsumed?: number; loadedAccountsDataSize?: number };
+    if (v.err) return false;
+    const hasBudget = tx.instructions.some((ix) => ix.programId.equals(ComputeBudgetProgram.programId));
+    if (!hasBudget && v.unitsConsumed) {
+      const limits: TransactionInstruction[] = [
+        ComputeBudgetProgram.setComputeUnitLimit({ units: Math.min(MAX_UNITS, Math.ceil(v.unitsConsumed * UNITS_HEADROOM) + 2_000) }),
+      ];
+      if (v.loadedAccountsDataSize) {
+        // SetLoadedAccountsDataSizeLimit (tag 4, u32 bytes); web3.js has no helper for it.
+        const data = new Uint8Array(5);
+        data[0] = 4;
+        new DataView(data.buffer).setUint32(1, Math.min(MAX_LOADED_DATA, Math.ceil(v.loadedAccountsDataSize * DATA_HEADROOM)), true);
+        limits.push(new TransactionInstruction({ programId: ComputeBudgetProgram.programId, keys: [], data: Buffer.from(data) }));
+      }
+      tx.instructions = [...limits, ...tx.instructions];
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A send failure as one sentence: the relay's refusal as it said it, anything else through friendlyError. */
 async function sendFailure(err: unknown, connection: Connection): Promise<string> {
   if (err instanceof RelayError && err.kind === "refused") return `The gateway wouldn't send it: ${err.message.replace(/\.$/, "")}.`;
@@ -191,8 +235,11 @@ async function sendFailure(err: unknown, connection: Connection): Promise<string
 }
 
 /**
- * Sign every transaction (one wallet prompt when the wallet supports it), then
- * send them in order, each confirmed before the next. The last one keeps
+ * Sign every transaction (one wallet prompt when the wallet supports it, and
+ * when each simulates on its own), then send them in order, each confirmed
+ * before the next. When a later one only works after an earlier one has landed
+ * (it doesn't simulate yet), each is signed just before it's sent, so the
+ * wallet simulates it against the chain as it is then. The last one keeps
  * being tracked to finalized in the background. `relay` overrides the default
  * (null: straight to the RPC).
  */
@@ -216,8 +263,12 @@ export async function signAndSend(
     tx.lastValidBlockHeight = lastValidBlockHeight;
     if (!tx.feePayer) throw new Error("Transaction has no fee payer.");
   }
-  const signed = txs.length > 1 && wallet.signAllTransactions ? await wallet.signAllTransactions(txs) : [];
+  const simulated = await Promise.all(txs.map((tx) => prepareForWallet(connection, tx)));
+  const together = txs.length > 1 && !!wallet.signAllTransactions && simulated.every(Boolean);
+  const signed = together ? await wallet.signAllTransactions!(txs) : [];
   for (let i = 0; i < txs.length; i++) {
+    // Signed one at a time: one that didn't simulate before may now that the earlier ones landed.
+    if (!signed[i] && i > 0 && !simulated[i]) await prepareForWallet(connection, txs[i]);
     const tx = signed[i] ?? (await wallet.signTransaction(txs[i]));
     report("sending", i);
     let signature: string;
