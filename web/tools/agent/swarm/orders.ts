@@ -39,7 +39,20 @@ export interface OrderResult extends SendResult {
   batchId: number;
 }
 
-export async function placeOrder(io: ChainIO, mcp: McpClient, k: AgentKeys, mint: PublicKey, req: OrderRequest, dryRun = false): Promise<OrderResult> {
+/**
+ * Shares to ask for instead when an order of `shares` would spend `maxSpend` but
+ * only `remaining` of the budget is left: scaled to fit with a little room, in
+ * whole shares; 0 when not even one fits.
+ */
+export function sharesThatFit(shares: bigint, maxSpend: bigint, orderFee: bigint, remaining: bigint): bigint {
+  const one = 1_000_000n;
+  if (remaining <= orderFee || maxSpend <= orderFee) return 0n;
+  const scaled = (shares * (remaining - orderFee) * 97n) / ((maxSpend - orderFee) * 100n);
+  const whole = (scaled / one) * one;
+  return whole >= one ? whole : 0n;
+}
+
+export async function placeOrder(io: ChainIO, mcp: McpClient, k: AgentKeys, mint: PublicKey, req: OrderRequest, dryRun = false, refit = true): Promise<OrderResult> {
   const args: Record<string, unknown> = { owner: k.wallet.toBase58(), market: req.market, side: req.side, action: "buy", slippage_bps: req.slippageBps ?? 300 };
   if (req.shares !== undefined) args.shares = Number(req.shares);
   else if (req.budget !== undefined) args.budget = Number(req.budget);
@@ -70,6 +83,13 @@ export async function placeOrder(io: ChainIO, mcp: McpClient, k: AgentKeys, mint
   if (!swig) throw new Error("the agent's wallet does not exist");
   if (!role || !view) throw new Error("the agent has no mandate on its wallet");
   const problem = checkMandate(view, maxSpend, await io.slot());
+  // An order by shares can cost more than the agent estimated (other orders in the
+  // batch move its price, plus slippage and fees). Ask once for what fits instead of
+  // failing the same way every turn.
+  if (problem && refit && req.shares !== undefined && view.remaining < maxSpend) {
+    const fit = sharesThatFit(req.shares, maxSpend, BigInt(built.order_fee ?? 0), view.remaining);
+    if (fit > 0n && fit < req.shares) return placeOrder(io, mcp, k, mint, { ...req, shares: fit }, dryRun, false);
+  }
   if (problem) throw new Error(problem);
   const tx = await agentTransaction({ swig, wallet: k.wallet, roleId: role.id, view }, k.agent.publicKey, inner);
   return result(await io.submit(tx, [k.agent], dryRun));

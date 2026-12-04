@@ -2033,6 +2033,7 @@ async fn main() -> Result<()> {
                 hermes: Default::default(),
                 pyth_open: Default::default(),
             };
+            let _ = KEEPER_STARTED.set(std::time::Instant::now());
             predicant_sdk::health::spawn_writer("keeper", Some(kp.pubkey().to_string()));
             // First status check after 800 ms, then every 400 (not every 40), and a
             // blockhash reused for 15 s: about 3 calls a transaction instead of 9.
@@ -2892,6 +2893,18 @@ async fn keeper_web(
     Ok(())
 }
 
+/// When this keeper started (set as it starts).
+static KEEPER_STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+/// The keeper starts before the witness on this machine is listening: during
+/// this long, a witness it can't connect to isn't reported as failing.
+const WITNESS_STARTUP_GRACE: Duration = Duration::from_secs(60);
+
+/// A witness that couldn't be reached at all while the keeper was starting.
+fn startup_noise(e: &str) -> bool {
+    let starting = KEEPER_STARTED.get().is_none_or(|t| t.elapsed() < WITNESS_STARTUP_GRACE);
+    starting && (e.contains("error sending request") || e.contains("Connection refused") || e.contains("connection refused"))
+}
+
 /// For the health report: which of a market's witnesses answered, which
 /// didn't (an event each), and readings of one source that disagree.
 fn note_witnesses(st: &KeeperState, key: &Pubkey, gs: &[attest::Gathered], now: i64) {
@@ -2903,13 +2916,13 @@ fn note_witnesses(st: &KeeperState, key: &Pubkey, gs: &[attest::Gathered], now: 
             for a in &g.attestations {
                 seen.answered(&predicant_sdk::witness::address_hex(&a.address), now);
             }
-            for (w, e) in &g.errors {
+            for (w, e) in g.errors.iter().filter(|(_, e)| !startup_noise(e)) {
                 seen.failed(w, e, now);
             }
         }
     }
     for (i, g) in gs.iter().enumerate() {
-        for (w, e) in &g.errors {
+        for (w, e) in g.errors.iter().filter(|(_, e)| !startup_noise(e)) {
             health::count("witness_failed", "keeper");
             health::event("witness_failed", Level::Warn, &format!("Witness {w} gave no reading of source {}: {e}", i + 1), Some(&market), Some(json!({"witness": w, "source": i})));
         }

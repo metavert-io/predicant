@@ -41,6 +41,9 @@ const RUNWAY_WARN_DAYS: f64 = 3.0;
 /// ...and with fewer than this, critical.
 const RUNWAY_CRITICAL_DAYS: f64 = 1.0;
 /// The feed down this long is a warning.
+/// How long after the gateway starts its bots' fallback calls aren't an issue
+/// (they start first and reach the localhost endpoint once it's up).
+const STARTUP_GRACE_SECS: i64 = 180;
 const FEED_DOWN_SECS: u64 = 300;
 /// Browser error reports in an hour that make a warning.
 const CLIENT_ERRORS_WARN: u64 = 10;
@@ -212,9 +215,12 @@ pub async fn compute(st: &Shared) -> Value {
             ),
         ));
     }
+    // While the gateway starts, the bots (started first) reach its localhost
+    // endpoint only after it's up and use the fallback meanwhile: expected, not a failure.
+    let settled_from = now - st.started.elapsed().as_secs() as i64 + STARTUP_GRACE_SECS;
     let fallback_10m: u64 = merged
         .iter()
-        .filter(|m| m.ts >= now - 600)
+        .filter(|m| m.ts >= now - 600 && m.ts >= settled_from)
         .flat_map(|m| m.calls.iter())
         .filter(|(method, _)| method.starts_with(health::FALLBACK_PREFIX))
         .map(|(_, n)| n)
