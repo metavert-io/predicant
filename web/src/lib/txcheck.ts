@@ -102,6 +102,9 @@ function checkComputeBudget(ix: TransactionInstruction) {
     if (ix.data.readUInt32LE(1) > MAX_COMPUTE_UNITS) throw new UnexpectedTransaction("a compute limit above the maximum");
   } else if (tag === 3) {
     if (ix.data.readBigUInt64LE(1) > BigInt(MAX_MICRO_LAMPORTS)) throw new UnexpectedTransaction("a priority fee above the maximum");
+  } else if (tag === 4) {
+    // A loaded-account-data limit only caps the transaction (send.ts sets one from simulation).
+    if (ix.data.length !== 5) throw new UnexpectedTransaction("a malformed compute-budget instruction");
   } else {
     throw new UnexpectedTransaction("an unexpected compute-budget instruction");
   }
