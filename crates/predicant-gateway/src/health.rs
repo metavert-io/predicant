@@ -384,7 +384,7 @@ mod tests {
             rpc.push(minute(t, 10));
             t += 60;
         }
-        let r = health::Report { name: "gateway".into(), pubkey: None, started_ts: start, warm_ts: None, updated_ts: now, last_ok_ts: Some(now), last_error_ts: None, last_error: None, rpc };
+        let r = health::Report { name: "gateway".into(), pubkey: None, started_ts: start, warm_ts: None, updated_ts: now, last_ok_ts: Some(now), last_error_ts: None, last_error: None, rpc, ops: None };
         let (month, secs) = project_month(&[r.clone()], now);
         assert_eq!(secs, 3600);
         assert!((month - 10.0 * 60.0 * 24.0 * 30.0).abs() < 1.0, "{month}");
