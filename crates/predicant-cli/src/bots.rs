@@ -107,6 +107,13 @@ impl Backoff {
         self.slow.remove(key);
     }
 
+    /// Markets waiting out a backoff, slowest first: (market, strikes, next try).
+    pub fn waiting(&self) -> Vec<(Pubkey, u32, i64)> {
+        let mut v: Vec<(Pubkey, u32, i64)> = self.slow.iter().map(|(k, (n, at))| (*k, *n, *at)).collect();
+        v.sort_by_key(|(k, n, _)| (std::cmp::Reverse(*n), *k));
+        v
+    }
+
     /// Markets that have never run out of time first; the slowest last.
     pub fn order(&self, keys: &mut [Pubkey]) {
         keys.sort_by_key(|k| self.strikes(k));
@@ -213,6 +220,56 @@ pub fn judge(c: &Crank, sponsored: bool, budget: &mut SolBudget, now: i64) -> Ve
     }
     Verdict::Send
 }
+
+// ---------------------------------------------------------------- reporting
+
+/// The health report's key for a keeper action (`client::KeeperAction::what`).
+pub fn action_kind(what: &str) -> &'static str {
+    if what.starts_with("clear batch") {
+        "clear"
+    } else if what.starts_with("deliver") {
+        "deliver"
+    } else if what.starts_with("close batch") {
+        "close_batch"
+    } else if what.starts_with("post") {
+        // A Pyth update posted as a price market's reading.
+        "reading"
+    } else if what.starts_with("settle") {
+        "settle"
+    } else if what.starts_with("read the on-chain") {
+        "observe"
+    } else {
+        "other"
+    }
+}
+
+/// The health report's key for a refusal.
+pub fn verdict_key(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Send => "send",
+        Verdict::Unprofitable => "unprofitable",
+        Verdict::PaysOthersRent => "pays_others_rent",
+        Verdict::OverBudget => "over_budget",
+    }
+}
+
+/// The health report's key for a reason the market maker leaves a market alone
+/// (`mm_refuses`).
+pub fn mm_reason_key(why: &str) -> &'static str {
+    match why {
+        "its creator isn't on the list" => "creator_not_listed",
+        "another collateral" => "other_collateral",
+        "placement fee too high" => "order_fee_too_high",
+        "trading fee too high" => "trading_fee_too_high",
+        "Pyth price too old" => "price_too_old",
+        _ => "other",
+    }
+}
+
+/// Seconds after a price market's reading time with nothing posted before the
+/// keeper reports the reading late (Pyth's sponsored feeds update about once
+/// a minute; a reading takes the first update at or after its time).
+pub const READING_LATE_SECS: i64 = NEAR_SECS;
 
 /// Markets the keeper (or the market maker) works for whatever they pay:
 /// listed creators' markets, or listed markets.
@@ -352,8 +409,28 @@ mod tests {
         let mut keys = vec![a, b, c];
         bo.order(&mut keys);
         assert_eq!(keys, vec![c, b, a], "never slow first, slowest last");
+        assert_eq!(bo.waiting().iter().map(|(k, n, _)| (*k, *n)).collect::<Vec<_>>(), vec![(a, 14), (b, 1)], "slowest first");
         bo.finished(&a);
         assert!(bo.ready(&a, 5_001) && bo.strikes(&a) == 0, "an answer clears the record");
+    }
+
+    #[test]
+    fn reports_name_actions_refusals_and_skips() {
+        // The texts client::keeper_actions writes.
+        assert_eq!(action_kind("clear batch 3 (2 filled, 0 left out)"), "clear");
+        assert_eq!(action_kind("deliver order 1 of batch 3"), "deliver");
+        assert_eq!(action_kind("close batch 3"), "close_batch");
+        assert_eq!(action_kind("post the Pyth update published at 100 as reading [0]"), "reading");
+        assert_eq!(action_kind("settle on the median of the three readings"), "settle");
+        assert_eq!(action_kind("settle INVALID (a reading is missing)"), "settle");
+        assert_eq!(action_kind("read the on-chain value"), "observe");
+        assert_eq!(action_kind("something new"), "other");
+        assert_eq!(verdict_key(Verdict::OverBudget), "over_budget");
+        assert_eq!(verdict_key(Verdict::PaysOthersRent), "pays_others_rent");
+        // Every reason mm_refuses gives has its own key.
+        for why in ["its creator isn't on the list", "another collateral", "placement fee too high", "trading fee too high", "Pyth price too old"] {
+            assert_ne!(mm_reason_key(why), "other", "{why}");
+        }
     }
 
     fn budget() -> SolBudget {
