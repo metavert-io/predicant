@@ -270,10 +270,11 @@ input[type="range"] { width: 100%; accent-color: var(--p-accent); height: 28px; 
 .paper figure.paper-figure > em { display: block; margin-top: 0.7em; font-size: 14px; line-height: 1.55; font-style: normal; color: var(--p-muted); }
 .paper figure.paper-figure > em strong { color: var(--soft); font-weight: 600; }
 .paper-table { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--p-surface); }
-.paper-table table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 15px; line-height: 1.5; }
+.paper-table table { width: 100%; min-width: 540px; border-collapse: collapse; font-size: 15px; line-height: 1.5; }
 .paper-table th, .paper-table td { padding: 10px 14px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
 .paper-table thead th { border-top: 0; font-weight: 500; color: var(--p-muted); font-size: 13px; }
-.paper-table td:first-child { color: var(--p-ink); white-space: nowrap; }
+/* the first column wraps: a long row label kept on one line pushed the last column out of view */
+.paper-table td:first-child { color: var(--p-ink); min-width: 9rem; }
 
 /* the reference list: numbered, smaller, long URLs wrap */
 .paper h2#references + ol { font-size: 15px; line-height: 1.6; }
