@@ -29,13 +29,6 @@ export interface WalletDriver {
   label: string;
   /** The URL path of the window it opens to ask for approval (e.g. Phantom's notification.html). */
   popup: RegExp;
-  /**
-   * Headless Chromium can't show an extension's toolbar pop-up, and some wallets ask only there.
-   * With `host` set, that page (e.g. "popup.html") is kept open as a tab, where those wallets show
-   * the request instead; `hostAsks` names the buttons that mean a request is showing.
-   */
-  host?: string;
-  hostAsks?: RegExp;
   /** Onboard: import `secret` (base58, 64 bytes), lock with `password`, switch to devnet. */
   setup(ctx: BrowserContext, extId: string, secret: string, password: string): Promise<void>;
   /** Approve one request in the wallet's pop-up, recording any warning it shows. */
@@ -46,23 +39,14 @@ export interface WalletDriver {
 export const WARNING_WORDS =
   /simulat|unsafe|malicious|blocked|could(?:n't| not)|unable to|failed|warning|risk|suspicious|not (?:be )?verified|unknown|insufficient|error|reverted|expected to fail/i;
 
-/** The wallet pop-up for the next request: the next extension page that opens (or one already open). */
+/** The wallet pop-up for the next request: the next extension window that opens. */
 export async function nextPopup(ctx: BrowserContext, extId: string, driver: WalletDriver, trigger: () => Promise<void>, timeout = 30_000): Promise<Page> {
-  const isPopup = (p: Page) => p.url().startsWith(`chrome-extension://${extId}/`) && driver.popup.test(new URL(p.url()).pathname + new URL(p.url()).search);
-  let host: Page | null = null;
-  if (driver.host) {
-    const url = `chrome-extension://${extId}/${driver.host}`;
-    host = ctx.pages().find((p) => p.url().startsWith(url)) ?? (await ctx.newPage());
-    if (!host.url().startsWith(url)) await host.goto(url);
-  }
+  const isPopup = (p: Page) => p.url().startsWith(`chrome-extension://${extId}/`) && driver.popup.test(new URL(p.url()).pathname);
   const opened = ctx.waitForEvent("page", { predicate: isPopup, timeout });
-  const inHost = host && driver.hostAsks ? host.getByRole("button", { name: driver.hostAsks }).first().waitFor({ timeout }).then(() => host!) : null;
-  // Whichever shows the request first; the other wait is left to time out quietly.
   opened.catch(() => undefined);
-  inHost?.catch(() => undefined);
   await trigger();
-  const p = await (inHost ? Promise.any([opened, inHost]) : opened).catch(() => {
-    throw new Error(`${driver.label} showed no approval window within ${timeout / 1000} s`);
+  const p = await opened.catch(() => {
+    throw new Error(`${driver.label} opened no approval window within ${timeout / 1000} s`);
   });
   await p.waitForLoadState("domcontentloaded");
   return p;

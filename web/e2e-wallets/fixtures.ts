@@ -184,7 +184,8 @@ export const test = base.extend<{ stepName: string }, { run: Run }>({
         });
 
         // A fresh password per run, never shown; the profile is deleted afterwards.
-        const password = randomBytes(18).toString("base64url");
+        // Wallets want upper and lower case, a digit and a special character.
+        const password = `${randomBytes(18).toString("base64url")}!Aa7`;
         try {
           await driver.setup(ctx, ext.id, getBase58Decoder().decode(kp.secretKey), password);
         } catch (e) {

@@ -7,8 +7,7 @@
  * Solana → RPC Connection → Custom takes the devnet RPC URL. Its pages are React Native Web:
  * few roles, so most selectors are visible words.
  *
- * Approvals open popup.html in a window (or take over a popup.html tab that is already open, so
- * setup closes its own).
+ * Approvals open popout.html in a window of their own.
  */
 import { expect, type Page } from "@playwright/test";
 import { RPC_URL } from "../fund";
@@ -20,9 +19,7 @@ async function open(p: Page, label: RegExp): Promise<void> {
 
 export const backpack: WalletDriver = {
   label: "Backpack",
-  popup: /popup\.html/,
-  host: "popup.html",
-  hostAsks: /^(Approve|Deny)$/,
+  popup: /pop(up|out)\.html/,
 
   async setup(ctx, extId, secret, password) {
     const ob = await ctx.newPage();
@@ -64,7 +61,7 @@ export const backpack: WalletDriver = {
     await a.shot(popup, "asked");
     for (const w of await warningTexts(popup)) await a.warn(popup, w);
     await action.first().click();
-    // In a pop-up window the window closes; in the kept-open popup.html tab the request goes away.
+    // The window closes once approved (or the request leaves it).
     const closed = await Promise.race([
       popup.waitForEvent("close", { timeout: 20_000 }),
       action.first().waitFor({ state: "hidden", timeout: 20_000 }),
