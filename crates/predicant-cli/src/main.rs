@@ -1693,6 +1693,7 @@ async fn main() -> Result<()> {
             let (slot, now) = c.clock().await?;
             // Each moment to post, with update data for it.
             let mut todo: Vec<(Option<u8>, predicant_sdk::pyth_post::AccumulatorUpdate)> = vec![];
+            let mut skipped = vec![];
             if let Some(p) = &update_file {
                 todo.push((None, read_update_file(p)?));
             } else {
@@ -1706,11 +1707,21 @@ async fn main() -> Result<()> {
                 }
                 for (i, at) in need {
                     c.progress(&format!("Asking Hermes for the first update at or after {at} (reading {i}) ..."));
-                    todo.push((Some(i), hermes_fetch(&c, &feed_id, at).await?));
+                    // One reading Hermes can't supply doesn't stop the others.
+                    match hermes_fetch(&c, &feed_id, at).await {
+                        Ok(u) => todo.push((Some(i), u)),
+                        Err(e) => {
+                            c.progress(&format!("Hermes: {e:#}"));
+                            skipped.push(json!({"reading": i, "why": format!("{e:#}")}));
+                        }
+                    }
+                }
+                if todo.is_empty() {
+                    bail!("Hermes supplied none of the readings: {}", skipped.iter().filter_map(|s| s["why"].as_str()).collect::<Vec<_>>().join("; "));
                 }
             }
             let open = predicant_sdk::pyth_post::OpenAccounts::default();
-            let (mut posted, mut skipped) = (vec![], vec![]);
+            let mut posted = vec![];
             let mut filled: Vec<u8> = vec![];
             let mut rd = rd;
             for (reading, update) in todo {
