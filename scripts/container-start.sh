@@ -53,9 +53,10 @@ as() {
     env -i PATH="$PATH" HOME="/home/$u" "$@"
 }
 # Health reports: each part writes its own <name>.json here every minute (RPC calls by
-# method, last finished pass, last error) and the gateway reads them for
-# /v1/health/detail. Sticky and world-writable like /tmp: a part can add its own file
-# but can't replace or remove another's.
+# method, last finished pass, last error, and what it did and what went wrong in `ops`)
+# and appends events to <name>.events.jsonl (docs/OPS.md); the gateway reads them for
+# /v1/health/detail and its event log. Sticky and world-writable like /tmp: a part can
+# add its own file but can't replace or remove another's.
 PREDICANT_HEALTH_DIR="${PREDICANT_HEALTH_DIR:-/run/predicant-health}"
 mkdir -p "$PREDICANT_HEALTH_DIR"
 chmod 1777 "$PREDICANT_HEALTH_DIR"
@@ -118,7 +119,7 @@ if [ -n "$WK" ]; then
   PREDICANT_WITNESS_BIND=127.0.0.1:8790
   PREDICANT_WITNESS_STATE_DIR="$WD"
   forever as witness PREDICANT_WITNESS_KEYS PREDICANT_WITNESS_BIND PREDICANT_WITNESS_STATE_DIR PREDICANT_WITNESS_NAME \
-    PREDICANT_WITNESS_FALLBACK_PROXY -- predicant-witness &
+    PREDICANT_WITNESS_FALLBACK_PROXY PREDICANT_HEALTH_DIR -- predicant-witness &
   # The keeper asks these witnesses here directly. The witness counts that as this
   # machine's own traffic and keeps slots for it, so strangers filling the public share
   # can't hold up settlement. Only the keeper gets this.

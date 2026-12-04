@@ -1,6 +1,7 @@
 //! `predicant`: every Predicant action from the command line, plus the keeper
 //! and market-maker bots. Every command takes `--json`.
 
+mod botops;
 mod bots;
 
 use std::collections::HashMap;
@@ -616,10 +617,8 @@ impl Ctx {
     async fn send(&self, ixs: Vec<Instruction>, payer: &Keypair, extra: &[&Keypair]) -> Result<tx::Sent> {
         let mut all = vec![ix::compute_limit(1_000_000)];
         all.extend(ixs);
-        tx::send(&self.rpc, &all, payer, extra, false).await.map_err(|e| match e.program_error() {
-            Some(name) => anyhow!("{name}: {e}"),
-            None => anyhow!("{e}"),
-        })
+        // The same text as ever, with the failure's cause kept for the bots' reports.
+        tx::send(&self.rpc, &all, payer, extra, false).await.map_err(|e| anyhow::Error::new(botops::SendFailure::of(&e)))
     }
 
     /// Current on-chain clock: (slot, unix time).
@@ -1764,6 +1763,8 @@ async fn main() -> Result<()> {
                 noted_budget: Default::default(),
                 sent: Default::default(),
                 web_deadline: Duration::from_secs(web_deadline_secs.max(1)),
+                witnesses_seen: Default::default(),
+                readings: Default::default(),
             };
             predicant_sdk::health::spawn_writer("keeper", Some(kp.pubkey().to_string()));
             // First status check after 800 ms, then every 400 (not every 40), and a
@@ -1776,11 +1777,13 @@ async fn main() -> Result<()> {
                 let busy = match keeper_pass(&c, &kp, &state).await {
                     Ok(busy) => {
                         predicant_sdk::health::pass_ok();
+                        botops::pass_ok();
                         busy
                     }
                     Err(e) => {
                         eprintln!("keeper pass failed: {e:#}");
-                        predicant_sdk::health::pass_failed(&format!("{e:#}"));
+                        predicant_sdk::health::pass_failed(&predicant_sdk::ops::scrub(&format!("{e:#}")));
+                        botops::pass_failed(&e);
                         true
                     }
                 };
@@ -1827,10 +1830,14 @@ async fn main() -> Result<()> {
             predicant_sdk::tx::set_economy(800, 400, 15);
             loop {
                 match mm_pass(&c, &kp, vol, edge, max_spend, &guards).await {
-                    Ok(()) => predicant_sdk::health::pass_ok(),
+                    Ok(()) => {
+                        predicant_sdk::health::pass_ok();
+                        botops::pass_ok();
+                    }
                     Err(e) => {
                         eprintln!("mm pass failed: {e:#}");
-                        predicant_sdk::health::pass_failed(&format!("{e:#}"));
+                        predicant_sdk::health::pass_failed(&predicant_sdk::ops::scrub(&format!("{e:#}")));
+                        botops::pass_failed(&e);
                     }
                 }
                 if once {
@@ -2290,10 +2297,16 @@ async fn pay_witnesses(
             ix::pay_witness(&k, &kp.pubkey(), a.address, &w.operator, a.result, a.sighting.clone(), src),
         ];
         match c.send(ixs, kp, &[]).await {
-            Ok(_) => paid += 1,
+            Ok(_) => {
+                paid += 1;
+                if keeper.is_some() {
+                    botops::sent("pay_witness", key);
+                }
+            }
             Err(e) => {
                 eprintln!("{}  paying {}: {e:#} (next try in {} min)", &key.to_string()[..8], predicant_sdk::witness::address_hex(&a.address), PAY_RETRY_SECS / 60);
                 if let Some((st, _, _)) = keeper {
+                    botops::send_failed("pay_witness", key, &e);
                     locked(&st.memo).pay_failed.insert((*key, a.address), now);
                 }
             }
@@ -2400,6 +2413,10 @@ struct KeeperState {
     sent: std::sync::atomic::AtomicUsize,
     /// How long one market's witnesses may take in a pass (`bots::WEB_DEADLINE`).
     web_deadline: Duration,
+    /// What the keeper saw of each witness it asked (for the health report).
+    witnesses_seen: std::sync::Mutex<botops::WitnessesSeen>,
+    /// Why readings couldn't be posted, and which late ones were reported.
+    readings: std::sync::Mutex<botops::ReadingNotes>,
 }
 
 /// How the keeper weighs one market's work: whether it sponsors the market,
@@ -2446,8 +2463,12 @@ async fn may_send(c: &Ctx, st: &KeeperState, t: Terms, reward: u64, creates: &[(
     }
     let crank = bots::Crank { reward: t.lamports(reward), fee: bots::SIGNATURE_FEE, own_rent, others_rent };
     let v = bots::judge(&crank, t.sponsored, &mut locked(&st.budget), now);
+    if v != bots::Verdict::Send {
+        predicant_sdk::health::count("refused", bots::verdict_key(v));
+    }
     if v == bots::Verdict::OverBudget && !st.noted_budget.swap(true, std::sync::atomic::Ordering::Relaxed) {
         eprintln!("keeper: SOL budget used up; paid work waits for the next pass");
+        predicant_sdk::health::event("over_budget", predicant_sdk::health::Level::Warn, "The keeper's SOL budget is used up; paid work waits for the next pass.", None, None);
     }
     v
 }
@@ -2495,6 +2516,7 @@ async fn keeper_web(
     // Asking can take a while: judge the evidence windows by the time now (the
     // pass's chain time plus what asking took, without another read).
     let now = now + asked_at.elapsed().as_secs() as i64;
+    note_witnesses(st, key, &gs, now);
     let before_deadline = matches!(m.rule, Rule::WebProof { mode: WebMode::BeforeDeadline, .. });
     if before_deadline {
         let mut memo = locked(&st.memo);
@@ -2535,7 +2557,17 @@ async fn keeper_web(
             if may_send(c, st, terms, bounty, &creates, now).await != bots::Verdict::Send {
                 continue;
             }
-            let s = c.send(vec![post], kp, &[]).await?;
+            let s = match c.send(vec![post], kp, &[]).await {
+                Ok(s) => s,
+                Err(e) => {
+                    botops::send_failed("web_evidence", key, &e);
+                    return Err(e);
+                }
+            };
+            botops::sent("web_evidence", key);
+            predicant_sdk::health::event("evidence_posted", predicant_sdk::health::Level::Info,
+                &format!("Posted {} evidence from source {} ({} witnesses).", if claim == web_result::HOLDS { "YES" } else { "NO" }, i + 1, signers.len()),
+                Some(&key.to_string()), None);
             st.sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             println!("{}  posted {} evidence from source {} ({} witnesses, {} ms)", &key.to_string()[..8],
                 if claim == web_result::HOLDS { "YES" } else { "NO" }, i + 1, signers.len(), s.confirmed_ms.unwrap_or(0));
@@ -2553,7 +2585,14 @@ async fn keeper_web(
                     if may_send(c, st, terms, bounty, &creates, now).await != bots::Verdict::Send {
                         break;
                     }
-                    c.send(vec![challenge], kp, &[]).await?;
+                    if let Err(e) = c.send(vec![challenge], kp, &[]).await {
+                        botops::send_failed("challenge", key, &e);
+                        return Err(e);
+                    }
+                    botops::sent("challenge", key);
+                    predicant_sdk::health::event("challenged", predicant_sdk::health::Level::Warn,
+                        &format!("Challenged the posted claim: {} witnesses saw the opposite on source {}.", signers.len(), i + 1),
+                        Some(&key.to_string()), None);
                     st.sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     println!("{}  challenged the claim: {} witnesses saw the opposite on source {}", &key.to_string()[..8], signers.len(), i + 1);
                     break;
@@ -2567,6 +2606,91 @@ async fn keeper_web(
         println!("{}  paid {paid} witness(es)", &key.to_string()[..8]);
     }
     Ok(())
+}
+
+/// For the health report: which of a market's witnesses answered, which
+/// didn't (an event each), and readings of one source that disagree.
+fn note_witnesses(st: &KeeperState, key: &Pubkey, gs: &[attest::Gathered], now: i64) {
+    use predicant_sdk::health::{self, Level};
+    let market = key.to_string();
+    {
+        let mut seen = locked(&st.witnesses_seen);
+        for g in gs {
+            for a in &g.attestations {
+                seen.answered(&predicant_sdk::witness::address_hex(&a.address), now);
+            }
+            for (w, e) in &g.errors {
+                seen.failed(w, e, now);
+            }
+        }
+    }
+    for (i, g) in gs.iter().enumerate() {
+        for (w, e) in &g.errors {
+            health::count("witness_failed", "keeper");
+            health::event("witness_failed", Level::Warn, &format!("Witness {w} gave no reading of source {}: {e}", i + 1), Some(&market), Some(json!({"witness": w, "source": i})));
+        }
+        if let Some((yes, no)) = botops::disagreement(g) {
+            health::count("disagreements", "witnesses");
+            health::event("witness_disagreement", Level::Warn, &format!("Witnesses disagree on source {}: {} saw it hold, {} saw it not hold.", i + 1, yes.len(), no.len()),
+                Some(&market), Some(json!({"source": i, "holds": yes, "does_not_hold": no})));
+        }
+    }
+}
+
+/// Price markets whose readings are late or missing: an event the first time
+/// each is seen, with why (the keeper's own refusal or failure, or the state
+/// of the Pyth feed account). Returns them for the health report.
+fn watch_readings(st: &KeeperState, markets: &HashMap<Pubkey, Market>, known: &HashMap<Pubkey, predicant_sdk::rpc::AccountData>, now: i64) -> Vec<botops::LateReading> {
+    use predicant_sdk::health::{self, Level};
+    let mut out = vec![];
+    for (key, m) in markets {
+        if m.status == status::SETTLED || !matches!(m.rule, Rule::PythPrice { .. }) || now < m.close_ts + bots::READING_LATE_SECS {
+            continue;
+        }
+        let rd = known.get(&pda::price_readings(key)).and_then(|a| predicant_sdk::decode_price_readings(&a.data));
+        let posted: [bool; predicant_sdk::PRICE_READINGS] = std::array::from_fn(|i| rd.as_ref().is_some_and(|r| r.anchors[i].posted));
+        let newest = client::pyth_account_for(&m.rule)
+            .and_then(|a| known.get(&a))
+            .and_then(|a| predicant::pyth::parse_price_update(&a.data).ok())
+            .map(|r| r.publish_time);
+        let mut notes = locked(&st.readings);
+        let late = botops::late_readings(*key, m, posted, newest, notes.why(key, m.close_ts), now, bots::READING_LATE_SECS);
+        for l in &late {
+            let (what, kind, level) = if l.missed { (255, "readings_missed", Level::Error) } else { (l.reading, "reading_late", Level::Warn) };
+            if notes.first(*key, what, now) {
+                let msg = if l.missed {
+                    format!("Reading {} was never posted and its window has closed: {}.", l.reading, l.why)
+                } else {
+                    format!("Reading {} is {} s late: {}.", l.reading, now - l.due_ts, l.why)
+                };
+                health::event(kind, level, &msg, Some(&key.to_string()), Some(json!({"reading": l.reading, "due_ts": l.due_ts, "why": l.why})));
+            }
+        }
+        out.extend(late);
+    }
+    out.sort_by_key(|l| l.due_ts);
+    out
+}
+
+/// The keeper's own sections of the health report's `ops`: the witnesses it
+/// asked, markets backing off, and late readings.
+fn keeper_sections(st: &KeeperState, late: &[botops::LateReading]) {
+    use predicant_sdk::health;
+    let witnesses = locked(&st.witnesses_seen).json();
+    health::section("witnesses", move |_| witnesses.clone());
+    let waiting = locked(&st.backoff).waiting();
+    let backoff = json!({
+        "markets": waiting.len(),
+        "max_strikes": waiting.first().map_or(0, |w| w.1),
+        "slowest": waiting.iter().take(5).map(|(k, n, at)| json!({"market": k.to_string(), "strikes": n, "next_try_ts": at})).collect::<Vec<_>>(),
+    });
+    health::section("backoff", move |_| backoff.clone());
+    let readings: Vec<Value> = late
+        .iter()
+        .take(10)
+        .map(|l| json!({"market": l.market.to_string(), "reading": l.reading, "due_ts": l.due_ts, "missed": l.missed, "why": l.why}))
+        .collect();
+    health::section("late_readings", move |_| json!(readings));
 }
 
 /// One keeper pass. Markets are worked on a few at a time with a deadline
@@ -2637,8 +2761,12 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<bool> {
     for (key, finished) in chain {
         if !finished {
             eprintln!("{}  on-chain work took longer than {} s; left for the next pass", &key.to_string()[..8], bots::CHAIN_DEADLINE.as_secs());
+            predicant_sdk::health::count("timeouts", "chain");
+            predicant_sdk::health::event("chain_timeout", predicant_sdk::health::Level::Warn,
+                &format!("On-chain work took longer than {} s; left for the next pass.", bots::CHAIN_DEADLINE.as_secs()), Some(&key.to_string()), None);
         }
     }
+    let late = watch_readings(st, &markets, known, now);
 
     let mut web: Vec<Pubkey> = {
         let backoff = locked(&st.backoff);
@@ -2654,19 +2782,31 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<bool> {
         async move {
             if let Err(e) = keeper_web(c, kp, &key, m, now, st, sol_usd, known).await {
                 eprintln!("{}  web evidence: {e:#}", &key.to_string()[..8]);
+                // A failed send was counted where it happened; anything else is asking the witnesses.
+                if e.downcast_ref::<botops::SendFailure>().is_none() {
+                    let cause = botops::cause_of(&e);
+                    predicant_sdk::health::failed("ask_witnesses", &cause, Some(&key.to_string()), &format!("{e:#}"), None);
+                }
             }
         }
     })
     .await;
-    let mut backoff = locked(&st.backoff);
-    for (key, finished) in web {
-        if finished {
-            backoff.finished(&key);
-        } else {
-            let wait = backoff.timed_out(key, now);
-            eprintln!("{}  witnesses took longer than {} s; trying again in {wait} s", &key.to_string()[..8], st.web_deadline.as_secs());
+    {
+        let mut backoff = locked(&st.backoff);
+        for (key, finished) in web {
+            if finished {
+                backoff.finished(&key);
+            } else {
+                let wait = backoff.timed_out(key, now);
+                eprintln!("{}  witnesses took longer than {} s; trying again in {wait} s", &key.to_string()[..8], st.web_deadline.as_secs());
+                predicant_sdk::health::count("timeouts", "web");
+                predicant_sdk::health::event("witness_timeout", predicant_sdk::health::Level::Warn,
+                    &format!("The market's witnesses took longer than {} s; trying again in {wait} s.", st.web_deadline.as_secs()),
+                    Some(&key.to_string()), Some(json!({"wait_secs": wait, "strikes": backoff.strikes(&key)})));
+            }
         }
     }
+    keeper_sections(st, &late);
     Ok(near || st.sent.load(std::sync::atomic::Ordering::Relaxed) > 0)
 }
 
@@ -2701,25 +2841,53 @@ async fn keeper_chain(
         Ok(a) => a,
         Err(e) => {
             eprintln!("{}  reading the market: {e}", &key.to_string()[..8]);
+            let msg = e.to_string();
+            predicant_sdk::health::failed("read_market", &predicant_sdk::ops::classify(&msg), Some(&key.to_string()), &msg, None);
             return;
         }
     };
+    use predicant_sdk::health::{self, Level};
     for a in actions {
+        let kind = bots::action_kind(&a.what);
         let v = may_send(c, st, terms, a.reward, &a.creates, now).await;
         if v != bots::Verdict::Send {
             tracing::debug!(market = %key, what = %a.what, verdict = ?v, "skipped");
+            // A refused reading or settlement holds the market up: say so (deliveries and
+            // clearing on strangers' unpaid markets are refused routinely, and only counted).
+            if matches!(kind, "reading" | "settle" | "observe") {
+                let reason = bots::verdict_key(v);
+                if kind == "reading" {
+                    locked(&st.readings).note(*key, format!("the keeper refused to post it ({reason})"), now);
+                }
+                // Expected on a stranger's market that pays too little; a problem on a sponsored one or over budget.
+                let level = if terms.sponsored || v == bots::Verdict::OverBudget { Level::Warn } else { Level::Info };
+                health::event("keeper_refused", level, &format!("The keeper won't {} ({reason}).", a.what), Some(&key.to_string()),
+                    Some(json!({"action": kind, "reason": reason})));
+            }
             continue;
         }
         match c.send(a.ixs, kp, &[]).await {
             Ok(s) => {
                 st.sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                botops::sent(kind, key);
+                match kind {
+                    "reading" => health::event("reading_posted", Level::Info, &format!("Posted {}.", a.what.trim_start_matches("post ")), Some(&key.to_string()), None),
+                    "settle" => health::event("settled", Level::Info, &format!("Settled: {}.", a.what.trim_start_matches("settle ")), Some(&key.to_string()), None),
+                    _ => {}
+                }
                 if c.json {
                     println!("{}", json!({"market": key.to_string(), "action": a.what, "tx": sent_json(&s)}));
                 } else {
                     println!("{}  {}  ({} ms)", &key.to_string()[..8], a.what, s.confirmed_ms.unwrap_or(0));
                 }
             }
-            Err(e) => eprintln!("{}  {} failed: {e:#}", &key.to_string()[..8], a.what),
+            Err(e) => {
+                eprintln!("{}  {} failed: {e:#}", &key.to_string()[..8], a.what);
+                let cause = botops::send_failed(kind, key, &e);
+                if kind == "reading" {
+                    locked(&st.readings).note(*key, format!("posting it failed ({cause})"), now);
+                }
+            }
         }
     }
 }
@@ -2766,23 +2934,35 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64, g: 
     let feed_data = &fetched;
     let held = |ata: Pubkey| fetched.get(&ata).filter(|d| d.len() >= 72).map(|d| u64::from_le_bytes(d[64..72].try_into().unwrap())).unwrap_or(0);
     let batches = &snap.batches;
+    // Why markets were passed over, counted for the health report.
+    let skip = |why: &str| predicant_sdk::health::count("skipped", why);
     for (key, m) in markets {
         if now >= m.close_ts - 5 {
+            skip("closing");
             continue;
         }
         let Rule::PythPrice { test, expo, max_conf_bps, .. } = m.rule.clone() else { continue };
         let Some(acct) = client::pyth_account_for(&m.rule) else { continue };
-        let Some(data) = feed_data.get(&acct) else { continue };
-        let Ok(r) = predicant::pyth::parse_price_update(data) else { continue };
+        let Some(data) = feed_data.get(&acct) else {
+            skip("no_price");
+            continue;
+        };
+        let Ok(r) = predicant::pyth::parse_price_update(data) else {
+            skip("no_price");
+            continue;
+        };
         if r.expo != expo || r.price <= 0 {
+            skip("no_price");
             continue;
         }
         if let Some(why) = bots::mm_refuses(g, &key, &m, r.publish_time, now) {
             tracing::debug!(market = %key, why, "skipped");
+            skip(bots::mm_reason_key(why));
             continue;
         }
         // A price the market itself would find too uncertain isn't one to trade on.
         if (r.conf as u128) * 10_000 > (max_conf_bps as u128) * (r.price as u128) {
+            skip("price_uncertain");
             continue;
         }
         let s = r.price as f64;
@@ -2810,6 +2990,7 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64, g: 
         // Wait while any of our orders is still in an uncleared batch.
         let pending = batches.get(&key).map(Vec::as_slice).unwrap_or(&[]);
         if pending.iter().any(|(_, b)| b.status == predicant_sdk::batch_status::OPEN && b.orders.iter().any(|o| o.owner == kp.pubkey())) {
+            skip("own_order_pending");
             continue;
         }
         // The batch collecting orders now, from the same scan (see `client::open_batch`).
@@ -2826,7 +3007,14 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64, g: 
             }
             _ => predicant_sdk::price_yes(&m),
         };
-        let (sd, gap) = if fair > market_p + edge { (side::YES, fair - market_p) } else if fair < market_p - edge { (side::NO, market_p - fair) } else { continue };
+        let (sd, gap) = if fair > market_p + edge {
+            (side::YES, fair - market_p)
+        } else if fair < market_p - edge {
+            (side::NO, market_p - fair)
+        } else {
+            skip("no_edge");
+            continue;
+        };
         let budget = units(max_spend * (gap / 0.2).min(1.0), m.collateral_decimals).max(10_000);
         // The placement fee is charged on top of the limit.
         let Some(sizing) = budget.checked_sub(m.order_fee).filter(|b| *b > 0) else { continue };
@@ -2839,22 +3027,30 @@ async fn mm_pass(c: &Ctx, kp: &Keypair, vol: f64, edge: f64, max_spend: f64, g: 
         }
         // The fees are part of the price: trade only if fair value still beats it by `edge` a share.
         if !bots::worth_it(q.shares, fair_side, q.amount, q.fee, m.order_fee, edge) {
+            skip("fees_eat_edge");
             continue;
         }
         let yes = held(pda::outcome_ata(&kp.pubkey(), &m.yes_mint));
         let no = held(pda::outcome_ata(&kp.pubkey(), &m.no_mint));
         if !bots::within_exposure(yes, no, market_p, q.suggested_limit + m.order_fee, units(g.max_exposure, m.collateral_decimals)) {
+            skip("exposure_cap");
             continue;
         }
         let kk = MarketKeys::from_market(key, &m);
         let batch_id = client::batch_for_new_order(&m, slot);
         match c.send(vec![ix::place_order(&kk, &kp.pubkey(), batch_id, sd, true, q.shares, q.suggested_limit)], kp, &[]).await {
-            Ok(_) => println!(
-                "{}  fair {:.1}% vs market {:.1}%: ordered {} for at most {:.2} (+{:.2} placement fee)",
-                &key.to_string()[..8], fair * 100.0, market_p * 100.0, if sd == side::YES { "YES" } else { "NO" },
-                display(q.suggested_limit, m.collateral_decimals), display(m.order_fee, m.collateral_decimals)
-            ),
-            Err(e) => eprintln!("{}  order failed: {e:#}", &key.to_string()[..8]),
+            Ok(_) => {
+                botops::sent("order", &key);
+                println!(
+                    "{}  fair {:.1}% vs market {:.1}%: ordered {} for at most {:.2} (+{:.2} placement fee)",
+                    &key.to_string()[..8], fair * 100.0, market_p * 100.0, if sd == side::YES { "YES" } else { "NO" },
+                    display(q.suggested_limit, m.collateral_decimals), display(m.order_fee, m.collateral_decimals)
+                )
+            }
+            Err(e) => {
+                eprintln!("{}  order failed: {e:#}", &key.to_string()[..8]);
+                botops::send_failed("order", &key, &e);
+            }
         }
     }
     Ok(())

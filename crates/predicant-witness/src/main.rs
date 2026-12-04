@@ -19,6 +19,7 @@
 //! holds it; nothing can enforce this across machines, so don't copy a key.
 
 mod fetch;
+mod stats;
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -86,6 +87,26 @@ struct App {
     admission: std::sync::Mutex<Admission>,
     /// How pages are fetched (the real fetcher, or a stand-in in tests).
     fetcher: Fetcher,
+    /// What the health report says about attesting and the source hosts.
+    stats: Arc<std::sync::Mutex<stats::Stats>>,
+}
+
+impl App {
+    fn stats(&self) -> std::sync::MutexGuard<'_, stats::Stats> {
+        self.stats.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Witness `index` refused or failed a request: counted for the health report.
+    fn refused(&self, index: usize, reason: &str, answer: &(StatusCode, Value), local: bool) {
+        let detail = answer.1["error"].as_str().unwrap_or_default();
+        self.stats().refused(index, reason, detail, now_secs());
+        predicant_sdk::health::count("refused", reason);
+        // Strangers are told "busy" routinely; this machine's own keeper being refused is worth a record.
+        if local {
+            predicant_sdk::health::event("witness_refused", predicant_sdk::health::Level::Warn,
+                &format!("Witness {index} refused this machine's own request ({reason}): {detail}"), None, Some(json!({"witness": index, "reason": reason})));
+        }
+    }
 }
 
 /// How much the service takes on. Anyone can ask a witness, so it answers
@@ -431,6 +452,7 @@ async fn admit(app: Arc<App>, caller: Caller, index: usize, req: AttestReq) -> (
             let mut a = app.admission.lock().unwrap_or_else(|e| e.into_inner());
             let n = a.per_caller.entry(who.clone()).or_default();
             if *n >= app.limits.per_caller {
+                predicant_sdk::health::count("refused", "too_many_from_caller");
                 return refuse(StatusCode::TOO_MANY_REQUESTS, "too many requests from your address at once; try again shortly");
             }
             *n += 1;
@@ -445,6 +467,7 @@ async fn admit(app: Arc<App>, caller: Caller, index: usize, req: AttestReq) -> (
             Some(w) => w.clone(),
             None => {
                 if !local && a.per_url.get(&job.url).copied().unwrap_or(0) >= app.limits.per_url {
+                    predicant_sdk::health::count("refused", "too_many_for_url");
                     return refuse(StatusCode::TOO_MANY_REQUESTS, "too many different requests for this URL at once; try again shortly");
                 }
                 *a.per_url.entry(job.url.clone()).or_default() += 1;
@@ -499,9 +522,13 @@ async fn wait_for<'a>(app: &App, sem: &'a Semaphore, local: bool) -> Result<Sema
 async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCode, Value) {
     let Job { index, url, check, host, digest } = job;
     let signer = &app.signers[index - 1];
+    let started = tokio::time::Instant::now();
     let _slots = match take_slot(&app, local).await {
         Ok(s) => s,
-        Err(e) => return e,
+        Err(e) => {
+            app.refused(index, "busy", &e, local);
+            return e;
+        }
     };
 
     // Politeness: at most one fetch per second per host. Take the next turn,
@@ -515,7 +542,9 @@ async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCo
         let turn = (*next + Duration::from_secs(1)).max(now);
         let most = if local { app.limits.local_host_wait } else { app.limits.host_wait };
         if turn - now > most {
-            return refuse(StatusCode::SERVICE_UNAVAILABLE, "the source's host is busy; try again shortly");
+            let e = refuse(StatusCode::SERVICE_UNAVAILABLE, "the source's host is busy; try again shortly");
+            app.refused(index, "host_busy", &e, local);
+            return e;
         }
         *next = turn;
         turn
@@ -529,7 +558,9 @@ async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCo
     // Start in a later second than the last one signed for this URL and
     // check: the answer then finishes in a later second too.
     if second_after(*last).await.is_none() {
-        return refuse(StatusCode::SERVICE_UNAVAILABLE, "the clock went backwards; try again shortly");
+        let e = refuse(StatusCode::SERVICE_UNAVAILABLE, "the clock went backwards; try again shortly");
+        app.refused(index, "clock", &e, local);
+        return e;
     }
 
     let attempt = |proxy: Option<String>| {
@@ -545,8 +576,13 @@ async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCo
     let mut via = "direct";
     let (mut status, mut content_type, mut body, mut failure) = match attempt(None).await {
         Ok(r) => r,
-        Err(m) => return refuse(StatusCode::BAD_REQUEST, m),
+        Err(m) => {
+            let e = refuse(StatusCode::BAD_REQUEST, m);
+            app.refused(index, "refused_url", &e, local);
+            return e;
+        }
     };
+    note_fetch(&app, &host, status, failure.as_deref(), false);
     // The statement is dated when the answer finished arriving, never when
     // the request started: a source that holds its answer back can't get
     // later content signed with an earlier time.
@@ -555,6 +591,7 @@ async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCo
     // Only the attempt that is signed counts, dated when it finished.
     if (failure.is_some() || fetch::looks_blocked(status)) && app.fallback_proxy.is_some() {
         if let Ok(r) = attempt(app.fallback_proxy.clone()).await {
+            note_fetch(&app, &host, r.0, r.3.as_deref(), true);
             if r.3.is_none() {
                 (status, content_type, body, failure) = r;
                 fetched_at = now_secs();
@@ -564,7 +601,9 @@ async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCo
     }
     if fetched_at <= *last {
         // Only if the wall clock went backwards during the fetch.
-        return refuse(StatusCode::SERVICE_UNAVAILABLE, "the clock went backwards; try again shortly");
+        let e = refuse(StatusCode::SERVICE_UNAVAILABLE, "the clock went backwards; try again shortly");
+        app.refused(index, "clock", &e, local);
+        return e;
     }
     *last = fetched_at;
     // Checking a 2 MB page is CPU work: keep it off the async workers.
@@ -581,7 +620,10 @@ async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCo
     let Ok((outcome, content_sha256)) = evaluated else {
         drop(last);
         tracing::error!(witness = index, host, "check engine failed");
-        return refuse(StatusCode::INTERNAL_SERVER_ERROR, "the check could not be applied");
+        let e = refuse(StatusCode::INTERNAL_SERVER_ERROR, "the check could not be applied");
+        app.refused(index, "check_failed", &e, local);
+        predicant_sdk::health::event("check_failed", predicant_sdk::health::Level::Error, &format!("The check engine failed on a page from {host}."), None, Some(json!({"witness": index, "host": host})));
+        return e;
     };
     let statement = WebStatement {
         version: 2,
@@ -596,6 +638,7 @@ async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCo
     let signature = witness::sign_statement(&signer.key, &statement);
     drop(last);
     tracing::info!(witness = index, host, fetched_at, status, result = outcome.result, "attested");
+    note_attested(&app, index, started.elapsed(), digest, &host, outcome.result, &outcome.extracted);
     (
         StatusCode::OK,
         json!({
@@ -616,6 +659,40 @@ async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCo
             "signature": format!("0x{}", hex::encode(signature)),
         }),
     )
+}
+
+/// One fetch of a source host, for the health report (an event when the host starts failing).
+fn note_fetch(app: &App, host: &str, status: u16, failure: Option<&str>, fallback: bool) {
+    let error = match failure {
+        Some(m) => Some(m.to_string()),
+        None if status >= 400 => Some(format!("HTTP {status}")),
+        None => None,
+    };
+    predicant_sdk::health::count("fetched", if fallback { "fallback" } else { "direct" });
+    let first = app.stats().fetched(host, error.as_deref(), fallback, now_secs());
+    if let (true, Some(e)) = (first, error) {
+        stats::source_failed_event(host, &e);
+    }
+}
+
+/// A signed reading, for the health report: its latency, and whether another
+/// key of this process just read the same URL and check the opposite way.
+fn note_attested(app: &App, index: usize, took: Duration, digest: [u8; 32], host: &str, result: u8, extracted: &str) {
+    let now = now_secs();
+    predicant_sdk::health::count("attested", result_name(result));
+    let against = {
+        let mut s = app.stats();
+        s.attested(index, took.as_millis() as u64, now);
+        s.compare(digest, index, result, extracted, now)
+    };
+    if !against.is_empty() {
+        let mine = json!({"witness": index, "result": result_name(result), "extracted": extracted.chars().take(64).collect::<String>()});
+        let others: Vec<Value> = against.iter().map(|(i, r, x)| json!({"witness": i, "result": result_name(*r), "extracted": x})).collect();
+        let data = json!({"host": host, "reading": mine, "against": others, "ts": now});
+        app.stats().note_disagreement(data.clone());
+        predicant_sdk::health::event("source_disagreement", predicant_sdk::health::Level::Warn,
+            &format!("Witnesses on this machine read the same page from {host} differently within {} s.", stats::COMPARE_SECS), None, Some(data));
+    }
 }
 
 fn result_name(r: u8) -> &'static str {
@@ -662,6 +739,10 @@ async fn main() -> Result<()> {
     // Never sign within the second the previous process might have signed in.
     tokio::time::sleep(Duration::from_millis(1_100)).await;
     let limits = Limits::for_signers(signers.len());
+    // The health report (`$PREDICANT_HEALTH_DIR/witness.json`) and events, like the bots'.
+    let stats = Arc::new(std::sync::Mutex::new(stats::Stats::new(&addresses)));
+    stats::register(stats.clone());
+    predicant_sdk::health::spawn_writer("witness", None);
     let app = Arc::new(App {
         signers,
         name: cli.name,
@@ -672,6 +753,7 @@ async fn main() -> Result<()> {
         public_slots: Semaphore::new(limits.public_active),
         admission: Default::default(),
         fetcher: real_fetcher(),
+        stats,
     });
     {
         let app = app.clone();
@@ -721,6 +803,7 @@ mod tests {
             public_slots: Semaphore::new(limits.public_active),
             admission: Default::default(),
             fetcher,
+            stats: Default::default(),
         }
     }
 
