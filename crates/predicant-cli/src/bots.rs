@@ -125,10 +125,18 @@ impl Backoff {
 /// The fee for one signature (the keeper sets no priority fee).
 pub const SIGNATURE_FEE: u64 = 5_000;
 
-/// Lamports to keep an account of `len` data bytes rent-exempt (Solana's
-/// fixed rate: 3,480 lamports per byte-year, two years, 128 bytes overhead).
+/// Lamports to keep an account of `len` data bytes rent-exempt at Solana's
+/// original rate (3,480 lamports per byte-year, two years, 128 bytes overhead).
+/// Clusters can charge less (devnet does); the keeper asks the cluster and uses
+/// this only when it can't (`rent_exempt_at`).
 pub fn rent_exempt(len: usize) -> u64 {
     (128 + len as u64) * 3_480 * 2
+}
+
+/// Rent-exempt lamports for `len` data bytes, given what the cluster charges for
+/// an empty account (its 128 bytes of overhead): the same rate per byte.
+pub fn rent_exempt_at(len: usize, empty_account: u64) -> u64 {
+    ((empty_account as u128 * (128 + len as u128)) / 128) as u64
 }
 
 /// What a reward of `units` collateral base units is worth in lamports: a
@@ -453,6 +461,9 @@ mod tests {
     fn keeper_never_funds_strangers_accounts_without_being_paid() {
         let mut b = budget();
         let ata = rent_exempt(predicant_sdk::client::TOKEN_ACCOUNT_SPACE);
+        // The cluster's own rate: devnet's 2,575 lamports per byte (674,650 for 134 bytes).
+        assert_eq!(rent_exempt_at(134, 128 * 2_575), 674_650);
+        assert_eq!(rent_exempt_at(200, rent_exempt(0)), rent_exempt(200));
         assert!((2_000_000..2_200_000).contains(&ata), "{ata}");
         // Delivering a fill to a fresh owner creates their token accounts and pays nothing.
         let deliver = Crank { reward: 0, fee: SIGNATURE_FEE, others_rent: 2 * ata, ..Default::default() };

@@ -514,7 +514,23 @@ pub async fn list(State(st): State<Shared>, headers: HeaderMap, Query(q): Query<
         events.sort_by_key(|e| std::cmp::Reverse(e.ts));
         events.truncate(limit);
     }
-    let view: Vec<Value> = events.iter().map(|e| if full { e.full_view() } else { e.public_view() }).collect();
+    // Each market's title, so a page can name it (events store only its address).
+    let titles: std::collections::HashMap<String, String> = {
+        let c = st.cache.read().await;
+        events
+            .iter()
+            .filter_map(|e| e.market.as_deref())
+            .filter_map(|m| m.parse::<Pubkey>().ok().and_then(|k| c.markets.get(&k).map(|mk| (m.to_string(), predicant_sdk::render::market_title(mk)))))
+            .collect()
+    };
+    let view: Vec<Value> = events
+        .iter()
+        .map(|e| {
+            let mut v = if full { e.full_view() } else { e.public_view() };
+            v["market_title"] = e.market.as_deref().and_then(|m| titles.get(m)).map(|t| json!(t)).unwrap_or(Value::Null);
+            v
+        })
+        .collect();
     Json(json!({"now": now, "full": full, "source": if from_db { "mongodb" } else { "memory" }, "events": view})).into_response()
 }
 

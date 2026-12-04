@@ -111,8 +111,8 @@ describe("reading the health report", () => {
 
   it("reads events, and nothing from the app's HTML", () => {
     expect(normalizeEvents({ events: [{ ts: 1, kind: "settled", level: "info", msg: "x", market: null, source: "keeper" }, { ts: 2, level: "bogus" }] })).toEqual([
-      { ts: 1, kind: "settled", level: "info", msg: "x", market: null, source: "keeper" },
-      { ts: 2, kind: "event", level: "info", msg: "", market: null, source: "" },
+      { ts: 1, kind: "settled", level: "info", msg: "x", market: null, market_title: null, source: "keeper" },
+      { ts: 2, kind: "event", level: "info", msg: "", market: null, market_title: null, source: "" },
     ]);
     expect(normalizeEvents("<html>")).toEqual([]);
   });

@@ -2730,6 +2730,21 @@ async fn may_send(c: &Ctx, st: &KeeperState, t: Terms, reward: u64, creates: &[(
     may_send_paying(c, st, t, reward, creates, bots::SIGNATURE_FEE, now).await
 }
 
+/// What the cluster charges to keep an empty account rent-exempt, asked at most
+/// once an hour (the localhost endpoint keeps the answer for a day). None when it
+/// can't be had: then Solana's original rate is used, which is never less.
+async fn cluster_rent_empty(c: &Ctx) -> Option<u64> {
+    static RENT: std::sync::Mutex<Option<(std::time::Instant, u64)>> = std::sync::Mutex::new(None);
+    if let Some((at, v)) = *RENT.lock().unwrap_or_else(|e| e.into_inner()) {
+        if at.elapsed() < Duration::from_secs(3_600) {
+            return Some(v);
+        }
+    }
+    let v = c.rpc.rent_exempt_minimum(0).await.ok().filter(|v| *v > 0)?;
+    *RENT.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), v));
+    Some(v)
+}
+
 /// `may_send` for work that costs `fee` lamports in fees (several signatures,
 /// or several transactions).
 async fn may_send_paying(c: &Ctx, st: &KeeperState, t: Terms, reward: u64, creates: &[(Pubkey, usize, bool)], fee: u64, now: i64) -> bots::Verdict {
@@ -2737,12 +2752,14 @@ async fn may_send_paying(c: &Ctx, st: &KeeperState, t: Terms, reward: u64, creat
     // If they can't be read, count them as missing (the dearer case).
     let found = if keys.is_empty() { vec![] } else { c.rpc.multiple_accounts(&keys).await.unwrap_or_else(|_| keys.iter().map(|_| None).collect()) };
     let (mut own_rent, mut others_rent) = (0, 0);
+    let empty = if creates.is_empty() { None } else { cluster_rent_empty(c).await };
+    let rent = |len: usize| empty.map(|e| bots::rent_exempt_at(len, e)).unwrap_or_else(|| bots::rent_exempt(len));
     for ((_, len, theirs), acct) in creates.iter().zip(found) {
         if acct.is_none() {
             if *theirs {
-                others_rent += bots::rent_exempt(*len);
+                others_rent += rent(*len);
             } else {
-                own_rent += bots::rent_exempt(*len);
+                own_rent += rent(*len);
             }
         }
     }

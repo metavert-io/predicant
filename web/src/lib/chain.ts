@@ -673,10 +673,7 @@ export class ChainSource implements DataSource {
     try {
       const sigs = await this.connection.getSignaturesForAddress(key, { limit: 60 });
       const ok = sigs.filter((x) => !x.err);
-      const txs = await this.connection.getTransactions(
-        ok.map((x) => x.signature),
-        { maxSupportedTransactionVersion: 0, commitment: "confirmed" },
-      );
+      const txs = await transactionLogs(this.connection.rpcEndpoint, ok.map((x) => x.signature));
       const points: HistoryPoint[] = [];
       txs.forEach((tx, i) => {
         for (const data of predicantEventData(tx?.meta?.logMessages ?? [])) {
@@ -1435,3 +1432,35 @@ export class ChainSource implements DataSource {
 
 /** Number of CMP variants, exported for the create wizard's select. */
 export const CMPS = CMP_BY_INDEX;
+
+/** What history needs of a transaction: its logs, slot and time. */
+export interface TxLogs {
+  slot: number;
+  blockTime: number | null;
+  meta: { logMessages: string[] } | null;
+}
+
+/**
+ * The logs of `signatures`, in order (null for any the RPC can't give), in one
+ * batched JSON-RPC request. web3.js's getTransactions parses whole transactions
+ * and can't read version 1 ones (on devnet now): one in a market's history made
+ * the whole call fail. Only the logs are needed, so they're asked for directly.
+ */
+export async function transactionLogs(endpoint: string, signatures: string[], fetchFn: typeof fetch = fetch): Promise<(TxLogs | null)[]> {
+  if (!signatures.length) return [];
+  const body = signatures.map((sig, id) => ({
+    jsonrpc: "2.0",
+    id,
+    method: "getTransaction",
+    params: [sig, { encoding: "json", commitment: "confirmed", maxSupportedTransactionVersion: 1 }],
+  }));
+  const res = await fetchFn(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`RPC answered ${res.status}`);
+  const answers = (await res.json()) as Array<{ id: number; result?: { slot: number; blockTime: number | null; meta: { logMessages?: string[] } | null } | null }>;
+  const out: (TxLogs | null)[] = signatures.map(() => null);
+  for (const a of Array.isArray(answers) ? answers : []) {
+    const r = a?.result;
+    if (r && typeof a.id === "number" && a.id < out.length) out[a.id] = { slot: r.slot, blockTime: r.blockTime ?? null, meta: r.meta ? { logMessages: r.meta.logMessages ?? [] } : null };
+  }
+  return out;
+}

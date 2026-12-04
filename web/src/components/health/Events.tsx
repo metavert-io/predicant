@@ -79,7 +79,7 @@ function EventRow({ e, now }: { e: OpsEvent; now: number }) {
           {e.msg}{" "}
           {e.market && (
             <MarketLink address={e.market}>
-              <span className="whitespace-nowrap">Open the market</span>
+              {e.market_title ? <span>{e.market_title}</span> : <span className="whitespace-nowrap">Open the market</span>}
             </MarketLink>
           )}
         </p>
