@@ -9,7 +9,7 @@ import { fmtScaled, shortAddr } from "./format";
 import type { CmpName, MarketView, RuleKind, RuleView, SourceView, StakeCapView, WebRuleView } from "./types";
 import { STAKE_CAP_MULTIPLE } from "./constants";
 import { bpsPercent, durationWords, INVALID_GRACE_SECS, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceTestSymbol, priceTestWords, PRICE_SPACING_SECS, pythRule, testOf } from "./price";
-import { CMP_SYMBOL, CMP_WORDS, checkShort, fmtTimeUtc, hostOf, recognize, ruleSources, sourcesNeeded, webRuleSymbolic, webRuleText, webTitle } from "./webproof";
+import { CMP_SYMBOL, CMP_WORDS, checkShort, fmtTimeUtc, hostOf, invalidPayout, recognize, ruleSources, sourcesNeeded, webRuleSymbolic, webRuleText, webTitle } from "./webproof";
 
 export { CMP_SYMBOL, CMP_WORDS, fmtTimeUtc };
 const CMP_HOLD: Record<CmpName, string> = { gte: "at least", gt: "more than", lte: "at most", lt: "less than", eq: "exactly", ne: "anything but" };
@@ -61,7 +61,11 @@ export function title(kind: RuleKind, rule: RuleView, closeTs: number): string {
 }
 
 /** The full rule in words (same text as render::rule_text). */
-export function ruleText(kind: RuleKind, rule: RuleView, closeTs: number): string {
+/**
+ * The full rule in words. `half`: the market pays half on INVALID (opened before
+ * the program kept a price average); leave it false for a new market.
+ */
+export function ruleText(kind: RuleKind, rule: RuleView, closeTs: number, half = false): string {
   const when = fmtTimeUtc(closeTs);
   const cmp = (rule.cmp ?? "gte") as CmpName;
   switch (kind) {
@@ -72,9 +76,7 @@ export function ruleText(kind: RuleKind, rule: RuleView, closeTs: number): strin
         `first update published at or after close, ${PRICE_SPACING_SECS} seconds after and ${2 * PRICE_SPACING_SECS} seconds after. Each must be ` +
         `verified on-chain by the Pyth receiver program, published no later than ${rule.max_delay_secs} seconds after close, and ` +
         `have a confidence interval no wider than ${bpsPercent(Number(rule.max_conf_bps))}% of the price. Anyone may post a reading; if all three ` +
-        `haven't been posted ${durationWords(INVALID_GRACE_SECS)} after that window, the market settles INVALID: nobody wins, each YES ` +
-        `token redeems for the market's own YES price averaged over the hours before trading ended, and each NO ` +
-        `token for the rest. Before it opened, ${p.threshold} of its ${(p.witnesses ?? []).length} listed witnesses ` +
+        `haven't been posted ${durationWords(INVALID_GRACE_SECS)} after that window, the market settles INVALID: ${invalidPayout(half)}. Before it opened, ${p.threshold} of its ${(p.witnesses ?? []).length} listed witnesses ` +
         `showed that the token (Solana mint ${p.mint}) traded at least $${MIN_DAILY_VOLUME_USD} in the previous day and that its price ` +
         `agreed with the feed to within ${MAX_PRICE_GAP_BPS / 100}%; the opening price is the verified Pyth reading recorded then.`
       );
@@ -84,7 +86,7 @@ export function ruleText(kind: RuleKind, rule: RuleView, closeTs: number): strin
     case "token_balance":
       return `YES if SPL token account ${rule.account} holds ${CMP_WORDS[cmp]} ${rule.threshold} (base units) when it is first read on-chain at or after ${when}. Anyone can post the reading; the first one is final.`;
     case "web_proof":
-      return webRuleText(webRule(rule), closeTs);
+      return webRuleText(webRule(rule), closeTs, half);
     case "question":
       return `"${rule.text}" This kind of market (decided by votes) is retired. Nobody decides it: after ${when} it settles INVALID and every YES and NO token redeems for half.`;
   }

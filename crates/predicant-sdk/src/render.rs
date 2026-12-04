@@ -282,9 +282,32 @@ pub fn check_text(c: &crate::WebCheck) -> String {
     }
 }
 
+/// What every token redeems for if a market settles INVALID: half each for a
+/// market opened before the program kept a price average (and retired question
+/// markets), else the market's averaged closing price.
+fn invalid_payout(half: bool) -> &'static str {
+    if half {
+        "nobody wins, and every YES and NO token redeems for half"
+    } else {
+        "nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading \
+         ended, and each NO token for the rest"
+    }
+}
+
 /// The full rule in words: what decides YES, where the data comes from, and
-/// what happens if it never arrives.
+/// what happens if it never arrives. For a new market (as created today); a live
+/// market's own text is `market_rule_text`, whose INVALID terms match the market.
 pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
+    rule_text_with(rule, close_ts, false)
+}
+
+/// A market's rule in words, with the INVALID terms it actually has.
+pub fn market_rule_text(m: &Market) -> String {
+    rule_text_with(&m.rule, m.close_ts, m.price_avg_ts == 0 || matches!(m.rule, Rule::Question { .. }))
+}
+
+pub fn rule_text_with(rule: &Rule, close_ts: i64, invalid_half: bool) -> String {
+    let payout = invalid_payout(invalid_half);
     let when = fmt_time(close_ts);
     match rule {
         Rule::PythPrice { feed_id, test, expo, mint, max_conf_bps, max_delay_secs, witnesses, threshold } => format!(
@@ -292,9 +315,7 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
              first update published at or after close, {gap1} seconds after and {gap2} seconds after. Each must be \
              verified on-chain by the Pyth receiver program, published no later than {delay} seconds after close, and \
              have a confidence interval no wider than {conf:.2}% of the price. Anyone may post a reading; if all three \
-             haven't been posted {grace} after that window, the market settles INVALID: nobody wins, each YES \
-             token redeems for the market's own YES price averaged over the hours before trading ended, and each NO \
-             token for the rest. Before it opened, {k} of its {n} listed witnesses \
+             haven't been posted {grace} after that window, the market settles INVALID: {payout}. Before it opened, {k} of its {n} listed witnesses \
              showed that the token (Solana mint {mint}) traded at least ${min} in the previous day and that its price \
              agreed with the feed to within {gap}%; the opening price is the verified Pyth reading recorded then.",
             feed = feed_name(feed_id),
@@ -395,8 +416,7 @@ pub fn rule_text(rule: &Rule, close_ts: i64) -> String {
             format!(
                 "{when_evidence} Readings must be posted within {max_age_secs} seconds of being fetched. {tolerance} \
                  {challenge_rule} If no readable evidence arrives in time (for example the site was down), the market settles \
-                 INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours \
-                 before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed \
+                 INVALID too: {payout}. No one adjudicates: the outcome follows from the listed \
                  witnesses' signatures. Witnesses: {list}."
             )
         }
