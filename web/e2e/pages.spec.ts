@@ -18,7 +18,7 @@ test.describe("faucet, protocol menu and the build page", () => {
     await open(page, "/");
     await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Protocol" }).click();
     const menu = page.getByRole("list", { name: "Protocol" });
-    for (const name of ["White paper", "API", "Build on Predicant", "Sources", "Witnesses"]) await expect(menu.getByRole("link", { name: new RegExp(name) })).toBeVisible();
+    for (const name of ["White paper", "API", "Build on Predicant", "Sources", "Witnesses", "Health"]) await expect(menu.getByRole("link", { name: new RegExp(name) })).toBeVisible();
     await menu.getByRole("link", { name: /Build on Predicant/ }).click();
     await expect(page).toHaveURL(/#\/build$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Build on an open prediction market");

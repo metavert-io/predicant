@@ -9,6 +9,7 @@ import { invalidTerms, redeemable as redeemableAmount } from "./invalid";
 import { PublicKey } from "@solana/web3.js";
 import type { Action } from "./actions";
 import { findMask, PendingOrder, toFloat } from "./clearing";
+import { DEVNET_DONATE_ADDRESS } from "./config";
 import { FEEDS, marketTradingEnd, SIDE } from "./constants";
 import { bytesToHex, eventIdHex, EventSpec, SourceSpec, statementDigest, WebRuleSpec } from "./eventspec";
 import { fmtScaled } from "./format";
@@ -841,6 +842,12 @@ export class MockSource implements DataSource {
 
   // ------------------------------------------------------------------ reads
 
+  /** The Health page's demo answers (detail, history, events), pointing at the demo's own markets. */
+  health(): { detail: () => unknown; history: (range: "24h" | "7d" | "30d") => unknown; events: (q: { kind?: string; level?: string }) => unknown } {
+    const views = () => [...this.markets.values()].map((m) => m.view);
+    return { detail: () => mockHealthDetail(views()), history: (range) => mockHealthHistory(range), events: (q) => mockOpsEvents(views(), q) };
+  }
+
   async listMarkets(filter: MarketFilter) {
     return { slot: this.currentSlot(), markets: applyFilter([...this.markets.values()].map((m) => structuredClone(m.view)), filter) };
   }
@@ -1163,6 +1170,277 @@ export class MockSource implements DataSource {
         return {};
     }
   }
+}
+
+// ------------------------------------------------------------------ the Health page's demo answers
+
+/** Two demo markets the health fixtures point at: a price market and a web-proof one. */
+function healthMarkets(views: MarketView[]): { price: Pick<MarketView, "address" | "title">; web: Pick<MarketView, "address" | "title"> } {
+  const stand = { address: key("health-demo-market"), title: "A demo market" };
+  const price = views.find((v) => v.rule_kind === "pyth_price") ?? views[0] ?? stand;
+  const web = views.find((v) => v.rule_kind === "web_proof") ?? views[1] ?? price;
+  return { price, web };
+}
+
+/** GET /v1/health/detail in demo form: every section has something to show, a few things need attention. */
+export function mockHealthDetail(views: MarketView[], now = Math.floor(Date.now() / 1000)): unknown {
+  const { price, web } = healthMarkets(views);
+  const hour = now - (now % 3600);
+  const r = rng(11);
+  const hours = (n: number, make: (i: number) => Record<string, object>) => Array.from({ length: n }, (_, i) => ({ ts: hour - (n - 1 - i) * 3600, ...make(i) }));
+  const series = Array.from({ length: 144 }, (_, i) => ({ ts: now - (now % 600) - (143 - i) * 600, credits: Math.round(70 + 40 * Math.sin(i / 9) + r() * 30) }));
+  const keeperKey = KEEPER;
+  const mmKey = BOTS[0];
+  const findingPrice = {
+    kind: "price_readings_missing",
+    level: "warning",
+    market: price.address,
+    title: price.title,
+    text: `“${price.title}” is missing 1 of its 3 price readings (the one at close + 60 s); the keeper can still post it from Pyth's history for 23.9 h.`,
+    detail: { close_ts: now - 260, missing: [2], invalid_from_ts: now + 86_040 },
+  };
+  const findingBatch = {
+    kind: "batch_overdue",
+    level: "critical",
+    market: web.address,
+    title: web.title,
+    text: `Batch #41 of “${web.title}” closed 12 min ago and hasn't been cleared.`,
+    detail: { batch_id: 41, close_slot: 0 },
+  };
+  return {
+    now,
+    ok: false,
+    issues: [
+      { level: "warning", area: "markets", kind: "price_readings_missing", text: findingPrice.text, market: price.address, id: `price_readings_missing:${price.address}` },
+      { level: "critical", area: "batches", kind: "batch_overdue", text: findingBatch.text, market: web.address, id: `batch_overdue:${web.address}` },
+      { level: "warning", area: "wallets", kind: "wallet_runway", text: "The market-maker wallet spends about 0.610 SOL a day: 2.5 days left at that rate.", id: "wallet_runway:market-maker" },
+    ],
+    rpc: {
+      plan: { name: "Helius Developer", credits_month: 10_000_000 },
+      last_hour: { calls: 9_120, credits: 2_960, limited: 0 },
+      last_24h: { calls: 214_800, credits: 71_400, limited: 0 },
+      measured_secs: 86_400,
+      projected_month_credits: 2_142_000,
+      series,
+      by_process: [
+        { name: "gateway", last_hour: { calls: 5_200, credits: 1_640, limited: 0 }, last_24h: { calls: 124_000, credits: 39_200, limited: 0 }, by_method: [
+          { method: "getMultipleAccounts", calls: 21_300, credits: 21_300 },
+          { method: "getProgramAccountsV2", calls: 1_420, credits: 14_200 },
+          { method: "getSignaturesForAddress", calls: 3_700, credits: 3_700 },
+        ] },
+        { name: "keeper", last_hour: { calls: 2_400, credits: 820, limited: 0 }, last_24h: { calls: 58_000, credits: 19_800, limited: 0 }, by_method: [
+          { method: "sendTransaction", calls: 6_100, credits: 6_100 },
+          { method: "getAccountInfo", calls: 13_700, credits: 13_700 },
+        ] },
+        { name: "market-maker", last_hour: { calls: 900, credits: 300, limited: 0 }, last_24h: { calls: 21_600, credits: 7_200, limited: 0 }, by_method: [{ method: "getMultipleAccounts", calls: 7_200, credits: 7_200 }] },
+        { name: "swarm", last_hour: { calls: 620, credits: 200, limited: 0 }, last_24h: { calls: 11_200, credits: 5_200, limited: 0 }, by_method: [{ method: "sendTransaction", calls: 5_200, credits: 5_200 }] },
+      ],
+      pricing: "Helius: 10 credits for getProgramAccounts, 1 for every other call. Counted by these processes; the provider's dashboard is the bill.",
+    },
+    processes: [
+      { name: "gateway", pubkey: null, started_ts: now - 3 * 86_400 - 7_200, updated_ts: now, reporting: true, last_ok_ts: now - 4, last_error_ts: null, last_error: null, ops: null },
+      {
+        name: "keeper",
+        pubkey: keeperKey,
+        started_ts: now - 3 * 86_400,
+        updated_ts: now - 20,
+        reporting: true,
+        last_ok_ts: now - 31,
+        last_error_ts: now - 840,
+        last_error: "deliver failed (blockhash_not_found): RPC error -32002: Transaction simulation failed: Blockhash not found",
+        ops: {
+          v: 1,
+          hours: hours(24, (i) => ({
+            sent: { clear: 18 + (i % 5), deliver: 40 + (i % 7), close_batch: 18, reading: i % 3 === 0 ? 3 : 0, settle: i % 4 === 0 ? 1 : 0, web_evidence: i % 6 === 0 ? 1 : 0, pay_witness: i % 6 === 0 ? 3 : 0 },
+            failed: i % 5 === 0 ? { deliver: 1 } : i % 7 === 0 ? { reading: 1 } : {},
+            refused: { unprofitable: 2 + (i % 3), ...(i % 8 === 0 ? { pays_others_rent: 1 } : {}) },
+            timeouts: i % 9 === 0 ? { web: 1 } : {},
+          })),
+          last_ok: { clear: now - 31, deliver: now - 29, close_batch: now - 33, reading: now - 1_400, settle: now - 4_300, web_evidence: now - 9_000, pay_witness: now - 9_100 },
+          failures: {
+            blockhash_not_found: { hour: 1, day: 5, last_ts: now - 840, example: "RPC error -32002: Transaction simulation failed: Blockhash not found", action: "deliver", market: price.address },
+            StatementTooOld: { hour: 1, day: 3, last_ts: now - 200, example: "Error Code: StatementTooOld. The Pyth update is older than the reading allows.", action: "reading", market: price.address },
+          },
+          stuck: [{ key: `${price.address}:reading`, cause: "StatementTooOld", streak: 3, since: now - 380, last_ts: now - 200, example: "Error Code: StatementTooOld.", market: price.address, action: "reading" }],
+          witnesses: {
+            "0x12ab34cd56ef7890a1b2c3d4e5f60718293a4b5c": { asked: 40, answered: 39, failed: 1, last_ok_ts: now - 9_000, last_error_ts: now - 30_000, last_error: "HTTP 503: the witness is busy" },
+            "0x9f8e7d6c5b4a39281706f5e4d3c2b1a098765432": { asked: 40, answered: 40, failed: 0, last_ok_ts: now - 9_000, last_error_ts: null, last_error: null },
+          },
+          backoff: { markets: 1, max_strikes: 2, slowest: [{ market: web.address, strikes: 2, next_try_ts: now + 240 }] },
+          late_readings: [{ market: price.address, reading: 2, due_ts: now - 200, missed: false, why: "the Pyth feed account has no update at or after the reading time (newest 95 s before it)" }],
+        },
+      },
+      {
+        name: "market-maker",
+        pubkey: mmKey,
+        started_ts: now - 3 * 86_400,
+        updated_ts: now - 35,
+        reporting: true,
+        last_ok_ts: now - 48,
+        last_error_ts: null,
+        last_error: null,
+        ops: {
+          v: 1,
+          hours: hours(24, (i) => ({
+            sent: { order: 22 + (i % 6) },
+            failed: i % 11 === 0 ? { order: 1 } : {},
+            skipped: { no_edge: 30 + (i % 9), closing: 4, price_uncertain: i % 4, own_order_pending: 6, exposure_cap: i % 6 === 0 ? 2 : 0 },
+          })),
+          last_ok: { order: now - 48 },
+          failures: { not_confirmed: { hour: 0, day: 2, last_ts: now - 20_000, example: "sent but not confirmed within 60 s", action: "order", market: web.address } },
+          stuck: [],
+        },
+      },
+      {
+        name: "witness",
+        pubkey: null,
+        started_ts: now - 3 * 86_400,
+        updated_ts: now - 12,
+        reporting: true,
+        last_ok_ts: now - 12,
+        last_error_ts: now - 5_000,
+        last_error: "host_busy: the source's host is busy; try again shortly",
+        ops: {
+          v: 1,
+          hours: hours(24, (i) => ({
+            attested: { holds: 9 + (i % 4), does_not_hold: 5 + (i % 3), ...(i % 10 === 0 ? { fetch_failed: 1 } : {}) },
+            refused: i % 6 === 0 ? { host_busy: 1 } : {},
+            fetched: { direct: 15 + (i % 5), ...(i % 8 === 0 ? { fallback: 1 } : {}) },
+          })),
+          last_ok: {},
+          failures: {},
+          stuck: [],
+          witnesses: {
+            "0x12ab34cd56ef7890a1b2c3d4e5f60718293a4b5c": { index: 1, attested: 310, p50_ms: 1250, p95_ms: 3900, samples: 200, refused: { host_busy: 2 }, last_ok_ts: now - 12, last_error_ts: now - 5_000, last_error: "host_busy: the source's host is busy; try again shortly" },
+            "0x9f8e7d6c5b4a39281706f5e4d3c2b1a098765432": { index: 2, attested: 298, p50_ms: 1180, p95_ms: 3400, samples: 200, refused: {}, last_ok_ts: now - 14, last_error_ts: null, last_error: null },
+          },
+          sources: {
+            "api.weather.gov": { requests_hour: 30, errors_hour: 3, requests_day: 700, errors_day: 12, error_rate_hour: 0.1, error_rate_day: 0.017, fallback: 4, last_ok_ts: now - 60, last_error_ts: now - 900, last_error: "HTTP 503" },
+            "site.api.espn.com": { requests_hour: 12, errors_hour: 0, requests_day: 260, errors_day: 1, error_rate_hour: 0, error_rate_day: 0.004, fallback: 0, last_ok_ts: now - 300, last_error_ts: now - 50_000, last_error: "timed out" },
+            "api.coingecko.com": { requests_hour: 6, errors_hour: 0, requests_day: 140, errors_day: 0, error_rate_hour: 0, error_rate_day: 0, fallback: 0, last_ok_ts: now - 600, last_error_ts: null, last_error: null },
+          },
+          disagreements: { hour: 0, day: 1, last: { host: "site.api.espn.com", ts: now - 30_000, reading: { witness: 2, result: "holds", extracted: "21" }, against: [{ witness: 1, result: "does_not_hold", extracted: "20" }] } },
+        },
+      },
+      {
+        name: "swarm",
+        pubkey: null,
+        started_ts: now - 3 * 86_400,
+        updated_ts: now - 25,
+        reporting: true,
+        last_ok_ts: now - 40,
+        last_error_ts: now - 300,
+        last_error: "degen-moon: That needs 34.52 USDC but only 34.51 USDC of the budget is left.",
+        ops: {
+          v: 1,
+          hours: hours(24, (i) => ({ sent: { order: 14 + (i % 5) }, failed: { order: i % 3 === 0 ? 2 : 0 }, rescue: { helped: i % 4 === 0 ? 1 : 0, left_alone: i % 9 === 0 ? 1 : 0 } })),
+          last_ok: { order: now - 40 },
+          failures: { mandate_budget: { hour: 2, day: 14, last_ts: now - 300, example: "That needs 34.52 USDC but only 34.51 USDC of the budget is left.", action: "order", market: price.address } },
+          stuck: [{ key: "degen-moon", cause: "mandate_budget", streak: 12, since: now - 7_200, last_ts: now - 300, example: "That needs 34.52 USDC but only 34.51 USDC of the budget is left.", market: price.address, action: "order" }],
+          agents: {
+            "degen-moon": { last_trade_ts: now - 9_000, last_failure: { ts: now - 300, cause: "mandate_budget", msg: "That needs 34.52 USDC but only 34.51 USDC of the budget is left.", market: price.address }, streak: 12, stuck: true, since: now - 7_200 },
+            "steady-sam": { last_trade_ts: now - 120, last_failure: null, streak: 0, stuck: false, since: null },
+            "contrarian-cleo": { last_trade_ts: now - 600, last_failure: { ts: now - 4_000, cause: "no_fill", msg: "The batch cleared above the limit price.", market: web.address }, streak: 0, stuck: false, since: null },
+            "scout-ray": { last_trade_ts: now - 1_800, last_failure: null, streak: 0, stuck: false, since: null },
+          },
+        },
+      },
+    ],
+    chain: { slot: SLOT0 + 1_000, indexed_slot: SLOT0 + 998, lag_slots: 2, chain_ts: now - 1 },
+    markets: {
+      overdue: [],
+      missing_readings: [{ address: price.address, title: price.title, close_ts: now - 260, missing: [2], invalid_from: now + 86_040 }],
+    },
+    wallets: [
+      { label: "keeper", address: keeperKey, sol: 1.826, lamports: 1_826_000_000, low_sol: 0.5, runway: { burn_sol_per_day: 0.0412, days_left: 44.3, measured_hours: 24, topped_up_sol: 0 } },
+      { label: "market-maker", address: mmKey, sol: 1.543, lamports: 1_543_000_000, low_sol: 0.5, runway: { burn_sol_per_day: 0.61, days_left: 2.5, measured_hours: 24, topped_up_sol: 0 } },
+      { label: "faucet", address: DEVNET_DONATE_ADDRESS, sol: 3.463, lamports: 3_463_000_000, low_sol: 0.5, runway: { burn_sol_per_day: 0.09, days_left: 38.5, measured_hours: 24, topped_up_sol: 2 } },
+      { label: "swarm treasury", address: BOTS[1], sol: 6.124, lamports: 6_124_000_000, low_sol: 1, runway: { burn_sol_per_day: null, days_left: null, measured_hours: 24, topped_up_sol: 0 } },
+    ],
+    reports_configured: true,
+    deadlines: { checked_ts: now - 5, price_readings: [findingPrice], web_evidence: [], batches_overdue: [findingBatch], undelivered: [], unsettled: [] },
+    feed: {
+      live: true,
+      live_since_ts: now - 26_000,
+      connects: 3,
+      reconnects: 2,
+      drops_last_hour: 0,
+      drops_last_24h: 2,
+      last_message_age_secs: 1,
+      polling_secs: 41,
+      down_for_secs: null,
+      history_checks: 4_310,
+      missed_last_hour: 0,
+      missed_last_24h: 1,
+      missed_total: 3,
+    },
+    money_checks: { checked_ts: now - 40, registry_pass: 4_302, markets_checked: views.length, markets_unchecked: 0, checks_total: views.length * 2, pending: 0, failures: [] },
+    deploy: { commit: "5db8d0c4e2a1f7b93c6d8e0f1a2b3c4d5e6f7a8b", version: "0.9.0", started_ts: now - 3 * 86_400 - 7_200, uptime_secs: 3 * 86_400 + 7_200, history: "mongodb", replayed_transactions: 18_430, history_points_from_cache: 52_000, startup_secs: 6.4, mongo: true },
+    client_errors: {
+      last_hour: 1,
+      last_24h: 6,
+      by_action: [
+        { action: "order", phase: "simulate", count: 4 },
+        { action: "claim", phase: "send", count: 2 },
+      ],
+      by_error: [
+        { error: "BatchClosed", count: 3 },
+        { error: "SlippageExceeded", count: 1 },
+      ],
+    },
+    events: { last_hour: { info: 41, warn: 2 }, last_24h: { info: 980, warn: 23, error: 2 }, by_kind_24h: { reading_posted: 62, settled: 21, send_failed: 19, reading_late: 2, agent_stuck: 1, issue_opened: 4, issue_closed: 3 }, not_stored_over_cap: 0, cap_per_hour: 2_000 },
+    logs: {
+      capture_dir: "/run/predicant-logs",
+      route_enabled: false,
+      processes: [
+        { name: "gateway", lines_last_hour: 1_240, warn_last_hour: 3, error_last_hour: 0, lines_24h: 29_800, warn_24h: 41, error_24h: 1 },
+        { name: "keeper", lines_last_hour: 820, warn_last_hour: 2, error_last_hour: 0, lines_24h: 19_600, warn_24h: 33, error_24h: 2 },
+      ],
+      stored_bytes_today: 2_400_000,
+      daily_cap_bytes: 16_000_000,
+      keep_days: 30,
+    },
+    snapshots: { kept_in_memory: 720, last_hour: hour - 3600, stored: true },
+  };
+}
+
+/** GET /v1/health/history in demo form: a steady day-and-night rhythm of RPC credits, 30 days kept. */
+export function mockHealthHistory(range: "24h" | "7d" | "30d", now = Math.floor(Date.now() / 1000)): unknown {
+  const n = range === "24h" ? 24 : range === "7d" ? 168 : 720;
+  const hour = now - (now % 3600);
+  const r = rng(23);
+  const snapshots = [];
+  for (let i = n; i >= 1; i--) {
+    const h = hour - i * 3600;
+    // Two hours lost to a restart three days ago: blank on the chart, not zero.
+    if (i === 70 || i === 71) continue;
+    const credits = Math.round(2_600 + 700 * Math.sin((h / 3600 / 24) * 2 * Math.PI) + r() * 500);
+    snapshots.push({
+      hour: h,
+      rpc: { calls: credits * 3, credits, by_process: { gateway: { calls: credits * 2, credits: Math.round(credits * 0.55) }, keeper: { calls: credits, credits: Math.round(credits * 0.28) } } },
+      issues: { critical: i % 37 === 0 ? 1 : 0, warning: i % 11 === 0 ? 1 : 0 },
+    });
+  }
+  return { range, now, stored: true, snapshots };
+}
+
+/** GET /v1/ops/events in demo form, filtered the way the gateway filters. */
+export function mockOpsEvents(views: MarketView[], q: { kind?: string; level?: string }, now = Math.floor(Date.now() / 1000)): unknown {
+  const { price, web } = healthMarkets(views);
+  const all = [
+    { ts: now - 200, kind: "reading_late", level: "warn", msg: "Reading 2 of the SOL market is 120 s overdue: the Pyth feed account has no update at or after the reading time.", market: price.address, source: "keeper" },
+    { ts: now - 300, kind: "agent_stuck", level: "error", msg: "degen-moon failed the same way 3 times in a row (mandate_budget).", market: price.address, source: "swarm" },
+    { ts: now - 720, kind: "issue_opened", level: "error", msg: "Batch #41 hasn't been cleared 10 minutes after it closed.", market: web.address, source: "gateway" },
+    { ts: now - 840, kind: "send_failed", level: "warn", msg: "deliver failed (blockhash_not_found): RPC error -32002: Transaction simulation failed: Blockhash not found", market: price.address, source: "keeper" },
+    { ts: now - 1_400, kind: "reading_posted", level: "info", msg: "Posted reading 1 (close + 30 s) from Pyth.", market: price.address, source: "keeper" },
+    { ts: now - 4_300, kind: "settled", level: "info", msg: "Settled the market: YES.", market: web.address, source: "keeper" },
+    { ts: now - 9_000, kind: "evidence_posted", level: "info", msg: "Posted web evidence signed by 3 of 4 witnesses.", market: web.address, source: "keeper" },
+    { ts: now - 26_000, kind: "feed_reconnected", level: "info", msg: "The transaction feed is live again after 41 s of polling.", market: null, source: "gateway" },
+    { ts: now - 30_000, kind: "witness_disagreement", level: "warn", msg: "Witnesses read site.api.espn.com both ways: 1 holds, 1 does not hold.", market: web.address, source: "keeper" },
+    { ts: now - 40_000, kind: "money_check_cleared", level: "info", msg: "Every checked vault covers what it owes again.", market: null, source: "gateway" },
+  ];
+  const lv = q.level === "error" ? ["error"] : q.level === "warn" ? ["warn", "error"] : null;
+  return { now, full: false, source: "memory", events: all.filter((e) => (!q.kind || e.kind === q.kind) && (!lv || lv.includes(e.level))) };
 }
 
 let instance: MockSource | null = null;

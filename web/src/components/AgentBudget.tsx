@@ -179,7 +179,7 @@ export function AgentBudget() {
       if (passkeySigned) tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: OWNER_COMPUTE_UNITS }));
       tx.add(...ixs);
       try {
-        await signAndSend(connection, actor.signer, [tx], setProgress);
+        await signAndSend(connection, actor.signer, [tx], setProgress, { telemetry: "mandate" });
       } catch (e) {
         throw new Error(swigRefusal(String(e)) ?? (await friendlyError(e, connection)));
       }

@@ -93,7 +93,7 @@ export function BadgesProvider({ children }: { children: ReactNode }) {
       const built = await buildClaim(config.gatewayUrl, owner, b.slug, b.tier);
       // Refuse anything but the claim the person clicked, paid by their own wallet.
       const tx = checkClaimTx(built.transaction, owner, b.id, tierNumber(b.tier));
-      const timings = await signAndSend(chain.connection, actor.signer, [tx], onProgress);
+      const timings = await signAndSend(chain.connection, actor.signer, [tx], onProgress, { telemetry: "badge" });
       reload();
       return timings;
     },
