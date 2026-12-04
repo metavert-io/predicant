@@ -18,8 +18,21 @@ use std::{
 use anchor_lang::prelude::Pubkey;
 use predicant_sdk::rpc::{AccountData, Rpc, RpcError};
 
-/// The longest an account read is reused (events and sends drop it sooner).
+/// The longest a token account read is reused (events and sends drop it sooner).
 pub const MAX_AGE: Duration = Duration::from_secs(300);
+/// The longest the wallet's own account (its SOL) is reused. SOL arrives from
+/// anywhere (a faucet, another wallet) with no Predicant event to say so, and the
+/// header shows it, so it's read again after half a minute.
+pub const SOL_MAX_AGE: Duration = Duration::from_secs(30);
+
+/// How long `key`, one of `owner`'s accounts, may be reused.
+fn max_age(owner: &Pubkey, key: &Pubkey) -> Duration {
+    if key == owner {
+        SOL_MAX_AGE
+    } else {
+        MAX_AGE
+    }
+}
 
 #[derive(Default)]
 pub struct WalletCache {
@@ -33,8 +46,8 @@ impl WalletCache {
     pub async fn accounts(&self, rpc: &Rpc, owner: &Pubkey, keys: &[Pubkey]) -> Result<Vec<Option<AccountData>>, RpcError> {
         let missing: Vec<Pubkey> = {
             let mut all = self.inner.lock().unwrap();
-            all.retain(|_, m| {
-                m.retain(|_, (at, _)| at.elapsed() < MAX_AGE);
+            all.retain(|o, m| {
+                m.retain(|k, (at, _)| at.elapsed() < max_age(o, k));
                 !m.is_empty()
             });
             let have = all.get(owner);
@@ -101,5 +114,13 @@ mod tests {
         assert!(c.accounts(&rpc, &owner, &[k]).await.is_err());
         c.touch(&other);
         assert!(!c.holds(&other));
+    }
+
+    #[test]
+    fn a_wallets_own_sol_is_kept_briefly_its_tokens_longer() {
+        let (owner, ata) = (Pubkey::new_unique(), Pubkey::new_unique());
+        assert_eq!(max_age(&owner, &owner), SOL_MAX_AGE);
+        assert_eq!(max_age(&owner, &ata), MAX_AGE);
+        assert!(SOL_MAX_AGE < MAX_AGE);
     }
 }
