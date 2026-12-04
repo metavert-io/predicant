@@ -499,6 +499,13 @@ No wallet address, IP address or user agent is kept. Counts appear in
 `/v1/health/detail` (`client_errors`); each report is a `client_error` event
 (token only), at most 300 stored an hour.
 
+The web app (`web/src/lib/telemetry.ts`) reports a failed pre-sign simulation
+and a send that fails at signing, sending or confirming, only while a gateway is
+its data source (never in the demo), and not when the person declines in their
+wallet. It sends `text/plain` (no CORS preflight), scrubs the message itself
+first, never awaits the request, and sends at most five a minute, 30 a page
+load and the same failure once in five minutes.
+
 ### Logs
 
 The start script pipes every process's output through `predicant-gateway

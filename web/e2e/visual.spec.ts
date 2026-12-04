@@ -15,6 +15,7 @@ const PAGES: Array<[name: string, path: string, fullPage: boolean]> = [
   ["rewards", "/rewards", true],
   ["faucet", "/faucet", false],
   ["build", "/build", false],
+  ["health", "/health", true],
 ];
 
 for (const [w, h] of [

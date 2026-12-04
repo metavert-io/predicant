@@ -16,6 +16,7 @@ import { ComputeBudgetProgram, Connection, SendTransactionError, Transaction, Tr
 import idl from "../idl/predicant.json";
 import { CASH } from "./cash";
 import { Relay, RelayError, RelayStatus } from "./relay";
+import { reportClientError, TelemetryAction } from "./telemetry";
 
 export interface Signer {
   publicKey: { toBase58(): string };
@@ -198,7 +199,12 @@ const MAX_LOADED_DATA = 64 * 1024 * 1024;
  * simulate first and set these limits explicitly. Returns whether it simulated
  * cleanly; false also when the RPC couldn't simulate at all (nothing changes then).
  */
-export async function prepareForWallet(connection: Connection, tx: Transaction): Promise<boolean> {
+export async function prepareForWallet(
+  connection: Connection,
+  tx: Transaction,
+  /** Called when the simulation ran and said the transaction would fail (not when the RPC couldn't simulate). */
+  onFail?: (err: unknown, logs: string[]) => void,
+): Promise<boolean> {
   if (typeof connection.simulateTransaction !== "function" || !tx.feePayer || !tx.recentBlockhash) return false;
   try {
     const sim = await connection.simulateTransaction(new VersionedTransaction(tx.compileMessage()), {
@@ -206,8 +212,15 @@ export async function prepareForWallet(connection: Connection, tx: Transaction):
       replaceRecentBlockhash: true,
       commitment: "confirmed",
     });
-    const v = sim.value as { err: unknown; unitsConsumed?: number; loadedAccountsDataSize?: number };
-    if (v.err) return false;
+    const v = sim.value as { err: unknown; logs?: string[] | null; unitsConsumed?: number; loadedAccountsDataSize?: number };
+    if (v.err) {
+      try {
+        onFail?.(v.err, v.logs ?? []);
+      } catch {
+        /* a report never changes the outcome */
+      }
+      return false;
+    }
     const hasBudget = tx.instructions.some((ix) => ix.programId.equals(ComputeBudgetProgram.programId));
     if (!hasBudget && v.unitsConsumed) {
       const limits: TransactionInstruction[] = [
@@ -241,41 +254,58 @@ async function sendFailure(err: unknown, connection: Connection): Promise<string
  * (it doesn't simulate yet), each is signed just before it's sent, so the
  * wallet simulates it against the chain as it is then. The last one keeps
  * being tracked to finalized in the background. `relay` overrides the default
- * (null: straight to the RPC).
+ * (null: straight to the RPC). `telemetry` names the action in the browser error
+ * report a failure sends to the gateway (telemetry.ts: only while a gateway is
+ * the data source, never awaited).
  */
 export async function signAndSend(
   connection: Connection,
   wallet: Signer,
   txs: Transaction[],
   onProgress: (p: SendProgress) => void,
-  opts: { relay?: Relay | null; pollMs?: { fast: number; slow: number } } = {},
+  opts: { relay?: Relay | null; pollMs?: { fast: number; slow: number }; telemetry?: TelemetryAction } = {},
 ): Promise<TxTiming[]> {
   const route = new Route(connection, opts.relay !== undefined ? opts.relay : defaultRelay);
   const timings: TxTiming[] = [];
   const report = (phase: SendProgress["phase"], index: number, error?: string) =>
     onProgress({ phase, index, total: txs.length, timings: timings.map((t) => ({ ...t })), error });
+  const action = opts.telemetry ?? "other";
+  const failed = (phase: "sign" | "send" | "confirm", error: unknown) => reportClientError({ action, phase, error });
+  const simFailed = (err: unknown, logs: string[]) => reportClientError({ action, phase: "simulate", error: `Simulation failed: ${JSON.stringify(err)}`, logs });
+  /** Run a step; a failure is reported under `phase` and thrown on unchanged. */
+  const step = async <T,>(phase: "sign" | "send", fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (err) {
+      failed(phase, err);
+      throw err;
+    }
+  };
 
   report("signing", 0);
   // Fresh blockhash for anything built earlier than a few seconds ago.
-  const { blockhash, lastValidBlockHeight } = await route.blockhash();
+  const { blockhash, lastValidBlockHeight } = await step("send", () => route.blockhash());
   for (const tx of txs) {
     tx.recentBlockhash = blockhash;
     tx.lastValidBlockHeight = lastValidBlockHeight;
     if (!tx.feePayer) throw new Error("Transaction has no fee payer.");
   }
-  const simulated = await Promise.all(txs.map((tx) => prepareForWallet(connection, tx)));
+  // A later transaction may fail its first simulation only because an earlier one has to
+  // land first: only the first one's failure is reported here, the others' when re-simulated.
+  const simulated = await Promise.all(txs.map((tx, i) => prepareForWallet(connection, tx, i === 0 ? simFailed : undefined)));
   const together = txs.length > 1 && !!wallet.signAllTransactions && simulated.every(Boolean);
-  const signed = together ? await wallet.signAllTransactions!(txs) : [];
+  const signed = together ? await step("sign", () => wallet.signAllTransactions!(txs)) : [];
   for (let i = 0; i < txs.length; i++) {
     // Signed one at a time: one that didn't simulate before may now that the earlier ones landed.
-    if (!signed[i] && i > 0 && !simulated[i]) await prepareForWallet(connection, txs[i]);
-    const tx = signed[i] ?? (await wallet.signTransaction(txs[i]));
+    if (!signed[i] && i > 0 && !simulated[i]) await prepareForWallet(connection, txs[i], simFailed);
+    const tx = signed[i] ?? (await step("sign", () => wallet.signTransaction(txs[i])));
     report("sending", i);
     let signature: string;
     const sentAt = now();
     try {
       signature = await route.send(tx);
     } catch (err) {
+      failed("send", err);
       const msg = await sendFailure(err, connection);
       report("error", i, msg);
       throw new Error(msg);
@@ -292,6 +322,7 @@ export async function signAndSend(
     while (t.confirmedMs === undefined && !t.error) await new Promise((r) => setTimeout(r, 50));
     if (t.error) {
       await tracking;
+      failed("confirm", t.error);
       throw new Error(await friendlyError(t.error, connection));
     }
     if (!last) await tracking.catch(() => undefined);

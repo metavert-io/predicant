@@ -1,0 +1,121 @@
+// @vitest-environment happy-dom
+// The Health page in demo mode: the summary, every section behind its tab, and the tab in the
+// address. Then each section with an older gateway's answer and with nothing at all: the page
+// must say what's missing, never break.
+import { act, createElement, ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { OLDER_GATEWAY } from "../test/health-fixtures";
+import { button, click, closePage, main, openPage, waitFor } from "../test/app";
+
+const tab = (name: string) => [...main().querySelectorAll<HTMLButtonElement>("[role='tab']")].find((b) => b.textContent?.startsWith(name));
+const panel = () => main().querySelector("[role='tabpanel']")!.textContent ?? "";
+
+describe("the Health page in demo mode", () => {
+  beforeAll(() => openPage("/health", (t) => t.includes("Something is failing")));
+  afterAll(closePage);
+
+  it("sums up first: what's failing, most severe first, with links, the commit and the RPC budget", () => {
+    const items = [...main().querySelectorAll("ul[aria-label='What needs attention'] > li")].map((li) => li.textContent ?? "");
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatch(/^Critical/);
+    expect(items[1]).toMatch(/^Warning/);
+    expect(main().querySelector("ul[aria-label='What needs attention'] a[href*='/m/']")).not.toBeNull();
+    expect(main().textContent).toContain("5db8d0c");
+    expect(main().textContent).toMatch(/21% ?of Helius Developer/);
+  });
+
+  it("shows every section behind its tab, with something in each", async () => {
+    const expected: Array<[string, RegExp]> = [
+      ["Markets", /Deadlines[\s\S]*Missing price readings[\s\S]*Money checks/],
+      ["Bots", /Processes[\s\S]*Keeper[\s\S]*Market maker[\s\S]*Agent swarm[\s\S]*degen-moon/],
+      ["Witnesses", /Readings signed[\s\S]*Witness keys[\s\S]*api\.weather\.gov[\s\S]*Disagreements/],
+      ["Chain and feed", /Index[\s\S]*Transaction feed[\s\S]*Live[\s\S]*This gateway/],
+      ["RPC budget", /Use against the plan[\s\S]*Credits per 10 minutes[\s\S]*History/],
+      ["Wallets", /Operator wallets[\s\S]*2\.5 days left/],
+      ["Events", /Event log[\s\S]*Failed sends in browsers/],
+    ];
+    for (const [name, re] of expected) {
+      await click(tab(name));
+      expect(tab(name)!.getAttribute("aria-selected")).toBe("true");
+      await waitFor(() => re.test(panel())).catch(() => {
+        throw new Error(`${name}: ${panel().slice(0, 400)}`);
+      });
+    }
+    await waitFor(() => panel().includes("Reading 2 of the SOL market"));
+  });
+
+  it("keeps the tab in the address and badges tabs that have issues", async () => {
+    await click(tab("Wallets"));
+    expect(window.location.hash).toContain("tab=wallets");
+    expect(tab("Wallets")!.textContent).toMatch(/1 issue/);
+    expect(tab("Markets")!.textContent).toMatch(/2 issues/);
+    expect(tab("Witnesses")!.textContent).not.toMatch(/issue/);
+  });
+
+  it("a summary line leads to its section", async () => {
+    await click(tab("Markets"));
+    await click(button(/See Wallets/));
+    expect(tab("Wallets")!.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("filters events by level", async () => {
+    await click(tab("Events"));
+    await waitFor(() => panel().includes("Settled the market"));
+    await click(button("Errors", main()));
+    await waitFor(() => !panel().includes("Settled the market") && panel().includes("degen-moon failed"));
+  });
+});
+
+describe("each section with an older gateway, or nothing at all", () => {
+  async function render(node: ReactNode): Promise<string> {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const router = createMemoryRouter([{ path: "/", element: node }]);
+    await act(async () => root.render(createElement(RouterProvider, { router })));
+    await act(async () => new Promise((r) => setTimeout(r, 10)));
+    const t = host.textContent ?? "";
+    await act(async () => root.unmount());
+    host.remove();
+    return t;
+  }
+  const missing = async () => Promise.reject(new Error("The gateway doesn't answer this yet."));
+
+  for (const [name, raw] of [
+    ["an older gateway", OLDER_GATEWAY],
+    ["an empty answer", {}],
+  ] as const) {
+    it(`renders every section from ${name}`, async () => {
+      // Imported here, after the demo above loaded the app with its settings.
+      const { normalize } = await import("../lib/health");
+      const { MarketsSection } = await import("../components/health/Markets");
+      const { BotsSection } = await import("../components/health/Bots");
+      const { WitnessesSection } = await import("../components/health/Witnesses");
+      const { ChainSection } = await import("../components/health/Chain");
+      const { RpcSection } = await import("../components/health/Rpc");
+      const { WalletsSection } = await import("../components/health/Wallets");
+      const { EventsSection } = await import("../components/health/Events");
+      const h = normalize(raw);
+      const texts: string[] = [];
+      for (const node of [
+        createElement(MarketsSection, { h }),
+        createElement(BotsSection, { h }),
+        createElement(WitnessesSection, { h }),
+        createElement(ChainSection, { h }),
+        createElement(RpcSection, { h, loadHistory: missing }),
+        createElement(WalletsSection, { h }),
+        createElement(EventsSection, { h, loadEvents: missing }),
+      ])
+        texts.push(await render(node));
+      expect(texts.every((t) => t.length > 0)).toBe(true);
+      expect(texts[0]).toMatch(/doesn't run money checks yet/);
+      expect(texts[2]).toMatch(/No hosted witness reports|doesn't report its activity/);
+      expect(texts[3]).toMatch(/doesn't report its feed yet/);
+      expect(texts[4]).toMatch(/doesn't keep hourly history yet/);
+      expect(texts[6]).toMatch(/doesn't keep an event log yet/);
+      expect(texts[6]).toMatch(/doesn't collect browser reports yet/);
+    });
+  }
+});

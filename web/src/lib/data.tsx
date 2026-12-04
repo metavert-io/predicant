@@ -17,6 +17,7 @@ import { mockSource, MockSource } from "./mock";
 import { hideRetiredKinds } from "./retired";
 import { gatewayRelay, Relay } from "./relay";
 import { SendProgress, setDefaultRelay, Signer, signAndSend, TxTiming } from "./send";
+import { setTelemetryGateway, telemetryAction } from "./telemetry";
 import type { DataSource, SourceKind } from "./source";
 import type { FaucetClaim, FaucetStatus, HealthView, PnlView, TotalsView, WalletHistoryView, StreamMessage, TradesPage, TradesQuery, WalletBalances } from "./types";
 import { isHidden, onShown, pollVisible } from "./visible";
@@ -150,6 +151,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return () => setDefaultRelay(null);
   }, [kind, relay]);
 
+  // Failed sends and simulations are reported to the gateway only while it is the data source (never in the demo).
+  useEffect(() => {
+    setTelemetryGateway(kind === "gateway" && gatewaySrc ? gatewaySrc.base : null);
+    return () => setTelemetryGateway(null);
+  }, [kind, gatewaySrc]);
+
   const prevKind = useRef(kind);
   useEffect(() => {
     if (prevKind.current !== kind) {
@@ -224,7 +231,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         } else throw err;
       }
       // Send through the gateway's relay while it answers; straight to Solana otherwise.
-      const timings = await signAndSend(chain.connection, signer, built.transactions, onProgress, { relay: gatewayAnswered ? relay : null });
+      const timings = await signAndSend(chain.connection, signer, built.transactions, onProgress, { relay: gatewayAnswered ? relay : null, telemetry: telemetryAction(action.type) });
       return { timings, extra: built.extra };
     },
     [mock, source, chain, relay],
@@ -234,7 +241,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     async (build, signer, onProgress) => {
       if (mock) return { timings: await simulateSend(onProgress) };
       const txs = await build(chain);
-      return { timings: await signAndSend(chain.connection, signer, txs, onProgress) };
+      return { timings: await signAndSend(chain.connection, signer, txs, onProgress, { telemetry: "other" }) };
     },
     [mock, chain],
   );
