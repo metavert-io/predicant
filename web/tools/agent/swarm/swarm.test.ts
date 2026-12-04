@@ -253,6 +253,20 @@ describe("personas", () => {
     // A hedged position (pairs) has nothing left to close.
     expect(exitDecision(view(p, 0.9), market(0.9), { yes: 10, no: 10, entry: { side: "yes", price: 0.55 } }, 0.9)).toBeNull();
   });
+
+  it("sizes an exit so the order's limit (slippage and fee included) fits the cash left", () => {
+    // 100 NO at 0.70 (YES at 0.30): closing buys 100 YES, about 30 + fees. With 31 left, shares x price
+    // alone (30.01) looked affordable, but the order's limit (+3% slippage, + fee) went past the budget,
+    // failed, and was chosen again every turn.
+    const p = persona("value-bram");
+    const m = market(0.3);
+    const v = view(p, 0.3, { cash: 31 });
+    const d = exitDecision(v, m, { yes: 0, no: 100, entry: { side: "no", price: 0.9 } }, 0.3);
+    expect(d).toMatchObject({ kind: "exit", side: "yes" });
+    const shares = d && d.kind === "exit" ? d.shares : 0;
+    expect(shares).toBeLessThan(100);
+    expect(shares * 0.3 * 1.03 * 1.0175 + m.orderFee).toBeLessThanOrEqual(31);
+  });
 });
 
 // ------------------------------------------------------------------ fair values
