@@ -19,7 +19,8 @@ import { placeOrder } from "./orders";
 import { nextGap, pickAgent, Schedule } from "./pacing";
 import type { Persona } from "./personas";
 import { Activity, activityFrom, LOOKBACK_SECS, noteTrade, quietSecs, quietWeight, starving, TradeRow } from "./quiet";
-import { tickFailed, tickOk } from "./health";
+import { count, done, event, failed, ops, tickFailed, tickOk } from "./health";
+import { classify, STUCK_AFTER } from "./ops";
 import { Rng, rngFrom, weightedIndex } from "./rng";
 import { affinity, AgentView, Decision, entryDecision, exitDecision, Holding, MarketSnap, opinion, Side } from "./strategy";
 import { ensureMandate, ensurePusdc, ensureSol, ensureWallet, mandateOf, ownerTidy, POLICY, returnExcessSol, setupCost, walletUsdc, WalletCtx } from "./wallets";
@@ -135,6 +136,18 @@ export class Swarm {
     this.rng = opts.rng ?? rngFrom(`${opts.seed}|clock|${Date.now()}`);
     this.log = opts.log ?? ((l) => console.log(`${new Date(this.now()).toISOString()} ${l}`));
     this.fair = opts.fair ?? new FairValues(undefined, this.now);
+  }
+
+  /** Unix seconds by the swarm's clock (for the health report's ops). */
+  private secs(): number {
+    return Math.floor(this.now() / 1000);
+  }
+
+  /** A failure outside an order (wallet upkeep, tidying, a tick): counted by cause for the health page. */
+  private noteFailure(action: string, e: unknown, market: string | null = null): string {
+    const msg = e instanceof Error ? e.message : String(e);
+    failed(action, classify(msg), market, msg, this.secs());
+    return msg;
   }
 
   static async create(opts: SwarmOptions): Promise<Swarm> {
@@ -278,6 +291,7 @@ export class Swarm {
         () => tickOk(),
         (e) => {
           tickFailed(why(e));
+          this.noteFailure("tick", e);
           this.log(`tick: ${why(e)}`);
         },
       );
@@ -298,7 +312,7 @@ export class Swarm {
       // The owners' housekeeping, one agent a minute.
       if (t - lastTidy > 60_000) {
         lastTidy = t;
-        await this.tidy(tidyIndex++ % this.agents.length).catch((e) => this.log(`tidy: ${why(e)}`));
+        await this.tidy(tidyIndex++ % this.agents.length).catch((e) => this.log(`tidy: ${this.noteFailure("tidy", e)}`));
       }
       if (t - lastSave > 60_000) {
         lastSave = t;
@@ -338,6 +352,7 @@ export class Swarm {
         if (rec) break;
         reasons.push(`${this.agents[i].persona.name}: ${this.lastPass ?? "could not trade"}`);
       }
+      count("rescue", rec ? "helped" : "left_alone", this.secs());
       if (rec) {
         this.log(`quiet market: "${shortTitle(m.title)}" had no trade for ${quiet} min; ${rec.agent} stepped in`);
         done.push(rec);
@@ -394,6 +409,10 @@ export class Swarm {
     if (t - this.waitingLoggedAt >= WAITING_LOG_MS) {
       this.waitingLoggedAt = t;
       const s = (l: bigint) => (Number(l) / LAMPORTS_PER_SOL).toFixed(4);
+      event("treasury_low", "warn", `Agent setup is waiting for SOL: the treasury holds ${s(has)} SOL and a new agent needs ${s(setupCost() + TREASURY_RESERVE)} SOL with the reserve.`, null, {
+        treasury: this.treasury.publicKey.toBase58(),
+        waiting: [...this.waiting].slice(0, 40),
+      });
       this.log(
         `setup is waiting for SOL: the treasury ${this.treasury.publicKey.toBase58()} holds ${s(has)} SOL; a new agent needs ${s(setupCost())} SOL, and the treasury keeps ${s(TREASURY_RESERVE)} SOL for the agents already running. ` +
           `Not set up yet: ${[...this.waiting].join(", ")}. Send devnet SOL to that address (e.g. from https://faucet.solana.com) and they start on their own.`,
@@ -458,7 +477,7 @@ export class Swarm {
     const a = this.agents[i];
     const p = a.persona;
     // Wallet chores failing (the faucet down, the treasury empty) must not stop trading.
-    await this.maintain(i).catch((e) => this.log(`${p.name}: wallet upkeep: ${e instanceof Error ? e.message : String(e)}`));
+    await this.maintain(i).catch((e) => this.log(`${p.name}: wallet upkeep: ${this.noteFailure("upkeep", e)}`));
     const t = this.now();
     a.pending = a.pending.filter((x) => t - x.at < PENDING_MS);
     const [markets, feeds, pos] = await Promise.all([
@@ -555,12 +574,27 @@ export class Swarm {
             e && e.side === d.side ? { side: d.side, shares: e.shares + shares, price: (e.price * e.shares + r.pricePerShare * shares) / (e.shares + shares) } : { side: d.side, shares, price: r.pricePerShare };
         }
       }
+      if (!this.opts.dryRun) {
+        done("order", this.secs());
+        if (ops.agents.traded(a.persona.name, this.secs()).recovered) {
+          event("agent_recovered", "info", `${a.persona.name} placed an order again after being stuck.`, m.address, { agent: a.persona.name });
+        }
+      }
       const how = r.signature ?? (r.simulated ? "(dry run: simulated, not sent)" : "(dry run: built by the gateway; no wallet yet, so not simulated)");
       this.log(`${a.persona.name}: ${d.kind === "buy" ? "buy" : "close with"} ${d.side.toUpperCase()} ${shares.toFixed(2)} shares for at most ${spend.toFixed(2)} pUSDC in "${shortTitle(m.title)}" (${d.reason}) ${how}`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       rec = { ...base, spend: 0, shares: 0, signature: null, error: msg };
       this.log(`${a.persona.name}: order failed in "${shortTitle(m.title)}": ${msg}`);
+      // For the health page: the cause, and the agent's streak of the same failure.
+      const cause = classify(msg);
+      const at = this.secs();
+      failed("order", cause, m.address, msg, at);
+      const ch = ops.agents.failed(a.persona.name, cause, msg, m.address, at);
+      event("send_failed", "warn", `${a.persona.name}: order failed (${cause}): ${msg}`, m.address, { agent: a.persona.name, cause, streak: ch.streak });
+      if (ch.becameStuck) {
+        event("agent_stuck", "error", `${a.persona.name} has failed the same way ${STUCK_AFTER} times in a row (${cause}): ${msg}`, m.address, { agent: a.persona.name, cause, streak: ch.streak });
+      }
       // A mandate or money problem: look at the wallet again on this agent's next turn.
       if (/budget|window|mandate|insufficient|0x1/i.test(msg)) a.maintainedAt = 0;
     }
