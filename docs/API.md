@@ -22,8 +22,8 @@ with a `Retry-After` header (seconds) and `{ error, retry_after }`.
 | Routes | Burst | Refill |
 |---|---|---|
 | Everything else (lists, history, explainer reads, trades, the stream, `/mcp`, `POST /v1/tx/status`, `GET /v1/blockhash`) | 240 | 8 a second |
-| Reads and builds that go to Solana RPC: `GET /v1/markets/{address}`, `/v1/quote`, `/v1/positions/{owner}`, `/v1/balances/{owner}`, `/v1/pnl/{owner}`, `/v1/feeds`, `/v1/stats`, `/v1/witnesses/{address}`, `/v1/sources/{host}`, `GET /v1/faucet/{owner}`, `POST /v1/tx/*` (including `/v1/tx/send`), and the MCP tools that do the same | 60 | 1 a second |
-| Requests that spend something: `POST /v1/faucet`, `/v1/tx/check-volume`, `/v1/tx/open-price`, `POST /v1/markets/{address}/explainer`, `/witness/{n}/attest` | 20 | 1 every 5 s |
+| Reads and builds that go to Solana RPC: `GET /v1/markets/{address}`, `/v1/quote`, `/v1/positions/{owner}`, `/v1/balances/{owner}`, `/v1/pnl/{owner}`, `/v1/feeds`, `/v1/stats`, `/v1/witnesses/{address}`, `/v1/sources/{host}`, `GET /v1/faucet/{owner}`, `POST /v1/tx/*` (including `/v1/tx/send`), the MCP tools that do the same, and `/v1/ops/events` and `/v1/ops/logs` (MongoDB reads) | 60 | 1 a second |
+| Requests that spend something: `POST /v1/faucet`, `/v1/tx/check-volume`, `/v1/tx/open-price`, `POST /v1/markets/{address}/explainer`, `/witness/{n}/attest`, `POST /v1/telemetry/client` | 20 | 1 every 5 s |
 | x402 payment attempts (`/v1/premium/*`) | 5 | 1 every 10 s |
 
 `/v1/stream` takes at most 16 open connections per client and 1,024 in all
@@ -167,7 +167,7 @@ sources (space-separated).
 | Method | Path | Returns |
 |---|---|---|
 | GET | `/v1/health` | `{ ok, cluster, program_id, rpc_slot, indexed_slot, accounts_version, version, commit, mongo: bool, tags_supported: bool \| null }` (`commit`: the git commit the gateway was built from, null when the build didn't set it. `tags_supported`: whether the deployed program takes `tag_market`; null until checked. `accounts_version`: a fingerprint of every program account as of the indexer's last pass, which changes whenever any of them does; a keeper with nothing due polls it instead of the chain) |
-| GET | `/v1/health/detail` | The deployment's health for the web app's Health page: `issues[]` (`level`: critical or warning, `area`, `text`), `rpc` (calls, credits and refusals for the last hour and day, `projected_month_credits` (each process's last hour of whole minutes, leaving out its first five, so a gateway's startup replay doesn't count), `plan` from `PREDICANT_RPC_PLAN_CREDITS`/`PREDICANT_RPC_PLAN_NAME`, a 10-minute `series`, and `by_process` with `by_method`; calls sent to the `PREDICANT_RPC_FALLBACK` endpoint appear as `fallback:<method>` and cost no credits), `processes[]` (last finished pass and last error of the gateway and of every process reporting to `PREDICANT_HEALTH_DIR`), `chain`, `markets.overdue[]` (closed more than ten minutes and not settled; `invalid_possible` once a price market's readings are too late), `wallets[]` (the reporting processes', the faucet's and `PREDICANT_HEALTH_WALLETS`) |
+| GET | `/v1/health/detail` | The deployment's health for the web app's Health page: `issues[]` (`level`: critical or warning, `area`, `text`), `rpc` (calls, credits and refusals for the last hour and day, `projected_month_credits` (each process's last hour of whole minutes, leaving out its first five, so a gateway's startup replay doesn't count), `plan` from `PREDICANT_RPC_PLAN_CREDITS`/`PREDICANT_RPC_PLAN_NAME`, a 10-minute `series`, and `by_process` with `by_method`; calls sent to the `PREDICANT_RPC_FALLBACK` endpoint appear as `fallback:<method>` and cost no credits), `processes[]` (last finished pass and last error of the gateway and of every process reporting to `PREDICANT_HEALTH_DIR`), `chain`, `markets.overdue[]` (closed more than ten minutes and not settled; `invalid_possible` once a price market's readings are too late), `wallets[]` (the reporting processes', the faucet's and `PREDICANT_HEALTH_WALLETS`), and the monitoring sections `deadlines`, `feed`, `money_checks`, `deploy`, `client_errors`, `events`, `logs`, `snapshots` and each process's `ops` ([Monitoring](#monitoring)) |
 | GET | `/v1/markets?status=&kind=&q=&tag=&limit=` | `{ slot, markets: [MarketView] }` (newest first). `tag` keeps markets carrying it; it is normalized as the program does (`NBA` finds `nba`), and an invalid tag is a 400 |
 | GET | `/v1/tags` | `{ slot, tags: [{ tag, markets, open }], tags_supported }` every tag in use, most used first (`open`: markets not settled) |
 | GET | `/v1/markets/{address}` | `{ slot, market: MarketView, batches: [BatchView] (latest 10) }` |
@@ -357,6 +357,158 @@ A gateway run beside a witness service (`PREDICANT_WITNESS_UPSTREAM`) hosts its 
 |---|---|---|
 | GET | `/witness/{n}/identity` | `{ address, name, version, statement_domain, check_spec }` |
 | POST | `/witness/{n}/attest` | A signed reading of a market's source (body at most 16 KB); see crates/predicant-witness |
+
+## Monitoring
+
+What the hosted deployment watches, so a problem shows up before someone
+stumbles on it. None of it adds an RPC call per request; the money checks'
+mint reads ride in the indexer's registry read (see below).
+
+### `/v1/health/detail` sections
+
+Besides `issues`, `rpc`, `processes`, `chain`, `markets` and `wallets`:
+
+- `issues[]`: `{ level, area, kind, text, market?, id }`. `kind` names the
+  problem (`price_readings_missing`, `price_invalid_possible`,
+  `web_evidence_missing`, `web_invalid_possible`, `batch_overdue`,
+  `orders_undelivered`, `market_unsettled`, `market_past_grace`,
+  `money_vault_covers`, `money_vault_books`, `wallet_low`, `wallet_runway`,
+  `feed_down`, `feed_missed`, `rpc_limited`, `rpc_fallback`, `rpc_plan`,
+  `process_missing`, `process_stale`, `process_stuck`, `index_lag`,
+  `client_errors`, `logs_over_cap`); `id` stays the same while the problem
+  lasts (the event log records when it opens, escalates and closes).
+- `deadlines`: the watchdog's findings by rule, from the indexer's memory:
+  `{ checked_ts, price_readings[], web_evidence[], batches_overdue[],
+  undelivered[], unsettled[] }`, each `{ kind, level, market, title, text,
+  detail }`. Price markets: a reading missing a minute after its reading time
+  (close, +30 s, +60 s) is a warning, critical once the readings window
+  (`max_delay_secs`) has closed, and `price_invalid_possible` once the grace
+  period is over too. Web-proof markets: no evidence ten minutes after close
+  (or `observe_after`), critical in the last quarter of the evidence window
+  and after it. Batches: not cleared 150 slots (about a minute) after their
+  close slot, critical after about ten minutes. Orders: cleared but not
+  delivered after about ten minutes. Markets: closed and unsettled for ten
+  minutes (not while a challenge window runs), critical past their grace
+  period (web: `grace_secs`; others: an hour).
+- `feed`: the transaction feed: `{ live, live_since_ts, connects, reconnects,
+  drops_last_hour, drops_last_24h, last_message_age_secs, polling_secs (time
+  spent polling instead, since start), down_for_secs, history_checks,
+  missed_last_hour, missed_last_24h, missed_total }`. `missed_*` counts the
+  transactions the minute-by-minute history check found that the live feed
+  never delivered.
+- `wallets[]` gain `lamports` and `runway: { burn_sol_per_day, days_left,
+  measured_hours, topped_up_sol }`: the last 24 hours' spending (every drop in
+  balance; top-ups left out), from balances sampled every minute and kept in
+  the hourly snapshots, so a restart doesn't lose them. Null until an hour is
+  measured; `days_left` null when nothing was spent. Under 3 days is a
+  warning, under 1 critical.
+- `money_checks`: `{ checked_ts, registry_pass, markets_checked,
+  markets_unchecked, checks_total, pending, failures[] }`, each failure `{
+  market, title, check, level, expected, found, text }` (amounts in base units,
+  as strings). The checks the invariant tests make, on live chain data: each
+  market's vault covers what it owes (before settlement the larger of its YES
+  and NO tokens that exist or are owed to filled buys; after, the winning
+  side's, or what the INVALID terms pay), and before settlement the vault's
+  real balance equals the market's own books (`vault_tracked`; less is
+  critical, more is a warning: someone sent collateral straight to the vault).
+  A check must fail on two registry passes in a row before it's reported
+  (`pending` counts first failures), since the account scan and the balances
+  come from two calls.
+- `deploy`: `{ commit, version, started_ts, uptime_secs, history ("mongodb":
+  replayed from the kept transactions, "chain": the whole chain, "skipped",
+  "failed"), replayed_transactions, history_points_from_cache, startup_secs,
+  mongo }`.
+- `client_errors`: browsers' failure reports, counts only: `{ last_hour,
+  last_24h, by_action[] ({ action, phase, count }), by_error[] ({ error,
+  count }, program error names only) }`.
+- `events`: event counts: `{ last_hour, last_24h (by level), by_kind_24h,
+  not_stored_over_cap, cap_per_hour }`.
+- `logs`: log capture, counts only: `{ capture_dir, route_enabled,
+  processes[] ({ name, lines_last_hour, warn_last_hour, error_last_hour,
+  lines_24h, warn_24h, error_24h }), stored_bytes_today, daily_cap_bytes,
+  lines_dropped_over_cap, chunks_written, compressed_bytes_written,
+  raw_bytes_written, keep_days }`.
+- `snapshots`: `{ kept_in_memory, last_hour, stored }`.
+- `processes[].ops`: each process's own `ops` object from its report file,
+  verbatim (per-action counts, refusals, failures, per-agent and per-host
+  stats; its shape belongs to that process). Null when it writes none.
+
+### Routes
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/v1/health/history?range=24h\|7d\|30d` | `{ range, now, stored, snapshots[] }`, one per hour, oldest first: `{ hour, rpc: { calls, credits, by_process: { <name>: { calls, credits, by_method } } }, issues: { critical, warning, kinds }, wallets[] ({ label, address, lamports }), feed, processes, money, client_errors, logs, commit }`. `by_method` and `kinds` only for 24h. Snapshots are kept 90 days in MongoDB (`health_snapshots`), the last 30 in memory |
+| GET | `/v1/ops/events?kind=&level=&since=&market=&source=&limit=` | `{ now, full, source, events[] }` newest first (`limit` 1–500, default 100; `since` unix seconds, default a day ago, at most 30 days; `level=warn` includes errors). Each event `{ ts, kind, level (info, warn, error), msg, market, source }`; with the operator's token also `data` and `public`, and every event, not only public ones |
+| GET | `/v1/ops/logs?process=&level=&since=&until=&q=&limit=&format=text` | Operator's token only. `{ since, until, truncated, lines[] ({ ts, ts_ms, process, level, msg }) }`: the newest `limit` lines (1–5,000, default 500) that match, oldest first; `since` defaults to an hour ago; `q` is a case-insensitive substring; `level=warn` includes errors. `format=text` answers `text/plain`, one `ts process LEVEL msg` line each. 404 when `PREDICANT_OPS_TOKEN` isn't set, 401 without the token |
+| POST | `/v1/telemetry/client` | A browser's failed send or simulation (below). `202 { ok: true }` |
+
+The token is the operator's `PREDICANT_OPS_TOKEN` (a Fly secret; at least 16
+characters), sent as `Authorization: Bearer <token>` or `X-Ops-Token`. For
+example: `curl -H "Authorization: Bearer $TOKEN" "https://<gateway>/v1/ops/logs?process=keeper&level=warn&since=$(($(date +%s)-7200))&format=text"`.
+The `/v1/ops/*` routes count as RPC-backed reads for rate limits (60, then 1 a
+second) and run at most four MongoDB reads at once; `/v1/telemetry/client`
+counts as a request that spends something (20, then 1 every 5 s).
+
+### Events
+
+Kept 30 days in MongoDB (`ops_events`), the latest 2,000 in memory, at most
+2,000 written an hour (past that only counted). The gateway's own kinds:
+`gateway_started`, `feed_disconnected`, `feed_reconnected`, `history_catch`,
+`issue_opened`, `issue_escalated`, `issue_closed`, `money_check_failed`,
+`money_check_cleared` (public), and `faucet_send_failed`, `relay_send_failed`
+(with the program's error name when there is one) and `client_error` (token
+only). The other processes append one JSON object per line to
+`$PREDICANT_HEALTH_DIR/<name>.events.jsonl`:
+
+```json
+{"ts": 1796393628, "kind": "readings_late", "level": "warn", "msg": "One sentence.", "market": "<optional base58>", "data": {"optional": "object"}}
+```
+
+`kind` is snake_case (up to 64 characters), `level` is `info`, `warn` or
+`error`, `msg` is cut to 300 characters, `data` is dropped above 4 KB. The
+gateway reads each line once (every 15 s) and empties the file once it has
+read all of it (the start script makes each file writable by the gateway's
+group; a file the writer moved aside to `<name>.events.jsonl.1` is read to its
+end first). A process event about a market is public, without its `data`; one
+about no market needs the token.
+
+### Browser error reports
+
+`POST /v1/telemetry/client` with at most 2 KB of JSON:
+
+```json
+{"action": "order", "phase": "simulate", "error": "Transaction simulation failed: ...", "error_name": "SlippageExceeded", "app_version": "1.4.0", "browser": "firefox"}
+```
+
+- `action` (required): `order`, `claim`, `redeem`, `sets`, `create_market`,
+  `open_market`, `tag_market`, `faucet`, `badge`, `settle`, `observe`,
+  `evidence`, `mandate`, `withdraw` or `other` (anything else counts as other);
+- `phase`: `simulate`, `sign`, `send` or `confirm` (default `send`);
+- `error` (required): the message; cut to 200 characters, with addresses,
+  signatures, long numbers, URLs and e-mail addresses replaced;
+- `error_name`: the program's error name; read from the message when missing
+  (`Error Code: X`, or `custom program error: 0x…` looked up in the IDL);
+- `app_version`, `browser` (`chrome`, `firefox`, `safari`, `edge`, `brave`,
+  `opera`, `samsung`, `mobile-safari`, `mobile-chrome`, `other`).
+
+No wallet address, IP address or user agent is kept. Counts appear in
+`/v1/health/detail` (`client_errors`); each report is a `client_error` event
+(token only), at most 300 stored an hour.
+
+### Logs
+
+The start script pipes every process's output through `predicant-gateway
+logpipe <name>`, which passes each line on to Fly's log as before and keeps a
+copy in `$PREDICANT_LOG_DIR` (default `/run/predicant-logs`), without
+wireproxy's `DEBUG: … peer(…)` WireGuard chatter; the gateway keeps its own
+lines as it writes them. Every minute each process's new lines are written to
+MongoDB (`ops_logs`) as one deflate-compressed chunk, after masking RPC keys
+and credentials, and kept 30 days. At most `PREDICANT_LOG_DAILY_MB`
+(default 16) compressed MB are written a day.
+
+Settings: `PREDICANT_OPS_TOKEN` (the operator's token; unset turns
+`/v1/ops/logs` off and leaves `/v1/ops/events` public-only),
+`PREDICANT_LOG_DIR`, `PREDICANT_LOG_DAILY_MB`.
 
 ## Agents
 

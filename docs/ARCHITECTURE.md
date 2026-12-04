@@ -415,6 +415,38 @@ hosts or a few reference sites, and the app shows it as an AI-written summary
 under the rule, which is what counts. A daily cap per creator keeps one person
 from using up the day's allowance.
 
+### Monitoring
+
+The hosted deployment runs every part on one machine, and its problems used
+to surface only when someone stumbled on them. The gateway now watches for
+them from what it already holds in memory, so watching costs no RPC calls:
+
+- **Deadlines.** Price markets still missing readings a minute after each
+  reading time, web-proof markets with no evidence ten minutes after close,
+  batches not cleared a minute after they closed, cleared orders not
+  delivered after ten minutes, and closed markets past their grace period.
+  Each is an issue with a severity, the market and a plain sentence.
+- **Money.** After each registry read (every 75 s), the checks the invariant
+  tests make: each vault covers what its market owes, and before settlement
+  holds exactly what the market's books say. The YES and NO supplies ride in
+  the room that read's last 100-key chunk leaves, so they add no call; a check
+  must fail twice in a row to count, since the account scan comes from a
+  separate call.
+- **The feed, the wallets and the deploy.** Reconnects, time spent polling,
+  transactions the history check caught that the feed missed; each operator
+  wallet's spending over the last day and the days of SOL left; the commit
+  served, how history was rebuilt and how long start-up took.
+
+Every issue that opens, escalates or closes goes in an event log in MongoDB
+(30 days), with deploys, feed drops, money-check failures, faucet and relay
+failures, browsers' error reports and the other processes' own events, which
+they append to a file the gateway tails. The start script pipes every
+process's output through a small copier that keeps it for the gateway, which
+stores it compressed in MongoDB for 30 days (a few MB a day, capped) and serves
+it only with the operator's token. Hourly snapshots (90 days) keep RPC use,
+issue counts, balances and feed numbers across restarts. The Health page shows
+counts; the raw logs, send failures and browser reports stay behind the token.
+
 ## Agent mandates
 
 A person can let an AI agent trade for them without giving it their wallet. The limits are

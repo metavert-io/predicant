@@ -1513,6 +1513,12 @@ async fn faucet_claim(st: &Shared, client: crate::limits::Client, b: &FaucetBody
             // Refused before it reached the chain: nothing was spent, so the hour doesn't start
             // and the wallet can still have its SOL. A failed or unconfirmed transaction may have
             // gone through and stays counted.
+            let name = crate::telemetry::send_error_name(&e);
+            let why = name.clone().unwrap_or_else(|| crate::telemetry::sanitize(&e.to_string()));
+            crate::opsevents::record(
+                st,
+                crate::opsevents::Event::gateway("faucet_send_failed", "warn", &format!("A faucet transfer failed: {why}"), Some(json!({"error_name": name}))),
+            );
             if matches!(e, tx::SendError::Rpc(_) | tx::SendError::Sign(_)) {
                 st.faucet_guard.ledger.lock().await.release(&owner, now);
                 if sol_sent > 0 {

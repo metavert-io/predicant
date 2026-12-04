@@ -55,6 +55,29 @@ pub struct Feed {
     seen: Mutex<HashMap<String, (u64, Option<Value>, Instant)>>,
     /// Bytes received not yet counted as a billing unit.
     bytes: AtomicU64,
+    /// Connection and coverage counters for the Health page.
+    stats: Mutex<FeedStats>,
+}
+
+/// How the feed has fared since the gateway started.
+#[derive(Debug, Default, Clone)]
+pub struct FeedStats {
+    /// Times the subscription was confirmed (the first is the start, not a reconnect).
+    pub connects: u64,
+    /// When the socket dropped (unix seconds), the last day's worth at most.
+    pub drops: VecDeque<i64>,
+    /// When the last message (of any kind) arrived.
+    pub last_message: Option<Instant>,
+    pub live_since: Option<i64>,
+    /// Seconds spent polling instead (the feed down), not counting the current stretch.
+    pub polling_secs: u64,
+    /// Since when the feed has been down (None while live). The gateway starts down.
+    pub down_since: Option<Instant>,
+    /// Minute-by-minute history checks run while the feed was live, and the
+    /// transactions they found that the feed never delivered (unix seconds, count).
+    pub history_checks: u64,
+    pub missed: VecDeque<(i64, u64)>,
+    pub missed_total: u64,
 }
 
 impl Default for Feed {
@@ -67,6 +90,7 @@ impl Default for Feed {
             covered: watch::channel(0).0,
             seen: Mutex::new(HashMap::new()),
             bytes: AtomicU64::new(0),
+            stats: Mutex::new(FeedStats { down_since: Some(Instant::now()), ..Default::default() }),
         }
     }
 }
@@ -138,8 +162,69 @@ impl Feed {
 
     fn set_live(&self, live: bool) {
         if self.live.swap(live, Ordering::Relaxed) != live {
+            let mut s = self.stats.lock().unwrap();
+            let now = predicant_sdk::health::unix_now();
+            if live {
+                s.connects += 1;
+                s.live_since = Some(now);
+                if let Some(t) = s.down_since.take() {
+                    s.polling_secs += t.elapsed().as_secs();
+                }
+            } else {
+                s.live_since = None;
+                s.down_since = Some(Instant::now());
+                s.drops.push_back(now);
+                while s.drops.front().is_some_and(|t| *t < now - 86_400) || s.drops.len() > 2_000 {
+                    s.drops.pop_front();
+                }
+            }
+            drop(s);
             self.notify.notify_one();
         }
+    }
+
+    fn heard(&self) {
+        self.stats.lock().unwrap().last_message = Some(Instant::now());
+    }
+
+    /// A history check while the feed was live found `missed` transactions it never delivered.
+    pub fn record_history_check(&self, missed: u64) {
+        let mut s = self.stats.lock().unwrap();
+        s.history_checks += 1;
+        if missed > 0 {
+            let now = predicant_sdk::health::unix_now();
+            s.missed.push_back((now, missed));
+            s.missed_total += missed;
+            while s.missed.front().is_some_and(|(t, _)| *t < now - 86_400) || s.missed.len() > 2_000 {
+                s.missed.pop_front();
+            }
+        }
+    }
+
+    pub fn stats(&self) -> FeedStats {
+        self.stats.lock().unwrap().clone()
+    }
+
+    /// The feed's numbers for `/v1/health/detail`.
+    pub fn stats_json(&self, now: i64) -> Value {
+        let s = self.stats();
+        let down_now = s.down_since.map(|t| t.elapsed().as_secs());
+        let missed_in = |secs: i64| s.missed.iter().filter(|(t, _)| *t >= now - secs).map(|(_, n)| n).sum::<u64>();
+        json!({
+            "live": self.is_live(),
+            "live_since_ts": s.live_since,
+            "connects": s.connects,
+            "reconnects": s.connects.saturating_sub(1),
+            "drops_last_hour": s.drops.iter().filter(|t| **t >= now - 3600).count(),
+            "drops_last_24h": s.drops.len(),
+            "last_message_age_secs": s.last_message.map(|t| t.elapsed().as_secs()),
+            "polling_secs": s.polling_secs + down_now.unwrap_or(0),
+            "down_for_secs": down_now,
+            "history_checks": s.history_checks,
+            "missed_last_hour": missed_in(3600),
+            "missed_last_24h": missed_in(86_400),
+            "missed_total": s.missed_total,
+        })
     }
 
     fn count_bytes(&self, n: usize) {
@@ -186,9 +271,20 @@ pub async fn run(state: Shared) {
     let mut wait = Duration::from_secs(1);
     loop {
         let started = Instant::now();
-        match listen(&state, &url).await {
+        let outcome = listen(&state, &url).await;
+        match &outcome {
             Ok(()) => tracing::warn!("transaction feed closed"),
             Err(e) => tracing::warn!("transaction feed failed: {e:#}"),
+        }
+        if state.feed.is_live() {
+            let why = match &outcome {
+                Ok(()) => "the provider closed it".to_string(),
+                Err(e) => crate::logs::mask(&format!("{e:#}")),
+            };
+            crate::opsevents::record(
+                &state,
+                crate::opsevents::Event::gateway("feed_disconnected", "warn", &format!("The transaction feed dropped ({why}); polling until it's back."), None),
+            );
         }
         state.feed.set_live(false);
         if started.elapsed() > Duration::from_secs(120) {
@@ -215,6 +311,7 @@ async fn listen(state: &Shared, url: &str) -> anyhow::Result<()> {
             msg = ws.next() => {
                 let Some(msg) = msg else { return Ok(()) };
                 last = Instant::now();
+                state.feed.heard();
                 match msg? {
                     Message::Text(t) => {
                         state.feed.count_bytes(t.len());
@@ -222,7 +319,11 @@ async fn listen(state: &Shared, url: &str) -> anyhow::Result<()> {
                             Parsed::Item(item) => state.feed.push(item),
                             Parsed::Subscribed => {
                                 tracing::info!("transaction feed live");
+                                let back = state.feed.stats().connects > 0;
                                 state.feed.set_live(true);
+                                if back {
+                                    crate::opsevents::record(state, crate::opsevents::Event::gateway("feed_reconnected", "info", "The transaction feed is back.", None));
+                                }
                             }
                             Parsed::Other => {}
                         }

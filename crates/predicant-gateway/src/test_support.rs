@@ -71,3 +71,10 @@ async fn answer(State(m): State<MockRpc>, Json(req): Json<Value>) -> Json<Value>
         None => json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": format!("mock has no {method}")}}),
     })
 }
+
+/// A market account of all zeros (every field at its default), to set fields on.
+pub fn zeroed_market() -> predicant_sdk::Market {
+    use anchor_lang::{AnchorDeserialize, Space};
+    let zeros = vec![0u8; predicant_sdk::Market::INIT_SPACE + 64];
+    predicant_sdk::Market::deserialize(&mut &zeros[..]).expect("zeroed market")
+}

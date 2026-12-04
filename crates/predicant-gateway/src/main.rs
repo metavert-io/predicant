@@ -21,10 +21,15 @@ mod ledger;
 mod integrity;
 mod limits;
 mod local_rpc;
+mod logs;
 mod mcp;
+mod money;
+mod monitor;
+mod opsevents;
 mod openapi;
 mod payoff;
 mod relay;
+mod snapshots;
 mod sol_drop;
 mod state;
 mod tags;
@@ -32,8 +37,10 @@ mod stats;
 mod stream;
 #[cfg(test)]
 mod test_support;
+mod telemetry;
 mod trades;
 mod wallets;
+mod watchdog;
 mod x402;
 
 use std::net::SocketAddr;
@@ -104,6 +111,14 @@ enum Cmd {
     },
     /// Drop the MongoDB cache and rebuild it from the chain.
     Reindex,
+    /// Copy stdin to stdout and keep its lines in `<PREDICANT_LOG_DIR>/<name>.log`
+    /// for the gateway to store (the container's start script pipes each process through it).
+    Logpipe {
+        /// The process's name (lowercase letters, digits, - and _).
+        name: String,
+        #[arg(long, env = "PREDICANT_LOG_DIR")]
+        dir: Option<String>,
+    },
 }
 
 async fn openapi_doc() -> Json<serde_json::Value> {
@@ -112,10 +127,16 @@ async fn openapi_doc() -> Json<serde_json::Value> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    if let Cmd::Logpipe { name, dir } = &cli.cmd {
+        return Ok(logs::logpipe(name, dir.as_deref())?);
+    }
+    // Log lines go to stdout as before, and a copy to the log store (logs.rs).
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_writer(logs::Tee)
         .init();
-    let cli = Cli::parse();
+    let startup = std::time::Instant::now();
     let db = match &cli.mongodb_uri {
         Some(uri) => match mongodb::Client::with_uri_str(uri).await {
             Ok(c) => Some(c.database(&cli.mongodb_db)),
@@ -133,6 +154,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     match cli.cmd {
+        Cmd::Logpipe { .. } => unreachable!("handled above"),
         Cmd::Reindex => {
             let cfg = Config { cluster: cli.cluster, collateral_mint, x402_pay_to: None, x402_price: 0, known };
             let st = Arc::new(AppState::new(cfg, Rpc::new(&cli.rpc), db.clone(), 16, None, None));
@@ -163,6 +185,8 @@ async fn main() -> anyhow::Result<()> {
             }
             // The faucet's and relayer's sends: fewer status checks, reused blockhashes.
             predicant_sdk::tx::set_economy(800, 400, 15);
+            monitor::ensure_indexes(&st).await;
+            snapshots::load(&st).await;
             let loaded = indexer::load_from_mongo(&st).await.unwrap_or(0);
             if let Err(e) = indexer::refresh_registry(&st).await {
                 tracing::warn!("initial registry refresh failed: {e:#}");
@@ -176,6 +200,7 @@ async fn main() -> anyhow::Result<()> {
             // History: replayed from the transactions kept in MongoDB, then only newer ones
             // read from the chain; with nothing kept (first start, or after `reindex`), the
             // whole chain. PREDICANT_SKIP_HISTORY=1 (local testing) starts without it: history begins now.
+            let mut history = ("skipped", None);
             if std::env::var("PREDICANT_SKIP_HISTORY").is_ok_and(|v| v == "1") {
                 tracing::warn!("PREDICANT_SKIP_HISTORY: not replaying the chain's history");
                 // Start the history at the newest transaction, so later checks read only what follows.
@@ -196,14 +221,25 @@ async fn main() -> anyhow::Result<()> {
                 };
                 match indexer::ingest_transactions(&st, restored.is_none()).await {
                     Ok(n) => match restored {
-                        Some(t) => tracing::info!("replayed {t} kept transactions, then {n} new events from chain ({loaded} history points from cache)"),
-                        None => tracing::info!("indexed {n} events from chain ({loaded} history points from cache)"),
+                        Some(t) => {
+                            tracing::info!("replayed {t} kept transactions, then {n} new events from chain ({loaded} history points from cache)");
+                            history = ("mongodb", Some(t));
+                        }
+                        None => {
+                            tracing::info!("indexed {n} events from chain ({loaded} history points from cache)");
+                            history = ("chain", None);
+                        }
                     },
-                    Err(e) => tracing::warn!("initial ingest failed: {e:#}"),
+                    Err(e) => {
+                        tracing::warn!("initial ingest failed: {e:#}");
+                        history = ("failed", restored);
+                    }
                 }
             }
             // The replay above is start-up work: the Health page's projection starts after it.
             predicant_sdk::health::mark_warm();
+            monitor::set_deploy(&st, history.0, history.1, loaded, startup.elapsed());
+            tokio::spawn(monitor::run(st.clone()));
             // The program's transactions as they land; the indexer follows it when it's up.
             tokio::spawn(feed::run(st.clone()));
             tokio::spawn(indexer::run(st.clone()));
@@ -216,6 +252,10 @@ async fn main() -> anyhow::Result<()> {
             let mut app = Router::new()
                 .route("/v1/health", get(api::health))
                 .route("/v1/health/detail", get(health::detail))
+                .route("/v1/health/history", get(snapshots::history))
+                .route("/v1/ops/events", get(opsevents::list))
+                .route("/v1/ops/logs", get(logs::list))
+                .route("/v1/telemetry/client", post(telemetry::report).layer(axum::extract::DefaultBodyLimit::max(telemetry::MAX_BODY)))
                 .route("/v1/markets", get(api::list_markets))
                 .route("/v1/markets/{address}", get(api::get_market))
                 .route("/v1/markets/{address}/history", get(api::history))
@@ -262,7 +302,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/witness/{index}/attest", post(witness_attest))
                 .layer(axum::middleware::from_fn_with_state(st.clone(), limits::admit))
                 .layer(headers::cors())
-                .with_state(st);
+                .with_state(st.clone());
             if let Some(dir) = web_dir {
                 let index = dir.join("index.html");
                 app = app.fallback_service(tower_http::services::ServeDir::new(dir).fallback(tower_http::services::ServeFile::new(index)));
@@ -276,6 +316,8 @@ async fn main() -> anyhow::Result<()> {
             tracing::info!("Predicant gateway on http://{addr}");
             let listener = tokio::net::TcpListener::bind(addr).await?;
             axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
+            // Keep the last minute's log lines and events.
+            monitor::flush_all(&st).await;
         }
     }
     Ok(())

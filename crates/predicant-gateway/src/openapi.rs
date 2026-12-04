@@ -26,7 +26,45 @@ pub fn document() -> Value {
     let mut d = base();
     add_tags(&mut d);
     add_witnesses(&mut d);
+    add_monitoring(&mut d);
     d
+}
+
+/// The monitoring routes: health history, the event log, the logs and browser
+/// error reports (kept apart from `base` for the same reason as `add_tags`).
+fn add_monitoring(d: &mut Value) {
+    let s = json!({"type": "string"});
+    let bearer = json!([{"opsToken": []}]);
+    d["components"]["securitySchemes"]["opsToken"] = json!({"type": "http", "scheme": "bearer", "description": "The operator's PREDICANT_OPS_TOKEN (also accepted as X-Ops-Token)"});
+    let p = &mut d["paths"];
+    p["/v1/health/history"] = json!({"get": {
+        "summary": "Hourly health snapshots (RPC calls and credits per process, issue counts, wallet balances, feed and process status), oldest first; kept 90 days, the last 30 served",
+        "parameters": [{"name": "range", "in": "query", "required": false, "schema": {"type": "string", "enum": ["24h", "7d", "30d"], "default": "24h"}}],
+        "responses": {"200": {"description": "range, now, stored, snapshots[] ({hour, rpc: {calls, credits, by_process}, issues, wallets, feed, processes, money, client_errors, logs, commit}); by_method only for 24h"}, "400": {"description": "range isn't 24h, 7d or 30d"}}
+    }});
+    p["/v1/ops/events"] = json!({"get": {
+        "summary": "The event log, newest first: deploys, feed drops, issues opening and closing, money checks, send failures, the bots' events. Without the operator's token only public events, without data",
+        "parameters": [q("kind", "string"), q("level", "string"), q("since", "integer"), q("market", "string"), q("source", "string"), q("limit", "integer")],
+        "security": [{}, {"opsToken": []}],
+        "responses": {"200": {"description": "now, full, source (mongodb or memory), events[] ({ts, kind, level, msg, market, source}; with the token also data and public)"}, "400": {"description": "A filter isn't valid"}}
+    }});
+    p["/v1/ops/logs"] = json!({"get": {
+        "summary": "Every process's log lines, kept 30 days: the newest `limit` that match, oldest first. Operator's token only; off (404) when PREDICANT_OPS_TOKEN isn't set",
+        "parameters": [q("process", "string"), q("level", "string"), q("since", "integer"), q("until", "integer"), q("q", "string"), q("limit", "integer"), q("format", "string")],
+        "security": bearer,
+        "responses": {"200": {"description": "since, until, truncated, lines[] ({ts, ts_ms, process, level, msg}); text/plain with format=text"}, "401": {"description": "No or wrong token"}, "404": {"description": "The route is off"}}
+    }});
+    p["/v1/telemetry/client"] = json!({"post": {
+        "summary": "A browser reports a failed send or simulation (no wallet address, IP or user agent is kept; body at most 2 KB)",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["action", "error"], "properties": {
+            "action": {"type": "string", "description": "order, claim, redeem, sets, create_market, open_market, tag_market, faucet, badge, settle, observe, evidence, mandate, withdraw or other"},
+            "phase": {"type": "string", "enum": ["simulate", "sign", "send", "confirm"]},
+            "error": {"type": "string", "description": "The message (cut to 200 characters; addresses, signatures, long numbers, URLs and e-mail addresses replaced)"},
+            "error_name": {"type": "string", "description": "The program's error name, e.g. SlippageExceeded"},
+            "app_version": s, "browser": {"type": "string", "description": "chrome, firefox, safari, edge, brave, opera, samsung, mobile-safari, mobile-chrome or other"}
+        }}}}},
+        "responses": {"202": {"description": "Counted"}, "400": {"description": "Not a report"}, "413": {"description": "Larger than 2 KB"}, "429": {"description": "Too many from this address"}}
+    }});
 }
 
 /// The Witness schema with its payoff, and the two witness routes' responses
@@ -119,7 +157,7 @@ fn base() -> Value {
         },
         "paths": {
             "/v1/health": get("Gateway and chain status", json!([])),
-            "/v1/health/detail": get("The deployment's health: issues, RPC use and projected credits, processes, overdue markets, wallets", json!([])),
+            "/v1/health/detail": get("The deployment's health: issues, RPC use and projected credits, processes, overdue markets, wallets with runway, deadlines, the transaction feed, money checks, the deploy, browser error counts, event and log counts", json!([])),
             "/witness/{index}/identity": get("A hosted witness's identity (forwarded to the witness service; 404 when there is none)", json!([path_param("index")])),
             "/witness/{index}/attest": {"post": {"summary": "A hosted witness's signed reading of a market's source (forwarded to the witness service; body at most 16 KB)", "parameters": [path_param("index")], "requestBody": {"required": true, "content": {"application/json": {}}}, "responses": {"200": {"description": "The witness's signed statement", "content": {"application/json": {}}}}}},
             "/v1/markets": get("List markets", json!([q("status", "string"), q("kind", "string"), q("q", "string"), q("limit", "integer")])),

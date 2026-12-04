@@ -89,8 +89,24 @@ pub async fn send(State(st): State<Shared>, Json(b): Json<SendBody>) -> Response
     }
     match st.rpc.send_transaction(&wire).await {
         Ok(sig) => reply(StatusCode::OK, json!({"signature": sig})),
-        Err(e) => reply(StatusCode::BAD_GATEWAY, json!({"error": e.to_string()})),
+        Err(e) => {
+            record_failure(&st, &e);
+            reply(StatusCode::BAD_GATEWAY, json!({"error": e.to_string()}))
+        }
     }
+}
+
+/// A relayed send that failed goes in the event log (token only): the program's
+/// error name when there is one, else the RPC's message, masked and cut.
+fn record_failure(st: &Shared, e: &predicant_sdk::rpc::RpcError) {
+    let logs = match e {
+        predicant_sdk::rpc::RpcError::Rpc { logs, .. } => logs.join("\n"),
+        _ => String::new(),
+    };
+    let name = crate::telemetry::program_error_name(&logs).or_else(|| crate::telemetry::program_error_name(&e.to_string()));
+    let why = name.clone().unwrap_or_else(|| crate::telemetry::sanitize(&e.to_string()));
+    let ev = crate::opsevents::Event::gateway("relay_send_failed", "warn", &format!("A relayed transaction was refused: {why}"), Some(json!({"error_name": name})));
+    crate::opsevents::record(st, ev);
 }
 
 #[derive(Deserialize)]
