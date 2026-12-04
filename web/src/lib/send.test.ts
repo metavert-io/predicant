@@ -193,7 +193,7 @@ describe("before the wallet sees it", () => {
   const sim = (value: Record<string, unknown>) => vi.fn(async () => ({ context: { slot: 1 }, value }));
   const ok = { err: null, unitsConsumed: 50_000, loadedAccountsDataSize: 1_000_000 };
 
-  it("adds a generous compute-unit limit measured by simulation, and no loaded-data limit", async () => {
+  it("adds generous compute-unit and loaded-data limits from simulation, with room for a wallet's own instructions", async () => {
     const t = tx();
     t.recentBlockhash = BLOCKHASH;
     const { prepareForWallet } = await import("./send");
@@ -203,9 +203,10 @@ describe("before the wallet sees it", () => {
     expect(units.programId.equals(ComputeBudgetProgram.programId) && units.data[0]).toBe(2);
     // 50,000 x 1.5 + 50,000: room for instructions a wallet adds before signing.
     expect(units.data.readUInt32LE(1)).toBe(125_000);
-    // A data-size cap broke sends once Phantom added its own instructions.
-    expect(t.instructions.filter((ix) => ix.programId.equals(ComputeBudgetProgram.programId) && ix.data[0] === 4)).toHaveLength(0);
-    expect(t.instructions).toHaveLength(2);
+    // A data limit of exactly the measured size broke sends once Phantom added its own instructions: 8 MB of room.
+    const data = t.instructions.find((ix) => ix.programId.equals(ComputeBudgetProgram.programId) && ix.data[0] === 4);
+    expect(data?.data.readUInt32LE(1)).toBe(1_000_000 + 8 * 1024 * 1024);
+    expect(t.instructions).toHaveLength(3);
   });
 
   it("leaves a transaction with its own compute budget, or one that doesn't simulate, as it is", async () => {
