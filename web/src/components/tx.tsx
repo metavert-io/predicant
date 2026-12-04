@@ -124,7 +124,12 @@ export function FinalityTimer({ progress, compact = false }: { progress: SendPro
           </a>
         )}
       </div>
-      {before && !t ? (
+      {progress.phase === "error" && !t ? (
+        // It stopped before anything was sent (the wallet refused, or the send was turned down).
+        <p className="mt-3 flex items-start gap-2 text-[14px]" style={{ color: "var(--no)" }}>
+          <WarningCircle size={16} className="mt-0.5 shrink-0" aria-hidden /> {progress.error ?? "It wasn't sent."} Nothing was sent, so nothing was charged.
+        </p>
+      ) : before && !t ? (
         <p className="mt-3 flex items-center gap-2 text-[15px] text-soft">
           <CircleNotch size={16} className="animate-spin" aria-hidden /> {before}
         </p>
