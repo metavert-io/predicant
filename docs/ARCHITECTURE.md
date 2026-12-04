@@ -208,12 +208,37 @@ There is no admin key, no oracle committee, no vote and no resolver role.
   live one: any fully verified `PriceUpdateV2` account published in the window
   counts, posted at any time in the grace period. Pyth's sponsored feed account
   only holds the latest update, so once it has moved past the window (a keeper
-  that was down or late) the update comes from Pyth's Hermes:
-  `GET /v2/updates/price/{t}` answers with the feed's first update whose publish
-  time is at or after `t`, so asking for each reading time returns the canonical
-  update. Hermes needs an API key since August 2026 (`PYTH_API_KEY`, sent as a
-  bearer token; `--hermes-url` or `PREDICANT_HERMES_URL` for another
-  Hermes-compatible service). The update is posted through Wormhole and the
+  that was down or late) the update comes from the past, in one of two ways:
+  - *Hermes*, when there's a key: `GET /v2/updates/price/{t}` answers with the
+    feed's first update whose publish time is at or after `t`, so asking for each
+    reading time returns the canonical update. Hermes needs an API key since
+    August 2026 (`PYTH_API_KEY`, sent as a bearer token; `--hermes-url` or
+    `PREDICANT_HERMES_URL` for another Hermes-compatible service).
+  - *The chain's own history* (`predicant_sdk::pyth_history`), with no key: Pyth's
+    push oracle (`pythWSns…`) keeps the sponsored account up to date with two
+    transactions per update, one that creates, writes and verifies an encoded
+    VAA and one whose `update_price_feed` carries the feed's Merkle update. Both
+    stay in the ledger. For a reading time `t` the rebuild finds the first pushed
+    update whose publish time is at or after `t` (pushed publish times only go
+    up), and takes its Merkle update from `update_price_feed` and its VAA from
+    the encoded VAA's writes. It is canonical if its previous publish time is
+    before `t`. If not (the push came a little later than Pyth's first update at
+    or after `t`), it is still a valid reading, replaceable during its challenge
+    window by anyone with the earlier one. To find the moment without reading
+    the whole history, a secant search over `getBlockTime` finds the slot just
+    after the reading window, and any signature in that block becomes the
+    `before` cursor for one page of the feed account's signatures and one of the
+    push oracle program's. Their intersection is the feed's updates (most of the
+    account's transactions only read it), so the rebuild fetches only one or two
+    transactions plus the encoded VAA's one or two: about 6 RPC calls for a
+    reading a few minutes late and about 12 for one many hours late (block times,
+    one block, two pages, the update, the VAA). It reads through the
+    keeper's normal RPC, which falls back to `PREDICANT_RPC_FALLBACK` only if
+    that fails, and gives up past 300 calls. What it learns (block times, pages,
+    decoded transactions, VAAs) is kept for the process's life, so a market's
+    other readings cost a call or two more. It answers "no" for good when no
+    update was pushed in the window, or the first one came after it.
+  The update is posted through Wormhole and the
   Pyth receiver as a fully verified account (the program refuses partly
   verified ones, so not `post_update_atomic`): create an encoded VAA account,
   write the VAA, `verify_encoded_vaa_v1` against the guardian set that signed
@@ -221,9 +246,10 @@ There is no admin key, no oracle committee, no vote and no resolver role.
   market's `observe_pyth` goes in the same transaction, followed by
   `reclaim_rent` and `close_encoded_vaa`, so both accounts' rent comes back and
   a failed observation leaves nothing behind (`predicant_sdk::pyth_post`). The
-  CLI does this with `predicant observe <market> --from-hermes` (or
-  `--update-file` with update data from elsewhere); `predicant feeds post` posts
-  an update and leaves it open, and `predicant feeds close` returns its rent.
+  CLI does this with `predicant observe <market> --from-hermes` or
+  `--from-chain` (or `--update-file` with update data from elsewhere);
+  `predicant feeds post <feed> --at <t> [--from-chain]` posts an update and
+  leaves it open, and `predicant feeds close` returns its rent.
 - **Qualifying a price market.** A program can't see trading volume, so before a
   price market opens, n − f of its listed witnesses (n ≥ 3f + 1) show, from a source
   the program fixes (CoinGecko's price endpoint for the mint) and readings fetched in
@@ -351,16 +377,20 @@ hold up settlement anywhere else.
 
 Price readings come from Pyth's sponsored feed account while it is still in a
 reading's window. When it has moved past (the keeper was down or late) the
-keeper takes the reading from Hermes instead (see "Readings from the past"),
-one posting a pass per market: a missing reading, or a replaceable one the live
+keeper takes the reading from the past instead (see "Readings from the past"):
+from Hermes when `PYTH_API_KEY` is set, else, or when Hermes fails, rebuilt
+from the chain's history once the window has been over for 30 s. It makes one
+posting a pass per market: a missing reading, or a replaceable one the live
 account can't beat. It leaves its own readings published at most 5 s after
 their time to their challenge window, since replacing them would only make them
-final sooner. Hermes answers are kept for the process's life (the past doesn't
-change) and a failure is retried after 5 minutes. Without a Hermes key the
-keeper says so in its log, and the gateway's Health page (`/v1/health/detail`)
-shows a warning for any price market still missing a reading a minute after
-its time (or once the window is over), with the time left before it can be
-settled INVALID.
+final sooner. Updates from the past are kept for the process's life, since the
+past doesn't change. A failure is retried after 5 minutes, unless the history
+shows no update was pushed in the window: that "no" is final. Each recovery is a
+`reading_recovered` event and each failure a `history_failed` event, with its
+source, reason and RPC calls (docs/OPS.md). The gateway's Health page
+(`/v1/health/detail`) shows a warning for any price market still missing a
+reading a minute after its time (or once the window is over), with the time
+left before it can be settled INVALID.
 
 The keeper pays every transaction fee, and the rent for any account a step
 creates. Delivering an order creates the owner's token accounts if they're
@@ -381,7 +411,7 @@ stablecoin.
   pass, 1 SOL an hour, and 0.25 SOL an hour of rent for other people's
   accounts (`--max-sol-per-pass`, `--max-sol-per-hour`,
   `--max-rent-sol-per-hour`).
-- A reading from Hermes counts as one step: the fees of its three or four
+- A reading from the past counts as one step: the fees of its three or four
   signatures in two transactions (plus the receiver's fee, 0 today) against
   the keeper bounty. The encoded VAA's and the price update's rent is only
   lent: both are closed in the posting's last transaction. Accounts a failed or

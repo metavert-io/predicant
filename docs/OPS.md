@@ -206,6 +206,8 @@ market, data)` in Rust, `event(kind, level, msg, market, data)` in the swarm's h
 | `reading_posted` | info | keeper | a Pyth update was posted as a price market's reading |
 | `reading_late` | warn | keeper | a reading is 120 s overdue (once per market and reading), with why |
 | `readings_missed` | error | keeper | a reading's window closed without it (once per market), with why |
+| `reading_recovered` | info | keeper | a reading's update was taken from the past (Hermes or the chain's history); `data`: `reading`, `moment`, `source`, and for the chain `publish_time`, `canonical`, `rpc_calls`, `transaction` |
+| `history_failed` | warn, error when final | keeper | neither Hermes nor the chain's history could supply a reading's update (once per market and reading); `data`: `reading`, `moment`, `why`, `will_retry` |
 | `settled` | info | keeper | the keeper settled a market |
 | `evidence_posted` | info | keeper | web evidence posted for a claim |
 | `challenged` | warn | keeper | a posted web claim was challenged |
