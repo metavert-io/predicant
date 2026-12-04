@@ -13,6 +13,7 @@ pub mod feeds;
 pub mod ix;
 pub mod net;
 pub mod pda;
+pub mod pyth_post;
 pub mod quote;
 pub mod readings;
 pub mod render;

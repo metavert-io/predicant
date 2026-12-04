@@ -274,8 +274,9 @@ impl Rig {
         let file = self.dir.join(format!("{}.json", signer.pubkey()));
         std::fs::write(&file, serde_json::to_string(&signer.to_bytes().to_vec()).unwrap()).unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_predicant"));
-        // Nothing from this machine's environment: no real RPC, fallback, gateway or health files.
+        // Nothing from this machine's environment: no real RPC, fallback, gateway, Hermes or health files.
         cmd.env_clear()
+            .env("PREDICANT_HERMES_URL", "http://127.0.0.1:9")
             .args(["--rpc", &self.url, "--keypair", file.to_str().unwrap(), "--gateway", "http://127.0.0.1:9"])
             .args(args);
         cmd
@@ -291,9 +292,49 @@ impl Rig {
 
     /// One keeper pass (`keeper --once`) with these extra flags.
     fn keeper(&self, keeper: &Keypair, flags: &[&str]) -> String {
+        self.keeper_env(keeper, flags, &[])
+    }
+
+    /// `keeper` with these environment variables set.
+    fn keeper_env(&self, keeper: &Keypair, flags: &[&str], env: &[(&str, &str)]) -> String {
         let mut args = vec!["keeper", "--once", "--idle-ms", "0"];
         args.extend_from_slice(flags);
-        self.run(keeper, &args)
+        let mut cmd = self.command(keeper, &args);
+        cmd.envs(env.iter().copied());
+        let out = cmd.output().unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "predicant {args:?} failed:\n{text}");
+        text
+    }
+
+    /// A local Hermes answering `/v2/updates/price/{t}` from `answers` (404
+    /// otherwise), and each request it got: (t, Authorization header).
+    fn hermes(&self, answers: HashMap<i64, Value>) -> (String, Asked) {
+        let asked: Asked = Default::default();
+        let state = (asked.clone(), Arc::new(answers));
+        let listener = self.rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new().route("/v2/updates/price/{t}", axum::routing::get(hermes_route)).with_state(state);
+        self.rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, asked)
+    }
+}
+
+/// Requests a local Hermes got: (moment, Authorization header).
+type Asked = Arc<Mutex<Vec<(i64, Option<String>)>>>;
+type HermesState = (Asked, Arc<HashMap<i64, Value>>);
+
+async fn hermes_route(
+    State((asked, answers)): State<HermesState>,
+    axum::extract::Path(t): axum::extract::Path<i64>,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).map(String::from);
+    asked.lock().unwrap().push((t, auth));
+    match answers.get(&t) {
+        Some(v) => Json(v.clone()).into_response(),
+        None => (axum::http::StatusCode::NOT_FOUND, "no update").into_response(),
     }
 }
 
@@ -467,6 +508,132 @@ fn keeper_spending_stops_at_each_of_its_caps() {
     assert_eq!(claimed(), 5);
     assert_eq!(rig.sent_by(&keeper.pubkey()), 6, "one clear and five deliveries, nothing more");
     assert_eq!(rig.failed(), 0);
+}
+
+/// A SOL/USD update in Hermes's format, rebuilt from a sponsored-feed update on
+/// devnet (publish time 1796391375, previous update a second before): its VAA
+/// from the encoded VAA's writes and its Merkle update from `update_price_feed`.
+const SOL_UPDATE_B64: &str = "UE5BVQEAAAABJAEAAAABAwD7N47EFMPh/hdGghUUyIBE8lUO5knl4u6h69DcVchvjVcl47/0kVkDNQK1RUICAK7E3+NtTRi/+ejOgAby/I2GAAFQxXo11HXjEshjAvEvv2OhcaJ9CofQcwW7hHkrn8JLvG++erMnuBaJbeQ6EpgpW7N4n2zsa92ffbpVt600BHVXAQIkoxudseo2f8AQ4husNdeBv000K4XKumm5YTMbGdL9wgdaMUsqykuXvtPjq9PbWRRawi9mMrQcptL2wZ1kACEaAWsSwc8AAAAAABpQeXRobmV0UHl0aG5ldFB5dGhuZXRQeXRobmV0UHl0aAAAAAhddyQsAEFVV1YAAAAACF13JCwAAAAAGdxgMCUaCl/XGWc9nNggT728ErQBAFUA7w2Lb9os66QdoV1AldHaOSoNL47Qxse8D0z6yMKAtW0AAAABiHrMRQAAAAAAIdWp////+AAAAABrEsHPAAAAAGsSwc4AAAABiniUvAAAAAAALMa2DLaRa2omqpATMKlUP6spCXNBKSMYZLCryIieID2/W91VpizNzoQugpop4DUES8UmuMdqRsFwbNySB2m34r54oTmkueMYGa3wuXKRBogNnu9v9fogulBIg8FUx9ii6Wu/rvChht26ChK8IaoaB04aIpbPXW27AGfbNHpUe3rKntSXOfEgDLmE5Qa6uA8L4l6GdjEIxN+/t6QTlAbPGsncgVFFJLKN7XcrxJXSsa27N0dGbLWgopPjXI2E008GnRvDA4SGVtptoaTqpZQDNZPlk//9HOni8iz16x6AjEGg7cnBxZQrio2cQrTJCuXZUbG3Jw==";
+const SOL_UPDATE_TIME: i64 = 1_796_391_375;
+const SOL_UPDATE_PRICE: i64 = 6_584_716_357;
+
+/// Pyth's receiver and Wormhole programs with the accounts they need, when
+/// PREDICANT_PYTH_PROGRAMS names a folder holding them (see `load_pyth`). Without
+/// it the keeper's posting can't land, and the test checks everything up to it.
+fn pyth_programs() -> Option<std::path::PathBuf> {
+    std::env::var_os("PREDICANT_PYTH_PROGRAMS").map(std::path::PathBuf::from).filter(|p| p.join("receiver.so").exists())
+}
+
+/// Load, from a folder made on devnet with
+/// `solana program dump rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ receiver.so`,
+/// `solana program dump HDwcJBJXjL9FpJ7UBsYBtaDjsBUhuLCUYoz3zr8SWWaQ wormhole.so`, and
+/// `solana account <address> --output json-compact -o <file>` for the receiver's config
+/// (config.json) and Wormhole guardian set 1 (guardian_set.json).
+fn load_pyth(h: &mut H, dir: &std::path::Path) {
+    use predicant_sdk::pyth_post::{guardian_set_pda, config_pda, RECEIVER_PROGRAM, WORMHOLE_PROGRAM};
+    h.svm.add_program(RECEIVER_PROGRAM, &std::fs::read(dir.join("receiver.so")).unwrap()).unwrap();
+    h.svm.add_program(WORMHOLE_PROGRAM, &std::fs::read(dir.join("wormhole.so")).unwrap()).unwrap();
+    for (file, key) in [("config.json", config_pda()), ("guardian_set.json", guardian_set_pda(1))] {
+        let v: Value = serde_json::from_slice(&std::fs::read(dir.join(file)).unwrap()).unwrap();
+        let a = &v["account"];
+        let data = base64::engine::general_purpose::STANDARD.decode(a["data"][0].as_str().unwrap()).unwrap();
+        let owner = Pubkey::from_str(a["owner"].as_str().unwrap()).unwrap();
+        h.svm.set_account(key, Account { lamports: a["lamports"].as_u64().unwrap(), data, owner, executable: false, rent_epoch: 0 }).unwrap();
+    }
+    // Every one of the receiver's 256 treasuries holds lamports on devnet and
+    // mainnet (an empty one would cost its first payer the rent of an account).
+    let rent = h.svm.minimum_balance_for_rent_exemption(0);
+    for id in 0..=255u8 {
+        let t = predicant_sdk::pyth_post::treasury_pda(id);
+        h.svm.set_account(t, Account { lamports: rent, data: vec![], owner: anchor_lang::system_program::ID, executable: false, rent_epoch: 0 }).unwrap();
+    }
+}
+
+#[test]
+fn a_late_keeper_posts_the_missed_readings_from_hermes() {
+    use predicant_sdk::pyth_post::{RECEIVER_PROGRAM, WORMHOLE_PROGRAM};
+    let real = pyth_programs();
+    let rig = Rig::new();
+    // The market closes at the moment of the update the local Hermes holds.
+    let close = SOL_UPDATE_TIME;
+    let (creator, other, keeper) = rig.with(|h| {
+        h.set_time(close - 3_600);
+        (h.user(1_000 * USDC), h.user(0), h.user(0))
+    });
+    let k = rig.with(|h| price_market(h, &creator, close));
+    if let Some(dir) = &real {
+        rig.with(|h| load_pyth(h, dir));
+    }
+    let answer = json!({"binary": {"encoding": "base64", "data": [SOL_UPDATE_B64]}, "parsed": null});
+    let (hermes, asked) = rig.hermes(HashMap::from([(close, answer)]));
+    let flags = ["--hermes-url", hermes.as_str(), "--json"];
+    let env = [("PYTH_API_KEY", "test-key")];
+    let readings = |rig: &Rig| {
+        rig.with(|h| h.svm.get_account(&pda::price_readings(&k.market)).and_then(|a| predicant_sdk::decode_price_readings(&a.data))).unwrap()
+    };
+
+    // Another keeper, on time, posts reading 0 from the live account: published
+    // 2 s after close, after an update that was itself after close, so it's not
+    // the first update and stays replaceable during its challenge window. The
+    // live account was enough: nobody asks Hermes.
+    rig.with(|h| h.set_time(close + 2));
+    rig.keeper_env(&other, &flags, &env);
+    assert!(asked.lock().unwrap().is_empty(), "the live account was enough");
+    let a = readings(&rig).anchors[0];
+    assert_eq!((a.posted, a.canonical, a.publish_time, a.by), (true, false, close + 2, other.pubkey()));
+
+    // Then nobody ran for the rest of the window. 16 minutes after close the
+    // live account has moved past it: our keeper asks Hermes for the first
+    // update at or after each reading time (close, +30 s, +60 s), with its key.
+    rig.with(|h| h.set_time(close + 960));
+    let balance_before = rig.with(|h| h.svm.get_balance(&keeper.pubkey()).unwrap());
+    let out = rig.keeper_env(&keeper, &flags, &env);
+    let got = asked.lock().unwrap().clone();
+    assert!(got.iter().all(|a| a.1.as_deref() == Some("Bearer test-key")), "{got:?}");
+    assert_eq!(got[0].0, close);
+
+    if real.is_none() {
+        // Without Pyth's programs here the posting can't land: it was tried
+        // (one failed transaction, nothing left open), then the other two
+        // readings were asked for and Hermes had nothing.
+        assert_eq!(got.iter().map(|a| a.0).collect::<Vec<_>>(), vec![close, close + 30, close + 60], "{out}");
+        assert!(out.contains("failed"), "{out}");
+        assert!(out.contains("needs the feed's update"), "{out}");
+        assert_eq!(readings(&rig).anchors[0].by, other.pubkey(), "unchanged");
+        assert_eq!(rig.failed(), 1);
+        return;
+    }
+
+    // With them: Hermes's update (the first at or after close) replaced the
+    // later one and is final at once. One posting a pass, so readings 1 and 2
+    // wait for the next.
+    assert_eq!(got.len(), 1, "{out}");
+    let a = readings(&rig).anchors[0];
+    assert_eq!((a.posted, a.canonical, a.publish_time, a.price, a.by), (true, true, close, SOL_UPDATE_PRICE, keeper.pubkey()), "{out}");
+    assert_eq!(rig.failed(), 0, "{out}");
+    // Both accounts it made were closed again: it paid only the fees (four
+    // signatures in two transactions; the readings account already existed).
+    let spent = balance_before - rig.with(|h| h.svm.get_balance(&keeper.pubkey()).unwrap());
+    assert_eq!(spent, 4 * 5_000, "{out}");
+    let line: Value = out.lines().find_map(|l| serde_json::from_str::<Value>(l).ok().filter(|v| v.get("price_update").is_some())).expect("posting reported");
+    let pu = Pubkey::from_str(line["price_update"].as_str().unwrap()).unwrap();
+    rig.with(|h| {
+        assert!(h.svm.get_account(&pu).is_none_or(|a| a.lamports == 0), "price update closed");
+        let left = h
+            .svm
+            .accounts_db()
+            .inner
+            .iter()
+            .filter(|(_, a)| a.lamports() > 0)
+            .filter(|(_, a)| (*a.owner() == WORMHOLE_PROGRAM && a.data().len() > 400) || (*a.owner() == RECEIVER_PROGRAM && a.data().get(8..40) == Some(keeper.pubkey().as_ref())))
+            .count();
+        assert_eq!(left, 0, "no encoded VAA or price update of the keeper's left");
+    });
+
+    // The next pass asks for the other two; Hermes has nothing, nothing is sent.
+    rig.keeper_env(&keeper, &flags, &env);
+    assert_eq!(asked.lock().unwrap().iter().map(|a| a.0).collect::<Vec<_>>(), vec![close, close + 30, close + 60]);
+    assert_eq!(rig.sent_by(&keeper.pubkey()), 2);
 }
 
 #[test]
