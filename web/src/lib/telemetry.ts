@@ -14,6 +14,9 @@
  * a minute, and the same failure once in five minutes.
  */
 import { version } from "../../package.json";
+
+/** The commit this build came from (VITE_COMMIT at build time), shortened; empty in local builds. */
+const BUILD = String(import.meta.env.VITE_COMMIT ?? "").slice(0, 7);
 import idl from "../idl/predicant.json";
 
 export type TelemetryAction =
@@ -159,7 +162,9 @@ export function reportClientError(r: { action: TelemetryAction; phase: Telemetry
       phase: r.phase,
       error,
       ...(name ? { error_name: name } : {}),
-      app_version: version,
+      // The package version plus the build's commit: an open tab keeps running the
+      // build it loaded, so reports must say which one.
+      app_version: BUILD ? `${version}+${BUILD}` : version,
       browser: nav ? browserFamily(nav.userAgent ?? "", !!nav.brave) : "other",
     });
     const url = endpoint;
