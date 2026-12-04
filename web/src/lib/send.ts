@@ -12,7 +12,7 @@
  * refusal (400) or the RPC's rejection through the relay (502) is shown as is,
  * never retried elsewhere.
  */
-import { ComputeBudgetProgram, Connection, SendTransactionError, Transaction, VersionedTransaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Connection, SendTransactionError, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
 import idl from "../idl/predicant.json";
 import { CASH } from "./cash";
 import { Relay, RelayError, RelayStatus } from "./relay";
@@ -195,6 +195,14 @@ export async function trackSignature(
 const UNITS_HEADROOM = 1.5;
 const UNITS_EXTRA = 50_000;
 const MAX_UNITS = 1_400_000;
+/**
+ * The loaded-account-data limit: set explicitly (Phantom's guidance; a wallet may
+ * otherwise set its own), with room for programs a wallet's added instructions
+ * load. A limit of exactly what simulation measured failed once Phantom added its
+ * guard checks ("exceeded max loaded accounts data size cap").
+ */
+const DATA_EXTRA = 8 * 1024 * 1024;
+const MAX_LOADED_DATA = 64 * 1024 * 1024;
 
 /**
  * Simulate `tx` (signatures not checked) before the wallet sees it, and when it
@@ -217,7 +225,7 @@ export async function prepareForWallet(
       replaceRecentBlockhash: true,
       commitment: "confirmed",
     });
-    const v = sim.value as { err: unknown; logs?: string[] | null; unitsConsumed?: number };
+    const v = sim.value as { err: unknown; logs?: string[] | null; unitsConsumed?: number; loadedAccountsDataSize?: number };
     if (v.err) {
       try {
         onFail?.(v.err, v.logs ?? []);
@@ -229,7 +237,15 @@ export async function prepareForWallet(
     const hasBudget = tx.instructions.some((ix) => ix.programId.equals(ComputeBudgetProgram.programId));
     if (!hasBudget && v.unitsConsumed) {
       const units = Math.min(MAX_UNITS, Math.ceil(v.unitsConsumed * UNITS_HEADROOM) + UNITS_EXTRA);
-      tx.instructions = [ComputeBudgetProgram.setComputeUnitLimit({ units }), ...tx.instructions];
+      const limits = [ComputeBudgetProgram.setComputeUnitLimit({ units })];
+      if (v.loadedAccountsDataSize) {
+        // SetLoadedAccountsDataSizeLimit (tag 4, u32 bytes); web3.js has no helper for it.
+        const data = Buffer.alloc(5);
+        data[0] = 4;
+        data.writeUInt32LE(Math.min(MAX_LOADED_DATA, v.loadedAccountsDataSize + DATA_EXTRA), 1);
+        limits.push(new TransactionInstruction({ programId: ComputeBudgetProgram.programId, keys: [], data }));
+      }
+      tx.instructions = [...limits, ...tx.instructions];
     }
     return true;
   } catch {

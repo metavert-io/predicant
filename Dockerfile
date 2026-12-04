@@ -21,7 +21,9 @@ ARG VITE_RPC_URL="https://api.devnet.solana.com"
 ARG VITE_CLUSTER="devnet"
 ARG VITE_COLLATERAL_MINT=""
 ARG VITE_DONATE_ADDRESS=""
-RUN npm run build
+# The commit, so browser error reports say which build sent them.
+ARG PREDICANT_COMMIT=""
+RUN VITE_COMMIT="$PREDICANT_COMMIT" npm run build
 # The devnet agent swarm (web/tools/agent/swarm) as one Node file; started only when SWARM_SEED is set.
 RUN npm run build:swarm
 
