@@ -562,4 +562,58 @@ mod tests {
         }
         assert!(v["markets"]["overdue"].as_array().unwrap().is_empty());
     }
+
+    #[tokio::test]
+    async fn a_price_market_missing_readings_after_close_is_an_issue_at_once() {
+        use anchor_lang::{AccountSerialize, AnchorDeserialize, Space};
+        use predicant_sdk::{pda, Cmp, Market, PriceAnchor, PriceReadings, PriceTest};
+        let st = state().await;
+        let close = 1_800_000_000;
+        let zeros = vec![0u8; Market::INIT_SPACE + 64];
+        let mut m = Market::deserialize(&mut &zeros[..]).unwrap();
+        let sol = predicant_sdk::feeds::by_symbol("SOL/USD").unwrap();
+        m.rule = Rule::PythPrice {
+            feed_id: sol.id(),
+            expo: -8,
+            mint: sol.mint(),
+            test: PriceTest::Level { cmp: Cmp::Gte, level: 7_050_000_000 },
+            max_conf_bps: 100,
+            max_delay_secs: 120,
+            witnesses: vec![],
+            threshold: 1,
+        };
+        m.opened = true;
+        m.status = status::OBSERVED;
+        m.close_ts = close;
+        let key = Pubkey::new_unique();
+        // Reading 0 arrived; +30 s and +60 s didn't.
+        let none = PriceAnchor { posted: false, canonical: false, price: 0, publish_time: 0, end_slot: 0, by: Pubkey::default() };
+        let rd = PriceReadings { market: key, bump: 255, anchors: [PriceAnchor { posted: true, canonical: true, price: 7_100_000_000, publish_time: close, ..none }, none, none] };
+        let mut data = vec![];
+        rd.try_serialize(&mut data).unwrap();
+        {
+            let mut c = st.cache.write().await;
+            c.markets.insert(key, m);
+            c.program_accounts.insert(pda::price_readings(&key), predicant_sdk::rpc::AccountData { lamports: 1, owner: predicant_sdk::PROGRAM_ID, data });
+            // Just past the reading window: not overdue yet, but already a problem.
+            c.chain_ts = close + 130;
+        }
+        let Ok(Json(v)) = detail(State(st.clone())).await else { panic!("detail failed") };
+        let texts: Vec<&str> = v["issues"].as_array().unwrap().iter().filter(|i| i["area"] == "markets").map(|i| i["text"].as_str().unwrap()).collect();
+        assert_eq!(texts.len(), 1, "{texts:?}");
+        // The deadline watchdog's wording: which readings, that the window closed, and how long they can still be posted.
+        assert!(texts[0].contains("missing 2 of its 3 price readings"), "{}", texts[0]);
+        assert!(texts[0].contains("readings window closed"), "{}", texts[0]);
+        assert!(texts[0].contains("24.0 h"), "{}", texts[0]);
+        let missing = &v["markets"]["missing_readings"][0];
+        assert_eq!(missing["missing"], json!([1, 2]));
+        assert_eq!(missing["invalid_from"], close + 120 + predicant::instructions::resolve::INVALID_GRACE_SECS);
+        assert!(v["markets"]["overdue"].as_array().unwrap().is_empty());
+
+        // A minute after close only reading 0 counts as late; with it posted, nothing.
+        st.cache.write().await.chain_ts = close + 60;
+        let Ok(Json(v)) = detail(State(st)).await else { panic!("detail failed") };
+        assert!(v["markets"]["missing_readings"].as_array().unwrap().is_empty());
+        assert!(!v["issues"].as_array().unwrap().iter().any(|i| i["area"] == "markets"));
+    }
 }

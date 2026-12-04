@@ -390,6 +390,10 @@ Besides `issues`, `rpc`, `processes`, `chain`, `markets` and `wallets`:
   delivered after about ten minutes. Markets: closed and unsettled for ten
   minutes (not while a challenge window runs), critical past their grace
   period (web: `grace_secs`; others: an hour).
+- `markets.missing_readings[]`: price markets with a reading still missing a
+  minute after its time or past the readings window: `{ address, title,
+  close_ts, missing (0 = close, 1 = +30 s, 2 = +60 s), invalid_from }`. The
+  keeper can still post them from Pyth's history (Hermes) until `invalid_from`.
 - `feed`: the transaction feed: `{ live, live_since_ts, connects, reconnects,
   drops_last_hour, drops_last_24h, last_message_age_secs, polling_secs (time
   spent polling instead, since start), down_for_secs, history_checks,
