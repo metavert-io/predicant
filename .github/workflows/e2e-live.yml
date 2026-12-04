@@ -1,0 +1,82 @@
+# Nightly and on demand: the live end-to-end tests (web/e2e-live). Chromium drives the
+# deployed web app with a test wallet against devnet and the live gateway: real
+# simulation, real transactions, real confirmations. A fresh run wallet is funded from the
+# e2e treasury and swept back at the end. Devnet only (the tests refuse anything else).
+#
+# Needs the repository secret PREDICANT_E2E_TREASURY: the devnet treasury keypair file's
+# contents (a JSON byte array). It is written to a file only for the test step and removed after.
+name: E2E live (nightly)
+
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Deployment to test (web app and gateway)
+        default: https://predicant.metavert.io
+      settle_minutes:
+        description: Minutes to wait for the run's market to settle before redeeming (0 skips the redeem test)
+        default: "15"
+
+permissions:
+  contents: read
+
+# One run at a time: the suite is serial on purpose and never load-tests the live site.
+concurrency:
+  group: e2e-live
+  cancel-in-progress: false
+
+jobs:
+  e2e-live:
+    name: e2e-live
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      # Keep in step with @playwright/test in web/package.json (and e2e.yml).
+      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+      options: --ipc=host
+    env:
+      HOME: /root
+      PREDICANT_E2E_URL: ${{ inputs.url || 'https://predicant.metavert.io' }}
+      PREDICANT_E2E_SETTLE_MIN: ${{ inputs.settle_minutes || '15' }}
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /root/.npm
+          key: npm-e2e-${{ hashFiles('web/package-lock.json') }}
+      - run: npm ci --no-audit --no-fund
+      - name: Live tests
+        env:
+          TREASURY_JSON: ${{ secrets.PREDICANT_E2E_TREASURY }}
+        run: |
+          if [ -z "$TREASURY_JSON" ]; then echo "::error::The PREDICANT_E2E_TREASURY secret is not set"; exit 1; fi
+          umask 077
+          export PREDICANT_E2E_TREASURY="$RUNNER_TEMP/e2e-treasury.json"
+          printf '%s' "$TREASURY_JSON" > "$PREDICANT_E2E_TREASURY"
+          unset TREASURY_JSON
+          status=0
+          npx playwright test -c playwright.live.config.ts || status=$?
+          rm -f "$PREDICANT_E2E_TREASURY"
+          exit $status
+      - name: Cost of the run
+        if: always()
+        run: |
+          if [ -f test-results-live-state/cost.json ]; then
+            { echo '### Live e2e: cost of this run'; echo '```json'; cat test-results-live-state/cost.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-live-report-${{ github.run_id }}
+          path: |
+            web/playwright-report-live
+            web/test-results-live
+            web/test-results-live-state/cost.json
+          retention-days: 14

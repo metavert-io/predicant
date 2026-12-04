@@ -55,6 +55,8 @@ RUN cd /app/web/cli && rm -f README.md && cp /usr/local/bin/predicant predicant 
  && tar -czf predicant-linux-x86_64.tar.gz predicant && rm predicant \
  && sha256sum predicant-linux-x86_64.tar.gz > predicant-linux-x86_64.tar.gz.sha256 \
  && ls -l /app/web/cli
+# Public keys of the live end-to-end tests' wallets: start.sh adds them to the gateway's known keys.
+COPY web/e2e-live/known-keys.txt /app/e2e-known-keys.txt
 COPY scripts/container-start.sh /app/start.sh
 # One user per part. start.sh runs as root only to hand each part its own keys, then runs
 # every part as its own user with no capabilities, so none can read another's keys.
