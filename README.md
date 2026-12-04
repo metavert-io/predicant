@@ -101,6 +101,7 @@ predicant create price --feed BTC/USD --move-up 5 --at +3d --liquidity 100 \
   --witness 0x… --witness 0x… --witness 0x… --witness 0x…   # volume check, opening price, open
 predicant buy <market> yes --budget 10
 predicant keeper              # clear batches, post readings, settle; earns fees
+predicant observe <market> --from-hermes   # a reading the live Pyth account moved past (PYTH_API_KEY)
 ```
 
 A creator can give a market up to three tags, short lowercase words people find it by
@@ -177,8 +178,10 @@ programs/predicant/src/clearing.rs --test-package predicant --test-package predi
 `predicant keeper` and `predicant mm` binaries, as separate processes, against the
 compiled program in LiteSVM behind a local JSON-RPC endpoint, moving the chain clock
 between passes. The keeper tests cover clearing when due, delivering only in sponsored
-markets, posting the three Pyth readings and settling, its SOL caps, and backing off
-witnesses that time out. The market-maker tests cover its creator list, its spend limit
+markets, posting the three Pyth readings and settling, taking missed readings from a
+(local) Hermes when it was late, its SOL caps, and backing off witnesses that time out.
+With `PREDICANT_PYTH_PROGRAMS` naming a folder of Pyth's receiver and Wormhole programs
+dumped from devnet (see `load_pyth` there), the Hermes test posts through them end to end. The market-maker tests cover its creator list, its spend limit
 and its exposure cap. Run them with `anchor build && cargo test -p predicant-cli --test bots`.
 The Coverage workflow checks line coverage per Rust crate (`cargo llvm-cov`) and for
 `web/src` (vitest) against `coverage-floor.json`. `node scripts/coverage.mjs` fails if

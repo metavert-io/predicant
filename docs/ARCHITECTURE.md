@@ -200,6 +200,30 @@ There is no admin key, no oracle committee, no vote and no resolver role.
   market settles INVALID (each token redeems for its averaged closing price;
   see below), but only after a
   grace period, so an in-time reading can always be posted first.
+  A reading is final at once when its update's previous update was before the
+  reading time (it is the first update at or after it, "canonical"); otherwise
+  an earlier update, or the canonical one, can replace it until its challenge
+  window ends.
+- **Readings from the past.** The update a reading needs doesn't have to be the
+  live one: any fully verified `PriceUpdateV2` account published in the window
+  counts, posted at any time in the grace period. Pyth's sponsored feed account
+  only holds the latest update, so once it has moved past the window (a keeper
+  that was down or late) the update comes from Pyth's Hermes:
+  `GET /v2/updates/price/{t}` answers with the feed's first update whose publish
+  time is at or after `t`, so asking for each reading time returns the canonical
+  update. Hermes needs an API key since August 2026 (`PYTH_API_KEY`, sent as a
+  bearer token; `--hermes-url` or `PREDICANT_HERMES_URL` for another
+  Hermes-compatible service). The update is posted through Wormhole and the
+  Pyth receiver as a fully verified account (the program refuses partly
+  verified ones, so not `post_update_atomic`): create an encoded VAA account,
+  write the VAA, `verify_encoded_vaa_v1` against the guardian set that signed
+  it, then the receiver's `post_update` with the feed's Merkle update. The
+  market's `observe_pyth` goes in the same transaction, followed by
+  `reclaim_rent` and `close_encoded_vaa`, so both accounts' rent comes back and
+  a failed observation leaves nothing behind (`predicant_sdk::pyth_post`). The
+  CLI does this with `predicant observe <market> --from-hermes` (or
+  `--update-file` with update data from elsewhere); `predicant feeds post` posts
+  an update and leaves it open, and `predicant feeds close` returns its rent.
 - **Qualifying a price market.** A program can't see trading volume, so before a
   price market opens, n − f of its listed witnesses (n ≥ 3f + 1) show, from a source
   the program fixes (CoinGecko's price endpoint for the mint) and readings fetched in
@@ -325,6 +349,19 @@ keep running out of time is tried again after 1, 2, 4… minutes (at most 30)
 and goes after the others, so slow or silent witnesses on one market can't
 hold up settlement anywhere else.
 
+Price readings come from Pyth's sponsored feed account while it is still in a
+reading's window. When it has moved past (the keeper was down or late) the
+keeper takes the reading from Hermes instead (see "Readings from the past"),
+one posting a pass per market: a missing reading, or a replaceable one the live
+account can't beat. It leaves its own readings published at most 5 s after
+their time to their challenge window, since replacing them would only make them
+final sooner. Hermes answers are kept for the process's life (the past doesn't
+change) and a failure is retried after 5 minutes. Without a Hermes key the
+keeper says so in its log, and the gateway's Health page (`/v1/health/detail`)
+shows a warning for any price market still missing a reading a minute after
+its time (or once the window is over), with the time left before it can be
+settled INVALID.
+
 The keeper pays every transaction fee, and the rent for any account a step
 creates. Delivering an order creates the owner's token accounts if they're
 missing, and the owner can close them and take that rent. So the keeper
@@ -344,6 +381,11 @@ stablecoin.
   pass, 1 SOL an hour, and 0.25 SOL an hour of rent for other people's
   accounts (`--max-sol-per-pass`, `--max-sol-per-hour`,
   `--max-rent-sol-per-hour`).
+- A reading from Hermes counts as one step: the fees of its three or four
+  signatures in two transactions (plus the receiver's fee, 0 today) against
+  the keeper bounty. The encoded VAA's and the price update's rent is only
+  lent: both are closed in the posting's last transaction. Accounts a failed or
+  interrupted posting leaves open are closed on the keeper's next posting.
 
 ### The market-maker bot
 

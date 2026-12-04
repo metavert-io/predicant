@@ -48,6 +48,11 @@ struct Cli {
     /// A Predicant gateway (only `stats`, `trades`, `history`, `badges` and `faucet claim` use one; everything else reads the chain).
     #[arg(long, env = "PREDICANT_GATEWAY", default_value = "https://predicant.metavert.io", global = true)]
     gateway: String,
+    /// Pyth's Hermes (or a compatible service), for price updates from the past: a
+    /// reading the live feed account has moved past (`observe --from-hermes`, the
+    /// keeper). Hermes needs an API key, read from PYTH_API_KEY.
+    #[arg(long, env = "PREDICANT_HERMES_URL", default_value = predicant_sdk::pyth_post::DEFAULT_HERMES_URL, global = true)]
+    hermes_url: String,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -146,8 +151,18 @@ enum Cmd {
     Observe {
         market: String,
         /// A specific PriceUpdateV2 account (defaults to the sponsored feed account).
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["from_hermes", "update_file"])]
         price_update: Option<String>,
+        /// Price markets: post the readings the live feed account has moved past
+        /// from the feed's history (Hermes, --hermes-url): for each, the feed's
+        /// first update at or after the reading's time, posted as a fully verified
+        /// update and closed again after use (its rent comes back).
+        #[arg(long)]
+        from_hermes: bool,
+        /// Like --from-hermes, with update data you already have instead: a Hermes
+        /// answer (JSON) or its binary data (base64 or hex) in a file.
+        #[arg(long)]
+        update_file: Option<PathBuf>,
     },
     /// Settle a market whose reading is final (or INVALID if none arrived in time).
     Settle { market: String },
@@ -173,8 +188,11 @@ enum Cmd {
     PayWitnesses { market: String },
     /// Your positions.
     Positions { owner: Option<String> },
-    /// Live Pyth prices of known feeds.
-    Feeds,
+    /// Live Pyth prices of known feeds; `post` and `close` a verified price update.
+    Feeds {
+        #[command(subcommand)]
+        action: Option<FeedsAction>,
+    },
     /// Run a keeper: clear batches, deliver orders, post readings, settle. Earns fees and bounties.
     Keeper {
         /// Time between passes while work is due or near (orders waiting, a close,
@@ -537,6 +555,26 @@ enum SetsAction {
     Redeem,
 }
 #[derive(Subcommand)]
+enum FeedsAction {
+    /// Post a feed's price update from the past (Hermes, or --update-file) as a
+    /// fully verified PriceUpdateV2 account you own, and leave it open (for
+    /// `observe --price-update`, or to check it). `feeds close` returns its rent.
+    Post {
+        /// SOL/USD, BTC/USD or ETH/USD.
+        feed: String,
+        /// The moment: the feed's first update at or after it (unix seconds,
+        /// RFC 3339, or -10m / -2h for that long ago).
+        #[arg(long, required_unless_present = "update_file", allow_hyphen_values = true)]
+        at: Option<String>,
+        /// Update data you already have (a Hermes answer, or its data in base64 or hex).
+        #[arg(long)]
+        update_file: Option<PathBuf>,
+    },
+    /// Close a price update account you posted; its rent comes back to you.
+    Close { account: String },
+}
+
+#[derive(Subcommand)]
 enum WalletAction {
     /// Make a new wallet, saved to a file only you can read (default ~/.config/predicant/id.json).
     New {
@@ -584,6 +622,10 @@ struct Ctx {
     json: bool,
     witness_urls: HashMap<String, String>,
     http: reqwest::Client,
+    /// Hermes, for price updates from the past.
+    hermes_url: String,
+    /// Hermes's API key (PYTH_API_KEY), if set.
+    pyth_key: Option<String>,
 }
 
 impl Ctx {
@@ -798,6 +840,84 @@ fn parse_trading_end(s: &str, now: i64, close_ts: i64) -> Result<i64> {
         bail!("--trading-end must be after now and no later than the close time");
     }
     Ok(t)
+}
+
+/// Update data from a file: a Hermes answer (JSON), or its binary data as
+/// base64, hex or raw bytes.
+fn read_update_file(path: &std::path::Path) -> Result<predicant_sdk::pyth_post::AccumulatorUpdate> {
+    use base64::Engine;
+    use predicant_sdk::pyth_post::{hermes_binary, parse_accumulator};
+    let raw = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    if raw.starts_with(b"PNAU") {
+        return parse_accumulator(&raw).map_err(|e| anyhow!(e));
+    }
+    let text = String::from_utf8(raw).context("the update file is neither update data nor text")?;
+    let text = text.trim();
+    let bytes = if text.starts_with('{') {
+        let v: Value = serde_json::from_str(text).context("the update file isn't valid JSON")?;
+        hermes_binary(&v).map_err(|e| anyhow!(e))?
+    } else if let Ok(b) = hex::decode(text.trim_start_matches("0x")) {
+        b
+    } else {
+        base64::engine::general_purpose::STANDARD.decode(text).context("the update file isn't base64, hex or a Hermes answer")?
+    };
+    parse_accumulator(&bytes).map_err(|e| anyhow!(e))
+}
+
+/// The feed's first update at or after `at`, from Hermes (`--hermes-url`, PYTH_API_KEY).
+async fn hermes_fetch(c: &Ctx, feed_id: &[u8; 32], at: i64) -> Result<predicant_sdk::pyth_post::AccumulatorUpdate> {
+    predicant_sdk::pyth_post::hermes_update(&c.http, &c.hermes_url, c.pyth_key.as_deref(), feed_id, at).await.map_err(|e| anyhow!(e))
+}
+
+enum HistoryPost {
+    Posted { slots: Vec<u8>, posted: predicant_sdk::pyth_post::Posted },
+    /// The update can't fill any reading now.
+    NotPostable(predicant_sdk::pyth_post::PriceMessage),
+}
+
+/// The reading slots `update` can fill in market `m` now.
+fn history_slots(
+    m: &Market,
+    rd: Option<&predicant_sdk::PriceReadings>,
+    now: i64,
+    slot: u64,
+    update: &predicant_sdk::pyth_post::AccumulatorUpdate,
+) -> Result<(Vec<u8>, predicant_sdk::pyth_post::PriceMessage)> {
+    let Rule::PythPrice { feed_id, expo, max_conf_bps, .. } = &m.rule else { bail!("not a price market") };
+    let (_, msg) = update.for_feed(feed_id).ok_or_else(|| anyhow!("the update data has no price for this market's feed"))?;
+    if msg.expo != *expo {
+        bail!("the update's exponent ({}) isn't the market's ({expo})", msg.expo);
+    }
+    // The program refuses a reading whose confidence band is too wide (as observe_pyth checks).
+    if msg.price == 0 || (msg.conf as u128) * 10_000 > (*max_conf_bps as u128) * (msg.price.unsigned_abs() as u128) {
+        return Ok((vec![], msg));
+    }
+    Ok((predicant_sdk::readings::postable(m, rd, msg.publish_time, msg.prev_publish_time, now, slot), msg))
+}
+
+/// Post `update` as every reading of market `key` it can fill now, in one
+/// transaction with the receiver's `post_update`, then close its accounts.
+#[allow(clippy::too_many_arguments)]
+async fn post_history_reading(
+    c: &Ctx,
+    kp: &Keypair,
+    key: &Pubkey,
+    m: &Market,
+    rd: Option<&predicant_sdk::PriceReadings>,
+    now: i64,
+    slot: u64,
+    update: &predicant_sdk::pyth_post::AccumulatorUpdate,
+    open: &predicant_sdk::pyth_post::OpenAccounts,
+) -> Result<HistoryPost> {
+    let (slots, msg) = history_slots(m, rd, now, slot, update)?;
+    if slots.is_empty() {
+        return Ok(HistoryPost::NotPostable(msg));
+    }
+    let Rule::PythPrice { feed_id, .. } = &m.rule else { bail!("not a price market") };
+    let me = kp.pubkey();
+    let observe = |pu: &Pubkey| slots.iter().map(|&i| ix::observe_pyth(key, &me, pu, i)).collect::<Vec<_>>();
+    let posted = predicant_sdk::pyth_post::post(&c.rpc, kp, update, feed_id, &observe, false, open).await.map_err(|e| anyhow!(e))?;
+    Ok(HistoryPost::Posted { slots, posted })
 }
 
 fn sent_json(s: &tx::Sent) -> Value {
@@ -1059,6 +1179,8 @@ async fn main() -> Result<()> {
         json: cli.json,
         witness_urls,
         http: reqwest::Client::builder().user_agent("predicant-cli").build()?,
+        hermes_url: cli.hermes_url.clone(),
+        pyth_key: std::env::var("PYTH_API_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
     };
     match cli.cmd {
         Cmd::Wallet { action } => match action {
@@ -1563,7 +1685,83 @@ async fn main() -> Result<()> {
             let s = c.send(vec![ix::sets(&k, &kp.pubkey(), units(amount, m.collateral_decimals), mint)], &kp, &[]).await?;
             c.out(|| format!("{} {amount} sets.\n{}", if mint { "Minted" } else { "Redeemed" }, sent_line(&s)), json!({"tx": sent_json(&s)}));
         }
-        Cmd::Observe { market, price_update } => {
+        Cmd::Observe { market, from_hermes, update_file, .. } if from_hermes || update_file.is_some() => {
+            let kp = c.signer()?;
+            let (key, m) = c.load(&market).await?;
+            let Rule::PythPrice { feed_id, .. } = m.rule.clone() else { bail!("--from-hermes is for price markets") };
+            let rd = client::price_readings(&c.rpc, &key).await?;
+            let (slot, now) = c.clock().await?;
+            // Each moment to post, with update data for it.
+            let mut todo: Vec<(Option<u8>, predicant_sdk::pyth_post::AccumulatorUpdate)> = vec![];
+            let mut skipped = vec![];
+            if let Some(p) = &update_file {
+                todo.push((None, read_update_file(p)?));
+            } else {
+                let live = match client::pyth_account_for(&m.rule) {
+                    Some(a) => c.rpc.account(&a).await?.and_then(|a| predicant::pyth::parse_price_update(&a.data).ok()),
+                    None => None,
+                };
+                let need = predicant_sdk::readings::from_history(&m, rd.as_ref(), live.map(|r| (r.publish_time, r.prev_publish_time)), now, slot, None);
+                if need.is_empty() {
+                    bail!("no reading needs the feed's history now: each is final, not due yet, or the live feed account can still post it (`predicant observe {key}`)");
+                }
+                for (i, at) in need {
+                    c.progress(&format!("Asking Hermes for the first update at or after {at} (reading {i}) ..."));
+                    // One reading Hermes can't supply doesn't stop the others.
+                    match hermes_fetch(&c, &feed_id, at).await {
+                        Ok(u) => todo.push((Some(i), u)),
+                        Err(e) => {
+                            c.progress(&format!("Hermes: {e:#}"));
+                            skipped.push(json!({"reading": i, "why": format!("{e:#}")}));
+                        }
+                    }
+                }
+                if todo.is_empty() {
+                    bail!("Hermes supplied none of the readings: {}", skipped.iter().filter_map(|s| s["why"].as_str()).collect::<Vec<_>>().join("; "));
+                }
+            }
+            let open = predicant_sdk::pyth_post::OpenAccounts::default();
+            let mut posted = vec![];
+            let mut filled: Vec<u8> = vec![];
+            let mut rd = rd;
+            for (reading, update) in todo {
+                if reading.is_some_and(|i| filled.contains(&i)) {
+                    continue;
+                }
+                match post_history_reading(&c, &kp, &key, &m, rd.as_ref(), now, slot, &update, &open).await? {
+                    HistoryPost::Posted { slots, posted: p } => {
+                        c.progress(&format!("Posted the update published at {} as reading {:?}.", p.reading.publish_time, slots));
+                        filled.extend(&slots);
+                        posted.push(json!({
+                            "readings": slots,
+                            "price": p.reading.price.to_string(),
+                            "expo": p.reading.expo,
+                            "publish_time": p.reading.publish_time,
+                            "prev_publish_time": p.reading.prev_publish_time,
+                            "price_update": p.price_update.to_string(),
+                            "closed": !p.kept,
+                            "signatures": p.signatures,
+                        }));
+                        rd = client::price_readings(&c.rpc, &key).await?;
+                    }
+                    HistoryPost::NotPostable(msg) => skipped.push(json!({"reading": reading, "publish_time": msg.publish_time, "prev_publish_time": msg.prev_publish_time, "why": "it can't be posted now (outside the window, not earlier than what's posted, or its confidence band is too wide)"})),
+                }
+            }
+            if posted.is_empty() {
+                bail!("nothing posted: the update{} can't be posted now (outside the reading window, not earlier than the reading already posted, or too wide a confidence band)", if skipped.len() == 1 { "" } else { "s" });
+            }
+            c.out(
+                || {
+                    posted
+                        .iter()
+                        .map(|p| format!("Reading {} posted from the update published at {}; its accounts are closed.", p["readings"], p["publish_time"]))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                },
+                json!({"market": key.to_string(), "posted": posted, "skipped": skipped}),
+            );
+        }
+        Cmd::Observe { market, price_update, .. } => {
             let kp = c.signer()?;
             let (key, m) = c.load(&market).await?;
             let target = match (&m.rule, price_update) {
@@ -1741,7 +1939,74 @@ async fn main() -> Result<()> {
                 json!({"owner": owner.to_string(), "positions": rows.iter().map(|(k, m, y, n)| json!({"market": k.to_string(), "title": render::market_title(m), "yes": y, "no": n, "status": status_name(m.status), "outcome": outcome_name(m.outcome)})).collect::<Vec<_>>()}),
             );
         }
-        Cmd::Feeds => {
+        Cmd::Feeds { action: Some(FeedsAction::Post { feed, at, update_file }) } => {
+            let kp = c.signer()?;
+            let f = feeds::by_symbol(&feed).ok_or_else(|| anyhow!("no known feed called {feed}"))?;
+            let update = match (&update_file, &at) {
+                (Some(p), _) => read_update_file(p)?,
+                (None, Some(at)) => {
+                    let (_, now) = c.clock().await?;
+                    let t = match at.strip_prefix('-') {
+                        Some(rel) => now - parse_time(&format!("+{rel}"), 0)?,
+                        None => parse_time(at, now)?,
+                    };
+                    hermes_fetch(&c, &f.id(), t).await?
+                }
+                (None, None) => bail!("give --at or --update-file"),
+            };
+            c.progress("Posting the update (encoded VAA, verify, post) ...");
+            let open = predicant_sdk::pyth_post::OpenAccounts::default();
+            let p = predicant_sdk::pyth_post::post(&c.rpc, &kp, &update, &f.id(), &|_| vec![], true, &open).await.map_err(|e| anyhow!(e))?;
+            // Read it back the way the program will.
+            let a = c.rpc.account(&p.price_update).await?.ok_or_else(|| anyhow!("the price update account isn't there"))?;
+            let owner_ok = a.owner == predicant_sdk::PYTH_RECEIVER;
+            let r = predicant::pyth::parse_price_update(&a.data).map_err(|e| anyhow!("the posted account doesn't read as fully verified: {e:?}"))?;
+            c.out(
+                || {
+                    format!(
+                        "Posted {} at {} (published {}, previous update {}), fully verified.\naccount   {}\nrent      {:.6} SOL (close it with `predicant feeds close {}`)",
+                        f.symbol,
+                        render::fmt_scaled(r.price as i128, r.expo),
+                        r.publish_time,
+                        r.prev_publish_time,
+                        p.price_update,
+                        a.lamports as f64 / 1e9,
+                        p.price_update
+                    )
+                },
+                json!({
+                    "feed": f.symbol,
+                    "account": p.price_update.to_string(),
+                    "owner_is_receiver": owner_ok,
+                    "verification": "full",
+                    "price": r.price.to_string(),
+                    "conf": r.conf.to_string(),
+                    "expo": r.expo,
+                    "publish_time": r.publish_time,
+                    "prev_publish_time": r.prev_publish_time,
+                    "rent_lamports": a.lamports,
+                    "encoded_vaa": p.encoded_vaa.to_string(),
+                    "signatures": p.signatures,
+                }),
+            );
+        }
+        Cmd::Feeds { action: Some(FeedsAction::Close { account }) } => {
+            let kp = c.signer()?;
+            let key = parse_pubkey(&account).map_err(|e| anyhow!(e))?;
+            let a = c.rpc.account(&key).await?.ok_or_else(|| anyhow!("no account at {key}"))?;
+            if a.owner != predicant_sdk::PYTH_RECEIVER {
+                bail!("{key} isn't a Pyth price update account");
+            }
+            let before = c.rpc.balance(&kp.pubkey()).await?;
+            let s = c.send(vec![predicant_sdk::pyth_post::reclaim_rent(&kp.pubkey(), &key)], &kp, &[]).await?;
+            let after = c.rpc.balance(&kp.pubkey()).await?;
+            let gone = c.rpc.account(&key).await?.is_none();
+            c.out(
+                || format!("Closed {key}: {:.6} SOL back (after the fee).\n{}", (after as f64 - before as f64) / 1e9, sent_line(&s)),
+                json!({"account": key.to_string(), "closed": gone, "rent_lamports": a.lamports, "balance_change_lamports": after as i64 - before as i64, "tx": sent_json(&s)}),
+            );
+        }
+        Cmd::Feeds { action: None } => {
             let mut rows = vec![];
             for f in feeds::FEEDS {
                 if let Some(a) = c.rpc.account(&f.account()).await? {
@@ -1764,6 +2029,8 @@ async fn main() -> Result<()> {
                 noted_budget: Default::default(),
                 sent: Default::default(),
                 web_deadline: Duration::from_secs(web_deadline_secs.max(1)),
+                hermes: Default::default(),
+                pyth_open: Default::default(),
             };
             predicant_sdk::health::spawn_writer("keeper", Some(kp.pubkey().to_string()));
             // First status check after 800 ms, then every 400 (not every 40), and a
@@ -2400,7 +2667,18 @@ struct KeeperState {
     sent: std::sync::atomic::AtomicUsize,
     /// How long one market's witnesses may take in a pass (`bots::WEB_DEADLINE`).
     web_deadline: Duration,
+    /// Price updates from Hermes by (feed, moment): the update (the past doesn't
+    /// change), or when to ask again after a failure.
+    hermes: std::sync::Mutex<HashMap<([u8; 32], i64), HermesMemo>>,
+    /// Accounts a posting from history left open (closed on the next try).
+    pyth_open: predicant_sdk::pyth_post::OpenAccounts,
 }
+
+/// A Hermes answer the keeper keeps: the update, or when to ask again.
+type HermesMemo = std::result::Result<predicant_sdk::pyth_post::AccumulatorUpdate, i64>;
+
+/// How long the keeper waits before asking Hermes again after a failure.
+const HERMES_RETRY_SECS: i64 = 300;
 
 /// How the keeper weighs one market's work: whether it sponsors the market,
 /// and what its rewards are worth in SOL.
@@ -2431,6 +2709,12 @@ impl Terms {
 /// creates `creates` (address, size, someone else's) if they're missing.
 /// Takes its cost out of the budget when the answer is yes.
 async fn may_send(c: &Ctx, st: &KeeperState, t: Terms, reward: u64, creates: &[(Pubkey, usize, bool)], now: i64) -> bots::Verdict {
+    may_send_paying(c, st, t, reward, creates, bots::SIGNATURE_FEE, now).await
+}
+
+/// `may_send` for work that costs `fee` lamports in fees (several signatures,
+/// or several transactions).
+async fn may_send_paying(c: &Ctx, st: &KeeperState, t: Terms, reward: u64, creates: &[(Pubkey, usize, bool)], fee: u64, now: i64) -> bots::Verdict {
     let keys: Vec<Pubkey> = creates.iter().map(|x| x.0).collect();
     // If they can't be read, count them as missing (the dearer case).
     let found = if keys.is_empty() { vec![] } else { c.rpc.multiple_accounts(&keys).await.unwrap_or_else(|_| keys.iter().map(|_| None).collect()) };
@@ -2444,7 +2728,7 @@ async fn may_send(c: &Ctx, st: &KeeperState, t: Terms, reward: u64, creates: &[(
             }
         }
     }
-    let crank = bots::Crank { reward: t.lamports(reward), fee: bots::SIGNATURE_FEE, own_rent, others_rent };
+    let crank = bots::Crank { reward: t.lamports(reward), fee, own_rent, others_rent };
     let v = bots::judge(&crank, t.sponsored, &mut locked(&st.budget), now);
     if v == bots::Verdict::OverBudget && !st.noted_budget.swap(true, std::sync::atomic::Ordering::Relaxed) {
         eprintln!("keeper: SOL budget used up; paid work waits for the next pass");
@@ -2722,6 +3006,113 @@ async fn keeper_chain(
             Err(e) => eprintln!("{}  {} failed: {e:#}", &key.to_string()[..8], a.what),
         }
     }
+    if matches!(m.rule, Rule::PythPrice { .. }) && m.status != status::SETTLED && now >= m.close_ts {
+        keeper_history(c, kp, st, key, m, slot, now, terms, known).await;
+    }
+}
+
+/// Price readings the live feed account can no longer supply (the keeper was
+/// late, or down, past the reading window) or can't replace, posted from the
+/// feed's history: Hermes's first update at or after each reading's time,
+/// posted as a fully verified update in the same transaction as the market's
+/// `observe_pyth`, and closed again so its rent comes back. Same rules as other
+/// work: it must pay for itself (the keeper bounty) or be in a sponsored market,
+/// and it comes out of the budget.
+#[allow(clippy::too_many_arguments)]
+async fn keeper_history(
+    c: &Ctx,
+    kp: &Keypair,
+    st: &KeeperState,
+    key: &Pubkey,
+    m: &Market,
+    slot: u64,
+    now: i64,
+    terms: Terms,
+    known: &HashMap<Pubkey, predicant_sdk::rpc::AccountData>,
+) {
+    let Rule::PythPrice { feed_id, .. } = &m.rule else { return };
+    let tag = &key.to_string()[..8];
+    let readings_key = pda::price_readings(key);
+    let rd = known.get(&readings_key).and_then(|a| predicant_sdk::decode_price_readings(&a.data));
+    let live = client::pyth_account_for(&m.rule)
+        .and_then(|a| known.get(&a))
+        .and_then(|a| predicant::pyth::parse_price_update(&a.data).ok())
+        .map(|r| (r.publish_time, r.prev_publish_time));
+    let need = predicant_sdk::readings::from_history(m, rd.as_ref(), live, now, slot, Some(&kp.pubkey()));
+    if need.is_empty() {
+        return;
+    }
+    // Accounts an earlier posting left open (an error or a timeout mid-way).
+    if !st.pyth_open.list().is_empty() {
+        if let Err(e) = st.pyth_open.close_all(&c.rpc, kp).await {
+            eprintln!("{tag}  closing accounts left by an earlier posting failed: {e}");
+        }
+    }
+    for (i, at) in need {
+        let cached = locked(&st.hermes).get(&(*feed_id, at)).cloned();
+        let update = match cached {
+            Some(Ok(u)) => u,
+            Some(Err(retry_at)) if now < retry_at => continue,
+            _ => match hermes_fetch(c, feed_id, at).await {
+                Ok(u) => {
+                    locked(&st.hermes).insert((*feed_id, at), Ok(u.clone()));
+                    u
+                }
+                Err(e) => {
+                    eprintln!("{tag}  reading {i} needs the feed's update at {at} from Hermes: {e:#}");
+                    locked(&st.hermes).insert((*feed_id, at), Err(now + HERMES_RETRY_SECS));
+                    continue;
+                }
+            },
+        };
+        let (slots, msg) = match history_slots(m, rd.as_ref(), now, slot, &update) {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("{tag}  Hermes's update at {at}: {e:#}");
+                continue;
+            }
+        };
+        if slots.is_empty() {
+            // Published after the window (the feed was down), or no earlier than the posted reading.
+            tracing::debug!(market = %key, at, publish_time = msg.publish_time, "history can't fill a reading");
+            continue;
+        }
+        let me = kp.pubkey();
+        let observe = |pu: &Pubkey| slots.iter().map(|&j| ix::observe_pyth(key, &me, pu, j)).collect::<Vec<_>>();
+        let receiver_fee = predicant_sdk::pyth_post::update_fee(&c.rpc).await.unwrap_or(0);
+        let Some(fee) = predicant_sdk::pyth_post::posting_fee(&me, &update, feed_id, &observe, false, receiver_fee) else {
+            eprintln!("{tag}  Hermes's update at {at} doesn't fit in transactions");
+            continue;
+        };
+        let creates = [(readings_key, 8 + <predicant_sdk::PriceReadings as anchor_lang::Space>::INIT_SPACE, false)];
+        let v = may_send_paying(c, st, terms, client::bounty(m), &creates, fee, now).await;
+        if v != bots::Verdict::Send {
+            tracing::debug!(market = %key, reading = i, verdict = ?v, "history posting skipped");
+            continue;
+        }
+        let what = format!("post the Pyth update published at {} (from Hermes) as reading {:?}", msg.publish_time, slots);
+        match predicant_sdk::pyth_post::post(&c.rpc, kp, &update, feed_id, &observe, false, &st.pyth_open).await {
+            Ok(p) => {
+                st.sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if c.json {
+                    println!("{}", json!({"market": key.to_string(), "action": what, "signatures": p.signatures, "price_update": p.price_update.to_string()}));
+                } else {
+                    println!("{tag}  {what}");
+                }
+                // One posting (three or four transactions) a pass keeps the market
+                // inside its deadline; the next pass, seconds later, does the rest.
+                break;
+            }
+            Err(e) => {
+                eprintln!("{tag}  {what} failed: {e}");
+                // Don't pay for the same failing posting every pass.
+                locked(&st.hermes).insert((*feed_id, at), Err(now + HERMES_RETRY_SECS));
+            }
+        }
+    }
+    // Moments no unsettled market can use any more.
+    let horizon = now - predicant::instructions::resolve::INVALID_GRACE_SECS - 3_600;
+    locked(&st.hermes).retain(|(_, at), _| *at >= horizon);
 }
 
 /// Standard normal CDF.

@@ -27,7 +27,7 @@ EOF
 docker build -q -t "$tag" "$ctx" >/dev/null
 docker run -d --name "$tag" \
   -e PREDICANT_WITNESS_KEYS=WITNESS-SECRET -e SWARM_SEED=SWARM-SECRET -e KEEPER_KEYPAIR=KEEPER-SECRET \
-  -e MM_KEYPAIR=MM-SECRET -e FAUCET_KEYPAIR=FAUCET-SECRET -e PREDICANT_BADGE_ATTESTER_KEYPAIR=ATTESTER-SECRET -e ANTHROPIC_API_KEY=GATEWAY-SECRET \
+  -e MM_KEYPAIR=MM-SECRET -e FAUCET_KEYPAIR=FAUCET-SECRET -e PREDICANT_BADGE_ATTESTER_KEYPAIR=ATTESTER-SECRET -e ANTHROPIC_API_KEY=GATEWAY-SECRET -e PYTH_API_KEY=PYTH-SECRET \
   -e MONGODB_URI=MONGO-SECRET -e PREDICANT_RPC=http://rpc.example -e WARP_ENABLE=1 \
   -e PREDICANT_KEEPER_SPONSORS=Sponsor1 -e PREDICANT_MM_CREATORS=Creator1 "$tag" >/dev/null
 sleep 3
@@ -54,7 +54,7 @@ expect() { # expect <user> <exact secrets>
 }
 expect gateway "GATEWAY-SECRET MONGO-SECRET"
 expect witness "WITNESS-SECRET"
-expect keeper ""
+expect keeper "PYTH-SECRET"
 expect mm ""
 expect swarm "SWARM-SECRET"
 
@@ -63,8 +63,9 @@ for spy in keeper swarm; do
   leaked=$(docker exec -u "$spy" "$tag" env -i sh -c '
     for d in /proc/[0-9]*; do cat "$d/environ" 2>/dev/null; done | tr "\0" "\n" | grep -o "[A-Z]*-SECRET" | sort -u | tr "\n" " "
     for f in /tmp/tmp.*/*.json; do cat "$f" 2>/dev/null; done' || true)
-  # What it may read is its own: the swarm's seed (its environment), the keeper's key file.
-  mine=$( [ "$spy" = swarm ] && echo "SWARM-SECRET " || echo "KEEPER-SECRET " )
+  # What it may read is its own: the swarm's seed (its environment), the keeper's Hermes key
+  # (its environment) and key file.
+  mine=$( [ "$spy" = swarm ] && echo "SWARM-SECRET " || echo "PYTH-SECRET KEEPER-SECRET " )
   if [ "$leaked" = "$mine" ] || [ "$leaked" = "$(echo "$mine" | sed 's/ $//')" ]; then echo "ok   $spy can read no other part's secrets"; else echo "FAIL $spy can read: $leaked"; fail=1; fi
 done
 
