@@ -421,6 +421,8 @@ export interface OpsEvent {
   level: "info" | "warn" | "error";
   msg: string;
   market: string | null;
+  /** The market's title, from gateways that send it. */
+  market_title: string | null;
   source: string;
 }
 
@@ -434,6 +436,7 @@ export function normalizeEvents(raw: unknown): OpsEvent[] {
       level: e.level === "error" ? ("error" as const) : e.level === "warn" ? ("warn" as const) : ("info" as const),
       msg: str(e.msg),
       market: strOr(e.market),
+      market_title: strOr(e.market_title),
       source: str(e.source),
     }));
 }
@@ -533,6 +536,7 @@ export function tabOf(i: Pick<Issue, "kind" | "area">): Tab {
   if (k.startsWith("wallet_")) return "wallets";
   if (k.startsWith("feed_") || k === "index_lag" || k === "logs_over_cap") return "chain";
   if (k === "client_errors") return "events";
+  if (k.startsWith("witness_") || k.startsWith("source_")) return "witnesses";
   switch (i.area) {
     case "markets":
     case "batches":
@@ -548,6 +552,8 @@ export function tabOf(i: Pick<Issue, "kind" | "area">): Tab {
       return "chain";
     case "web":
       return "events";
+    case "witnesses":
+      return "witnesses";
     default:
       return "bots";
   }

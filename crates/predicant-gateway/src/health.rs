@@ -294,6 +294,22 @@ pub async fn compute(st: &Shared) -> Value {
         }
     }
 
+    // The witness serves requests rather than running passes: a problem when it
+    // stops reporting (web markets can't get evidence), or when a source it reads
+    // hasn't answered once in a while (direct fetches that its fallback rescues,
+    // like a site refusing this server's address, are normal and not counted).
+    if let Some(w) = all.iter().find(|r| r.name == "witness") {
+        if now - w.updated_ts > REPORT_STALE_SECS {
+            issues.push(Issue::new("critical", "witnesses", "witness_stale", "witness", format!("The witness stopped reporting {} ago; web markets can't get evidence while it's down.", ago(now - w.updated_ts))));
+        } else {
+            for (host, s) in w.ops.as_ref().and_then(|o| o.get("sources")).and_then(|s| s.as_object()).into_iter().flatten() {
+                if let Some(text) = source_failing(host, s, now) {
+                    issues.push(Issue::new("warning", "witnesses", "source_failing", "", text));
+                }
+            }
+        }
+    }
+
     // ---- Chain, markets and wallets
     let c = st.cache.read().await;
     let lag_slots = c.slot.saturating_sub(c.indexed_slot);
@@ -472,6 +488,26 @@ pub async fn compute(st: &Shared) -> Value {
     })
 }
 
+/// How long a source may go without one successful fetch, while it's being asked, before it's an issue.
+const SOURCE_SILENT_SECS: i64 = 900;
+
+/// A source host the witness keeps asking that hasn't answered once in
+/// `SOURCE_SILENT_SECS` (its `ops.sources` entry), as an issue's text.
+fn source_failing(host: &str, s: &Value, now: i64) -> Option<String> {
+    let asked = s["requests_hour"].as_u64().unwrap_or(0);
+    let last_ok = s["last_ok_ts"].as_i64();
+    let silent = match last_ok {
+        Some(t) => now - t,
+        None => i64::MAX,
+    };
+    if asked == 0 || silent <= SOURCE_SILENT_SECS {
+        return None;
+    }
+    let since = if last_ok.is_some() { format!("in {}", ago(silent)) } else { "since the witness started".into() };
+    let why = s["last_error"].as_str().map(|e| format!(" Last error: {e}.")).unwrap_or_default();
+    Some(format!("{host} hasn't answered the witness successfully {since} ({asked} requests in the last hour). Markets reading it can't get evidence.{why}"))
+}
+
 fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
@@ -621,5 +657,19 @@ mod tests {
         let Ok(Json(v)) = detail(State(st)).await else { panic!("detail failed") };
         assert!(v["markets"]["missing_readings"].as_array().unwrap().is_empty());
         assert!(!v["issues"].as_array().unwrap().iter().any(|i| i["area"] == "markets"));
+    }
+
+    #[test]
+    fn a_source_is_failing_only_when_nothing_has_worked_for_a_while() {
+        let now = 1_800_000_000;
+        // ESPN refusing this server directly while the fallback answers: half "errors", all fine.
+        let espn = json!({"requests_hour": 928, "errors_hour": 464, "fallback": 464, "last_ok_ts": now - 5, "last_error": "HTTP 403"});
+        assert!(source_failing("site.api.espn.com", &espn, now).is_none());
+        let down = json!({"requests_hour": 40, "errors_hour": 40, "last_ok_ts": now - 1_200, "last_error": "timed out"});
+        let t = source_failing("api.weather.gov", &down, now).unwrap();
+        assert!(t.contains("api.weather.gov") && t.contains("20 min") && t.contains("timed out"), "{t}");
+        // Not asked lately, or never answered since start.
+        assert!(source_failing("x.io", &json!({"requests_hour": 0, "last_ok_ts": now - 9_000}), now).is_none());
+        assert!(source_failing("y.io", &json!({"requests_hour": 3, "last_ok_ts": null}), now).unwrap().contains("since the witness started"));
     }
 }

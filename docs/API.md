@@ -375,7 +375,10 @@ Besides `issues`, `rpc`, `processes`, `chain`, `markets` and `wallets`:
   `money_vault_covers`, `money_vault_books`, `wallet_low`, `wallet_runway`,
   `feed_down`, `feed_missed`, `rpc_limited`, `rpc_fallback`, `rpc_plan`,
   `process_missing`, `process_stale`, `process_stuck`, `index_lag`,
-  `client_errors`, `logs_over_cap`); `id` stays the same while the problem
+  `client_errors`, `logs_over_cap`, `witness_stale` (the witness stopped
+  reporting), `source_failing` (a source the witness keeps asking hasn't answered
+  once in 15 minutes; direct fetches its fallback rescues don't count)); `id`
+  stays the same while the problem
   lasts (the event log records when it opens, escalates and closes).
 - `deadlines`: the watchdog's findings by rule, from the indexer's memory:
   `{ checked_ts, price_readings[], web_evidence[], batches_overdue[],
@@ -442,7 +445,7 @@ Besides `issues`, `rpc`, `processes`, `chain`, `markets` and `wallets`:
 | Method | Path | Returns |
 |---|---|---|
 | GET | `/v1/health/history?range=24h\|7d\|30d` | `{ range, now, stored, snapshots[] }`, one per hour, oldest first: `{ hour, rpc: { calls, credits, by_process: { <name>: { calls, credits, by_method } } }, issues: { critical, warning, kinds }, wallets[] ({ label, address, lamports }), feed, processes, money, client_errors, logs, commit }`. `by_method` and `kinds` only for 24h. Snapshots are kept 90 days in MongoDB (`health_snapshots`), the last 30 in memory |
-| GET | `/v1/ops/events?kind=&level=&since=&market=&source=&limit=` | `{ now, full, source, events[] }` newest first (`limit` 1–500, default 100; `since` unix seconds, default a day ago, at most 30 days; `level=warn` includes errors). Each event `{ ts, kind, level (info, warn, error), msg, market, source }`; with the operator's token also `data` and `public`, and every event, not only public ones |
+| GET | `/v1/ops/events?kind=&level=&since=&market=&source=&limit=` | `{ now, full, source, events[] }` newest first (`limit` 1–500, default 100; `since` unix seconds, default a day ago, at most 30 days; `level=warn` includes errors). Each event `{ ts, kind, level (info, warn, error), msg, market, market_title, source }` (`market_title`: the market's title when it names one the gateway knows, else null); with the operator's token also `data` and `public`, and every event, not only public ones |
 | GET | `/v1/ops/logs?process=&level=&since=&until=&q=&limit=&format=text` | Operator's token only. `{ since, until, truncated, lines[] ({ ts, ts_ms, process, level, msg }) }`: the newest `limit` lines (1–5,000, default 500) that match, oldest first; `since` defaults to an hour ago; `q` is a case-insensitive substring; `level=warn` includes errors. `format=text` answers `text/plain`, one `ts process LEVEL msg` line each. 404 when `PREDICANT_OPS_TOKEN` isn't set, 401 without the token |
 | POST | `/v1/telemetry/client` | A browser's failed send or simulation (below). `202 { ok: true }` |
 
