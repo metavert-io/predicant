@@ -20,8 +20,10 @@ KEEPER_JSON="${KEEPER_KEYPAIR:-}"
 MM_JSON="${MM_KEYPAIR:-}"
 FAUCET_JSON="${FAUCET_KEYPAIR:-}"
 ATTESTER_JSON="${PREDICANT_BADGE_ATTESTER_KEYPAIR:-}"
+# Pyth's Hermes API key: only the keeper uses it (readings its live feed account moved past).
+PYTH_KEY="${PYTH_API_KEY:-}"
 unset PREDICANT_WITNESS_KEYS PREDICANT_WITNESS_KEY SWARM_SEED KEEPER_KEYPAIR MM_KEYPAIR FAUCET_KEYPAIR \
-  PREDICANT_BADGE_ATTESTER_KEYPAIR
+  PREDICANT_BADGE_ATTESTER_KEYPAIR PYTH_API_KEY
 
 # A private folder per user, readable by that user only.
 home_of() { # home_of <user>: a fresh private folder owned by <user>
@@ -139,11 +141,15 @@ if [ -n "$KEEPER_JSON" ]; then
   # (no RPC calls); it starts before the gateway and works on a timer until then.
   KEEPER_GW="${PREDICANT_BIND:-127.0.0.1:4881}"
   PREDICANT_GATEWAY="${PREDICANT_GATEWAY:-http://127.0.0.1:${KEEPER_GW##*:}}"
+  # PYTH_API_KEY (optional) lets it take readings from Pyth's Hermes when the live feed
+  # account has moved past them; PREDICANT_HERMES_URL (optional) points at another Hermes.
   ( PREDICANT_RPC="$(bot_rpc keeper)"
-    forever as keeper PREDICANT_RPC PREDICANT_RPC_FALLBACK PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_KEEPER_SPONSORS PREDICANT_HEALTH_DIR -- \
+    if [ -n "$PYTH_KEY" ]; then PYTH_API_KEY="$PYTH_KEY"; fi
+    forever as keeper PREDICANT_RPC PREDICANT_RPC_FALLBACK PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_KEEPER_SPONSORS PREDICANT_HEALTH_DIR PYTH_API_KEY PREDICANT_HERMES_URL -- \
       predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-3000}" ) &
 fi
 KEEPER_JSON=
+PYTH_KEY=
 
 # The gateway tells the witness each client's address. Behind Fly's proxy that is the
 # Fly-Client-IP header; set PREDICANT_CLIENT_IP_HEADER to another header, or to empty to
