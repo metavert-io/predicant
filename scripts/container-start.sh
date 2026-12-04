@@ -68,6 +68,31 @@ forever() { # restart a part if it exits
   while true; do ( "$@" ) || true; sleep 5; done
 }
 
+# Events: each part may append one JSON object per line to <name>.events.jsonl here; the
+# gateway ingests them into its event log (crates/predicant-gateway/src/opsevents.rs). Each
+# file belongs to its part and the gateway's group, so the gateway can empty it once read.
+events_file() { # events_file <name> <user>
+  f="$PREDICANT_HEALTH_DIR/$1.events.jsonl"
+  { touch "$f" && chown "$2:gateway" "$f" && chmod 660 "$f"; } 2>/dev/null || true
+}
+events_file keeper keeper
+events_file market-maker mm
+events_file witness witness
+events_file swarm swarm
+
+# Logs: every part's output goes through `predicant-gateway logpipe <name>`, which passes it on
+# to the container's output (Fly's log) as before and keeps a copy here, without wireproxy's
+# WireGuard chatter; the gateway stores it in MongoDB for 30 days (src/logs.rs). Only the
+# gateway's user can read the folder.
+PREDICANT_LOG_DIR="${PREDICANT_LOG_DIR:-/run/predicant-logs}"
+mkdir -p "$PREDICANT_LOG_DIR"
+chown gateway:gateway "$PREDICANT_LOG_DIR" 2>/dev/null || true
+chmod 700 "$PREDICANT_LOG_DIR"
+export PREDICANT_LOG_DIR
+logpipe() { # <part> 2>&1 | logpipe <name>
+  as gateway PREDICANT_LOG_DIR -- predicant-gateway logpipe "$1"
+}
+
 # The gateway answers the bots' RPC reads from its own memory on localhost and passes the
 # rest on to PREDICANT_RPC, counting each part's calls (crates/predicant-gateway/src/
 # local_rpc.rs). bot_rpc <name> prints a part's RPC address; with PREDICANT_LOCAL_RPC=off the
@@ -86,7 +111,7 @@ if [ -n "$MM_JSON" ] && [ "${RUN_MM:-1}" = "1" ]; then
   MM="$(write_key mm "$MD" mm "$MM_JSON")"
   ( PREDICANT_RPC="$(bot_rpc mm)"
     forever as mm PREDICANT_RPC PREDICANT_RPC_FALLBACK PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_MM_CREATORS PREDICANT_HEALTH_DIR -- \
-      predicant --keypair "$MM" mm --interval-ms "${MM_INTERVAL_MS:-30000}" ) &
+      predicant --keypair "$MM" mm --interval-ms "${MM_INTERVAL_MS:-30000}" ) 2>&1 | logpipe market-maker &
 fi
 MM_JSON=
 
@@ -110,7 +135,7 @@ if [ -n "$WK" ]; then
     # is blocked. Its keys live only in the witness user's folder.
     if ( WARP="$WD"; as witness WARP -- sh -c 'cd "$WARP" && wgcf register --accept-tos >/dev/null 2>&1 && wgcf generate >/dev/null 2>&1 \
           && printf "WGConfig = %s/wgcf-profile.conf\n\n[Socks5]\nBindAddress = 127.0.0.1:40000\n" "$WARP" > wireproxy.conf' ); then
-      forever as witness -- wireproxy -c "$WD/wireproxy.conf" &
+      forever as witness -- wireproxy -c "$WD/wireproxy.conf" 2>&1 | logpipe wireproxy &
       PREDICANT_WITNESS_FALLBACK_PROXY=socks5://127.0.0.1:40000
     else
       echo "WARP setup failed; witnesses fetch directly only" >&2
@@ -121,7 +146,7 @@ if [ -n "$WK" ]; then
   PREDICANT_WITNESS_BIND=127.0.0.1:8790
   PREDICANT_WITNESS_STATE_DIR="$WD"
   forever as witness PREDICANT_WITNESS_KEYS PREDICANT_WITNESS_BIND PREDICANT_WITNESS_STATE_DIR PREDICANT_WITNESS_NAME \
-    PREDICANT_WITNESS_FALLBACK_PROXY PREDICANT_HEALTH_DIR -- predicant-witness &
+    PREDICANT_WITNESS_FALLBACK_PROXY PREDICANT_HEALTH_DIR -- predicant-witness 2>&1 | logpipe witness &
   # The keeper asks these witnesses here directly. The witness counts that as this
   # machine's own traffic and keeps slots for it, so strangers filling the public share
   # can't hold up settlement. Only the keeper gets this.
@@ -146,7 +171,7 @@ if [ -n "$KEEPER_JSON" ]; then
   ( PREDICANT_RPC="$(bot_rpc keeper)"
     if [ -n "$PYTH_KEY" ]; then PYTH_API_KEY="$PYTH_KEY"; fi
     forever as keeper PREDICANT_RPC PREDICANT_RPC_FALLBACK PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_KEEPER_SPONSORS PREDICANT_HEALTH_DIR PYTH_API_KEY PREDICANT_HERMES_URL -- \
-      predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-3000}" ) &
+      predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-3000}" ) 2>&1 | logpipe keeper &
 fi
 KEEPER_JSON=
 PYTH_KEY=
@@ -178,7 +203,7 @@ if [ -n "$SW" ] && [ "${SWARM_ENABLE:-1}" != "0" ]; then
     # confirmations) stays on PREDICANT_RPC, which the swarm derives SWARM_WS_URL from.
     SWARM_RPC_URL="${SWARM_RPC_URL:-$(bot_rpc swarm)}"
     forever as swarm SWARM_SEED SWARM_GATEWAY_URL SWARM_STATE_FILE SWARM_RPC_URL SWARM_WS_URL SWARM_ENABLE PREDICANT_RPC PREDICANT_HEALTH_DIR -- \
-      node --no-deprecation /app/swarm.cjs run &
+      node --no-deprecation /app/swarm.cjs run 2>&1 | logpipe swarm &
     unset SWARM_SEED
   else
     echo "swarm: could not derive its addresses (check SWARM_SEED); not starting it" >&2
@@ -187,7 +212,7 @@ fi
 SW=
 
 # The gateway keeps the rest of the environment (its own settings and secrets), as its own
-# user. HOME points at its folder.
+# user. HOME points at its folder. It keeps its own log lines as it writes them.
 HOME="$GD"
 export HOME
 exec setpriv --reuid=gateway --regid=gateway --init-groups --no-new-privs --inh-caps=-all --bounding-set=-all predicant-gateway serve

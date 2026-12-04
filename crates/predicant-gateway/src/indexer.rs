@@ -72,6 +72,20 @@ pub async fn refresh(state: &Shared, registry: bool, touched: Option<&str>) -> a
     let watched = if registry { crate::health::watched_wallets(state) } else { vec![] };
     let wallets_at = keys.len();
     keys.extend(watched.iter().map(|(_, k, _)| *k));
+    // The money checks (money.rs) need each market's YES and NO supply. They ride
+    // along in registry passes, in the room the last 100-key chunk has left, so
+    // they never add a call: unsettled markets first, then settled ones in turn.
+    let mint_markets = if registry {
+        let rotation = state.cache.read().await.registry_gen as usize;
+        crate::money::mint_markets(&snap.markets, 1 + keys.len(), rotation)
+    } else {
+        vec![]
+    };
+    let mints_at = keys.len();
+    for (_, yes, no) in &mint_markets {
+        keys.push(*yes);
+        keys.push(*no);
+    }
     let mut all = vec![client::CLOCK_SYSVAR];
     all.extend_from_slice(&keys);
     let mut got = Vec::with_capacity(all.len());
@@ -79,6 +93,14 @@ pub async fn refresh(state: &Shared, registry: bool, touched: Option<&str>) -> a
         got.extend(state.rpc.multiple_accounts(chunk).await?);
     }
     let clock = got.remove(0).filter(|a| a.data.len() >= 40).ok_or_else(|| anyhow::anyhow!("no clock"))?;
+    let supplies: Vec<(Pubkey, Option<u64>, Option<u64>)> = mint_markets
+        .iter()
+        .enumerate()
+        .map(|(i, (k, _, _))| {
+            let supply = |j: usize| got.get(mints_at + j).and_then(|a| a.as_ref()).and_then(|a| crate::money::mint_supply(&a.data));
+            (*k, supply(2 * i), supply(2 * i + 1))
+        })
+        .collect();
     let slot = u64::from_le_bytes(clock.data[0..8].try_into().unwrap());
     let ts = i64::from_le_bytes(clock.data[32..40].try_into().unwrap());
     let mut vaults = HashMap::new();
@@ -95,8 +117,10 @@ pub async fn refresh(state: &Shared, registry: bool, touched: Option<&str>) -> a
         .and_then(|a| client::sol_price_from(&a.data));
     registry_from(state, &snap, sol_price).await;
     {
-        // Raw copies for the localhost RPC endpoint (bots on this machine).
-        let mut other: HashMap<Pubkey, predicant_sdk::rpc::AccountData> = keys.iter().zip(got.iter()).filter_map(|(k, a)| a.clone().map(|a| (*k, a))).collect();
+        // Raw copies for the localhost RPC endpoint (bots on this machine); the
+        // mints only ride along for the money checks and aren't kept fresh.
+        let mut other: HashMap<Pubkey, predicant_sdk::rpc::AccountData> =
+            keys.iter().zip(got.iter()).take(mints_at).filter_map(|(k, a)| a.clone().map(|a| (*k, a))).collect();
         other.extend(kept_accounts);
         other.insert(client::CLOCK_SYSVAR, clock);
         let mut c = state.cache.write().await;
@@ -129,6 +153,17 @@ pub async fn refresh(state: &Shared, registry: bool, touched: Option<&str>) -> a
         c.markets = markets.into_iter().collect();
         c.batches = batches;
         c.vaults = vaults;
+        if registry {
+            // Every vault is read in a registry pass, with the supplies: the money
+            // checks compare the two only when they come from the same read.
+            c.registry_gen += 1;
+            let gen = c.registry_gen;
+            for (k, yes, no) in supplies {
+                if let (Some(yes), Some(no)) = (yes, no) {
+                    c.supplies.insert(k, crate::state::Supplies { yes, no, gen });
+                }
+            }
+        }
         let keys: Vec<Pubkey> = c.markets.keys().copied().collect();
         for k in keys {
             let m = &c.markets[&k];
@@ -185,6 +220,12 @@ const RESCAN_SLOTS: u64 = 750;
 
 /// Ingest program transactions newer than the last one seen (or all of them when `full`).
 pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<usize> {
+    ingest_counted(state, full).await.map(|(n, _)| n)
+}
+
+/// Like `ingest_transactions`, also counting the transactions read that the
+/// live feed never delivered: (events, such transactions).
+pub async fn ingest_counted(state: &Shared, full: bool) -> anyhow::Result<(usize, u64)> {
     let (until, seen) = if full {
         (None, HashMap::new())
     } else {
@@ -216,9 +257,10 @@ pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<u
         }
     }
     if sigs.is_empty() {
-        return Ok(0);
+        return Ok((0, 0));
     }
     sigs.reverse();
+    let unseen = sigs.iter().filter(|s| state.feed.seen(&s.signature).is_none()).count() as u64;
     let mut n = 0;
     // Record only transactions actually read, so one the RPC node can't serve
     // yet is retried on the next pass instead of skipped.
@@ -251,7 +293,7 @@ pub async fn ingest_transactions(state: &Shared, full: bool) -> anyhow::Result<u
         c.recent_signatures.retain(|_, s| *s + RESCAN_SLOTS >= newest);
     }
     c.indexed_slot = c.slot;
-    Ok(n)
+    Ok((n, unseen))
 }
 
 /// MongoDB to mirror into: none while restoring from it (it already holds what the replay derives).
@@ -596,9 +638,19 @@ fn touched_text(items: &[crate::feed::LogsItem]) -> String {
     items.iter().filter(|it| it.err.is_none()).flat_map(|it| events::from_logs(&it.logs)).map(|e| format!("{e:?}")).collect::<Vec<_>>().join("\n")
 }
 
-async fn check_history(state: &Shared) {
-    if let Err(e) = ingest_transactions(state, false).await {
-        tracing::warn!("transaction ingest failed: {e:#}");
+/// `live`: the feed was up all along, so anything found here is something it missed.
+async fn check_history(state: &Shared, live: bool) {
+    match ingest_counted(state, false).await {
+        Ok((_, missed)) if live => {
+            state.feed.record_history_check(missed);
+            if missed > 0 {
+                tracing::warn!("the history check found {missed} transaction(s) the feed missed");
+                let text = format!("The minute-by-minute history check found {missed} transaction{} the live feed missed.", if missed == 1 { "" } else { "s" });
+                crate::opsevents::record(state, crate::opsevents::Event::gateway("history_catch", "warn", &text, Some(json!({"missed": missed}))));
+            }
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!("transaction ingest failed: {e:#}"),
     }
 }
 
@@ -620,7 +672,7 @@ pub async fn run(state: Shared) {
             }
             pass(&state, registry, tick % 500 == 0, None).await;
             if tick % 2 == 0 {
-                check_history(&state).await;
+                check_history(&state, false).await;
             }
             tick += 1;
             last_read = Instant::now();
@@ -666,7 +718,7 @@ pub async fn run(state: Shared) {
         }
         // Back from a gap (or every minute): read what the feed may have missed.
         if just_live || last_history.elapsed() >= HISTORY_CHECK {
-            check_history(&state).await;
+            check_history(&state, !just_live).await;
             last_history = Instant::now();
         }
         let next = BASELINE.saturating_sub(last_read.elapsed()).min(HISTORY_CHECK.saturating_sub(last_history.elapsed()));

@@ -37,6 +37,7 @@ hmac = "0.12"
 sha2 = "0.10"
 getrandom = "0.2"
 bs58 = "0.5"
+flate2 = "1"
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 
 [dev-dependencies]

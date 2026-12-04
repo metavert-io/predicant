@@ -36,6 +36,14 @@ pub struct Wallet {
 }
 
 const SOL: u64 = 1_000_000_000;
+/// A wallet with fewer days of SOL than this at its last day's rate is a warning...
+const RUNWAY_WARN_DAYS: f64 = 3.0;
+/// ...and with fewer than this, critical.
+const RUNWAY_CRITICAL_DAYS: f64 = 1.0;
+/// The feed down this long is a warning.
+const FEED_DOWN_SECS: u64 = 300;
+/// Browser error reports in an hour that make a warning.
+const CLIENT_ERRORS_WARN: u64 = 10;
 /// Reports older than this mean the process stopped (they're written every minute).
 const REPORT_STALE_SECS: i64 = 180;
 
@@ -80,7 +88,49 @@ struct Issue {
     /// "critical" (something is failing now) or "warning".
     level: &'static str,
     area: &'static str,
+    /// What kind of problem (snake_case), for grouping and the event log.
+    kind: &'static str,
     text: String,
+    /// The market it concerns, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    market: Option<String>,
+    /// Stable while the problem lasts (kind plus market, process or wallet):
+    /// the event log notes when it opens and closes.
+    id: String,
+}
+
+impl Issue {
+    fn new(level: &'static str, area: &'static str, kind: &'static str, about: &str, text: String) -> Issue {
+        Issue { level, area, kind, text, market: None, id: if about.is_empty() { kind.to_string() } else { format!("{kind}:{about}") } }
+    }
+
+    fn for_market(level: &'static str, area: &'static str, kind: &'static str, market: &str, text: String) -> Issue {
+        Issue { market: Some(market.to_string()), ..Issue::new(level, area, kind, market, text) }
+    }
+}
+
+/// Each process's `ops` object from its report file, verbatim (the bots'
+/// per-action counts, refusals, failures; their shape is theirs). Missing is
+/// normal; one over 32 KB is left out.
+fn ops_objects() -> std::collections::HashMap<String, Value> {
+    let Some(dir) = health_dir() else { return Default::default() };
+    let Ok(rd) = std::fs::read_dir(&dir) else { return Default::default() };
+    let mut out = std::collections::HashMap::new();
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".json") || name.starts_with('.') {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(e.path()) else { continue };
+        if bytes.len() > 4 << 20 {
+            continue;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else { continue };
+        let (Some(n), Some(ops)) = (v["name"].as_str(), v.get("ops")) else { continue };
+        let ops = if ops.to_string().len() <= 32 * 1024 { ops.clone() } else { json!({"omitted": "larger than 32 KB"}) };
+        out.insert(n.to_string(), ops);
+    }
+    out
 }
 
 fn ago(secs: i64) -> String {
@@ -102,6 +152,11 @@ fn window(rpc: &[Minute], since: i64) -> Value {
 }
 
 pub async fn detail(State(st): State<Shared>) -> R {
+    Ok(Json(compute(&st).await))
+}
+
+/// The answer of `/v1/health/detail` (also worked out every minute by the monitor).
+pub async fn compute(st: &Shared) -> Value {
     let now = health::unix_now();
     let me = health::report("gateway", None);
     let mut parts = reports();
@@ -146,14 +201,16 @@ pub async fn detail(State(st): State<Shared>) -> R {
     let plan_credits: Option<u64> = std::env::var("PREDICANT_RPC_PLAN_CREDITS").ok().and_then(|v| v.parse().ok());
     let plan_name = std::env::var("PREDICANT_RPC_PLAN_NAME").ok().filter(|v| !v.is_empty());
     if limited_10m > 0 {
-        issues.push(Issue {
-            level: "critical",
-            area: "rpc",
-            text: format!(
+        issues.push(Issue::new(
+            "critical",
+            "rpc",
+            "rpc_limited",
+            "",
+            format!(
                 "The RPC provider refused {limited_10m} call{} in the last 10 minutes (a rate limit or a used-up plan). Keepers can't settle markets while this lasts.",
                 if limited_10m == 1 { "" } else { "s" }
             ),
-        });
+        ));
     }
     let fallback_10m: u64 = merged
         .iter()
@@ -163,38 +220,38 @@ pub async fn detail(State(st): State<Shared>) -> R {
         .map(|(_, n)| n)
         .sum();
     if fallback_10m > 0 {
-        issues.push(Issue {
-            level: "warning",
-            area: "rpc",
-            text: format!(
+        issues.push(Issue::new(
+            "warning",
+            "rpc",
+            "rpc_fallback",
+            "",
+            format!(
                 "The main RPC endpoint failed, so {fallback_10m} call{} in the last 10 minutes went to the fallback endpoint.",
                 if fallback_10m == 1 { "" } else { "s" }
             ),
-        });
+        ));
     }
     if let Some(plan) = plan_credits.filter(|p| *p > 0) {
         let share = projected_month / plan as f64;
-        if share > 1.0 {
-            issues.push(Issue {
-                level: "critical",
-                area: "rpc",
-                text: format!("At the current rate this deployment would use {:.0}% of the RPC plan's monthly credits.", share * 100.0),
-            });
-        } else if share > 0.7 {
-            issues.push(Issue {
-                level: "warning",
-                area: "rpc",
-                text: format!("At the current rate this deployment would use {:.0}% of the RPC plan's monthly credits.", share * 100.0),
-            });
+        if share > 0.7 {
+            issues.push(Issue::new(
+                if share > 1.0 { "critical" } else { "warning" },
+                "rpc",
+                "rpc_plan",
+                "",
+                format!("At the current rate this deployment would use {:.0}% of the RPC plan's monthly credits.", share * 100.0),
+            ));
         }
     }
 
     // ---- Processes
+    let ops = ops_objects();
     let processes: Vec<Value> = all
         .iter()
         .map(|r| {
             let reporting = r.name == "gateway" || now - r.updated_ts <= REPORT_STALE_SECS;
             json!({
+                "ops": ops.get(&r.name),
                 "name": r.name,
                 "pubkey": r.pubkey,
                 "started_ts": r.started_ts,
@@ -216,22 +273,18 @@ pub async fn detail(State(st): State<Shared>) -> R {
     for (name, what, max_secs, level) in limits {
         let Some(r) = all.iter().find(|r| r.name == name) else {
             if has_dir && name == "keeper" {
-                issues.push(Issue { level: "warning", area: "processes", text: "The keeper isn't reporting its health.".into() });
+                issues.push(Issue::new("warning", "processes", "process_missing", name, "The keeper isn't reporting its health.".into()));
             }
             continue;
         };
         if r.name != "gateway" && now - r.updated_ts > REPORT_STALE_SECS {
-            issues.push(Issue { level, area: "processes", text: format!("{} stopped reporting {} ago.", capital(what), ago(now - r.updated_ts)) });
+            issues.push(Issue::new(level, "processes", "process_stale", name, format!("{} stopped reporting {} ago.", capital(what), ago(now - r.updated_ts))));
             continue;
         }
         let since_ok = now - r.last_ok_ts.unwrap_or(r.started_ts);
         if since_ok > max_secs && now - r.started_ts > max_secs {
             let why = r.last_error.as_deref().map(|e| format!(" Last error: {e}")).unwrap_or_default();
-            issues.push(Issue {
-                level,
-                area: "processes",
-                text: format!("{} hasn't finished a pass in {}.{why}", capital(what), ago(since_ok)),
-            });
+            issues.push(Issue::new(level, "processes", "process_stuck", name, format!("{} hasn't finished a pass in {}.{why}", capital(what), ago(since_ok))));
         }
     }
 
@@ -239,11 +292,13 @@ pub async fn detail(State(st): State<Shared>) -> R {
     let c = st.cache.read().await;
     let lag_slots = c.slot.saturating_sub(c.indexed_slot);
     if c.slot > 0 && lag_slots > 300 {
-        issues.push(Issue {
-            level: "warning",
-            area: "chain",
-            text: format!("Trade history is {lag_slots} slots (about {}) behind the chain.", ago((lag_slots as f64 * 0.4) as i64)),
-        });
+        issues.push(Issue::new(
+            "warning",
+            "chain",
+            "index_lag",
+            "",
+            format!("Trade history is {lag_slots} slots (about {}) behind the chain.", ago((lag_slots as f64 * 0.4) as i64)),
+        ));
     }
     let chain_now = if c.chain_ts > 0 { c.chain_ts } else { now };
     let mut overdue = vec![];
@@ -272,79 +327,116 @@ pub async fn detail(State(st): State<Shared>) -> R {
         }));
     }
     overdue.sort_by_key(|v| std::cmp::Reverse(v["late_secs"].as_i64().unwrap_or(0)));
-    for o in &overdue {
-        let title = o["title"].as_str().unwrap_or_default();
-        let late = ago(o["late_secs"].as_i64().unwrap_or(0));
-        if o["invalid_possible"].as_bool() == Some(true) {
-            issues.push(Issue {
-                level: "critical",
-                area: "markets",
-                text: format!("\u{201c}{title}\u{201d} closed {late} ago without its readings; anyone can now settle it INVALID."),
-            });
-        } else {
-            issues.push(Issue { level: "warning", area: "markets", text: format!("\u{201c}{title}\u{201d} closed {late} ago and hasn't settled.") });
-        }
+    // The deadline watchdog: everything late, from memory.
+    let findings = crate::watchdog::check(&c, now);
+    for f in &findings {
+        let area = if matches!(f.kind, "batch_overdue" | "orders_undelivered") { "batches" } else { "markets" };
+        issues.push(Issue::for_market(f.level, area, f.kind, &f.market, f.text.clone()));
     }
-    // Price markets still missing readings a minute after their time: the live
-    // feed account has moved on (or soon will), so only the feed's history can
-    // supply them, and the market settles INVALID if none arrives in the grace
-    // period. Shown as soon as it happens, not when the market is overdue.
-    let mut missing = vec![];
-    for (k, m) in &c.markets {
-        if !m.opened || m.status == status::SETTLED || !matches!(m.rule, Rule::PythPrice { .. }) || chain_now < m.close_ts {
-            continue;
-        }
-        let rd = c.program_accounts.get(&predicant_sdk::pda::price_readings(k)).and_then(|a| predicant_sdk::decode_price_readings(&a.data));
-        let late = predicant_sdk::readings::late_readings(m, rd.as_ref(), chain_now);
-        if late.is_empty() {
-            continue;
-        }
-        let invalid_from = predicant_sdk::readings::invalid_from(m).unwrap_or(0);
-        let title = c.market_view(k, m, c.slot)["title"].as_str().unwrap_or_default().to_string();
-        missing.push(json!({
-            "address": k.to_string(),
-            "title": title,
-            "close_ts": m.close_ts,
-            "missing": late,
-            "invalid_from": invalid_from,
-        }));
-        // Once INVALID is possible the overdue issue above says so.
-        if chain_now < invalid_from {
-            let names: Vec<&str> = late.iter().map(|i| ["close", "+30 s", "+60 s"][*i as usize]).collect();
-            issues.push(Issue {
-                level: "warning",
-                area: "markets",
-                text: format!(
-                    "\u{201c}{title}\u{201d} is missing {} of its 3 price readings ({}), {} after close. The keeper can still post them from the feed's history (Hermes) for {}; after that anyone can settle it INVALID.",
-                    late.len(),
-                    names.join(", "),
-                    ago(chain_now - m.close_ts),
-                    ago(invalid_from - chain_now)
-                ),
-            });
-        }
-    }
-    missing.sort_by_key(|v| v["close_ts"].as_i64().unwrap_or(0));
+    let deadlines = crate::watchdog::section(&findings, now);
+    // Price markets missing readings, in the shape the keeper-hermes change (PR #53) gives them.
+    let mut missing_readings: Vec<Value> = findings
+        .iter()
+        .filter(|f| f.kind.starts_with("price_"))
+        .map(|f| json!({"address": f.market, "title": f.title, "close_ts": f.detail["close_ts"], "missing": f.detail["missing"], "invalid_from": f.detail["invalid_from_ts"]}))
+        .collect();
+    missing_readings.sort_by_key(|v| v["close_ts"].as_i64().unwrap_or(0));
+    let runways: Vec<crate::snapshots::Runway> = {
+        let h = st.monitor.wallets.lock().unwrap();
+        c.wallets.iter().map(|w| h.runway(&w.address, now)).collect()
+    };
     let wallets: Vec<Value> = c
         .wallets
         .iter()
-        .map(|w| json!({"label": w.label, "address": w.address, "sol": w.lamports.map(|l| l as f64 / SOL as f64), "low_sol": w.low_lamports as f64 / SOL as f64}))
+        .zip(&runways)
+        .map(|(w, r)| {
+            json!({
+                "label": w.label,
+                "address": w.address,
+                "sol": w.lamports.map(|l| l as f64 / SOL as f64),
+                "lamports": w.lamports,
+                "low_sol": w.low_lamports as f64 / SOL as f64,
+                "runway": {
+                    "burn_sol_per_day": r.burn_lamports_per_day.map(|b| (b / SOL as f64 * 1e4).round() / 1e4),
+                    "days_left": r.days_left.map(|d| (d * 10.0).round() / 10.0),
+                    "measured_hours": (r.measured_secs as f64 / 360.0).round() / 10.0,
+                    "topped_up_sol": r.topped_up_lamports as f64 / SOL as f64,
+                },
+            })
+        })
         .collect();
-    for w in &c.wallets {
+    for (w, r) in c.wallets.iter().zip(&runways) {
         if let Some(l) = w.lamports.filter(|l| *l < w.low_lamports) {
-            issues.push(Issue {
-                level: if l < w.low_lamports / 5 { "critical" } else { "warning" },
-                area: "wallets",
-                text: format!("The {} wallet has {:.3} SOL left.", w.label, l as f64 / SOL as f64),
-            });
+            issues.push(Issue::new(
+                if l < w.low_lamports / 5 { "critical" } else { "warning" },
+                "wallets",
+                "wallet_low",
+                &w.label,
+                format!("The {} wallet has {:.3} SOL left.", w.label, l as f64 / SOL as f64),
+            ));
+        }
+        if let (Some(days), Some(burn)) = (r.days_left, r.burn_lamports_per_day) {
+            if days < RUNWAY_WARN_DAYS {
+                issues.push(Issue::new(
+                    if days < RUNWAY_CRITICAL_DAYS { "critical" } else { "warning" },
+                    "wallets",
+                    "wallet_runway",
+                    &w.label,
+                    format!("The {} wallet spends about {:.3} SOL a day: {:.1} days left at that rate.", w.label, burn / SOL as f64, days),
+                ));
+            }
         }
     }
     let chain = json!({"slot": c.slot, "indexed_slot": c.indexed_slot, "lag_slots": lag_slots, "chain_ts": c.chain_ts});
     drop(c);
 
+    // ---- The transaction feed
+    let feed = st.feed.stats_json(now);
+    if let Some(down) = feed["down_for_secs"].as_u64().filter(|d| *d > FEED_DOWN_SECS && st.started.elapsed().as_secs() > FEED_DOWN_SECS) {
+        issues.push(Issue::new(
+            "warning",
+            "feed",
+            "feed_down",
+            "",
+            format!("The transaction feed has been down for {}; the gateway polls the chain every 3 s instead (more RPC calls).", ago(down as i64)),
+        ));
+    }
+    if let Some(n) = feed["missed_last_hour"].as_u64().filter(|n| *n > 0) {
+        issues.push(Issue::new(
+            "warning",
+            "feed",
+            "feed_missed",
+            "",
+            format!("The history check found {n} transaction{} in the last hour that the live feed missed (indexed late, not lost).", if n == 1 { "" } else { "s" }),
+        ));
+    }
+
+    // ---- Money checks
+    let money_checks = crate::money::section(st);
+    for f in money_checks["failures"].as_array().into_iter().flatten() {
+        let level = if f["level"] == "critical" { "critical" } else { "warning" };
+        let kind = if f["check"] == "vault_covers" { "money_vault_covers" } else { "money_vault_books" };
+        issues.push(Issue::for_market(level, "money", kind, f["market"].as_str().unwrap_or_default(), format!("Money check: {}", f["text"].as_str().unwrap_or_default())));
+    }
+
+    // ---- Browsers' reports, events and logs (counts only)
+    let client_errors = st.monitor.clients.section(now);
+    if let Some(n) = client_errors["last_hour"].as_u64().filter(|n| *n >= CLIENT_ERRORS_WARN) {
+        issues.push(Issue::new("warning", "web", "client_errors", "", format!("Browsers reported {n} failed sends or simulations in the last hour.")));
+    }
+    let logs = st.monitor.logs.counts(now);
+    if logs["stored_bytes_today"].as_u64().unwrap_or(0) >= logs["daily_cap_bytes"].as_u64().unwrap_or(u64::MAX) {
+        issues.push(Issue::new("warning", "logs", "logs_over_cap", "", "Today's log allowance is used up: log lines aren't kept until midnight UTC.".into()));
+    }
+    let events = st.monitor.events.counts(now);
+    let snapshots = {
+        let list = st.monitor.snapshots.lock().unwrap();
+        json!({"kept_in_memory": list.len(), "last_hour": list.back().and_then(|v| v["hour"].as_i64()), "stored": st.db.is_some()})
+    };
+
     issues.sort_by_key(|i| if i.level == "critical" { 0 } else { 1 });
     let series: Vec<Value> = series.into_iter().map(|(ts, credits)| json!({"ts": ts, "credits": credits})).collect();
-    Ok(Json(json!({
+    json!({
         "now": now,
         "ok": !issues.iter().any(|i| i.level == "critical"),
         "issues": issues,
@@ -360,10 +452,18 @@ pub async fn detail(State(st): State<Shared>) -> R {
         },
         "processes": processes,
         "chain": chain,
-        "markets": {"overdue": overdue, "missing_readings": missing},
+        "markets": {"overdue": overdue, "missing_readings": missing_readings},
         "wallets": wallets,
         "reports_configured": has_dir,
-    })))
+        "deadlines": deadlines,
+        "feed": feed,
+        "money_checks": money_checks,
+        "deploy": crate::monitor::deploy_section(st),
+        "client_errors": client_errors,
+        "events": events,
+        "logs": logs,
+        "snapshots": snapshots,
+    })
 }
 
 fn capital(s: &str) -> String {
@@ -501,8 +601,10 @@ mod tests {
         let Ok(Json(v)) = detail(State(st.clone())).await else { panic!("detail failed") };
         let texts: Vec<&str> = v["issues"].as_array().unwrap().iter().filter(|i| i["area"] == "markets").map(|i| i["text"].as_str().unwrap()).collect();
         assert_eq!(texts.len(), 1, "{texts:?}");
-        assert!(texts[0].contains("missing 2 of its 3 price readings (+30 s, +60 s), 2 min after close"), "{}", texts[0]);
-        assert!(texts[0].contains("for 24.0 h"), "{}", texts[0]);
+        // The deadline watchdog's wording: which readings, that the window closed, and how long they can still be posted.
+        assert!(texts[0].contains("missing 2 of its 3 price readings"), "{}", texts[0]);
+        assert!(texts[0].contains("readings window closed"), "{}", texts[0]);
+        assert!(texts[0].contains("24.0 h"), "{}", texts[0]);
         let missing = &v["markets"]["missing_readings"][0];
         assert_eq!(missing["missing"], json!([1, 2]));
         assert_eq!(missing["invalid_from"], close + 120 + predicant::instructions::resolve::INVALID_GRACE_SECS);

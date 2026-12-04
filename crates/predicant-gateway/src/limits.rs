@@ -69,6 +69,10 @@ pub fn classify(method: &Method, path: &str) -> Class {
         ["v1", "tx", "status"] => Class::General,
         ["v1", "markets", _, "explainer"] if post => Class::Costly,
         ["witness", _, "attest"] => Class::Costly,
+        // Browser error reports: each may become a stored event.
+        ["v1", "telemetry", ..] => Class::Costly,
+        // The event log and the logs read MongoDB.
+        ["v1", "ops", ..] => Class::Heavy,
         ["witness", _, "identity"] => Class::Heavy,
         ["v1", "tx", _] => Class::Heavy,
         ["v1", "positions" | "pnl" | "badges" | "balances", _] => Class::Heavy,

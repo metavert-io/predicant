@@ -64,7 +64,7 @@ pub async fn save(state: &Shared, txs: Vec<Tx>) {
 }
 
 /// Every failure was "already kept" (duplicate key, code 11000).
-fn only_duplicates(e: &mongodb::error::Error) -> bool {
+pub(crate) fn only_duplicates(e: &mongodb::error::Error) -> bool {
     match e.kind.as_ref() {
         mongodb::error::ErrorKind::InsertMany(m) => {
             m.write_concern_error.is_none() && m.write_errors.as_ref().is_some_and(|w| !w.is_empty() && w.iter().all(|x| x.code == 11000))

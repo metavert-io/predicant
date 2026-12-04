@@ -10,7 +10,9 @@ trap 'docker rm -f "$tag" >/dev/null 2>&1 || true; rm -rf "$ctx"' EXIT INT TERM
 
 stub='#!/bin/sh
 exec sleep 100000'
-for b in predicant predicant-gateway; do printf '%s\n' "$stub" > "$ctx/$b"; done
+printf '%s\n' "$stub" > "$ctx/predicant"
+# `predicant-gateway logpipe <name>` copies its input on; anything else stands in for the gateway.
+printf '%s\n' '#!/bin/sh' 'if [ "${1:-}" = logpipe ]; then exec cat; fi' 'exec sleep 100000' > "$ctx/predicant-gateway"
 printf '%s\n' '#!/bin/sh' 'if [ "${1:-}" = --address ]; then echo "0xW1 /w/0"; echo "0xW2 /w/1"; exit 0; fi' 'exec sleep 100000' > "$ctx/predicant-witness"
 printf '%s\n' '#!/bin/sh' '[ "$1" = generate ] && touch wgcf-profile.conf' 'exit 0' > "$ctx/wgcf"
 printf '%s\n' '#!/bin/sh' 'exec sleep 100001' > "$ctx/wireproxy"
@@ -96,6 +98,16 @@ has keeper "PREDICANT_KEEPER_SPONSORS=Sponsor1" "the keeper gets its sponsors"
 has mm "PREDICANT_MM_CREATORS=Creator1" "the market maker gets its creators"
 lacks mm PREDICANT_WITNESS_URLS "only the keeper gets the witness URLs"
 has gateway "PREDICANT_CLIENT_IP_HEADER=fly-client-ip" "the gateway reads the client address from Fly's header"
+# Logs: every part's output goes through a logpipe run as the gateway, into a folder only
+# the gateway can read. Events: each part's file is its own, writable by the gateway's group.
+pipes=$(docker exec "$tag" sh -c 'for d in /proc/[0-9]*; do [ "$(tr "\0" " " < $d/cmdline 2>/dev/null)" = "cat " ] && awk "/^Uid:/{print \$2}" $d/status; done | sort -u')
+npipes=$(docker exec "$tag" sh -c 'for d in /proc/[0-9]*; do [ "$(tr "\0" " " < $d/cmdline 2>/dev/null)" = "cat " ] && echo x; done' | wc -l)
+[ "$pipes" = "$(docker exec "$tag" id -u gateway)" ] && [ "$npipes" -ge 5 ] \
+  && echo "ok   every part's output goes through a logpipe run as the gateway" || { echo "FAIL logpipes: $npipes, uids '$pipes'"; fail=1; }
+[ "$(docker exec "$tag" stat -c '%U %a' /run/predicant-logs)" = "gateway 700" ] && echo "ok   only the gateway reads the logs folder" || { echo "FAIL logs folder"; fail=1; }
+ev=$(docker exec "$tag" sh -c 'cd /run/predicant-health && stat -c "%n %U:%G %a" keeper.events.jsonl market-maker.events.jsonl witness.events.jsonl swarm.events.jsonl' | tr "\n" ";")
+[ "$ev" = "keeper.events.jsonl keeper:gateway 660;market-maker.events.jsonl mm:gateway 660;witness.events.jsonl witness:gateway 660;swarm.events.jsonl swarm:gateway 660;" ] \
+  && echo "ok   each part's events file is its own and the gateway's group's" || { echo "FAIL events files: $ev"; fail=1; }
 # No part keeps capabilities or can gain privileges.
 caps=$(docker exec "$tag" sh -c 'for d in /proc/[0-9]*; do u=$(awk "/^Uid:/{print \$2}" $d/status 2>/dev/null); [ "${u:-0}" = 0 ] && continue; awk "/^CapEff:|^NoNewPrivs:/{printf \"%s \", \$2}" $d/status; echo; done | sort -u')
 [ "$caps" = "0000000000000000 1 " ] && echo "ok   no part has capabilities; none can gain privileges" || { echo "FAIL capabilities/no_new_privs: $caps"; fail=1; }

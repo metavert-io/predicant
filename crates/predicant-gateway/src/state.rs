@@ -100,6 +100,19 @@ pub struct Cache {
     pub other_accounts: HashMap<Pubkey, predicant_sdk::rpc::AccountData>,
     /// When those were read.
     pub read_at: Option<std::time::Instant>,
+    /// Registry passes so far (each reads every vault, and the mints `supplies` holds).
+    pub registry_gen: u64,
+    /// Each market's YES and NO token supply as of the registry pass `gen`.
+    pub supplies: HashMap<Pubkey, Supplies>,
+}
+
+/// A market's outcome-token supplies, read with its vault (money.rs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Supplies {
+    pub yes: u64,
+    pub no: u64,
+    /// The registry pass they were read in.
+    pub gen: u64,
 }
 
 /// One program event as indexed: when it happened.
@@ -120,6 +133,14 @@ impl Cache {
     /// The slot now, moved on from the last account read by the time since.
     pub fn slot_now(&self) -> u64 {
         self.slot + self.read_at.map(|t| t.elapsed().as_millis() as u64 / SLOT_MS_ESTIMATE).unwrap_or(0)
+    }
+
+    /// The chain's clock now (unix seconds), moved on from the last read; `fallback` before any read.
+    pub fn chain_now(&self, fallback: i64) -> i64 {
+        if self.chain_ts <= 0 {
+            return fallback;
+        }
+        self.chain_ts + self.read_at.map(|t| t.elapsed().as_secs() as i64).unwrap_or(0)
     }
 
     /// The batch of a market still collecting orders at `slot`.
@@ -190,6 +211,9 @@ pub struct AppState {
     pub local_memo: crate::local_rpc::Memo,
     /// Replaying history kept in MongoDB: nothing is mirrored back to it meanwhile.
     pub restoring: std::sync::atomic::AtomicBool,
+    /// Monitoring: the event log, money checks, wallet history, snapshots,
+    /// client error reports, log capture and the deploy marker.
+    pub monitor: crate::monitor::Monitor,
 }
 
 pub type Shared = Arc<AppState>;
@@ -215,6 +239,7 @@ impl AppState {
             wallet_cache: Default::default(),
             local_memo: Default::default(),
             restoring: Default::default(),
+            monitor: Default::default(),
         }
     }
 
