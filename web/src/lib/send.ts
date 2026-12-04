@@ -12,7 +12,7 @@
  * refusal (400) or the RPC's rejection through the relay (502) is shown as is,
  * never retried elsewhere.
  */
-import { ComputeBudgetProgram, Connection, SendTransactionError, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Connection, SendTransactionError, Transaction, VersionedTransaction } from "@solana/web3.js";
 import idl from "../idl/predicant.json";
 import { CASH } from "./cash";
 import { Relay, RelayError, RelayStatus } from "./relay";
@@ -185,11 +185,16 @@ export async function trackSignature(
   onUpdate();
 }
 
-/** Headroom over what simulation measured, and the most a transaction may ask for. */
-const UNITS_HEADROOM = 1.2;
+/**
+ * Room over the compute simulation measured, and the most a transaction may ask
+ * for. Generous on purpose: a wallet can add its own instructions before signing
+ * (Phantom adds guard checks), and with no priority fee a higher limit costs nothing.
+ * No loaded-account-data limit: one measured on our transaction failed once Phantom
+ * added instructions that load another program ("exceeded max loaded accounts data size cap").
+ */
+const UNITS_HEADROOM = 1.5;
+const UNITS_EXTRA = 50_000;
 const MAX_UNITS = 1_400_000;
-const DATA_HEADROOM = 1.25;
-const MAX_LOADED_DATA = 64 * 1024 * 1024;
 
 /**
  * Simulate `tx` (signatures not checked) before the wallet sees it, and when it
@@ -212,7 +217,7 @@ export async function prepareForWallet(
       replaceRecentBlockhash: true,
       commitment: "confirmed",
     });
-    const v = sim.value as { err: unknown; logs?: string[] | null; unitsConsumed?: number; loadedAccountsDataSize?: number };
+    const v = sim.value as { err: unknown; logs?: string[] | null; unitsConsumed?: number };
     if (v.err) {
       try {
         onFail?.(v.err, v.logs ?? []);
@@ -223,17 +228,8 @@ export async function prepareForWallet(
     }
     const hasBudget = tx.instructions.some((ix) => ix.programId.equals(ComputeBudgetProgram.programId));
     if (!hasBudget && v.unitsConsumed) {
-      const limits: TransactionInstruction[] = [
-        ComputeBudgetProgram.setComputeUnitLimit({ units: Math.min(MAX_UNITS, Math.ceil(v.unitsConsumed * UNITS_HEADROOM) + 2_000) }),
-      ];
-      if (v.loadedAccountsDataSize) {
-        // SetLoadedAccountsDataSizeLimit (tag 4, u32 bytes); web3.js has no helper for it.
-        const data = new Uint8Array(5);
-        data[0] = 4;
-        new DataView(data.buffer).setUint32(1, Math.min(MAX_LOADED_DATA, Math.ceil(v.loadedAccountsDataSize * DATA_HEADROOM)), true);
-        limits.push(new TransactionInstruction({ programId: ComputeBudgetProgram.programId, keys: [], data: Buffer.from(data) }));
-      }
-      tx.instructions = [...limits, ...tx.instructions];
+      const units = Math.min(MAX_UNITS, Math.ceil(v.unitsConsumed * UNITS_HEADROOM) + UNITS_EXTRA);
+      tx.instructions = [ComputeBudgetProgram.setComputeUnitLimit({ units }), ...tx.instructions];
     }
     return true;
   } catch {
@@ -350,6 +346,10 @@ export async function friendlyError(err: unknown, connection?: Connection): Prom
     if (msg) return `${msg}.`;
   }
   if (/User rejected|rejected the request/i.test(text)) return "You declined the request in your wallet.";
+  // Phantom's 4100: the wallet no longer treats this site as connected to that account
+  // (it locked, or another account is selected there).
+  if (/has not been authorized by the user|\b4100\b/i.test(text))
+    return "Your wallet didn't let this site sign: it may be locked, or set to a different account than the one connected here. Open your wallet, select that account, reconnect if asked, and try again.";
   if (/insufficient (funds|lamports)|0x1\b/i.test(text)) return `Not enough balance for this. Get ${CASH} or devnet SOL on the Faucet page first.`;
   if (/AccountNotFound|could not find account/i.test(text)) return "Your wallet has no devnet SOL for fees yet.";
   if (/Blockhash not found|block height exceeded/i.test(text)) return "The network moved on before the transaction landed. Please try again.";
