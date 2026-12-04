@@ -51,6 +51,12 @@ export const phantom: WalletDriver = {
 
     const pop = await extPage(ctx, extId, "popup.html");
     await expect(pop.getByRole("button", { name: ACCOUNT }).first()).toBeVisible({ timeout: 30_000 });
+    // PREDICANT_PHANTOM_MAINNET_MODE=1 leaves Testnet Mode off, as a visitor who skipped the
+    // devnet hint has it: Phantom then treats our devnet transactions as mainnet ones.
+    if (process.env.PREDICANT_PHANTOM_MAINNET_MODE) {
+      await pop.close();
+      return;
+    }
     await pop.getByRole("button", { name: ACCOUNT.charAt(0), exact: true }).first().click();
     await pop.getByRole("button", { name: /^Settings$/ }).first().click();
     await pop.getByRole("button", { name: /^Developer Settings/ }).click();
@@ -66,11 +72,22 @@ export const phantom: WalletDriver = {
 
   async approve(popup, a) {
     const action = popup.getByRole("button", { name: /^(Connect|Confirm|Approve|Sign)\b/i });
-    await expect(action.first()).toBeVisible({ timeout: 30_000 });
+    // "Request blocked" (Testnet Mode off: it simulates our devnet transaction on mainnet) offers only
+    // "Close" and "Proceed anyway (unsafe)".
+    const blocked = popup.getByText(/^Proceed anyway \(unsafe\)$/i);
+    await expect(action.or(blocked).first()).toBeVisible({ timeout: 30_000 });
     // Phantom simulates before it enables the button; give it a moment to show what it found.
     await popup.waitForTimeout(1_500);
     await a.shot(popup, "asked");
     for (const w of await warningTexts(popup)) await a.warn(popup, w);
+    if (await blocked.isVisible().catch(() => false)) {
+      a.note(`${a.request}: Phantom blocked the request; chose "Proceed anyway (unsafe)"`);
+      await blocked.click();
+      await expect(action.first()).toBeVisible({ timeout: 30_000 });
+      await popup.waitForTimeout(1_500);
+      await a.shot(popup, "after-block");
+      for (const w of await warningTexts(popup)) await a.warn(popup, w);
+    }
     await action.first().click();
     // "Confirm (unsafe)" leads to a second screen that has to be acknowledged.
     const sure = popup.getByText(/^Are you sure\?$/i);

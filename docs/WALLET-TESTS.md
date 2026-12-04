@@ -127,7 +127,10 @@ and visible words.
   The "Choose a username" step is left alone (the wallet already works, and a username would
   register the test wallet with Phantom). Settings → Developer Settings → Testnet Mode (Solana
   Devnet). Approvals open `notification.html`; "Confirm (unsafe)" leads to an "Are you sure?"
-  screen that needs its box ticked.
+  screen that needs its box ticked. `PREDICANT_PHANTOM_MAINNET_MODE=1` leaves Testnet Mode off,
+  as for a visitor who skipped the devnet hint: Phantom then shows "Request blocked: This dApp
+  could be malicious" on every transaction (its simulation runs on mainnet), and the driver
+  takes "Proceed anyway (unsafe)" so the run can still record what Phantom signs.
 - **Solflare**: onboarding takes only a recovery phrase, so the extension first makes a wallet of
   its own (never funded or used); the run's key comes in through Add wallet → Import existing
   wallets → Private key, and is selected. Settings → Network → Devnet. Approvals open
