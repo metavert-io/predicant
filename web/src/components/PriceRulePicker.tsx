@@ -33,7 +33,13 @@ const EXPO = -8;
  * 1%, and the program's shortest reading window (create_market refuses less
  * as BadRule).
  */
-export const PRICE_RULE_LIMITS = { maxConfBps: DEFAULT_MAX_CONF_BPS, maxDelaySecs: MIN_PRICE_DELAY_SECS } as const;
+/**
+ * The readings window: 120 s, like the gateway and CLI, not the program's 90 s
+ * minimum. The third reading (close + 60 s) must be published inside it, and
+ * devnet's SOL/USD feed is pushed only about every 31 s, so 90 s left too little room.
+ */
+export const DEFAULT_PRICE_DELAY_SECS = Math.max(MIN_PRICE_DELAY_SECS, 120);
+export const PRICE_RULE_LIMITS = { maxConfBps: DEFAULT_MAX_CONF_BPS, maxDelaySecs: DEFAULT_PRICE_DELAY_SECS } as const;
 
 /** "5" or "2.5" percent as basis points (at most two decimals), or null. */
 function percentBps(text: string): number | null {
