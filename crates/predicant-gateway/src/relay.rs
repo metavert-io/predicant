@@ -2,7 +2,11 @@
 //! transactions, ask for their status and get a recent blockhash here, through
 //! the gateway's own RPC, instead of Solana's public endpoint (which often
 //! answers 429). It forwards only transactions whose every instruction calls a
-//! program the app uses, so its RPC allowance goes to Predicant traffic. It
+//! program the app uses, so its RPC allowance goes to Predicant traffic. Agent
+//! budgets (Swig smart wallets owned by a passkey) are carried too: the Swig
+//! instructions the app sends, a secp256r1 signature check right before one,
+//! and Swig-signed instructions that call only programs the relay carries
+//! anyway (see `swig_refusal`). It
 //! signs nothing and holds nothing: RPC checks the signatures, and a
 //! transaction it won't carry can still be sent anywhere else (422 says so).
 
@@ -24,10 +28,12 @@ const MAX_STATUSES: usize = 32;
 
 const COMPUTE_BUDGET: Pubkey = Pubkey::from_str_const("ComputeBudget111111111111111111111111111111");
 const ED25519: Pubkey = Pubkey::from_str_const("Ed25519SigVerify111111111111111111111111111");
+const SECP256R1: Pubkey = Pubkey::from_str_const("Secp256r1SigVerify1111111111111111111111111");
 const MEMO: Pubkey = Pubkey::from_str_const("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 const SWIG: Pubkey = Pubkey::from_str_const("swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB");
 
-/// The programs a relayed transaction may call.
+/// The programs a relayed transaction may call directly. Swig and the secp256r1
+/// precompile are also carried, under the narrower rules in `swig_refusal`.
 fn allowed(program: &Pubkey) -> bool {
     [
         predicant::ID,
@@ -40,9 +46,62 @@ fn allowed(program: &Pubkey) -> bool {
         COMPUTE_BUDGET,
         ED25519,
         MEMO,
-        SWIG,
     ]
     .contains(program)
+}
+
+/// The programs a Swig wallet may call through a relayed SignV2: the same ones
+/// the relay carries directly, less those that can't be called from a program.
+/// Wrapping an instruction in Swig never widens what the relay carries.
+fn allowed_inside_swig(program: &Pubkey) -> bool {
+    allowed(program) && ![COMPUTE_BUDGET, ED25519].contains(program)
+}
+
+// Swig instructions the agent-budget page and agent tool send (swig-wallet's
+// program/src/instruction.rs). Anything else Swig does (sub-accounts, asset
+// transfers, closing, authority updates) is not relayed.
+const SWIG_CREATE_V1: u16 = 0;
+const SWIG_ADD_AUTHORITY_V1: u16 = 1;
+const SWIG_REMOVE_AUTHORITY_V1: u16 = 2;
+const SWIG_CREATE_SESSION_V1: u16 = 5;
+const SWIG_SIGN_V2: u16 = 11;
+/// SignV2Args: u16 discriminator, u16 instruction_payload_len, u32 role_id.
+const SWIG_SIGN_V2_ARGS: usize = 8;
+
+/// Why a Swig instruction isn't relayed, or None when it is. `accounts` are the
+/// instruction's account indexes into the transaction's keys.
+fn swig_refusal(keys: &[Pubkey], accounts: &[u8], data: &[u8]) -> Option<String> {
+    let Some(kind) = data.get(..2).map(|b| u16::from_le_bytes([b[0], b[1]])) else {
+        return Some("a Swig instruction the relay can't read".into());
+    };
+    match kind {
+        SWIG_CREATE_V1 | SWIG_ADD_AUTHORITY_V1 | SWIG_REMOVE_AUTHORITY_V1 | SWIG_CREATE_SESSION_V1 => None,
+        SWIG_SIGN_V2 => {
+            let bad = || Some("a Swig sign instruction the relay can't read".to_string());
+            let Some(len) = data.get(2..4).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize) else { return bad() };
+            let Some(payload) = data.get(SWIG_SIGN_V2_ARGS..SWIG_SIGN_V2_ARGS + len) else { return bad() };
+            // Compact instructions, as Swig's InstructionIterator reads them:
+            // [u8 count] then per instruction [u8 program (index into this
+            // instruction's accounts)] [u8 n] [n account indexes] [u16 data len] [data].
+            let Some((&count, mut rest)) = payload.split_first() else { return bad() };
+            if count == 0 {
+                return bad();
+            }
+            for _ in 0..count {
+                let Some(program) = rest.first().and_then(|&i| accounts.get(i as usize)).and_then(|&k| keys.get(k as usize)) else { return bad() };
+                if !allowed_inside_swig(program) {
+                    return Some(format!("the relay only carries Swig wallets acting on Predicant (this one calls {program})"));
+                }
+                let Some(&n) = rest.get(1) else { return bad() };
+                let at = 2 + n as usize;
+                let Some(dl) = rest.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize) else { return bad() };
+                let Some(next) = rest.get(at + 2 + dl..) else { return bad() };
+                rest = next;
+            }
+            None
+        }
+        other => Some(format!("the relay doesn't carry Swig instruction {other}")),
+    }
 }
 
 fn reply(code: StatusCode, v: Value) -> Response {
@@ -64,10 +123,23 @@ pub(crate) fn refusal(wire: &[u8]) -> Option<(StatusCode, String)> {
     if tx.ixs.is_empty() {
         return Some((StatusCode::BAD_REQUEST, "the transaction has no instructions".into()));
     }
-    for (prog, _, _) in &tx.ixs {
+    let program = |i: usize| tx.ixs.get(i).and_then(|(p, _, _)| tx.keys.get(*p as usize));
+    for (i, (prog, accounts, data)) in tx.ixs.iter().enumerate() {
+        let not_ours = |why: String| Some((StatusCode::UNPROCESSABLE_ENTITY, format!("{why}; send this one through RPC")));
         match tx.keys.get(*prog as usize) {
             Some(p) if allowed(p) => {}
-            Some(p) => return Some((StatusCode::UNPROCESSABLE_ENTITY, format!("the relay only carries Predicant transactions (it doesn't call {p}); send this one through RPC"))),
+            Some(p) if *p == SWIG => {
+                if let Some(why) = swig_refusal(&tx.keys, accounts, data) {
+                    return not_ours(why);
+                }
+            }
+            // A passkey's signature check. Swig reads it from the instruction just before its own.
+            Some(p) if *p == SECP256R1 => {
+                if program(i + 1) != Some(&SWIG) {
+                    return not_ours("the relay carries a secp256r1 signature check only for the Swig instruction after it".into());
+                }
+            }
+            Some(p) => return not_ours(format!("the relay only carries Predicant transactions (it doesn't call {p})")),
             None => return Some((StatusCode::BAD_REQUEST, "an instruction names a program outside the account list".into())),
         }
     }
@@ -183,5 +255,128 @@ mod tests {
         assert_eq!(refusal(&wire(&[predicant::ID], false)).map(|r| r.0), Some(StatusCode::BAD_REQUEST));
         assert_eq!(refusal(&[0u8; 1300]).map(|r| r.0), Some(StatusCode::BAD_REQUEST));
         assert_eq!(refusal(b"junk").map(|r| r.0), Some(StatusCode::UNPROCESSABLE_ENTITY));
+    }
+
+    /// A signed legacy transaction from instructions given as (program, accounts, data), all keys listed in order.
+    fn wire_ixs(ixs: &[(Pubkey, Vec<Pubkey>, Vec<u8>)]) -> Vec<u8> {
+        let payer = Pubkey::new_unique();
+        let mut keys = vec![payer];
+        let index = |k: &Pubkey, keys: &mut Vec<Pubkey>| match keys.iter().position(|x| x == k) {
+            Some(i) => i as u8,
+            None => {
+                keys.push(*k);
+                (keys.len() - 1) as u8
+            }
+        };
+        let compiled: Vec<(u8, Vec<u8>, Vec<u8>)> =
+            ixs.iter().map(|(p, accts, data)| (index(p, &mut keys), accts.iter().map(|a| index(a, &mut keys)).collect(), data.clone())).collect();
+        let mut m = vec![1u8, 0, 0, keys.len() as u8];
+        for k in &keys {
+            m.extend_from_slice(k.as_ref());
+        }
+        m.extend_from_slice(&[7u8; 32]);
+        m.push(compiled.len() as u8);
+        for (p, accts, data) in compiled {
+            m.push(p);
+            m.push(accts.len() as u8);
+            m.extend_from_slice(&accts);
+            assert!(data.len() < 128, "short_u16 test helper");
+            m.push(data.len() as u8);
+            m.extend_from_slice(&data);
+        }
+        let mut w = vec![1u8];
+        w.extend_from_slice(&[9u8; 64]);
+        w.extend_from_slice(&m);
+        w
+    }
+
+    /// Swig SignV2 data wrapping `inner` (program index, account indexes, data), indexes into the Swig instruction's accounts.
+    fn sign_v2(inner: &[(u8, Vec<u8>, Vec<u8>)], authority_payload: &[u8]) -> Vec<u8> {
+        let mut payload = vec![inner.len() as u8];
+        for (p, accts, data) in inner {
+            payload.push(*p);
+            payload.push(accts.len() as u8);
+            payload.extend_from_slice(accts);
+            payload.extend_from_slice(&(data.len() as u16).to_le_bytes());
+            payload.extend_from_slice(data);
+        }
+        let mut d = SWIG_SIGN_V2.to_le_bytes().to_vec();
+        d.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+        d.extend_from_slice(&3u32.to_le_bytes());
+        d.extend_from_slice(&payload);
+        d.extend_from_slice(authority_payload);
+        d
+    }
+
+    fn swig_ix(kind: u16) -> Vec<u8> {
+        let mut d = kind.to_le_bytes().to_vec();
+        d.extend_from_slice(&[0u8; 14]);
+        d
+    }
+
+    fn unprocessable(w: &[u8]) -> String {
+        let (code, why) = refusal(w).expect("refused");
+        assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{why}");
+        why
+    }
+
+    #[test]
+    fn carries_passkey_approvals_with_their_signature_check() {
+        let (swig, wallet) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let sys = anchor_lang::system_program::ID;
+        for kind in [SWIG_CREATE_V1, SWIG_ADD_AUTHORITY_V1, SWIG_REMOVE_AUTHORITY_V1, SWIG_CREATE_SESSION_V1] {
+            let w = wire_ixs(&[(COMPUTE_BUDGET, vec![], vec![2, 0, 0, 0, 0]), (SECP256R1, vec![], vec![1, 0]), (SWIG, vec![swig, wallet, sys], swig_ix(kind))]);
+            assert_eq!(refusal(&w), None, "Swig instruction {kind}");
+        }
+        // The signature check must be the one Swig reads: right before a Swig instruction.
+        let w = wire_ixs(&[(SECP256R1, vec![], vec![1, 0]), (predicant::ID, vec![], vec![1])]);
+        assert!(unprocessable(&w).contains("secp256r1"));
+        let w = wire_ixs(&[(predicant::ID, vec![], vec![1]), (SECP256R1, vec![], vec![1, 0])]);
+        assert!(unprocessable(&w).contains("secp256r1"));
+        // Swig's other instructions are not carried.
+        for kind in [3u16, 4, 6, 7, 9, 10, 12, 13, 14, 15, 16, 17, 18, 20, 25, 26, 99] {
+            let w = wire_ixs(&[(SWIG, vec![swig, wallet, sys], swig_ix(kind))]);
+            assert!(unprocessable(&w).contains("Swig instruction"), "{kind}");
+        }
+        let w = wire_ixs(&[(SWIG, vec![swig], vec![SWIG_CREATE_V1 as u8])]);
+        assert!(refusal(&w).is_some(), "too short to name a Swig instruction");
+    }
+
+    #[test]
+    fn carries_swig_signed_instructions_only_for_programs_it_carries_anyway() {
+        let (swig, wallet, market, usdc) = (Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique());
+        let sys = anchor_lang::system_program::ID;
+        let sysvar_ix = Pubkey::from_str_const("Sysvar1nstructions1111111111111111111111111");
+        // An agent's order: Swig's accounts, then the inner instruction's (Predicant at index 3).
+        let accts = vec![swig, wallet, sys, predicant::ID, market, usdc];
+        let order = sign_v2(&[(3, vec![1, 4, 5], vec![0xaa; 24])], &[0]);
+        assert_eq!(refusal(&wire_ixs(&[(SWIG, accts.clone(), order)])), None);
+        // The owner moving USDC back with a passkey: a token transfer inside Swig, after the signature check.
+        let accts = vec![swig, wallet, sys, sysvar_ix, predicant_sdk::TOKEN_PROGRAM, usdc, market];
+        let withdraw = sign_v2(&[(4, vec![5, 6, 1], vec![12, 1, 0, 0, 0, 0, 0, 0, 0, 6])], &[0u8; 30]);
+        let w = wire_ixs(&[(predicant_sdk::ATA_PROGRAM, vec![], vec![1]), (SECP256R1, vec![], vec![1, 0]), (SWIG, accts.clone(), withdraw)]);
+        assert_eq!(refusal(&w), None);
+        // Two inner instructions, the second calling some other program: refused.
+        let other = Pubkey::new_unique();
+        let accts = vec![swig, wallet, sys, predicant::ID, other];
+        let two = sign_v2(&[(3, vec![1], vec![1, 2]), (4, vec![1], vec![3])], &[]);
+        assert!(unprocessable(&wire_ixs(&[(SWIG, accts.clone(), two)])).contains(&other.to_string()));
+        // Programs that can't run inside Swig, and Swig itself, are refused there.
+        for p in [COMPUTE_BUDGET, ED25519, SECP256R1, SWIG] {
+            let accts = vec![swig, wallet, sys, p];
+            assert!(refusal(&wire_ixs(&[(SWIG, accts, sign_v2(&[(3, vec![], vec![1])], &[]))])).is_some(), "{p}");
+        }
+        // Payloads that don't parse are refused rather than guessed at.
+        let accts = vec![swig, wallet, sys, predicant::ID];
+        let mut short = sign_v2(&[(3, vec![1], vec![1, 2, 3])], &[]);
+        short.truncate(short.len() - 2);
+        assert!(unprocessable(&wire_ixs(&[(SWIG, accts.clone(), short)])).contains("can't read"));
+        let mut lying = sign_v2(&[(3, vec![1], vec![1])], &[]);
+        lying[8] = 2; // claims two instructions, holds one
+        assert!(unprocessable(&wire_ixs(&[(SWIG, accts.clone(), lying)])).contains("can't read"));
+        let out_of_range = sign_v2(&[(9, vec![1], vec![1])], &[]);
+        assert!(unprocessable(&wire_ixs(&[(SWIG, accts.clone(), out_of_range)])).contains("can't read"));
+        let empty = sign_v2(&[], &[]);
+        assert!(unprocessable(&wire_ixs(&[(SWIG, accts, empty)])).contains("can't read"));
     }
 }

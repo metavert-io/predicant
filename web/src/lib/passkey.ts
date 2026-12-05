@@ -5,10 +5,11 @@
  * any device it syncs to finds the wallet again: findSwigPda(userHandle).
  * A local copy of the id, credential and public key only saves a prompt.
  */
-import { getSecp256r1WebAuthnSigningFn, type SigningFn } from "@swig-wallet/classic";
+import type { SigningFn } from "@swig-wallet/classic";
 import { config } from "./config";
 import { bytesToHex, hexToBytes } from "./eventspec";
 import { p256FromSpki } from "./mandate";
+import { swigSigningResult } from "./webauthn";
 
 export interface PasskeyOwner {
   /** Swig id (32 bytes, hex): the config address is findSwigPda(id). */
@@ -93,14 +94,35 @@ export async function findPasskey(): Promise<{ swigId: string; credentialId: str
   return { swigId: bytesToHex(new Uint8Array(handle)), credentialId: b64url(new Uint8Array(cred.rawId)) };
 }
 
-/** Swig's signing function for this passkey: one Face ID / Touch ID prompt per call. */
+/**
+ * Swig's signing function for this passkey: one Face ID / Touch ID prompt per call.
+ *
+ * The SDK's own getSecp256r1WebAuthnSigningFn makes the Swig program rebuild
+ * clientDataJSON from a template, which fails whenever the browser adds a key
+ * (Chrome sometimes adds `other_keys_can_be_added_here` on purpose). This one
+ * sends the clientDataJSON the authenticator returned, which Swig hashes as it
+ * is (see webauthn.ts).
+ */
 export function passkeySigner(o: PasskeyOwner): SigningFn {
-  return getSecp256r1WebAuthnSigningFn({
-    rpId: rpId(),
-    allowCredentials: [{ type: "public-key", id: new Uint8Array(fromB64url(o.credentialId)) }],
-    userVerification: "required",
-    timeout: 120_000,
-  });
+  return async (message: Uint8Array) => {
+    const challenge = message.slice();
+    const cred = (await navigator.credentials.get({
+      publicKey: {
+        challenge,
+        rpId: rpId(),
+        allowCredentials: [{ type: "public-key", id: new Uint8Array(fromB64url(o.credentialId)) }],
+        userVerification: "required",
+        timeout: 120_000,
+      },
+    })) as PublicKeyCredential | null;
+    const res = cred?.response as AuthenticatorAssertionResponse | undefined;
+    if (!res?.signature || !res.clientDataJSON || !res.authenticatorData) throw new Error("The passkey did not sign. Try again.");
+    return swigSigningResult(challenge, {
+      authenticatorData: new Uint8Array(res.authenticatorData),
+      clientDataJSON: new Uint8Array(res.clientDataJSON),
+      signature: new Uint8Array(res.signature),
+    });
+  };
 }
 
 export const ownerPublicKey = (o: PasskeyOwner) => hexToBytes(o.publicKey);
