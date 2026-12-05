@@ -1,41 +1,54 @@
 // @vitest-environment happy-dom
-// The portfolio in demo mode: positions sorted by when they settle (soonest
-// first) and by any column, the phone sort menu, and the history filters.
+// The portfolio in demo mode: Open positions with what to redeem first, then
+// what settles next (awaiting a result before still trading); column sorting
+// within each group and the phone sort menu; the Past tab (redeemed and lost,
+// newest first); and the history filters.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { button, click, closePage, firstCells, main, openPage, setValue, waitFor } from "../test/app";
 
 const positions = () => [...main().querySelectorAll("table")].find((t) => t.querySelector("thead")?.textContent?.includes("Settles"))!;
+const past = () => [...main().querySelectorAll("table")].find((t) => t.querySelector("thead")?.textContent?.includes("Put in"));
 const history = () => [...main().querySelectorAll("table")].find((t) => t.querySelector("thead")?.textContent?.includes("Bought"))!;
 const th = (t: Element, name: string) => [...t.querySelectorAll("th")].find((h) => h.textContent?.trim() === name)!;
-/** The "Now worth" column as numbers, in row order. */
-const worth = () => {
+const rowsOf = (t: Element, group?: string) => [...t.querySelectorAll<HTMLTableRowElement>(group ? `tbody tr[data-group="${group}"]` : "tbody tr[data-group]")];
+const tab = (name: string) => [...main().querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.startsWith(name));
+/** The "Now worth" column as numbers, in row order, for a group. */
+const worth = (group: string) => {
   const t = positions();
-  const col = [...t.querySelectorAll("th")].findIndex((h) => h.textContent?.trim() === "Now worth");
-  return [...t.querySelectorAll("tbody tr")].map((r) => Number(r.querySelectorAll("td")[col].textContent!.replace(/,/g, "")));
+  const col = [...t.querySelectorAll("thead th")].findIndex((h) => h.textContent?.trim() === "Now worth");
+  return rowsOf(t, group).map((r) => Number(r.querySelectorAll("td")[col].textContent!.replace(/,/g, "")));
 };
+const names = (group: string) => rowsOf(positions(), group).map((r) => r.querySelector("td")!.textContent!.trim());
 
 beforeAll(() => openPage("/portfolio", (t) => t.includes("Your record") && t.includes("Now worth")));
 afterAll(closePage);
 
 describe("the portfolio page", () => {
-  it("lists positions soonest-settling first, and settled ones after the open ones", () => {
+  it("opens on Open: what to redeem first, then awaiting a result, then still trading", () => {
+    expect(tab("Open")!.getAttribute("aria-selected")).toBe("true");
     expect(th(positions(), "Settles").getAttribute("aria-sort")).toBe("ascending");
-    const rows = firstCells(positions());
-    expect(rows.length).toBeGreaterThan(3);
-    const settledAt = rows.findIndex((r) => r.includes("Settled"));
-    expect(settledAt).toBeGreaterThan(0);
-    // Nothing still open after the first settled one, except a market with no settle date.
-    expect(rows.slice(settledAt).every((r) => r.includes("Settled") || !/YES at|NO at/.test(r))).toBe(true);
+    const groups = rowsOf(positions()).map((r) => r.dataset.group);
+    expect(groups.filter((g) => g === "redeem").length).toBeGreaterThan(0);
+    expect(groups.filter((g) => g === "awaiting").length).toBeGreaterThan(0);
+    expect(groups.filter((g) => g === "trading").length).toBeGreaterThan(1);
+    expect(groups).toEqual([...groups].sort((a, b) => ["redeem", "awaiting", "trading"].indexOf(a!) - ["redeem", "awaiting", "trading"].indexOf(b!)));
+    // Each redeem row has its Redeem button, with the shimmering border.
+    for (const r of rowsOf(positions(), "redeem")) expect(r.querySelector("button.btn--shimmer")?.textContent).toMatch(/^Redeem /);
+    expect(main().querySelector('[data-testid="redeem-all"]')?.classList.contains("btn--shimmer")).toBe(true);
+    // Losing positions are in Past, not here.
+    expect(positions().textContent).not.toContain("worth nothing");
   });
 
-  it("sorts by a column, both ways", async () => {
+  it("sorts by a column within each group, both ways, and keeps the choice in the URL", async () => {
     await click(button("Now worth", positions()));
     await waitFor(() => th(positions(), "Now worth").getAttribute("aria-sort") === "descending");
-    const down = worth();
+    expect(window.location.hash).toContain("sort=worth-desc");
+    const down = worth("trading");
     expect(down).toEqual([...down].sort((a, b) => b - a));
+    expect(rowsOf(positions())[0].dataset.group).toBe("redeem");
     await click(button("Now worth", positions()));
     await waitFor(() => th(positions(), "Now worth").getAttribute("aria-sort") === "ascending");
-    expect(worth()).toEqual([...down].sort((a, b) => a - b));
+    expect(worth("trading")).toEqual([...down].sort((a, b) => a - b));
   });
 
   it("offers the same orders in the phone sort menu", async () => {
@@ -44,9 +57,27 @@ describe("the portfolio page", () => {
     expect(labels).toEqual(expect.arrayContaining(["Settles soonest", "Settles latest", "Worth the most", "Market, A to Z"]));
     await setValue(select, "market-asc");
     await waitFor(() => th(positions(), "Market").getAttribute("aria-sort") === "ascending");
-    const names = firstCells(positions());
-    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
+    const trading = names("trading");
+    expect(trading).toEqual([...trading].sort((a, b) => a.localeCompare(b)));
     await setValue(select, "settles-asc");
+    await waitFor(() => !window.location.hash.includes("sort="));
+  });
+
+  it("lists finished markets under Past, newest settlement first, redeemed and lost", async () => {
+    await click(tab("Past"));
+    await waitFor(() => !!past());
+    expect(window.location.hash).toContain("positions=past");
+    const rows = [...past()!.querySelectorAll<HTMLTableRowElement>("tbody tr")];
+    const kinds = rows.map((r) => r.dataset.kind);
+    expect(kinds).toContain("redeemed");
+    expect(kinds).toContain("lost");
+    // The lost market whose worthless shares are still in the wallet.
+    expect(rows.some((r) => r.dataset.kind === "lost" && r.textContent!.includes("still in your wallet, worth nothing"))).toBe(true);
+    const dates = rows.map((r) => Date.parse(r.lastElementChild!.textContent!.replace(" UTC", "Z").replace(",", "")));
+    expect(dates.every((d) => !Number.isNaN(d))).toBe(true);
+    expect(dates).toEqual([...dates].sort((a, b) => b - a));
+    await click(tab("Open"));
+    await waitFor(() => !past() && !window.location.hash.includes("positions="));
   });
 
   it("shows the record and filters the history by result", async () => {

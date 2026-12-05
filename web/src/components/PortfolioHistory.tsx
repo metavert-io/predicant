@@ -674,8 +674,9 @@ export function IncomeSection({ h }: { h: WalletHistoryView }) {
 /** Results this visit is the first to show (the Portfolio badge counted them), marked "New". */
 const FreshContext = createContext<ReadonlySet<string>>(new Set());
 
-export function PortfolioHistory({ owner, bump, fresh }: { owner: string; bump: number; fresh?: ReadonlySet<string> }) {
-  const { data, error } = useWalletHistory(owner, bump);
+/** The record, history, calibration and income, from the page's read of the wallet history (useWalletHistory). */
+export function PortfolioHistory({ history, fresh }: { history: { data: WalletHistoryView | null | undefined; error: string | null }; fresh?: ReadonlySet<string> }) {
+  const { data, error } = history;
   if (data === null)
     return (
       <p className="card mt-12 p-6 text-soft" role="status">
