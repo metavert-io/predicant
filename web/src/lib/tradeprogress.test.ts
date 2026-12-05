@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { anyInFlight, LAND_MS, onTheWay, progressOf, Seen, SLOW_MS, TrackedOrder, withReported } from "./tradeprogress";
-import type { BatchView, OrderView } from "./types";
+import type { BatchView, OrderView, TradeView } from "./types";
 
 const ME = "Me1111111111111111111111111111111111111111";
 const M = "Mkt1111111111111111111111111111111111111111";
@@ -76,6 +76,29 @@ describe("trade progress", () => {
     const seen: Record<string, Seen> = {};
     run([batch("cleared", [order({ state: "filled", amount: 20 * U })])], { seen });
     expect(run([batch("open", [order()])], { seen, slot: 105 }).p.stage).toBe("delivering");
+  });
+
+  it("keeps what it saw when the batch is closed after delivery", () => {
+    const seen: Record<string, Seen> = {};
+    const t = tracked({ action: "sell", shares: 5 * U });
+    const o = order({ action: "sell", shares: 5 * U, state: "claimed", amount: 2 * U, fee: 20_000 });
+    run([batch("cleared", [o])], { seen, t, now: 1000 });
+    // The keeper closed the batch account: it is in no source any more.
+    const gone = run([], { seen, t, now: 1500 }).p;
+    expect([gone.stage, gone.result, gone.price, gone.order?.amount]).toEqual(["landing", "filled", 0.4, 2 * U]);
+    expect(run([], { seen, t, now: 1500 + LAND_MS }).p.stage).toBe("done");
+  });
+
+  it("asks the trade records when the batch closed before the page saw it clear", () => {
+    const seen: Record<string, Seen> = {};
+    const t = tracked({ action: "sell", shares: 5 * U });
+    run([batch("open", [order({ action: "sell", shares: 5 * U })])], { seen, t, slot: 111 });
+    // Missing, and nothing says how it ended: no step forward, no result.
+    const waiting = run([], { seen, t, slot: 120 }).p;
+    expect([waiting.stage, waiting.result]).toEqual(["clearing", null]);
+    const trade = { id: `${M}:7:0`, market: M, title: null, kind: null, batch_id: 7, index: 0, trader: t.owner, side: "yes", action: "sell", shares: 5 * U, price: 0.4, amount: 2 * U, fee: 20_000, status: "filled", slot: 100, ts: null, signature: "" } as unknown as TradeView;
+    const [p] = progressOf({ tracked: [t], batches: [], holdings: null, slot: 120, now: 2000, seen, trades: [trade] });
+    expect([p.stage, p.result, p.price]).toEqual(["landing", "filled", 0.4]);
   });
 
   it("flags a slow delivery so the page can offer Claim now", () => {

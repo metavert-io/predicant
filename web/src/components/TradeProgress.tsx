@@ -40,6 +40,8 @@ function headline(p: Progress, unit: string): string {
   if (p.stage !== "done") return t.action === "buy" ? `Buying ${n}` : `Selling ${n}`;
   if (result === "refund") return t.action === "buy" ? `Not bought: ${usd(t.limit)} ${unit} back` : `Not sold: your ${n} are back`;
   if (t.action === "buy") return `${n} in your wallet`;
+  // Delivered, but this page never saw how the batch cleared: no amount to show.
+  if (result === null) return `Sold ${n}`;
   return `Sold ${n} for ${usd(Math.max(0, (o?.amount ?? 0) - (o?.fee ?? 0)))} ${unit}`;
 }
 
@@ -47,7 +49,7 @@ function headline(p: Progress, unit: string): string {
 function deliveryLine(p: Progress, unit: string): string {
   const { t, order: o, result } = p;
   if (result === "refund") return t.action === "buy" ? `Refund of ${usd(t.limit)} ${unit}` : `${fmtShares(t.shares)} ${t.side.toUpperCase()} back`;
-  if (!o) return t.action === "buy" ? `${fmtShares(t.shares)} ${t.side.toUpperCase()}` : `the money from the sale`;
+  if (!o || result === null) return t.action === "buy" ? `${fmtShares(t.shares)} ${t.side.toUpperCase()}` : `the money from the sale`;
   if (t.action === "buy") {
     const unused = Math.max(0, o.limit - o.amount - o.fee);
     return `${fmtShares(o.shares)} ${t.side.toUpperCase()}${unused > 0 ? `, plus ${usd(unused)} ${unit} you set aside but didn't need` : ""}`;

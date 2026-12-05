@@ -11,7 +11,7 @@ import { ClaimList, CompleteSets, HowItSettles, SettlePanel } from "../component
 import { WarningsPanel } from "../components/Warnings";
 import { EvidencePanel, RulesAsCode, SettleExamples, SourcesPanel, TrustPanel } from "../components/WebProof";
 import { marketTradingEnd } from "../lib/constants";
-import { useLoad, useSlot } from "../lib/data";
+import { useData, useLoad, useSlot } from "../lib/data";
 import { cents, duration, slotsToSeconds, usd, usdCompact, utcDate } from "../lib/format";
 import { worstCaseLoss } from "../lib/lmsr";
 import { headline, KIND_LABEL } from "../lib/render";
@@ -21,7 +21,7 @@ import { myOrders } from "../lib/portfolio";
 import { DONE_MS, onTheWay, progressOf, withReported, type Progress, type Seen, type TrackedOrder } from "../lib/tradeprogress";
 import { TradeProgressList } from "../components/TradeProgress";
 import { useBalances } from "../lib/balances";
-import type { BatchView, MarketView, PendingOrderEntry, PortfolioView } from "../lib/types";
+import type { BatchView, MarketView, PendingOrderEntry, PortfolioView, TradeView } from "../lib/types";
 import { useActor } from "../lib/wallet";
 import { PositionBanner, useMyPositions, usePortfolioUpdates } from "../components/MyPosition";
 import { CASH } from "../lib/cash";
@@ -133,6 +133,19 @@ export function MarketPage() {
   // Orders this page placed, followed step by step until they're in the wallet.
   const [tracked, setTracked] = useState<TrackedOrder[]>([]);
   const seen = useRef<Record<string, Seen>>({});
+  // How an order ended when its batch was closed before this page saw it clear:
+  // the gateway's trade records, read at most every few seconds while needed.
+  const { trades: loadTrades } = useData();
+  const [closedTrades, setClosedTrades] = useState<TradeView[] | null>(null);
+  const tradesWanted = useRef(false);
+  const tradesAt = useRef(0);
+  useEffect(() => {
+    if (!tradesWanted.current || !loadTrades || Date.now() - tradesAt.current < 3_000) return;
+    tradesAt.current = Date.now();
+    loadTrades({ market: address, limit: 50 })
+      .then((page) => setClosedTrades(page.trades))
+      .catch(() => {});
+  });
   const balances = useBalances();
   // Cost and average price come from the gateway's records (no RPC); read again after each delivery.
   const myPositions = useMyPositions();
@@ -191,7 +204,8 @@ export function MarketPage() {
   const progress = progressOf({
     tracked: tracked.filter((t) => t.market === m.address && t.owner === actor.address),
     batches: withReported(m.address, batches, portfolio.data),
-    holdings, slot, now: Date.now(), seen: seen.current });
+    holdings, slot, now: Date.now(), seen: seen.current, trades: closedTrades });
+  tradesWanted.current = progress.some((p) => p.batch === null && seen.current[p.t.id]?.last !== undefined);
   // Pending and undelivered orders from every view the page has, less the ones followed step by step above them.
   const followed = new Set(progress.filter((p) => p.order).map((p) => `${p.t.batchId}:${p.order!.index}`));
   const mine = actor.address
