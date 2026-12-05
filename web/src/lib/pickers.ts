@@ -1,0 +1,416 @@
+/**
+ * Data for the create form's pickers: games from ESPN's scoreboard and MLB's
+ * schedule, weather stations and readings from the National Weather Service,
+ * and the latest debt figure from the US Treasury. All four allow requests
+ * from any site (Access-Control-Allow-Origin: *), so the browser asks them
+ * directly. The pickers only fill in the template's fields: the rule a
+ * market is created with is built exactly as before (lib/webproof.ts).
+ */
+import { STATIONS } from "./stations";
+
+// ---------------------------------------------------------------- fetching
+
+const cache = new Map<string, { at: number; data: Promise<unknown> }>();
+const CACHE_MS = 5 * 60_000;
+
+/** GET a JSON document, shared by every picker for five minutes; a failed request is forgotten so it can be tried again. */
+export function getJson<T = unknown>(url: string): Promise<T> {
+  const hit = cache.get(url);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.data as Promise<T>;
+  const data = fetch(url, { headers: { accept: "application/json, application/geo+json" } }).then(async (r) => {
+    if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`);
+    return r.json();
+  });
+  data.catch(() => cache.delete(url));
+  cache.set(url, { at: Date.now(), data });
+  return data as Promise<T>;
+}
+
+// ---------------------------------------------------------------- dates
+
+/** A local calendar day as YYYY-MM-DD. */
+export function dayKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** The next `n` local days from `from`, as YYYY-MM-DD. */
+export function nextDays(from: Date, n: number): string[] {
+  return Array.from({ length: n }, (_, i) => dayKey(new Date(from.getFullYear(), from.getMonth(), from.getDate() + i)));
+}
+
+// ---------------------------------------------------------------- games
+
+export type GameState = "pre" | "in" | "post";
+
+export interface GameTeam {
+  side: "home" | "away";
+  /** ESPN's abbreviation (what the ESPN template matches), or MLB's. */
+  abbr: string;
+  name: string;
+  short: string;
+  logo: string | null;
+  /** Hex colour without #, when the source gives one. */
+  color: string | null;
+}
+
+export interface Game {
+  /** ESPN event id or MLB gamePk. */
+  id: string;
+  startTs: number;
+  state: GameState;
+  /** The source's own status line ("12/7 - 7:00 PM EST", "Final", "Scheduled"). */
+  status: string;
+  /** Away first, then home. */
+  teams: [GameTeam, GameTeam];
+  /** MLB only: spring training, regular season, postseason. */
+  kind?: string;
+}
+
+export interface League {
+  id: string;
+  name: string;
+  sport: "basketball" | "football" | "hockey" | "baseball" | "soccer";
+  /** ESPN's league code in its URLs. */
+  league: string;
+  /** ESPN's division filter, so college scoreboards list every top-division game rather than the ranked few. */
+  groups?: string;
+  tag: string;
+}
+
+/** Leagues ESPN covers, in the order the picker lists them. */
+export const LEAGUES: League[] = [
+  { id: "nba", name: "NBA", sport: "basketball", league: "nba", tag: "nba" },
+  { id: "nfl", name: "NFL", sport: "football", league: "nfl", tag: "nfl" },
+  { id: "nhl", name: "NHL", sport: "hockey", league: "nhl", tag: "nhl" },
+  { id: "mlb", name: "MLB", sport: "baseball", league: "mlb", tag: "mlb" },
+  { id: "wnba", name: "WNBA", sport: "basketball", league: "wnba", tag: "wnba" },
+  { id: "ncaaf", name: "College football", sport: "football", league: "college-football", groups: "80", tag: "college-football" },
+  { id: "ncaam", name: "Men's college basketball", sport: "basketball", league: "mens-college-basketball", groups: "50", tag: "college-basketball" },
+  { id: "ncaaw", name: "Women's college basketball", sport: "basketball", league: "womens-college-basketball", groups: "50", tag: "college-basketball" },
+  { id: "epl", name: "Premier League", sport: "soccer", league: "eng.1", tag: "premier-league" },
+  { id: "laliga", name: "La Liga", sport: "soccer", league: "esp.1", tag: "la-liga" },
+  { id: "bundesliga", name: "Bundesliga", sport: "soccer", league: "ger.1", tag: "bundesliga" },
+  { id: "seriea", name: "Serie A", sport: "soccer", league: "ita.1", tag: "serie-a" },
+  { id: "ucl", name: "Champions League", sport: "soccer", league: "uefa.champions", tag: "champions-league" },
+  { id: "mls", name: "MLS", sport: "soccer", league: "usa.1", tag: "mls" },
+];
+
+export function leagueOf(sport: string, league: string): League | undefined {
+  return LEAGUES.find((l) => l.sport === sport && l.league === league);
+}
+
+/** ESPN's scoreboard for one day (ESPN no longer answers date ranges). */
+export function espnScoreboardUrl(l: Pick<League, "sport" | "league" | "groups">, day: string): string {
+  return `https://site.api.espn.com/apis/site/v2/sports/${l.sport}/${l.league}/scoreboard?dates=${day.replace(/-/g, "")}&limit=300${l.groups ? `&groups=${l.groups}` : ""}`;
+}
+
+type Json = Record<string, unknown>;
+const obj = (v: unknown): Json => (v && typeof v === "object" ? (v as Json) : {});
+const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+/** ESPN dates look like 2026-12-08T00:00Z. */
+const tsOf = (iso: string) => {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? Math.floor(t / 1000) : NaN;
+};
+
+/** Games on an ESPN scoreboard; events without two teams are skipped. */
+export function parseEspnScoreboard(json: unknown): Game[] {
+  const out: Game[] = [];
+  for (const e of arr(obj(json).events)) {
+    const ev = obj(e);
+    const comp = obj(arr(ev.competitions)[0]);
+    const teams = arr(comp.competitors).map((c): GameTeam | null => {
+      const x = obj(c);
+      const t = obj(x.team);
+      const side = x.homeAway === "home" ? "home" : x.homeAway === "away" ? "away" : null;
+      if (!side || !str(t.abbreviation)) return null;
+      return {
+        side,
+        abbr: str(t.abbreviation),
+        name: str(t.displayName) || str(t.name),
+        short: str(t.shortDisplayName) || str(t.name) || str(t.abbreviation),
+        logo: str(t.logo) || null,
+        color: /^[0-9a-fA-F]{6}$/.test(str(t.color)) ? str(t.color) : null,
+      };
+    });
+    const away = teams.find((t) => t?.side === "away");
+    const home = teams.find((t) => t?.side === "home");
+    const type = obj(obj(ev.status).type);
+    const state = type.state === "in" || type.state === "post" ? type.state : "pre";
+    const startTs = tsOf(str(comp.date) || str(ev.date));
+    if (!away || !home || !str(ev.id) || !Number.isFinite(startTs)) continue;
+    out.push({ id: str(ev.id), startTs, state, status: str(type.shortDetail), teams: [away, home] });
+  }
+  return out.sort((a, b) => a.startTs - b.startTs);
+}
+
+/**
+ * Whether the ESPN template can name this team: it matches the abbreviation
+ * exactly as typed in upper case, so it must already be upper case and differ
+ * from the opponent's.
+ */
+export function espnPickable(g: Game, t: GameTeam): boolean {
+  const other = g.teams.find((x) => x !== t);
+  return t.abbr === t.abbr.toUpperCase() && /^[A-Z0-9&.'-]{1,12}$/.test(t.abbr) && other?.abbr !== t.abbr;
+}
+
+/** MLB's schedule for one day, with team names and abbreviations. */
+export function mlbScheduleUrl(day: string): string {
+  return `https://statsapi.mlb.com/api/v1/schedule?sportId=1&date=${day}&hydrate=team`;
+}
+
+/** Only the dates that have games, from `day` for about five months: how the picker finds the next game in the off-season. */
+export function mlbDatesUrl(day: string): string {
+  const d = new Date(`${day}T12:00:00Z`);
+  const end = new Date(d.getTime() + 160 * 86_400_000).toISOString().slice(0, 10);
+  return `https://statsapi.mlb.com/api/v1/schedule?sportId=1&startDate=${day}&endDate=${end}&fields=dates,date,totalGames`;
+}
+
+export function parseMlbFirstDate(json: unknown): string | null {
+  const d = str(obj(arr(obj(json).dates)[0]).date);
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
+}
+
+const MLB_KINDS: Record<string, string> = { S: "Spring training", E: "Exhibition", R: "Regular season", F: "Wild card", D: "Division series", L: "League championship", W: "World Series", A: "All-Star game" };
+
+export function parseMlbSchedule(json: unknown): Game[] {
+  const out: Game[] = [];
+  for (const d of arr(obj(json).dates)) {
+    for (const g of arr(obj(d).games)) {
+      const x = obj(g);
+      const st = obj(x.status);
+      const side = (s: "home" | "away"): GameTeam | null => {
+        const t = obj(obj(obj(x.teams)[s]).team);
+        const id = str(t.id);
+        if (!str(t.name)) return null;
+        return {
+          side: s,
+          abbr: str(t.abbreviation) || str(t.teamName) || str(t.name),
+          name: str(t.name),
+          short: str(t.teamName) || str(t.name),
+          logo: /^\d+$/.test(id) ? `https://www.mlbstatic.com/team-logos/${id}.svg` : null,
+          color: null,
+        };
+      };
+      const away = side("away");
+      const home = side("home");
+      const startTs = tsOf(str(x.gameDate));
+      const abstract = str(st.abstractGameState);
+      if (!away || !home || !/^\d+$/.test(str(x.gamePk)) || !Number.isFinite(startTs)) continue;
+      out.push({
+        id: str(x.gamePk),
+        startTs,
+        state: abstract === "Final" ? "post" : abstract === "Live" ? "in" : "pre",
+        status: str(st.detailedState),
+        teams: [away, home],
+        kind: MLB_KINDS[str(x.gameType)],
+      });
+    }
+  }
+  return out.sort((a, b) => a.startTs - b.startTs);
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * ESPN's event for an MLB game: the same two teams on the same sides, the
+ * nearest start within 18 hours (ESPN sometimes lists a placeholder time).
+ * Null when nothing matches, or when two ESPN games match equally well.
+ */
+export function matchEspnMlb(espn: Game[], g: Game): string | null {
+  const same = espn.filter((e) => e.teams.every((t, i) => norm(t.name) === norm(g.teams[i].name)) && Math.abs(e.startTs - g.startTs) <= 18 * 3600);
+  if (!same.length) return null;
+  const dist = (e: Game) => Math.abs(e.startTs - g.startTs);
+  same.sort((a, b) => dist(a) - dist(b));
+  return same.length > 1 && dist(same[0]) === dist(same[1]) ? null : same[0].id;
+}
+
+// ---------------------------------------------------------------- weather
+
+export interface Station {
+  id: string;
+  /** City, as the picker lists it (empty for stations looked up live). */
+  city: string;
+  name: string;
+  lat: number;
+  lon: number;
+}
+
+export const CURATED_STATIONS: Station[] = STATIONS.map(([id, city, name, lat, lon]) => ({ id, city, name, lat, lon }));
+
+/** Curated stations whose code, city or name contains every word typed. */
+export function searchStations(q: string, list: Station[] = CURATED_STATIONS): Station[] {
+  // Punctuation is ignored, so "ohare" finds O'Hare and "dallas fort worth" finds Dallas/Fort Worth.
+  const clean = (t: string) => t.toLowerCase().replace(/['’.]/g, "").replace(/[^a-z0-9]+/g, " ");
+  const words = clean(q).split(" ").filter(Boolean);
+  if (!words.length) return list;
+  return list.filter((s) => {
+    const hay = clean(`${s.id} ${s.city} ${s.name}`);
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+export const nwsStationUrl = (id: string) => `https://api.weather.gov/stations/${encodeURIComponent(id.toUpperCase())}`;
+export const nwsLatestUrl = (id: string) => `${nwsStationUrl(id)}/observations/latest`;
+export const nwsPointUrl = (lat: number, lon: number) => `https://api.weather.gov/points/${lat.toFixed(4)},${lon.toFixed(4)}`;
+
+/** One station record (api.weather.gov/stations/{id}). */
+export function parseNwsStation(json: unknown): Station | null {
+  const f = obj(json);
+  const p = obj(f.properties);
+  const c = arr(obj(f.geometry).coordinates);
+  const id = str(p.stationIdentifier);
+  if (!id || typeof c[0] !== "number" || typeof c[1] !== "number") return null;
+  return { id, city: "", name: str(p.name), lat: c[1], lon: c[0] };
+}
+
+/** A station list (a point's observationStations), nearest first as the Weather Service sends it. */
+export function parseNwsStations(json: unknown): Station[] {
+  return arr(obj(json).features)
+    .map(parseNwsStation)
+    .filter((s): s is Station => !!s);
+}
+
+export interface Reading {
+  celsius: number | null;
+  ts: number;
+}
+
+export function parseLatest(json: unknown): Reading | null {
+  const p = obj(obj(json).properties);
+  const ts = tsOf(str(p.timestamp));
+  if (!Number.isFinite(ts)) return null;
+  const v = obj(p.temperature).value;
+  return { celsius: typeof v === "number" ? v : null, ts };
+}
+
+export function parsePoint(json: unknown): { forecast: string | null; stations: string | null } {
+  const p = obj(obj(json).properties);
+  const ok = (u: string) => (u.startsWith("https://api.weather.gov/") ? u : null);
+  return { forecast: ok(str(p.forecast)), stations: ok(str(p.observationStations)) };
+}
+
+/** The next daytime forecast period's high, in °F as the Weather Service gives it. */
+export function parseForecastHigh(json: unknown): { name: string; fahrenheit: number; text: string } | null {
+  for (const x of arr(obj(obj(json).properties).periods)) {
+    const p = obj(x);
+    if (p.isDaytime === true && typeof p.temperature === "number") {
+      const f = p.temperatureUnit === "C" ? p.temperature * 1.8 + 32 : p.temperature;
+      return { name: str(p.name), fahrenheit: f, text: str(p.shortForecast) };
+    }
+  }
+  return null;
+}
+
+export const cToF = (c: number) => c * 1.8 + 32;
+
+/** °F typed → °C to one decimal (the template's precision), as text; null if not a number. */
+export function fahrenheitToCelsiusText(text: string): string | null {
+  const t = text.trim();
+  if (!/^-?\d+(\.\d+)?$/.test(t)) return null;
+  const c = Math.round(((Number(t) - 32) / 1.8) * 10) / 10;
+  return (Object.is(c, -0) ? 0 : c).toFixed(1);
+}
+
+// ---------------------------------------------------------------- treasury
+
+export const TREASURY_LATEST_URL = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page%5Bsize%5D=1";
+
+export function parseDebt(json: unknown): { date: string; dollars: number } | null {
+  const row = obj(arr(obj(json).data)[0]);
+  const date = str(row.record_date);
+  const dollars = Number(str(row.tot_pub_debt_out_amt));
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(dollars) ? { date, dollars } : null;
+}
+
+/** Round thresholds near the latest figure: the tenth of a trillion below it and the next three above. */
+export function debtSteps(dollars: number): number[] {
+  const step = 1e11;
+  const base = Math.floor(dollars / step);
+  return [0, 1, 2, 3].map((i) => (base + i) * step);
+}
+
+const ymd = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+
+/** The n-th (1-based; -1 = last) given weekday (0 = Sunday) of a month, as a day of the month. */
+function nthWeekday(y: number, m: number, weekday: number, n: number): number {
+  if (n > 0) {
+    const first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+    return 1 + ((weekday - first + 7) % 7) + (n - 1) * 7;
+  }
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const last = new Date(Date.UTC(y, m - 1, lastDay)).getUTCDay();
+  return lastDay - ((last - weekday + 7) % 7);
+}
+
+/** A fixed-date holiday's observed day: Saturday moves to Friday, Sunday to Monday. */
+function observed(y: number, m: number, d: number): string {
+  const t = new Date(Date.UTC(y, m - 1, d));
+  const w = t.getUTCDay();
+  if (w === 6) t.setUTCDate(d - 1);
+  if (w === 0) t.setUTCDate(d + 1);
+  return t.toISOString().slice(0, 10);
+}
+
+/** US federal holidays (observed dates) of a year, name by date. */
+export function federalHolidays(y: number): Map<string, string> {
+  return new Map([
+    [observed(y, 1, 1), "New Year's Day"],
+    [ymd(y, 1, nthWeekday(y, 1, 1, 3)), "Martin Luther King Jr. Day"],
+    [ymd(y, 2, nthWeekday(y, 2, 1, 3)), "Washington's Birthday"],
+    [ymd(y, 5, nthWeekday(y, 5, 1, -1)), "Memorial Day"],
+    [observed(y, 6, 19), "Juneteenth"],
+    [observed(y, 7, 4), "Independence Day"],
+    [ymd(y, 9, nthWeekday(y, 9, 1, 1)), "Labor Day"],
+    [ymd(y, 10, nthWeekday(y, 10, 1, 2)), "Columbus Day"],
+    [observed(y, 11, 11), "Veterans Day"],
+    [ymd(y, 11, nthWeekday(y, 11, 4, 4)), "Thanksgiving Day"],
+    [observed(y, 12, 25), "Christmas Day"],
+    // New Year's Day on a Saturday is observed on the Friday before, in the old year.
+    [observed(y + 1, 1, 1), "New Year's Day"],
+  ]);
+}
+
+/** Why the Treasury publishes no figure for this record date (a weekend or federal holiday), or null for a business day. */
+export function noRecordReason(date: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) return null;
+  const w = new Date(`${date}T12:00:00Z`).getUTCDay();
+  if (w === 0 || w === 6) return w === 0 ? "a Sunday" : "a Saturday";
+  const h = federalHolidays(Number(m[1])).get(date);
+  return h ? `${h}, a federal holiday` : null;
+}
+
+/** The first business day strictly after `date` (YYYY-MM-DD). */
+export function nextBusinessDay(date: string): string {
+  let t = new Date(`${date}T12:00:00Z`);
+  do t = new Date(t.getTime() + 86_400_000);
+  while (noRecordReason(t.toISOString().slice(0, 10)));
+  return t.toISOString().slice(0, 10);
+}
+
+// ---------------------------------------------------------------- tags
+
+/** A display name as a tag: lower case, letters and digits, words joined by hyphens, at most 24 characters. */
+export function tagOf(text: string): string | null {
+  const t = text
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!t) return null;
+  if (t.length <= 24) return t;
+  const cut = t.slice(0, 24).replace(/-[^-]*$/, "");
+  return cut || null;
+}
+
+/** Up to `max` distinct tags, in order. */
+export function uniqueTags(list: Array<string | null | undefined>, max = 3): string[] {
+  const out: string[] = [];
+  for (const t of list) if (t && !out.includes(t) && out.length < max) out.push(t);
+  return out;
+}

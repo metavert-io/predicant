@@ -1,0 +1,178 @@
+{
+ "totalGames": 6,
+ "dates": [
+  {
+   "date": "2027-02-26",
+   "games": [
+    {
+     "gamePk": 868510,
+     "gameDate": "2027-02-26T18:05:00Z",
+     "officialDate": "2027-02-26",
+     "gameType": "S",
+     "status": {
+      "abstractGameState": "Preview",
+      "detailedState": "Scheduled"
+     },
+     "teams": {
+      "away": {
+       "team": {
+        "id": 121,
+        "name": "New York Mets",
+        "abbreviation": "NYM",
+        "teamName": "Mets"
+       }
+      },
+      "home": {
+       "team": {
+        "id": 120,
+        "name": "Washington Nationals",
+        "abbreviation": "WSH",
+        "teamName": "Nationals"
+       }
+      }
+     }
+    },
+    {
+     "gamePk": 868520,
+     "gameDate": "2027-02-26T18:05:00Z",
+     "officialDate": "2027-02-26",
+     "gameType": "S",
+     "status": {
+      "abstractGameState": "Preview",
+      "detailedState": "Scheduled"
+     },
+     "teams": {
+      "away": {
+       "team": {
+        "id": 111,
+        "name": "Boston Red Sox",
+        "abbreviation": "BOS",
+        "teamName": "Red Sox"
+       }
+      },
+      "home": {
+       "team": {
+        "id": 142,
+        "name": "Minnesota Twins",
+        "abbreviation": "MIN",
+        "teamName": "Twins"
+       }
+      }
+     }
+    },
+    {
+     "gamePk": 868522,
+     "gameDate": "2027-02-26T18:05:00Z",
+     "officialDate": "2027-02-26",
+     "gameType": "S",
+     "status": {
+      "abstractGameState": "Preview",
+      "detailedState": "Scheduled"
+     },
+     "teams": {
+      "away": {
+       "team": {
+        "id": 139,
+        "name": "Tampa Bay Rays",
+        "abbreviation": "TB",
+        "teamName": "Rays"
+       }
+      },
+      "home": {
+       "team": {
+        "id": 144,
+        "name": "Atlanta Braves",
+        "abbreviation": "ATL",
+        "teamName": "Braves"
+       }
+      }
+     }
+    },
+    {
+     "gamePk": 868521,
+     "gameDate": "2027-02-26T18:05:00Z",
+     "officialDate": "2027-02-26",
+     "gameType": "S",
+     "status": {
+      "abstractGameState": "Preview",
+      "detailedState": "Scheduled"
+     },
+     "teams": {
+      "away": {
+       "team": {
+        "id": 146,
+        "name": "Miami Marlins",
+        "abbreviation": "MIA",
+        "teamName": "Marlins"
+       }
+      },
+      "home": {
+       "team": {
+        "id": 116,
+        "name": "Detroit Tigers",
+        "abbreviation": "DET",
+        "teamName": "Tigers"
+       }
+      }
+     }
+    },
+    {
+     "gamePk": 868509,
+     "gameDate": "2027-02-26T18:07:00Z",
+     "officialDate": "2027-02-26",
+     "gameType": "S",
+     "status": {
+      "abstractGameState": "Preview",
+      "detailedState": "Scheduled"
+     },
+     "teams": {
+      "away": {
+       "team": {
+        "id": 116,
+        "name": "Detroit Tigers",
+        "abbreviation": "DET",
+        "teamName": "Tigers"
+       }
+      },
+      "home": {
+       "team": {
+        "id": 141,
+        "name": "Toronto Blue Jays",
+        "abbreviation": "TOR",
+        "teamName": "Blue Jays"
+       }
+      }
+     }
+    },
+    {
+     "gamePk": 868286,
+     "gameDate": "2027-02-26T20:05:00Z",
+     "officialDate": "2027-02-26",
+     "gameType": "S",
+     "status": {
+      "abstractGameState": "Preview",
+      "detailedState": "Scheduled"
+     },
+     "teams": {
+      "away": {
+       "team": {
+        "id": 119,
+        "name": "Los Angeles Dodgers",
+        "abbreviation": "LAD",
+        "teamName": "Dodgers"
+       }
+      },
+      "home": {
+       "team": {
+        "id": 133,
+        "name": "Athletics",
+        "abbreviation": "ATH",
+        "teamName": "Athletics"
+       }
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

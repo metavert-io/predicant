@@ -1,4 +1,4 @@
-import { ChartLineUp, Globe } from "@phosphor-icons/react";
+import { ChartLineUp, Globe, Plus } from "@phosphor-icons/react";
 import { PublicKey } from "@solana/web3.js";
 import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -13,6 +13,7 @@ import { WebRulePicker, WebPick } from "../components/WebRulePicker";
 import { PricePick, PriceRulePicker } from "../components/PriceRulePicker";
 import { PriceOpening } from "../components/PriceMarket";
 import { TagInput } from "../components/Tags";
+import { MAX_TAGS, normalizeTag } from "../lib/tags";
 import { priceRuleProblem, priceTestFromSpec, pythRuleView } from "../lib/price";
 import { feePerShare } from "../lib/clearing";
 import { eventIdHex, EventSpec, hexToBytes } from "../lib/eventspec";
@@ -430,6 +431,7 @@ export function CreatePage() {
           {tagsOk && (
             <Step n={4} title="Tags">
               <TagInput value={tags} onChange={setTags} disabled={busy || !!created || !!opening} />
+              {isWeb && web && <SuggestedTags suggestions={web.tags} value={tags} onChange={setTags} disabled={busy || !!created || !!opening} />}
             </Step>
           )}
         </div>
@@ -551,4 +553,20 @@ function useTagsSupported(kind: string, chain: { tagsSupported(): Promise<boolea
     };
   }, [kind, chain, fromGateway]);
   return ok;
+}
+
+/** Tags suggested from what the rule picker picked: one click adds each, while there's room. */
+function SuggestedTags({ suggestions, value, onChange, disabled }: { suggestions: string[]; value: string[]; onChange: (t: string[]) => void; disabled?: boolean }) {
+  const open = suggestions.filter((t) => !value.includes(t) && !("error" in normalizeTag(t)));
+  if (!open.length || value.length >= MAX_TAGS) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Suggested tags">
+      <span className="text-[13px] text-muted">Suggested:</span>
+      {open.map((t) => (
+        <button key={t} type="button" className="tag" disabled={disabled} onClick={() => onChange([...value, t].slice(0, MAX_TAGS))} aria-label={`Add tag ${t}`}>
+          <Plus size={11} aria-hidden /> {t}
+        </button>
+      ))}
+    </div>
+  );
 }
