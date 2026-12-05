@@ -72,6 +72,17 @@ export const test = base.extend<Fixtures>({
     { auto: true },
   ],
   page: async ({ page, watch }, use, testInfo) => {
+    // The operator's token lifts the gateway's per-address rate limits for test traffic
+    // (every run from the operator's machine shares one address). It goes only to this
+    // site's own gateway routes, never to the RPC or any other host.
+    const opsToken = process.env.PREDICANT_OPS_TOKEN?.trim();
+    if (opsToken) {
+      const origin = new URL(process.env.PREDICANT_E2E_URL ?? "https://predicant.metavert.io").origin;
+      await page.route(
+        (u) => u.origin === origin && /^\/(v1|witness)\//.test(u.pathname),
+        (route) => route.fallback({ headers: { ...route.request().headers(), "x-ops-token": opsToken } }),
+      );
+    }
     const tally = { gateway: 0, gatewayByPath: {} as Record<string, number>, browserRpc: 0, browserRpcByMethod: {} as Record<string, number> };
     page.on("pageerror", (e) => watch.pageErrors.push(e.message));
     page.on("request", (r: Request) => {
