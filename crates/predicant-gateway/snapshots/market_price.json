@@ -126,6 +126,7 @@
       "open_price": null,
       "close_ts": 1799172800
     },
+    "labels": null,
     "price_readings": null
   },
   "batches": []

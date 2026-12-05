@@ -520,7 +520,7 @@ pub async fn list(State(st): State<Shared>, headers: HeaderMap, Query(q): Query<
         events
             .iter()
             .filter_map(|e| e.market.as_deref())
-            .filter_map(|m| m.parse::<Pubkey>().ok().and_then(|k| c.markets.get(&k).map(|mk| (m.to_string(), predicant_sdk::render::market_title(mk)))))
+            .filter_map(|m| m.parse::<Pubkey>().ok().and_then(|k| c.markets.get(&k).map(|mk| (m.to_string(), c.title(mk)))))
             .collect()
     };
     let view: Vec<Value> = events

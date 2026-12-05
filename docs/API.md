@@ -64,7 +64,7 @@ sources (space-separated).
   "address": "base58",            // market account
   "event_id": "hex64",            // sha256 of the event spec; shared by all markets on the same event
   "creator": "base58",
-  "title": "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC",   // generated from the rule
+  "title": "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC",   // generated from the rule (with `labels` when present; see "Title labels")
   "rule_kind": "pyth_price" | "token_supply" | "token_balance" | "web_proof" | "question" (retired: settles INVALID),
   "rule": { ... },                // rule fields; for pyth_price:
   //   {"kind":"pyth_price","feed_id":"hex","feed_symbol":"SOL/USD","feed_account":"base58",
@@ -128,6 +128,9 @@ sources (space-separated).
   // What the market is about, for a line under its question (see "Market context" below); null when
   // there's nothing reliable to say yet
   "context": null | { "kind": "sports" | "weather" | "price" | "web", ... },
+  // Display names the title uses for a market built exactly from a template (see "Title labels"
+  // below); null until fetched and for every other market
+  "labels": null | { "yes_team"?: "Boston Celtics", "other_team"?: "New York Knicks", "event_date"?: "2026-12-07", "station_name"?: "New York City, Central Park" },
   "slot": 412345000
 }
 
@@ -207,6 +210,35 @@ refuse the gateway's address are reached through `PREDICANT_CONTEXT_PROXY` (a `s
 the container, the witnesses' WARP tunnel). `PREDICANT_CONTEXT_FETCH=off` turns fetching off. Names
 from sources (teams, venues, stations) are third-party text: the MCP tools list them under
 `untrusted`.
+
+### Title labels
+
+A market whose first source is exactly one of the create page's templates (the same URL, check and
+mode the template builds) reads the ids its rule checks: an ESPN event number and team
+abbreviation, an MLB game number and side, a weather station code. `labels` carries the display
+names for those ids, so the title can read as a plain question:
+
+| Template | Title without labels (as before) | With labels |
+|---|---|---|
+| ESPN game summary | Will BOS win ESPN NBA game 401705123? | Will the Boston Celtics beat the New York Knicks (Dec 7)? |
+| MLB Stats API schedule | Will the home team win MLB game 778412? | Will the New York Yankees beat the Boston Red Sox (Apr 3)? |
+| NWS latest observation | Will weather station KNYC report a temperature at or above 30.0 °C before …? | Will New York City, Central Park (KNYC) report 30 °C (86 °F) or more before …? |
+
+```jsonc
+{ "yes_team": "Boston Celtics",       // the team YES backs: the one the rule's check names
+  "other_team": "New York Knicks",    // its opponent in the same game
+  "event_date": "2026-12-07",         // scheduled date: MLB's official date; ESPN's start in US Eastern time
+  "station_name": "New York City, Central Park" }   // NWS's name for the station the rule reads
+```
+
+Fields a market doesn't have are left out; `labels` is null for markets that aren't templates and
+until the names are fetched. They come from the facts behind `context` (the same background
+fetches from the host the rule reads, kept in MongoDB) and never claim more than the rule checks:
+an ESPN check whose team abbreviation isn't exactly one of the two competitors' gets no labels.
+Without labels the title stays as it was. Only `title` changes: `rule_text` and `rule_symbolic`
+keep the ids, because they say what the code checks. Titles elsewhere (search with `q`,
+positions, portfolio, trades, events, create-market and tag-market messages) use the same labels.
+Labels are third-party text: the MCP tools list them under `untrusted`.
 
 ## Reads
 
@@ -648,7 +680,7 @@ Settings: `PREDICANT_OPS_TOKEN` (the operator's token; unset turns
 `witnesses`, `web_sources`, `positions`, `recent_trades`, `live_prices`, `pilot_stats`, `badges`, `build_claim_badge`. Build tools return unsigned transactions; agents sign with their own keys.
 
 Much of what the tools return was written by someone else: market titles, rule
-text, URLs and checks (the market's creator), witness names and endpoints (their
+text, URLs and checks (the market's creator), display-name `labels` (the sources), witness names and endpoints (their
 operators), page extracts, and witnesses' reasons and errors. In the text an agent
 reads (`content`), every such field sits under an `untrusted` key in its object,
 cut to 600 characters (reasons and errors to 200), and the server instructions and

@@ -68,8 +68,8 @@ pub struct Finding {
 }
 
 /// A market's title as the API shows it.
-pub fn title(c: &Cache, k: &Pubkey, m: &Market) -> String {
-    c.market_view(k, m, c.slot)["title"].as_str().unwrap_or_default().to_string()
+pub fn title(c: &Cache, _k: &Pubkey, m: &Market) -> String {
+    c.title(m)
 }
 
 pub fn ago(secs: i64) -> String {

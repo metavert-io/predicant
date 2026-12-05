@@ -15,7 +15,7 @@ use axum::extract::{Path, State};
 use axum::Json;
 use predicant::state::{outcome, status};
 use predicant_sdk::events::Event;
-use predicant_sdk::{outcome_name, render, status_name, Market};
+use predicant_sdk::{outcome_name, status_name, Market};
 use serde_json::{json, Value};
 
 use crate::api::{key, R};
@@ -258,7 +258,7 @@ pub fn compute(c: &Cache, owner: &Pubkey) -> Value {
         let avg = |cost: u128, shares: u128| (shares > 0).then(|| cost as f64 / shares as f64);
         r.fills.sort_by_key(|(s, _)| *s);
         out_rows.push(json!({
-            "market": mk.to_string(), "title": render::market_title(m), "status": status_name(m.status),
+            "market": mk.to_string(), "title": c.title(m), "status": status_name(m.status),
             "outcome": settled.then(|| outcome_name(m.outcome)), "settled_ts": settled.then(|| settled_ts.get(mk).copied().flatten()).flatten(),
             "close_ts": m.close_ts, "first_ts": r.first_ts, "last_ts": r.last_ts, "result": result, "side": side,
             "held": {"yes": yes, "no": no},
@@ -324,7 +324,7 @@ pub fn compute(c: &Cache, owner: &Pubkey) -> Value {
     items.truncate(MAX_INCOME_ITEMS);
 
     let decided = won + lost;
-    let name = |p: Option<(f64, Pubkey)>| p.map(|(v, k)| json!({"market": k.to_string(), "title": c.markets.get(&k).map(render::market_title), "pnl": v.round() as i64}));
+    let name = |p: Option<(f64, Pubkey)>| p.map(|(v, k)| json!({"market": k.to_string(), "title": c.markets.get(&k).map(|m| c.title(m)), "pnl": v.round() as i64}));
     let pnl_all = value_all + received_all as f64 - cost_all as f64;
     json!({
         "slot": c.slot,

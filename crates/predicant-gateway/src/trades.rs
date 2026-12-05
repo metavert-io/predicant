@@ -339,7 +339,7 @@ impl TradeBook {
 pub fn row(t: &Trade, c: &Cache) -> Value {
     let mut v = serde_json::to_value(t).unwrap_or(Value::Null);
     let m = t.market.parse().ok().and_then(|k| c.markets.get(&k));
-    v["title"] = json!(m.map(predicant_sdk::render::market_title));
+    v["title"] = json!(m.map(|m| c.title(m)));
     v["kind"] = json!(m.map(|m| predicant_sdk::render::rule_kind(&m.rule)));
     v
 }

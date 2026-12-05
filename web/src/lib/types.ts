@@ -409,6 +409,24 @@ export interface MarketView {
    * contexts from the rule alone when it's absent.
    */
   context?: MarketContext | null;
+  /**
+   * Gateway only: display names for a market built exactly from a template (ESPN, MLB, NWS),
+   * which `headline` uses in place of the ids. null or absent until fetched, for other markets,
+   * and without a gateway. Never part of the rule: rule text keeps the ids.
+   */
+  labels?: MarketLabels | null;
+}
+
+/** Display names for a template market's title (render::Labels); fields it lacks are absent. */
+export interface MarketLabels {
+  /** The team YES backs: the one the rule's check names ("Boston Celtics"). */
+  yes_team?: string;
+  /** Its opponent ("New York Knicks"). */
+  other_team?: string;
+  /** Scheduled date, YYYY-MM-DD. */
+  event_date?: string;
+  /** NWS's name for the station ("New York City, Central Park"). */
+  station_name?: string;
 }
 
 /** One team in a game, as its source names it (context.rs Team). */

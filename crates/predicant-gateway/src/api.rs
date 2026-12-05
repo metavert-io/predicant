@@ -152,7 +152,7 @@ pub async fn list_markets(State(st): State<Shared>, Query(q): Query<ListQ>) -> R
         })
         .filter(|(_, m)| q.kind.as_deref().map(|k| k == render::rule_kind(&m.rule)).unwrap_or(true))
         .filter(|(_, m)| q.event_id.as_deref().map(|e| e == hex::encode(m.event_id)).unwrap_or(true))
-        .filter(|(_, m)| needle.as_ref().map(|n| render::market_title(m).to_lowercase().contains(n)).unwrap_or(true))
+        .filter(|(_, m)| needle.as_ref().map(|n| c.title(m).to_lowercase().contains(n)).unwrap_or(true))
         .filter(|(k, _)| tag.as_ref().map(|t| c.market_tags(k).contains(t)).unwrap_or(true))
         .take(q.limit.unwrap_or(100).min(500))
         .map(|(k, m)| c.market_view(k, m, c.slot))
@@ -483,17 +483,20 @@ pub async fn get_quote(State(st): State<Shared>, Query(q): Query<QuoteQ>) -> R {
 
 pub async fn positions(State(st): State<Shared>, Path(owner): Path<String>) -> R {
     let o = key(&owner)?;
-    let mut markets: Vec<(Pubkey, Market)> = st.cache.read().await.markets.iter().map(|(k, m)| (*k, m.clone())).collect();
+    let mut markets: Vec<(Pubkey, Market, String)> = {
+        let c = st.cache.read().await;
+        c.markets.iter().map(|(k, m)| (*k, m.clone(), c.title(m))).collect()
+    };
     // The cache is a HashMap: sort so the rows come out in the same order on every gateway.
-    markets.sort_by_key(|(k, _)| k.to_string());
+    markets.sort_by_key(|(k, _, _)| k.to_string());
     let mut keys = vec![];
-    for (_, m) in &markets {
+    for (_, m, _) in &markets {
         keys.push(pda::outcome_ata(&o, &m.yes_mint));
         keys.push(pda::outcome_ata(&o, &m.no_mint));
     }
     let bals: Vec<u64> = st.wallet_cache.accounts(&st.rpc, &o, &keys).await?.into_iter().map(|a| token_amount(a.as_ref())).collect();
     let mut out = vec![];
-    for (i, (k, m)) in markets.iter().enumerate() {
+    for (i, (k, m, title)) in markets.iter().enumerate() {
         let (yes, no) = (bals[2 * i], bals[2 * i + 1]);
         if yes == 0 && no == 0 {
             continue;
@@ -507,7 +510,7 @@ pub async fn positions(State(st): State<Shared>, Path(owner): Path<String>) -> R
         } else {
             0
         };
-        out.push(json!({"market": k.to_string(), "title": render::market_title(m), "yes": yes, "no": no, "status": status_name(m.status), "outcome": predicant_sdk::outcome_name(m.outcome), "redeemable": redeemable, "price_yes": predicant_sdk::price_yes(m)}));
+        out.push(json!({"market": k.to_string(), "title": title, "yes": yes, "no": no, "status": status_name(m.status), "outcome": predicant_sdk::outcome_name(m.outcome), "redeemable": redeemable, "price_yes": predicant_sdk::price_yes(m)}));
     }
     // The owner's orders not yet in their wallet: filled or left out but not delivered
     // (unclaimed), and still waiting in an open batch (pending).
@@ -563,7 +566,7 @@ fn wallet_balances(accs: &[Option<predicant_sdk::rpc::AccountData>]) -> (u64, u6
 fn own_orders(c: &crate::state::Cache, owner: &Pubkey) -> (Vec<Value>, Vec<Value>) {
     let (mut unclaimed, mut pending) = (vec![], vec![]);
     for (mk, list) in &c.batches {
-        let title = c.markets.get(mk).map(render::market_title).unwrap_or_default();
+        let title = c.markets.get(mk).map(|m| c.title(m)).unwrap_or_default();
         for (_, b) in list {
             for (i, ord) in b.orders.iter().enumerate() {
                 if ord.owner != *owner {
@@ -676,7 +679,7 @@ pub async fn pnl(State(st): State<Shared>, Path(owner): Path<String>) -> R {
         cost += a.cost;
         received += a.received;
         rows.push(json!({
-            "market": k.to_string(), "title": render::market_title(m), "status": status_name(m.status),
+            "market": k.to_string(), "title": c.title(m), "status": status_name(m.status),
             "yes": a.yes as u64, "no": a.no as u64, "value": v.round() as u64,
             "cost": a.cost as u64, "received": a.received as u64,
             "pnl": (v + a.received as f64 - a.cost as f64).round() as i64,
@@ -966,7 +969,11 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
     let tagging = crate::tags::create_tags(&*st.cache.read().await, &creator, &market, b.tags.as_deref())?;
     let (q_yes, q_no, subsidy) = predicant_sdk::lmsr::opening(params.b, params.initial_price_bps);
     let _ = (q_yes, q_no);
-    let title = render::title(&spec.rule, spec.close_ts, cmint.data[44]);
+    // In display names when the same game or station is already fetched for another market.
+    let title = {
+        let c = st.cache.read().await;
+        render::title_with(&spec.rule, spec.close_ts, cmint.data[44], c.labels(&spec.rule).as_ref())
+    };
     // What an interface would warn about this market, before it exists.
     let warnings = {
         let c = st.cache.read().await;
