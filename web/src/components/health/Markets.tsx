@@ -55,7 +55,9 @@ function Deadlines({ h }: { h: HealthDetail }) {
       </Panel>
     );
   }
-  const late = RULES.reduce((a, r) => a + d[r.key].length, 0);
+  // A live-test market's late deadline is a note (level info), not lateness.
+  const late = RULES.reduce((a, r) => a + d[r.key].filter((f) => f.level !== "info").length, 0);
+  const tests = RULES.reduce((a, r) => a + d[r.key].length, 0) - late;
   return (
     <Panel
       id="h-deadlines"
@@ -65,7 +67,7 @@ function Deadlines({ h }: { h: HealthDetail }) {
     >
       {late === 0 && (
         <div className="mb-4">
-          <Ok>Every market is on schedule.</Ok>
+          <Ok>Every market is on schedule{tests > 0 ? ", apart from the live tests' own markets listed below" : ""}.</Ok>
         </div>
       )}
       <ul className="grid">
@@ -74,7 +76,7 @@ function Deadlines({ h }: { h: HealthDetail }) {
           return (
             <li key={r.key} className="grid gap-1 border-t border-line py-3 first:border-t-0 sm:grid-cols-[200px_1fr] sm:gap-4">
               <span className="flex items-center gap-2 text-[15px] font-medium">
-                <span className={`inline-block h-2 w-2 rounded-full ${list.length === 0 ? "bg-yes" : list.some((f) => f.level === "critical") ? "bg-no" : "bg-accent"}`} aria-hidden />
+                <span className={`inline-block h-2 w-2 rounded-full ${list.every((f) => f.level === "info") ? "bg-yes" : list.some((f) => f.level === "critical") ? "bg-no" : "bg-accent"}`} aria-hidden />
                 {r.title}
               </span>
               {list.length === 0 ? (
@@ -112,7 +114,7 @@ function MissingReadings({ h }: { h: HealthDetail }) {
             const past = m.invalid_from != null && h.now >= m.invalid_from;
             return (
               <li key={m.address} className="flex gap-3 border-t border-line py-3 first:border-t-0 first:pt-0">
-                <LevelIcon level={past ? "critical" : "warning"} />
+                <LevelIcon level={m.test_market ? "info" : past ? "critical" : "warning"} />
                 <span className="text-[15px]">
                   <MarketLink address={m.address} title={m.title} />
                   <span className="mt-1 block text-[14px] text-soft">

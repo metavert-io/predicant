@@ -6,7 +6,7 @@
  * /v1/faucet/log, /v1/ops/events);
  * an older gateway leaves sections out, and those say so instead of breaking the page.
  */
-import { CheckCircle, Heartbeat, Warning, WarningOctagon } from "@phosphor-icons/react";
+import { CheckCircle, Heartbeat, Info, Warning, WarningOctagon } from "@phosphor-icons/react";
 import { KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { ErrorNote, Skeleton, Stat } from "../components/bits";
@@ -73,14 +73,20 @@ function healthApi(): HealthApi | null {
   };
 }
 
+const LEVEL_LOOK = {
+  critical: { Icon: WarningOctagon, weight: "fill", tone: "text-no", label: "Critical" },
+  warning: { Icon: Warning, weight: "fill", tone: "text-accent", label: "Warning" },
+  info: { Icon: Info, weight: "regular", tone: "text-muted", label: "Note" },
+} as const;
+
 function IssueRow({ issue, onShow }: { issue: Issue; onShow: (t: Tab) => void }) {
-  const critical = issue.level === "critical";
+  const look = LEVEL_LOOK[issue.level];
   const tab = TABS.find((t) => t.id === tabOf(issue))!;
   return (
     <li className="flex gap-3 border-t border-line py-3 first:border-t-0 first:pt-0">
-      {critical ? <WarningOctagon size={20} weight="fill" className="mt-0.5 shrink-0 text-no" aria-hidden /> : <Warning size={20} weight="fill" className="mt-0.5 shrink-0 text-accent" aria-hidden />}
+      <look.Icon size={20} weight={look.weight} className={`mt-0.5 shrink-0 ${look.tone}`} aria-hidden />
       <p className="min-w-0 break-words text-[15px] leading-relaxed">
-        <span className={`mr-2 text-[13px] font-medium uppercase tracking-wide ${critical ? "text-no" : "text-accent"}`}>{critical ? "Critical" : "Warning"}</span>
+        <span className={`mr-2 text-[13px] font-medium uppercase tracking-wide ${look.tone}`}>{look.label}</span>
         {issue.text}{" "}
         <span className="whitespace-nowrap text-[14px]">
           {issue.market && (
@@ -101,14 +107,15 @@ function IssueRow({ issue, onShow }: { issue: Issue; onShow: (t: Tab) => void })
 function Summary({ h, onShow }: { h: HealthDetail; onShow: (t: Tab) => void }) {
   const issues = sortIssues(h.issues);
   const critical = issues.filter((i) => i.level === "critical").length;
-  const warnings = issues.length - critical;
+  const warnings = issues.filter((i) => i.level === "warning").length;
+  const notes = issues.length - critical - warnings;
   const plural = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
   const [title, sub] =
     critical > 0
       ? ["Something is failing", `${plural(critical, "critical issue")}${warnings ? ` and ${plural(warnings, "warning")}` : ""}, the most severe first.`]
       : warnings > 0
         ? ["Running, with warnings", `${plural(warnings, "warning")}: nothing is failing, but ${warnings === 1 ? "this needs" : "these need"} a look.`]
-        : ["Everything is running", "Nothing needs attention."];
+        : ["Everything is running", notes > 0 ? `Nothing needs attention; ${plural(notes, "note")} below.` : "Nothing needs attention."];
   const d = h.deploy;
   const gateway = h.processes.find((p) => p.name === "gateway");
   const uptime = d?.uptime_secs ?? (gateway ? h.now - gateway.started_ts : null);
@@ -182,6 +189,8 @@ function Tabs({ tab, onPick, h }: { tab: Tab; onPick: (t: Tab, focus?: boolean) 
   const byTab = useMemo(() => {
     const m = new Map<Tab, { n: number; critical: boolean }>();
     for (const i of h.issues) {
+      // Notes don't call for a look: no badge.
+      if (i.level === "info") continue;
       const t = tabOf(i);
       const o = m.get(t) ?? { n: 0, critical: false };
       m.set(t, { n: o.n + 1, critical: o.critical || i.level === "critical" });

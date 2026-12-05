@@ -20,6 +20,13 @@ export interface OrderRequest {
   /** ...or buy exactly this many share units (exits). */
   shares?: bigint;
   slippageBps?: number;
+  /**
+   * The pUSDC (base units) the wallet holds, when the caller has just read it.
+   * The mandate may allow more than the wallet holds: an order past the wallet's
+   * balance fails in simulation (the token program's insufficient funds), so it
+   * is fitted or refused here instead.
+   */
+  walletHeld?: bigint;
 }
 
 export interface BuiltOrder {
@@ -83,14 +90,21 @@ export async function placeOrder(io: ChainIO, mcp: McpClient, k: AgentKeys, mint
   if (!swig) throw new Error("the agent's wallet does not exist");
   if (!role || !view) throw new Error("the agent has no mandate on its wallet");
   const problem = checkMandate(view, maxSpend, await io.slot());
+  // What can be spent: the mandate's budget left, and what the wallet holds.
+  const held = req.walletHeld;
+  const available = held !== undefined && held < view.remaining ? held : view.remaining;
   // An order by shares can cost more than the agent estimated (other orders in the
   // batch move its price, plus slippage and fees). Ask once for what fits instead of
   // failing the same way every turn.
-  if (problem && refit && req.shares !== undefined && view.remaining < maxSpend) {
-    const fit = sharesThatFit(req.shares, maxSpend, BigInt(built.order_fee ?? 0), view.remaining);
+  if (refit && req.shares !== undefined && maxSpend > available) {
+    const fit = sharesThatFit(req.shares, maxSpend, BigInt(built.order_fee ?? 0), available);
     if (fit > 0n && fit < req.shares) return placeOrder(io, mcp, k, mint, { ...req, shares: fit }, dryRun, false);
   }
   if (problem) throw new Error(problem);
+  if (held !== undefined && maxSpend > held) {
+    const fmt = (x: bigint) => (Number(x) / 1e6).toFixed(2);
+    throw new Error(`That order needs ${fmt(maxSpend)} pUSDC but the wallet holds only ${fmt(held)} pUSDC.`);
+  }
   const tx = await agentTransaction({ swig, wallet: k.wallet, roleId: role.id, view }, k.agent.publicKey, inner);
   return result(await io.submit(tx, [k.agent], dryRun));
 }

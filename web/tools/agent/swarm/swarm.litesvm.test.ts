@@ -20,6 +20,7 @@ import { Harness, programsReady, USDC } from "../litesvm-harness";
 import { DEVNET_GENESIS, type ChainIO } from "./io";
 import { agentKeys, treasuryKey } from "./keys";
 import type { McpClient } from "./mcp";
+import { classify } from "./ops";
 import { placeOrder } from "./orders";
 import { PERSONAS } from "./personas";
 import { rngFrom } from "./rng";
@@ -153,6 +154,38 @@ describe.skipIf(!programsReady)("a swarm agent in LiteSVM (Predicant + Swig prog
     h.warp(100n);
     expect(await ensureMandate({ ...ctx, policy: late }, k, "a0", k.agent)).toBe("extend");
     expect(mandateOf(h.swig(k.config), k.agent.publicKey, mint)!.expirySlot).toBeGreaterThan(expiry);
+  });
+
+  it("an order past what the wallet holds (the mandate allows more) is fitted or refused, not sent to fail", async () => {
+    const h = new Harness();
+    const { mint, market } = await h.priceMarket();
+    const io = svmIO(h);
+    const treasury = treasuryKey(SEED);
+    h.airdrop(treasury.publicKey, 10 * LAMPORTS_PER_SOL);
+    const k = await agentKeys(SEED, 0);
+    const ctx: WalletCtx = { io, treasury, mint, dryRun: false, log: () => {} };
+    await ensureSol(ctx, k, "a0", false);
+    await ensureWallet(ctx, k, "a0");
+    await ensureMandate(ctx, k, "a0", treasury);
+    // A 150 pUSDC mandate over a wallet holding 5.
+    const walletUsdc = pda.ata(k.wallet, mint, TOKEN_PROGRAM);
+    h.ok([transferCheckedIx(h.payer.publicKey, k.wallet, mint, 5n * USDC, 6)], [h.payer]);
+    expect(mandateOf(h.swig(k.config), k.agent.publicKey, mint)!.remaining).toBe(POLICY.budget);
+    const mcp = fakeMcp(h, market);
+    // What the live swarm did: the mandate's check passes, and the token program refuses (0x1) in the send.
+    await expect(placeOrder(io, mcp, k, mint, { market: market.address, side: "no", shares: 8n * USDC })).rejects.toThrow(/custom program error: 0x1\b/);
+    // Told what the wallet holds, an exit by shares asks again for the whole shares that fit.
+    const r = await placeOrder(io, mcp, k, mint, { market: market.address, side: "no", shares: 8n * USDC, walletHeld: h.tokens(walletUsdc) });
+    expect(r.signature).toBeTruthy();
+    expect(r.shares).toBe(4n * USDC);
+    expect(r.maxSpend).toBeLessThanOrEqual(5n * USDC);
+    // A buy by budget past the wallet is refused before anything is sent, in words the health page classifies.
+    const held = h.tokens(walletUsdc);
+    const err = await placeOrder(io, mcp, k, mint, { market: market.address, side: "yes", budget: 3n * USDC, walletHeld: held }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(/wallet holds only 0\.99 pUSDC/);
+    expect(classify((err as Error).message)).toBe("insufficient_funds");
+    expect(h.tokens(walletUsdc)).toBe(held);
   });
 
   it("what SOL goes where: setup, an order, owner chores, and handing surplus back to the treasury", async () => {

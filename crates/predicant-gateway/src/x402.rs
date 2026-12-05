@@ -653,7 +653,7 @@ mod tests {
     async fn shop(answers: &[(&str, Value)]) -> Shop {
         let rpc = crate::test_support::MockRpc::start(answers).await;
         let (mint, pay_to) = (Pubkey::new_unique(), Pubkey::new_unique());
-        let cfg = Config { cluster: "devnet".into(), collateral_mint: Some(mint), x402_pay_to: Some(pay_to), x402_price: 10_000, known: Default::default() };
+        let cfg = Config { cluster: "devnet".into(), collateral_mint: Some(mint), x402_pay_to: Some(pay_to), x402_price: 10_000, known: Default::default(), test_keys: Default::default() };
         let st = std::sync::Arc::new(AppState::new(cfg, predicant_sdk::rpc::Rpc::new(&rpc.url), None, 16, None, Some(X402::new(None))));
         Shop { st, rpc, mint, pay_to }
     }

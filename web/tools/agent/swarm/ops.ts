@@ -79,7 +79,9 @@ export function classify(msg: string): string {
   if (/wallet does not exist/i.test(msg)) return "no_wallet";
   if (/less than one share/i.test(msg)) return "order_too_small";
   if (/doesn't cover the market's placement fee/i.test(msg)) return "budget_below_fee";
-  if (/No fill is possible/i.test(msg)) return "no_fill";
+  // The swarm's own words, or the gateway's build_order refusing the size.
+  if (/No fill (is )?possible/i.test(msg)) return "no_fill";
+  if (/the wallet holds only .* pUSDC/i.test(msg)) return "insufficient_funds";
   const named = /Error Code: (\w+)/.exec(msg);
   if (named) return named[1];
   const custom = /custom program error: 0x([0-9a-f]+)/i.exec(msg) ?? /"Custom":(\d+)/.exec(msg);

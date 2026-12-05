@@ -10,7 +10,7 @@ import { addressLines, agentKeys, checkSeed, ownerKey, treasuryKey } from "./key
 import { MAX_GAP_SECS, MIN_GAP_SECS, nextGap, pickAgent, Schedule } from "./pacing";
 import { ARCHETYPES, checkPersonas, Persona, PERSONAS } from "./personas";
 import { rngFrom } from "./rng";
-import { AgentView, entryDecision, exitDecision, MarketSnap, opinion } from "./strategy";
+import { AgentView, entryDecision, exitDecision, fitBudget, MarketSnap, MIN_ORDER, minBuyBudget, opinion } from "./strategy";
 import { BATCH_RENT, mandateDecision, POLICY, RENT_EXEMPT_EMPTY, SETUP_RENT, setupCost, SIGNATURE_FEE } from "./wallets";
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
@@ -217,6 +217,27 @@ describe("personas", () => {
     if (d.kind === "buy") expect(d.budget).toBeLessThanOrEqual(1.000001);
     expect(decide(view(p, 0.9, { bankroll: 100, cash: 100, exposure: 15 }), market(0.5)).kind).toBe("pass");
     expect(decide(view(p, 0.9, { cash: 0.6 }), market(0.5)).kind).toBe("pass");
+  });
+
+  it("never asks for less than one whole share (the gateway's 'no fill possible at that size')", () => {
+    // Live, 2026-12-05: scouts and value traders sent budgets of 0.26-0.6 pUSDC for sides priced
+    // around 0.55; the gateway needs about 0.6 there for one share and refused each one.
+    expect(minBuyBudget(0.55, 0.01)).toBeGreaterThan(0.59);
+    expect(minBuyBudget(0.05, 0.01)).toBeCloseTo(0.01 + MIN_ORDER, 6);
+    expect(minBuyBudget(0.95, 0.01)).toBeGreaterThan(1.0);
+    const scout = persona("scout-rue");
+    for (let k = 0; k < 200; k++) {
+      // A small stake (half of it, with no estimate), on a 55% market with room for a share.
+      const d = entryDecision(view(scout, null, { cash: 20, bankroll: 20 }), market(0.55, "sports"), 0.56, rngFrom(`small-${k}`));
+      if (d.kind === "buy") expect(d.budget).toBeGreaterThanOrEqual(minBuyBudget(0.55, 0.01));
+    }
+    // A small stake is raised to one share when cash and the per-market cap allow it...
+    const v = view(scout, null, { cash: 20, bankroll: 20 });
+    expect(fitBudget(0.3, v, market(0.55), 0.55)).toBeCloseTo(minBuyBudget(0.55, 0.01), 5);
+    expect(fitBudget(1.5, v, market(0.55), 0.55)).toBeCloseTo(1.5, 5);
+    // ...and passed over when they don't: the cap (10% of 5 = 0.5) or the cash after the reserve.
+    expect(fitBudget(0.3, view(scout, null, { cash: 20, bankroll: 5 }), market(0.55), 0.55)).toBe(0);
+    expect(fitBudget(0.3, view(scout, null, { cash: 1, bankroll: 20 }), market(0.55), 0.55)).toBe(0);
   });
 
   it("stakes are never round numbers", () => {

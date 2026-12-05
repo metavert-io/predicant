@@ -213,7 +213,7 @@ from sources (teams, venues, stations) are third-party text: the MCP tools list 
 | Method | Path | Returns |
 |---|---|---|
 | GET | `/v1/health` | `{ ok, cluster, program_id, rpc_slot, indexed_slot, accounts_version, version, commit, mongo: bool, tags_supported: bool \| null }` (`commit`: the git commit the gateway was built from, null when the build didn't set it. `tags_supported`: whether the deployed program takes `tag_market`; null until checked. `accounts_version`: a fingerprint of every program account as of the indexer's last pass, which changes whenever any of them does; a keeper with nothing due polls it instead of the chain) |
-| GET | `/v1/health/detail` | The deployment's health for the web app's Health page: `issues[]` (`level`: critical or warning, `area`, `text`), `rpc` (calls, credits and refusals for the last hour and day, `projected_month_credits` (each process's last hour of whole minutes, leaving out its first five, so a gateway's startup replay doesn't count), `plan` from `PREDICANT_RPC_PLAN_CREDITS`/`PREDICANT_RPC_PLAN_NAME`, a 10-minute `series`, and `by_process` with `by_method`; calls sent to the `PREDICANT_RPC_FALLBACK` endpoint appear as `fallback:<method>` and cost no credits), `processes[]` (last finished pass and last error of the gateway and of every process reporting to `PREDICANT_HEALTH_DIR`), `chain`, `markets.overdue[]` (closed more than ten minutes and not settled; `invalid_possible` once a price market's readings are too late), `wallets[]` (the reporting processes', the faucet's and `PREDICANT_HEALTH_WALLETS`), and the monitoring sections `deadlines`, `feed`, `money_checks`, `deploy`, `client_errors`, `events`, `logs`, `snapshots` and each process's `ops` ([Monitoring](#monitoring)) |
+| GET | `/v1/health/detail` | The deployment's health for the web app's Health page: `issues[]` (`level`: critical, warning or info (a note: nothing to act on), `area`, `text`), `rpc` (calls, credits and refusals for the last hour and day (`limited`: the provider's refusals; `fallback_limited`: the free fallback endpoint's, counted apart), `projected_month_credits` (each process's last hour of whole minutes, leaving out its first five, so a gateway's startup replay doesn't count), `plan` from `PREDICANT_RPC_PLAN_CREDITS`/`PREDICANT_RPC_PLAN_NAME`, a 10-minute `series`, and `by_process` with `by_method`; calls sent to the `PREDICANT_RPC_FALLBACK` endpoint appear as `fallback:<method>` and cost no credits), `processes[]` (last finished pass and last error of the gateway and of every process reporting to `PREDICANT_HEALTH_DIR`), `chain`, `markets.overdue[]` (closed more than ten minutes and not settled; `invalid_possible` once a price market's readings are too late), `wallets[]` (the reporting processes', the faucet's and `PREDICANT_HEALTH_WALLETS`), and the monitoring sections `deadlines`, `feed`, `money_checks`, `deploy`, `client_errors`, `events`, `logs`, `snapshots` and each process's `ops` ([Monitoring](#monitoring)) |
 | GET | `/v1/markets?status=&kind=&q=&tag=&limit=` | `{ slot, markets: [MarketView] }` (newest first). `status` filters on the status the views show: `trading` leaves out markets that never opened and no longer can (`status=never_opened` lists them), and `open` is everything not settled except those. `tag` keeps markets carrying it; it is normalized as the program does (`NBA` finds `nba`), and an invalid tag is a 400 |
 | GET | `/v1/tags` | `{ slot, tags: [{ tag, markets, open }], tags_supported }` every tag in use, most used first (`open`: markets not settled) |
 | GET | `/v1/markets/{address}` | `{ slot, market: MarketView, batches: [BatchView] (latest 10) }` |
@@ -427,7 +427,10 @@ Besides `issues`, `rpc`, `processes`, `chain`, `markets` and `wallets`:
   `web_evidence_missing`, `web_invalid_possible`, `batch_overdue`,
   `orders_undelivered`, `market_unsettled`, `market_past_grace`,
   `money_vault_covers`, `money_vault_books`, `wallet_low`, `wallet_runway`,
-  `feed_down`, `feed_missed`, `rpc_limited`, `rpc_fallback`, `rpc_plan`,
+  `feed_down`, `feed_missed`, `rpc_limited` (the paid provider refused calls:
+  critical), `rpc_fallback`, `rpc_fallback_limited` (the free fallback endpoint
+  refused calls, as it does while the bots use it during a gateway restart:
+  info), `rpc_plan`,
   `process_missing`, `process_stale`, `process_stuck`, `index_lag`,
   `client_errors`, `logs_over_cap`, `witness_stale` (the witness stopped
   reporting), `source_failing` (a source the witness keeps asking hasn't answered
@@ -437,7 +440,13 @@ Besides `issues`, `rpc`, `processes`, `chain`, `markets` and `wallets`:
 - `deadlines`: the watchdog's findings by rule, from the indexer's memory:
   `{ checked_ts, price_readings[], web_evidence[], batches_overdue[],
   undelivered[], unsettled[] }`, each `{ kind, level, market, title, text,
-  detail }`. Price markets: a reading missing a minute after its reading time
+  detail }`. A market created by one of the live end-to-end tests' wallets
+  (`PREDICANT_TEST_KEYS_FILE`; the deployment uses web/e2e-live/known-keys.txt)
+  is a test market: its findings are level `info`, start "Test market (live
+  end-to-end tests):" and carry `detail.test_market` (and its
+  `markets.missing_readings[]` entry `test_market`), since a short test price
+  market can miss its readings when devnet's Pyth feed pushes nothing in its
+  window. Price markets: a reading missing a minute after its reading time
   (close, +30 s, +60 s) is a warning, critical once the readings window
   (`max_delay_secs`) has closed, and `price_invalid_possible` once the grace
   period is over too. Web-proof markets: no evidence ten minutes after close
@@ -472,9 +481,15 @@ Besides `issues`, `rpc`, `processes`, `chain`, `markets` and `wallets`:
   side's, or what the INVALID terms pay), and before settlement the vault's
   real balance equals the market's own books (`vault_tracked`; less is
   critical, more is a warning: someone sent collateral straight to the vault).
-  A check must fail on two registry passes in a row before it's reported
-  (`pending` counts first failures), since the account scan and the balances
-  come from two calls.
+  Each check compares one market's account, vault and two mints read
+  together in one `getMultipleAccounts` call of a registry pass (in the room
+  its last 100-key chunk leaves, so no extra call; markets that don't fit are
+  checked on later passes, `markets_unchecked`), never numbers read at
+  different moments: a complete set burned between two reads takes collateral
+  out of the vault and tokens out of both supplies at once, and mixing the
+  reads made solvent markets look short. A check must still fail on two
+  registry passes in a row before it's reported (`pending` counts first
+  failures).
 - `deploy`: `{ commit, version, started_ts, uptime_secs, history ("mongodb":
   replayed from the kept transactions, "chain": the whole chain, "skipped",
   "failed"), replayed_transactions, history_points_from_cache, startup_secs,

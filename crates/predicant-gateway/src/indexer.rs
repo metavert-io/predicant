@@ -14,11 +14,16 @@ use anchor_lang::prelude::Pubkey;
 use mongodb::bson::{doc, to_document};
 use predicant_sdk::events::{self, Event};
 use predicant_sdk::witness::address_hex;
+use predicant_sdk::rpc::AccountData;
 use predicant_sdk::{client, pda, PROGRAM_ID};
 use serde_json::json;
 
 use crate::state::{Fill, Point, Shared};
 use crate::trades::{self, Trade};
+
+/// A market's money check as read: the market, the accounts read for it, and
+/// its vault's balance when that was read in the same call already.
+type MoneyRead<'a> = (Pubkey, &'a [Option<AccountData>], Option<u64>);
 
 /// One refresh of accounts. Broadcasts a `market` message for every market whose view changed.
 pub async fn refresh_accounts(state: &Shared) -> anyhow::Result<()> {
@@ -72,19 +77,21 @@ pub async fn refresh(state: &Shared, registry: bool, touched: Option<&str>) -> a
     let watched = if registry { crate::health::watched_wallets(state) } else { vec![] };
     let wallets_at = keys.len();
     keys.extend(watched.iter().map(|(_, k, _)| *k));
-    // The money checks (money.rs) need each market's YES and NO supply. They ride
-    // along in registry passes, in the room the last 100-key chunk has left, so
-    // they never add a call: unsettled markets first, then settled ones in turn.
+    // The money checks (money.rs) need each market's account, vault and YES and
+    // NO supply from one instant, so from one call. They ride along in registry
+    // passes, in the room the last 100-key chunk has left, so they never add a
+    // call: unsettled markets first, then settled ones in turn. When the read
+    // takes more than one call, the vault is read again in that last one.
+    let money_with_vault = 1 + keys.len() > crate::money::CHUNK;
     let mint_markets = if registry {
         let rotation = state.cache.read().await.registry_gen as usize;
-        crate::money::mint_markets(&snap.markets, 1 + keys.len(), rotation)
+        crate::money::mint_markets(&snap.markets, 1 + keys.len(), rotation, money_with_vault)
     } else {
         vec![]
     };
     let mints_at = keys.len();
-    for (_, yes, no) in &mint_markets {
-        keys.push(*yes);
-        keys.push(*no);
+    for (m, yes, no) in &mint_markets {
+        keys.extend(crate::money::read_keys(m, yes, no, money_with_vault));
     }
     let mut all = vec![client::CLOCK_SYSVAR];
     all.extend_from_slice(&keys);
@@ -93,14 +100,6 @@ pub async fn refresh(state: &Shared, registry: bool, touched: Option<&str>) -> a
         got.extend(state.rpc.multiple_accounts(chunk).await?);
     }
     let clock = got.remove(0).filter(|a| a.data.len() >= 40).ok_or_else(|| anyhow::anyhow!("no clock"))?;
-    let supplies: Vec<(Pubkey, Option<u64>, Option<u64>)> = mint_markets
-        .iter()
-        .enumerate()
-        .map(|(i, (k, _, _))| {
-            let supply = |j: usize| got.get(mints_at + j).and_then(|a| a.as_ref()).and_then(|a| crate::money::mint_supply(&a.data));
-            (*k, supply(2 * i), supply(2 * i + 1))
-        })
-        .collect();
     let slot = u64::from_le_bytes(clock.data[0..8].try_into().unwrap());
     let ts = i64::from_le_bytes(clock.data[32..40].try_into().unwrap());
     let mut vaults = HashMap::new();
@@ -109,6 +108,16 @@ pub async fn refresh(state: &Shared, registry: bool, touched: Option<&str>) -> a
         vaults.insert(*k, bal.unwrap_or(0));
     }
     vaults.extend(kept_vaults);
+    let per = crate::money::keys_per_market(money_with_vault);
+    let money_reads: Vec<MoneyRead> = mint_markets
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (k, _, _))| {
+            let at = mints_at + per * i;
+            let vault = if money_with_vault { None } else { Some(*vaults.get(&pda::vault(k))?) };
+            Some((*k, got.get(at..at + per)?, vault))
+        })
+        .collect();
     // Witnesses, evidence and sources come from the scan already made, so they
     // are as fresh as the markets (the API serves evidence from here, not from RPC).
     let sol_price = client::sol_feed_account()
@@ -158,9 +167,9 @@ pub async fn refresh(state: &Shared, registry: bool, touched: Option<&str>) -> a
             // checks compare the two only when they come from the same read.
             c.registry_gen += 1;
             let gen = c.registry_gen;
-            for (k, yes, no) in supplies {
-                if let (Some(yes), Some(no)) = (yes, no) {
-                    c.supplies.insert(k, crate::state::Supplies { yes, no, gen });
+            for (k, got, vault) in money_reads {
+                if let Some(s) = crate::money::from_read(got, vault, gen) {
+                    c.supplies.insert(k, s);
                 }
             }
         }
@@ -771,7 +780,7 @@ mod tests {
         ]);
         let tx = json!({"slot": 1001, "blockTime": 4, "meta": {"err": null, "logMessages": []}});
         let rpc = MockRpc::start(&[("getSignaturesForAddress", sigs), ("getTransaction", tx)]).await;
-        let cfg = crate::state::Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default() };
+        let cfg = crate::state::Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default(), test_keys: Default::default() };
         let st: Shared = std::sync::Arc::new(crate::state::AppState::new(cfg, predicant_sdk::rpc::Rpc::new(&rpc.url), None, 16, None, None));
         {
             let mut c = st.cache.write().await;

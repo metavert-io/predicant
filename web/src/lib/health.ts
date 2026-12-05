@@ -2,7 +2,8 @@
 // docs/API.md "Monitoring", docs/OPS.md for each process's `ops`). An older gateway leaves the
 // newer sections out, so `normalize` fills what the page needs and every newer section is optional.
 
-export type Level = "critical" | "warning";
+/** "info": a note, nothing to act on (a live-test market's late deadline, the free fallback RPC refusing calls). */
+export type Level = "critical" | "warning" | "info";
 
 export interface Issue {
   level: Level;
@@ -18,7 +19,10 @@ export interface Issue {
 export interface Window {
   calls: number;
   credits: number;
+  /** Calls the paid provider refused. */
   limited: number;
+  /** Calls the free fallback endpoint refused (counted apart; missing from older gateways). */
+  fallback_limited?: number;
 }
 
 export interface ProcessRpc {
@@ -76,6 +80,8 @@ export interface MissingReading {
   missing: number[];
   /** From then on anyone can settle the market INVALID. */
   invalid_from: number | null;
+  /** Created by a live end-to-end test's wallet: shown as a note. */
+  test_market?: boolean;
 }
 
 export interface Feed {
@@ -200,12 +206,12 @@ export const num = (v: unknown, d = 0): number => (typeof v === "number" && Numb
 export const numOr = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 export const str = (v: unknown, d = ""): string => (typeof v === "string" ? v : d);
 const strOr = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
-const level = (v: unknown): Level => (v === "critical" ? "critical" : "warning");
+const level = (v: unknown): Level => (v === "critical" ? "critical" : v === "info" ? "info" : "warning");
 const counts = (v: unknown): Record<string, number> => Object.fromEntries(Object.entries(obj(v)).filter(([, n]) => typeof n === "number")) as Record<string, number>;
 
 const windowOf = (v: unknown): Window => {
   const o = obj(v);
-  return { calls: num(o.calls), credits: num(o.credits), limited: num(o.limited) };
+  return { calls: num(o.calls), credits: num(o.credits), limited: num(o.limited), fallback_limited: num(o.fallback_limited) };
 };
 
 const finding = (v: unknown): Finding => {
@@ -281,6 +287,7 @@ export function normalize(raw: unknown): HealthDetail {
             close_ts: numOr(m.close_ts),
             missing: Array.isArray(m.missing) ? m.missing.filter((x): x is number => typeof x === "number") : typeof m.missing === "number" ? [m.missing] : [],
             invalid_from: numOr(m.invalid_from),
+            test_market: m.test_market === true,
           }))
         : null,
     },
@@ -559,9 +566,14 @@ export function tabOf(i: Pick<Issue, "kind" | "area">): Tab {
   }
 }
 
-/** Critical first, then the order the gateway gave. */
+const RANK: Record<Level, number> = { critical: 0, warning: 1, info: 2 };
+
+/** Critical first, then warnings, then notes; within a level, the order the gateway gave. */
 export function sortIssues(issues: Issue[]): Issue[] {
-  return issues.map((i, n) => [i, n] as const).sort((a, b) => (a[0].level === b[0].level ? a[1] - b[1] : a[0].level === "critical" ? -1 : 1)).map(([i]) => i);
+  return issues
+    .map((i, n) => [i, n] as const)
+    .sort((a, b) => RANK[a[0].level] - RANK[b[0].level] || a[1] - b[1])
+    .map(([i]) => i);
 }
 
 // ---------------------------------------------------------------- words

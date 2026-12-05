@@ -100,11 +100,29 @@ export function stakeOf(p: Persona, r: Rng): number {
   return cents % 100 === 0 || cents % 25 === 0 ? x + 0.0137 : x;
 }
 
-/** Fit a wanted stake inside cash, the reserve and the per-market cap. Returns 0 when too small. */
-export function fitBudget(want: number, v: AgentView, m: MarketSnap): number {
-  const room = v.persona.maxExposure * v.bankroll - v.exposure;
-  const b = Math.min(want, room, v.cash - CASH_RESERVE);
-  return b >= m.orderFee + MIN_ORDER ? Math.round(b * 1e6) / 1e6 : 0;
+/**
+ * The least budget (placement fee included) that buys one whole share of a side
+ * priced `price`: the program's smallest order. The gateway answers "no fill
+ * possible at that size" below it (its quote keeps 3% for slippage, and the
+ * price moves a little with the order and with others in the batch), so a
+ * smaller budget only fails.
+ */
+export function minBuyBudget(price: number, orderFee: number): number {
+  const oneShare = (Math.min(Math.max(price, 0), 0.98) + 0.02) * ORDER_COST_MARGIN;
+  return orderFee + Math.max(MIN_ORDER, oneShare);
+}
+
+/**
+ * Fit a wanted stake inside cash, the reserve and the per-market cap, for a side
+ * priced `price`. A stake too small for one share is raised to one share when the
+ * cash and the cap allow it. Returns 0 when not even that fits.
+ */
+export function fitBudget(want: number, v: AgentView, m: MarketSnap, price: number): number {
+  const room = Math.min(v.persona.maxExposure * v.bankroll - v.exposure, v.cash - CASH_RESERVE);
+  const need = minBuyBudget(price, m.orderFee);
+  if (room < need) return 0;
+  const b = Math.max(Math.min(want, room), need);
+  return Math.ceil(b * 1e6) / 1e6;
 }
 
 /** Close a held position? Checked before anything new. */
@@ -138,7 +156,7 @@ export function entryDecision(v: AgentView, m: MarketSnap, q: number, r: Rng): D
   if (!known && p.archetype !== "momentum" && p.archetype !== "casual" && p.archetype !== "scout") return { kind: "pass", reason: "no estimate for this market" };
   const small = known ? 1 : 0.5;
   const buy = (side: Side, want: number, reason: string): Decision => {
-    const budget = fitBudget(want * small, v, m);
+    const budget = fitBudget(want * small, v, m, priceOf(side, m.priceYes));
     return budget > 0 ? { kind: "buy", side, budget, opinion: q, reason } : { kind: "pass", reason: "no room: cash, reserve or per-market cap" };
   };
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;

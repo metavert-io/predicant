@@ -85,6 +85,27 @@ describe("reading the health report", () => {
       { level: "warning", area: "c", text: "3" },
     ]);
     expect(sorted.map((i) => i.text)).toEqual(["2", "1", "3"]);
+    // Notes (a live-test market, the free fallback refusing calls) come last.
+    const withNotes = sortIssues([
+      { level: "info", area: "rpc", text: "n" },
+      { level: "warning", area: "a", text: "w" },
+      { level: "critical", area: "b", text: "c" },
+    ]);
+    expect(withNotes.map((i) => i.text)).toEqual(["c", "w", "n"]);
+  });
+
+  it("keeps notes, the fallback's refusals and test markets apart", () => {
+    const h = normalize({
+      issues: [
+        { level: "info", area: "rpc", kind: "rpc_fallback_limited", text: "The free fallback refused 302 calls." },
+        { level: "bogus", area: "rpc", text: "unknown levels are warnings" },
+      ],
+      rpc: { last_hour: { calls: 10, credits: 10, limited: 0, fallback_limited: 302 } },
+      markets: { missing_readings: [{ address: "m", title: "t", close_ts: 1, missing: [0], invalid_from: 2, test_market: true }] },
+    });
+    expect(h.issues.map((i) => i.level)).toEqual(["info", "warning"]);
+    expect(h.rpc.last_hour).toMatchObject({ limited: 0, fallback_limited: 302 });
+    expect(h.markets.missing_readings?.[0].test_market).toBe(true);
   });
 
   it("names causes plainly and keeps the program's error names", () => {
