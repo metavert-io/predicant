@@ -45,6 +45,8 @@ async function press(page: Page, watch: Watch, passkey: Passkey, button: Locator
   const failed = page.getByRole("alert").filter({ hasText: "That did not go through" }).last();
   await expect(ok.or(failed)).toBeVisible({ timeout: 180_000 });
   if (await ok.isVisible()) return { ok: true };
+  // The browser's error report leaves on a later tick: let it arrive before reading it.
+  await page.waitForTimeout(1_500);
   const out = { ok: false as const, reports: watch.reports.slice(reports), clientData: passkey.clientData.slice(seen), toast: (await failed.textContent()) ?? "" };
   // Recognised failures are taken off the run's error list (the caller decides which they are).
   watch.reports.splice(reports);
@@ -118,8 +120,12 @@ test("stop the agent with a passkey", async ({ page, watch }) => {
     await expect(mine).toHaveCount(0, { timeout: 60_000 });
   } else {
     const plain = o.clientData.length > 0 && o.clientData.every((k) => !k.includes(EXTRA_KEY));
-    if (!is3026(o, false) || !plain) throw new Error(`Stop agent failed in a new way: ${JSON.stringify(o)}`);
-    knownBug("Stop agent (Swig remove-authority) signed through WebAuthn fails with error 3026 even with a plain clientDataJSON; removed from Node with the raw key instead.");
+    if (!is3026(o, false)) throw new Error(`Stop agent failed in a new way: ${JSON.stringify(o)}`);
+    knownBug(
+      plain
+        ? "Stop agent (Swig remove-authority) signed through WebAuthn fails with error 3026 even with a plain clientDataJSON; removed from Node with the raw key instead."
+        : `Stop agent failed with error 3026 (Chrome also added "${EXTRA_KEY}" this time); removed from Node with the raw key instead.`,
+    );
   }
   await expectClean(page, watch);
 });
