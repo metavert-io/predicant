@@ -181,6 +181,19 @@ PYTH_KEY=
 # use the connection's address, when hosted elsewhere.
 export PREDICANT_CLIENT_IP_HEADER="${PREDICANT_CLIENT_IP_HEADER-fly-client-ip}"
 
+# The live end-to-end tests' wallets (web/e2e-live/known-keys.txt: public keys only, copied into
+# the image) count as "ours" in /v1/stats, beside the keys PREDICANT_KNOWN_KEYS_FILE names.
+# PREDICANT_E2E_KNOWN_KEYS=0 leaves them out.
+E2E_KNOWN="${PREDICANT_E2E_KNOWN_KEYS_FILE:-/app/e2e-known-keys.txt}"
+if [ -f "$E2E_KNOWN" ] && [ "${PREDICANT_E2E_KNOWN_KEYS:-1}" != "0" ]; then
+  BASE_KNOWN="$GD/known-base.txt"
+  : > "$BASE_KNOWN"
+  if [ -n "${PREDICANT_KNOWN_KEYS_FILE:-}" ] && [ -f "$PREDICANT_KNOWN_KEYS_FILE" ]; then cat "$PREDICANT_KNOWN_KEYS_FILE" >> "$BASE_KNOWN"; echo >> "$BASE_KNOWN"; fi
+  cat "$E2E_KNOWN" >> "$BASE_KNOWN"
+  chown gateway:gateway "$BASE_KNOWN"
+  export PREDICANT_KNOWN_KEYS_FILE="$BASE_KNOWN"
+fi
+
 # Devnet test apparatus: thirty-four procedural agents trading through the gateway's MCP tools
 # and Swig mandates (web/tools/agent/swarm). Only when SWARM_SEED is set and SWARM_ENABLE
 # isn't 0; the swarm itself refuses anything but devnet. Its addresses are added to the

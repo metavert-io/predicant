@@ -131,7 +131,8 @@ a keypair file or its JSON) that the badge program's config names.
 
 List your own demo, bot and operator keys in `PREDICANT_KNOWN_KEYS` (comma-separated) or
 `PREDICANT_KNOWN_KEYS_FILE` so `/v1/stats` reports their activity as "ours", apart from
-everyone else's.
+everyone else's. The container adds the live end-to-end tests' wallets
+(`web/e2e-live/known-keys.txt`) to that list; `PREDICANT_E2E_KNOWN_KEYS=0` leaves them out.
 
 Connect an AI agent over MCP, using an MCP client config like this:
 
@@ -210,6 +211,17 @@ the pinned Playwright image CI uses. After a deliberate design change, run
 `npm run e2e:docker -- --update-snapshots` and review every changed image before
 committing. CI runs these as the `e2e` check and uploads the report and traces when a
 test fails.
+
+**Live, on devnet.** `cd web && npm run e2e:live` drives the deployed app
+(https://predicant.metavert.io, or `PREDICANT_E2E_URL`) in Chromium with a test wallet
+against devnet and the live gateway: connect, the faucet, creating and opening a short
+test market, buying and selling, redeeming, a badge, a donation, an agent budget with a
+passkey, and the Health page, each with real simulation, transactions and confirmations.
+Every test also fails on a page error, a browser error report or a refused send. Each run
+uses a fresh wallet funded from a devnet treasury (`PREDICANT_E2E_TREASURY`) and swept back
+afterwards, and prints what it cost; its wallets count as "ours" in `/v1/stats`. It runs
+nightly (`e2e-live.yml`) and after each deploy from `scripts/canary.sh`; see
+[docs/E2E-LIVE.md](docs/E2E-LIVE.md).
 
 **Real wallets.** `web/e2e-wallets` drives the live site with the real Phantom, Solflare
 and Backpack extensions in headless Chromium: connect, donate, a small order and a badge

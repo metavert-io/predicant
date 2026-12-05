@@ -4,6 +4,13 @@
 #   BASE_URL defaults to https://predicant.metavert.io; EXPECTED_COMMIT to none (not checked).
 # Exits non-zero on the first failed check and prints how to roll back. It never rolls back itself.
 # A handful of GET requests: cached reads, except /v1/markets/{address}, which makes one RPC call.
+#
+# Then, on devnet only and when this machine can run them, the live end-to-end tests
+# (web/e2e-live: a real browser, a test wallet, real transactions; about five minutes and a
+# few thousandths of devnet SOL). They run when the e2e treasury key is present
+# (PREDICANT_E2E_TREASURY, default ~/.config/predicant/devnet/e2e-treasury.json) and
+# web/node_modules is installed; CANARY_E2E=0 skips them. They don't wait for the run's
+# market to settle (CANARY_E2E_SETTLE_MIN, default 0).
 set -eu
 BASE="${1:-https://predicant.metavert.io}"
 BASE="${BASE%/}"
@@ -84,4 +91,24 @@ case "$2" in *javascript*) ;; *) fail "$bundle served as $2" ;; esac
 size=$(wc -c < "$TMP/bundle.js" | tr -d ' ')
 [ "$size" -gt 50000 ] || fail "$bundle is only $size bytes"
 ok "web app: / and $bundle ($size bytes)"
-echo "canary: all checks passed for $BASE"
+echo "canary: all read-only checks passed for $BASE"
+
+# 5. Live end-to-end tests (guarded; see the header).
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TREASURY="${PREDICANT_E2E_TREASURY:-$HOME/.config/predicant/devnet/e2e-treasury.json}"
+cluster=$(json health.json 'd.get("cluster") or ""')
+if [ "${CANARY_E2E:-1}" = 0 ]; then
+  echo "canary: skip live e2e (CANARY_E2E=0)"
+elif [ "$cluster" != devnet ]; then
+  echo "canary: skip live e2e ($BASE is on ${cluster:-an unknown cluster}, not devnet)"
+elif [ ! -f "$TREASURY" ] || [ ! -d "$ROOT/web/node_modules/@playwright/test" ]; then
+  echo "canary: skip live e2e (needs the e2e treasury key at $TREASURY and npm ci in web/)"
+else
+  echo "canary: live e2e against $BASE (traces of failures in web/test-results-live)"
+  if ( cd "$ROOT/web" && PREDICANT_E2E_URL="$BASE" PREDICANT_E2E_TREASURY="$TREASURY" \
+       PREDICANT_E2E_SETTLE_MIN="${CANARY_E2E_SETTLE_MIN:-0}" npx playwright test -c playwright.live.config.ts ); then
+    ok "live e2e"
+  else
+    fail "live e2e (npx playwright show-report web/playwright-report-live)"
+  fi
+fi

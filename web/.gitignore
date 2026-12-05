@@ -12,3 +12,6 @@ dist-e2e/
 test-results/
 playwright-report/
 coverage/
+test-results-live/
+test-results-live-state/
+playwright-report-live/

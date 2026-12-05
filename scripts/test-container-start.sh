@@ -18,10 +18,12 @@ printf '%s\n' '#!/bin/sh' '[ "$1" = generate ] && touch wgcf-profile.conf' 'exit
 printf '%s\n' '#!/bin/sh' 'exec sleep 100001' > "$ctx/wireproxy"
 printf '%s\n' '#!/bin/sh' 'if [ "${3:-}" = addresses ]; then echo "SwarmTreasury1111111111111111111111111111111  # swarm treasury"; exit 0; fi' 'exec sleep 100000' > "$ctx/node"
 cp "$root/scripts/container-start.sh" "$ctx/start.sh"
+printf '%s\n' 'E2eRunWallet111111111111111111111111111111111  # e2e live/0' > "$ctx/e2e-known-keys.txt"
 cat > "$ctx/Dockerfile" <<'EOF'
 FROM debian:bookworm-slim
 COPY predicant predicant-witness predicant-gateway wgcf wireproxy node /usr/local/bin/
 COPY start.sh /app/start.sh
+COPY e2e-known-keys.txt /app/e2e-known-keys.txt
 RUN chmod +x /usr/local/bin/* /app/start.sh && touch /app/swarm.cjs \
  && for u in gateway witness keeper mm swarm; do useradd --create-home --shell /usr/sbin/nologin "$u"; done
 CMD ["/app/start.sh"]
@@ -76,6 +78,7 @@ docker exec -u keeper "$tag" sh -c 'cat /tmp/tmp.*/keeper.json 2>/dev/null' | gr
 docker exec -u gateway "$tag" sh -c 'cat /tmp/tmp.*/faucet.json 2>/dev/null' | grep -q FAUCET-SECRET && echo "ok   gateway reads the faucet key" || { echo "FAIL gateway can't read the faucet key"; fail=1; }
 docker exec -u gateway "$tag" sh -c 'cat /tmp/tmp.*/badge-attester.json 2>/dev/null' | grep -q ATTESTER-SECRET && echo "ok   gateway reads the badge attester key" || { echo "FAIL gateway can't read the badge attester key"; fail=1; }
 docker exec -u gateway "$tag" sh -c 'cat /tmp/tmp.*/known-keys.txt 2>/dev/null' | grep -q SwarmTreasury && echo "ok   gateway gets the swarm's addresses" || { echo "FAIL known keys missing"; fail=1; }
+docker exec -u gateway "$tag" sh -c 'cat /tmp/tmp.*/known-keys.txt 2>/dev/null' | grep -q E2eRunWallet && echo "ok   gateway gets the e2e tests' addresses" || { echo "FAIL e2e known keys missing"; fail=1; }
 # WARP: wireproxy runs as the witness user, and the witness is told to use it.
 docker exec -u witness "$tag" env -i sh -c 'for d in /proc/[0-9]*; do [ "$(tr "\0" " " < $d/cmdline 2>/dev/null)" = "sleep 100001 " ] && awk "/^Uid:/{print \$2}" $d/status; done' | grep -qx "$(docker exec "$tag" id -u witness)" \
   && echo "ok   wireproxy runs as the witness" || { echo "FAIL wireproxy isn't running as the witness"; fail=1; }

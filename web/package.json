@@ -20,6 +20,9 @@
     "build:swarm": "esbuild tools/agent/swarm/cli.ts --bundle --platform=node --target=node22 --format=cjs --log-override:empty-import-meta=silent --outfile=dist-swarm/swarm.cjs",
     "e2e": "playwright test",
     "e2e:docker": "e2e/docker.sh",
+    "e2e:live": "playwright test -c playwright.live.config.ts",
+    "e2e:live:sweep": "tsx e2e-live/sweep.ts",
+    "e2e:live:keys": "tsx e2e-live/known-keys.ts",
     "e2e:wallets": "playwright test -c e2e-wallets/playwright.config.ts",
     "e2e:wallets:extensions": "tsx e2e-wallets/extensions.ts"
   },
