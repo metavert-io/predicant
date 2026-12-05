@@ -543,7 +543,10 @@ and needs to know nothing about it.
 ```
 
 - **Owner.** The Swig wallet's first role is the person's passkey. WebAuthn signatures are
-  checked on-chain by the secp256r1 precompile, so no server holds anything.
+  checked on-chain by the secp256r1 precompile, so no server holds anything. The app sends the
+  `clientDataJSON` the authenticator returned, which Swig hashes as it is (its raw form), rather
+  than letting Swig rebuild it from a template: browsers may add keys of their own
+  (`web/src/lib/webauthn.ts`).
 - **Mandate.** One role per agent: `programLimit(Predicant)`, `tokenLimit(collateral, budget)` and
   a small `solLimit`, because an order that opens a new batch pays the batch account's rent from
   its owner (returned when a keeper closes the batch). The role's authority is a session whose

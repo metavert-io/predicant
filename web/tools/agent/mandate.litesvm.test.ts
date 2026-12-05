@@ -13,7 +13,7 @@
  */
 import { p256 } from "@noble/curves/p256";
 import { ComputeBudgetProgram, Keypair, LAMPORTS_PER_SOL } from "@solana/web3.js";
-import { getSigningFnForSecp256r1PrivateKey } from "@swig-wallet/classic";
+import { getRemoveAuthorityInstructions, getSecp256r1WebAuthnSigningFn, getSigningFnForSecp256r1PrivateKey } from "@swig-wallet/classic";
 import { FailedTransactionMetadata } from "litesvm";
 import { sha256 } from "@noble/hashes/sha2";
 import BN from "bn.js";
@@ -249,6 +249,81 @@ describe.skipIf(!ready)("agent mandate in LiteSVM (Predicant + Swig programs)", 
       expect(await addWith(p256.utils.randomPrivateKey())).not.toBeNull();
       expect(await addWith(secret)).toBeNull();
       expect(readMandates(h.swig(made.configAddress), mint)).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("verifies whatever clientDataJSON the passkey returned, for add, approve, withdraw and stop", async () => {
+    const h = new Harness();
+    const mint = Keypair.generate().publicKey;
+    h.put(mint, TOKEN_PROGRAM, mintData(h.payer.publicKey, 10_000n * USDC));
+    h.put(pda.ata(h.payer.publicKey, mint, TOKEN_PROGRAM), TOKEN_PROGRAM, tokenAccountData(mint, h.payer.publicKey, 5_000n * USDC));
+    const secret = p256.utils.randomPrivateKey();
+    const ownerPublicKey = compressP256(p256.getPublicKey(secret, false));
+    const id = newSwigId();
+    const made = await createWalletIxs({ payer: h.payer.publicKey, id, ownerPublicKey, mint });
+    h.ok(made.ixs, [h.payer]);
+    const config = made.configAddress;
+    const wallet = await walletAddressOf(h.swig(config));
+    h.ok([transferCheckedIx(h.payer.publicKey, wallet, mint, 100n * USDC, 6)], [h.payer]);
+
+    // The shapes of clientDataJSON browsers return. Chrome adds the last key to some
+    // responses on purpose, so that nobody compares clientDataJSON against a template.
+    const origin = "https://predicant.metavert.io";
+    const shapes: Record<string, (challenge: string) => string> = {
+      chrome: (c) => JSON.stringify({ type: "webauthn.get", challenge: c, origin, crossOrigin: false }),
+      "chrome, extra key": (c) =>
+        JSON.stringify({ type: "webauthn.get", challenge: c, origin, crossOrigin: false, other_keys_can_be_added_here: "do not compare clientDataJSON against a template. See https://goo.gl/yabPex" }),
+      "keys in another order": (c) => JSON.stringify({ challenge: c, origin, type: "webauthn.get" }),
+      "spaces and topOrigin": (c) => `{ "type" : "webauthn.get", "challenge" : "${c}", "origin" : "${origin}", "crossOrigin" : true, "topOrigin" : "${origin}" }`,
+    };
+    let shape = shapes.chrome;
+    vi.stubGlobal("location", { hostname: "predicant.metavert.io", port: "" });
+    vi.stubGlobal("navigator", {
+      credentials: {
+        get: async ({ publicKey }: { publicKey: { challenge: Uint8Array; rpId: string } }) => {
+          const clientData = new TextEncoder().encode(shape(Buffer.from(publicKey.challenge).toString("base64url")));
+          const authData = new Uint8Array([...sha256(new TextEncoder().encode(publicKey.rpId)), 0x05, 0, 0, 0, 1]);
+          const der = p256.sign(sha256(new Uint8Array([...authData, ...sha256(clientData)])), secret, { lowS: true }).toDERRawBytes();
+          const buf = (b: Uint8Array) => b.slice().buffer;
+          return { rawId: new ArrayBuffer(16), response: { signature: buf(der), clientDataJSON: buf(clientData), authenticatorData: buf(authData), userHandle: buf(id) } };
+        },
+      },
+    });
+    const owner = { swigId: Buffer.from(id).toString("hex"), credentialId: "AAAAAAAAAAAAAAAAAAAAAA", publicKey: Buffer.from(ownerPublicKey).toString("hex") };
+    const sig = (signingFn = passkeySigner(owner)) => ({ payer: h.payer.publicKey, signingFn, currentSlot: h.slot() });
+    const ownerUsdc = pda.ata(h.payer.publicKey, mint, TOKEN_PROGRAM);
+    try {
+      for (const [name, s] of Object.entries(shapes)) {
+        shape = s;
+        const agent = Keypair.generate().publicKey;
+        h.ok([ownerBudget(), ...(await addMandateIxs(h.swig(config), { ...sig(), ownerPublicKey, mint, budget: 5n * USDC, maxDurationSlots: 100_000n }))], [h.payer]);
+        const roleId = newestRoleId(h.swig(config));
+        h.ok([ownerBudget(), ...(await approveAgentIxs(h.swig(config), roleId, agent, 1_000n, sig()))], [h.payer]);
+        expect(readMandates(h.swig(config), mint).find((m) => m.roleId === roleId)?.agent, name).toBe(agent.toBase58());
+        const had = h.tokens(ownerUsdc);
+        h.ok([ownerBudget(), ...(await withdrawIxs(h.swig(config), { ...sig(), to: h.payer.publicKey, mint, amount: 1n * USDC, decimals: 6 }))], [h.payer]);
+        expect(h.tokens(ownerUsdc), name).toBe(had + 1n * USDC);
+        h.ok([ownerBudget(), ...(await revokeIxs(h.swig(config), roleId, sig()))], [h.payer]);
+        expect(readMandates(h.swig(config), mint).find((m) => m.roleId === roleId), name).toBeUndefined();
+      }
+
+      // What failed before. The SDK's own signer makes Swig rebuild clientDataJSON from a
+      // template, so Chrome's extra key breaks the hash (3026 = 0xbd2, invalid message hash).
+      const invalidHash = `${SWIG_PROGRAM_ID.toBase58()} failed: custom program error: 0xbd2`;
+      const sdkSigner = getSecp256r1WebAuthnSigningFn({ rpId: "predicant.metavert.io", allowCredentials: [], userVerification: "required" });
+      shape = shapes["chrome, extra key"];
+      const add = (signingFn = sdkSigner) => addMandateIxs(h.swig(config), { ...sig(signingFn), ownerPublicKey, mint, budget: 5n * USDC, maxDurationSlots: 100_000n });
+      expect(h.send([ownerBudget(), ...(await add())], [h.payer])?.meta().logs().join("\n")).toContain(invalidHash);
+      // And the SDK's removal signs a payload length of 17 but sends the real one, which a passkey's suffix makes longer.
+      shape = shapes.chrome;
+      h.ok([ownerBudget(), ...(await add(passkeySigner(owner)))], [h.payer]);
+      const roleId = newestRoleId(h.swig(config));
+      const unpatched = await getRemoveAuthorityInstructions(h.swig(config), 0, roleId, sig());
+      expect(h.send([ownerBudget(), ...unpatched], [h.payer])?.meta().logs().join("\n")).toContain(invalidHash);
+      h.ok([ownerBudget(), ...(await revokeIxs(h.swig(config), roleId, sig()))], [h.payer]);
+      expect(readMandates(h.swig(config), mint)).toHaveLength(0);
     } finally {
       vi.unstubAllGlobals();
     }

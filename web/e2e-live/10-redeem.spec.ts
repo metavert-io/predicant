@@ -29,7 +29,8 @@ test("redeem winning shares from the Portfolio", async ({ page, watch }) => {
 
   await open(page, "/portfolio");
   const all = page.getByTestId("redeem-all");
-  const row = page.getByRole("row").filter({ has: page.locator(`a[href="#/m/${address}"]`) });
+  // The Positions table (rows carry their group); the trade history lists the market too.
+  const row = page.locator("tr[data-group]").filter({ has: page.locator(`a[href="#/m/${address}"]`) });
   const one = row.getByRole("button", { name: /^Redeem/ });
   await expect(all.or(one).first()).toBeVisible({ timeout: 90_000 });
   if (await all.isVisible()) await all.click();

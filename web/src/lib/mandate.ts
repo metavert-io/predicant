@@ -242,7 +242,45 @@ export async function approveAgentIxs(swig: Swig, roleId: number, agent: PublicK
 
 /** Remove a mandate role: the agent can do nothing more. */
 export async function revokeIxs(swig: Swig, roleId: number, args: OwnerSig) {
-  return getRemoveAuthorityInstructions(swig, OWNER_ROLE_ID, roleId, { payer: args.payer, signingFn: args.signingFn, currentSlot: args.currentSlot });
+  const ixs = await getRemoveAuthorityInstructions(swig, OWNER_ROLE_ID, roleId, { payer: args.payer, signingFn: args.signingFn, currentSlot: args.currentSlot });
+  const ownerType = Number(swig.findRoleById(OWNER_ROLE_ID)?.authority.type);
+  return SECP256R1_TYPES.includes(ownerType) ? signedRemovePayloadLen(ixs) : ixs;
+}
+
+/** Swig's AuthorityType values for P-256 owners: Secp256r1 and Secp256r1Session. */
+const SECP256R1_TYPES = [5, 6];
+
+/** Swig's RemoveAuthorityV1 instruction discriminator (u16, little-endian). */
+const REMOVE_AUTHORITY_V1 = 2;
+/**
+ * The authority-payload length @swig-wallet 3.0.0 puts in the message a P-256
+ * owner signs for RemoveAuthorityV1 (its SECP256R1_AUTHORITY_PAYLOAD_SIZE: slot,
+ * counter, sysvar index, reserved).
+ */
+export const SIGNED_REMOVE_PAYLOAD_LEN = 17;
+
+/**
+ * Make RemoveAuthorityV1 carry the payload length its owner signed.
+ *
+ * The Swig program authenticates a removal over the instruction's first 16 bytes
+ * (discriminator, authority_payload_len, padding, acting and removed role ids)
+ * and reads the authority payload as everything after them; it never uses the
+ * length field otherwise. The SDK signs with the length fixed at 17 but writes
+ * the real length into the instruction. A raw P-256 signature has no WebAuthn
+ * suffix, so the two agree; a passkey's payload is 17 plus the WebAuthn bytes,
+ * so the signed message and the instruction differ and every passkey removal
+ * failed with Swig error 3026 (invalid message hash). The real length can't be
+ * signed instead: it depends on the clientDataJSON the passkey returns.
+ */
+export function signedRemovePayloadLen(ixs: TransactionInstruction[]): TransactionInstruction[] {
+  for (const ix of ixs) {
+    if (!ix.programId.equals(SWIG_PROGRAM_ID) || ix.data.length < 16 || ix.data.readUInt16LE(0) !== REMOVE_AUTHORITY_V1) continue;
+    if (ix.data.readUInt16LE(2) < SIGNED_REMOVE_PAYLOAD_LEN) continue;
+    const data = Buffer.from(ix.data);
+    data.writeUInt16LE(SIGNED_REMOVE_PAYLOAD_LEN, 2);
+    ix.data = data;
+  }
+  return ixs;
 }
 
 /** Move collateral from the agent wallet back to `to` (the owner role signs). */

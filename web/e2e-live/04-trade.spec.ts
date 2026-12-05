@@ -45,7 +45,8 @@ test("buy YES and see the position on the market page and in the Portfolio", asy
   await expectClean(page, watch);
 
   await open(page, "/portfolio");
-  const row = page.getByRole("row").filter({ has: page.locator(`a[href="#/m/${market.address}"]`) });
+  // The Positions table (rows carry their group); the trade history lists the market too.
+  const row = page.locator("tr[data-group]").filter({ has: page.locator(`a[href="#/m/${market.address}"]`) });
   await expect(row).toBeVisible({ timeout: 60_000 });
   await expect(row.locator("td").nth(1)).not.toHaveText(/^0(\.0+)?$/);
   await expectClean(page, watch);
