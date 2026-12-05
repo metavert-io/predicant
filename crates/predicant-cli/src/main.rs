@@ -220,6 +220,10 @@ enum Cmd {
         /// markets always are. Elsewhere it only does work the program pays for.
         #[arg(long = "sponsor", env = "PREDICANT_KEEPER_SPONSORS", value_delimiter = ',')]
         sponsors: Vec<String>,
+        /// A file of more creators to sponsor, one public key per line (# comments),
+        /// e.g. the live end-to-end tests' wallets, whose test markets must settle.
+        #[arg(long, env = "PREDICANT_KEEPER_SPONSORS_FILE")]
+        sponsors_file: Option<std::path::PathBuf>,
         /// Most SOL spent in one pass (fees and rent).
         #[arg(long, default_value_t = 0.05)]
         max_sol_per_pass: f64,
@@ -2080,7 +2084,13 @@ async fn main() -> Result<()> {
             }
             c.out(|| rows.iter().map(|r| format!("{} {} (published {})", r["symbol"].as_str().unwrap(), r["price"].as_str().unwrap(), r["publish_time"])).collect::<Vec<_>>().join("\n"), json!({"feeds": rows}));
         }
-        Cmd::Keeper { interval_ms, idle_ms, once, sponsors, max_sol_per_pass, max_sol_per_hour, max_rent_sol_per_hour, web_deadline_secs } => {
+        Cmd::Keeper { interval_ms, idle_ms, once, mut sponsors, sponsors_file, max_sol_per_pass, max_sol_per_hour, max_rent_sol_per_hour, web_deadline_secs } => {
+            if let Some(path) = &sponsors_file {
+                let text = std::fs::read_to_string(path).map_err(|e| anyhow!("--sponsors-file {}: {e}", path.display()))?;
+                let before = sponsors.len();
+                sponsors.extend(text.lines().map(|l| l.split('#').next().unwrap_or("").trim()).filter(|l| !l.is_empty()).map(String::from));
+                eprintln!("keeper: {} sponsored creators from {}", sponsors.len() - before, path.display());
+            }
             let kp = c.signer()?;
             eprintln!("keeper {} watching program {}", kp.pubkey(), predicant_sdk::PROGRAM_ID);
             let lamports = |sol: f64| (sol * 1e9).round() as u64;
@@ -2093,6 +2103,7 @@ async fn main() -> Result<()> {
                 sent: Default::default(),
                 web_deadline: Duration::from_secs(web_deadline_secs.max(1)),
                 witnesses_seen: Default::default(),
+                refusals: Default::default(),
                 readings: Default::default(),
                 hermes: Default::default(),
                 pyth_open: Default::default(),
@@ -2733,6 +2744,9 @@ const PAY_RETRY_SECS: i64 = 600;
 /// What the keeper keeps between passes. Markets are worked on concurrently,
 /// so each part has its own lock, held only briefly (never across a request).
 struct KeeperState {
+    /// Work recently refused as unprofitable or paying others' rent, by what it
+    /// would create, so a refusal isn't re-checked with an RPC read every pass.
+    refusals: std::sync::Mutex<HashMap<u64, (i64, bots::Verdict)>>,
     memo: std::sync::Mutex<WebMemo>,
     /// Markets whose web work keeps running out of time.
     backoff: std::sync::Mutex<bots::Backoff>,
@@ -2816,6 +2830,23 @@ async fn cluster_rent_empty(c: &Ctx) -> Option<u64> {
 /// or several transactions).
 async fn may_send_paying(c: &Ctx, st: &KeeperState, t: Terms, reward: u64, creates: &[(Pubkey, usize, bool)], fee: u64, now: i64) -> bots::Verdict {
     let keys: Vec<Pubkey> = creates.iter().map(|x| x.0).collect();
+    // The same work refused moments ago is refused again without reading the accounts:
+    // an unsponsored market's undelivered orders were re-checked every pass (about
+    // 1,100 RPC calls an hour for nothing).
+    let memo_key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        keys.hash(&mut h);
+        (reward, fee, t.sponsored).hash(&mut h);
+        h.finish()
+    };
+    if !keys.is_empty() {
+        let mut memo = locked(&st.refusals);
+        memo.retain(|_, (at, _)| now - *at < REFUSAL_MEMO_SECS);
+        if let Some((_, v)) = memo.get(&memo_key) {
+            return *v;
+        }
+    }
     // If they can't be read, count them as missing (the dearer case).
     let found = if keys.is_empty() { vec![] } else { c.rpc.multiple_accounts(&keys).await.unwrap_or_else(|_| keys.iter().map(|_| None).collect()) };
     let (mut own_rent, mut others_rent) = (0, 0);
@@ -2835,12 +2866,20 @@ async fn may_send_paying(c: &Ctx, st: &KeeperState, t: Terms, reward: u64, creat
     if v != bots::Verdict::Send {
         predicant_sdk::health::count("refused", bots::verdict_key(v));
     }
+    // Remembered only when the answer won't change soon (the budget refills; prices
+    // and rewards change slowly).
+    if !keys.is_empty() && matches!(v, bots::Verdict::Unprofitable | bots::Verdict::PaysOthersRent) {
+        locked(&st.refusals).insert(memo_key, (now, v));
+    }
     if v == bots::Verdict::OverBudget && !st.noted_budget.swap(true, std::sync::atomic::Ordering::Relaxed) {
         eprintln!("keeper: SOL budget used up; paid work waits for the next pass");
         predicant_sdk::health::event("over_budget", predicant_sdk::health::Level::Warn, "The keeper's SOL budget is used up; paid work waits for the next pass.", None, None);
     }
     v
 }
+
+/// How long a refusal is reused before the work is judged again.
+const REFUSAL_MEMO_SECS: i64 = 120;
 
 fn locked<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
