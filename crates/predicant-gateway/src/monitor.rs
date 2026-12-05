@@ -26,6 +26,8 @@ pub struct Monitor {
     pub wallets: Mutex<crate::snapshots::WalletHistory>,
     pub snapshots: Mutex<std::collections::VecDeque<Value>>,
     pub clients: crate::telemetry::ClientErrors,
+    /// The faucet's claims and refusals (faucet_log.rs).
+    pub faucet: crate::faucet_log::Log,
     deploy: Mutex<Option<Value>>,
     /// Open issues by id.
     issues: Mutex<HashMap<String, OpenIssue>>,
@@ -159,6 +161,7 @@ pub async fn run(st: Shared) {
         interval.tick().await;
         crate::logs::ingest(&st);
         crate::opsevents::ingest_files(&st);
+        crate::faucet_log::tick(&st, false);
         // The first minute waits for the indexer's first passes.
         if tick % 4 == 3 {
             minute(&st).await;
@@ -172,6 +175,7 @@ pub async fn run(st: Shared) {
 pub async fn flush_all(st: &Shared) {
     crate::logs::ingest(st);
     crate::opsevents::ingest_files(st);
+    crate::faucet_log::tick(st, true);
     crate::logs::flush(st).await;
     crate::opsevents::flush(st).await;
 }

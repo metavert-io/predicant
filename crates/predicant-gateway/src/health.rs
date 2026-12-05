@@ -37,9 +37,21 @@ pub struct Wallet {
 
 const SOL: u64 = 1_000_000_000;
 /// A wallet with fewer days of SOL than this at its last day's rate is a warning...
-const RUNWAY_WARN_DAYS: f64 = 3.0;
+pub(crate) const RUNWAY_WARN_DAYS: f64 = 3.0;
 /// ...and with fewer than this, critical.
-const RUNWAY_CRITICAL_DAYS: f64 = 1.0;
+pub(crate) const RUNWAY_CRITICAL_DAYS: f64 = 1.0;
+/// The faucet wallet's warning line.
+pub(crate) const FAUCET_LOW_LAMPORTS: u64 = SOL / 2;
+
+/// A wallet's `runway` object (`wallets[]` here, `wallet` in `/v1/faucet/log`).
+pub(crate) fn runway_json(r: &crate::snapshots::Runway) -> Value {
+    json!({
+        "burn_sol_per_day": r.burn_lamports_per_day.map(|b| (b / SOL as f64 * 1e4).round() / 1e4),
+        "days_left": r.days_left.map(|d| (d * 10.0).round() / 10.0),
+        "measured_hours": (r.measured_secs as f64 / 360.0).round() / 10.0,
+        "topped_up_sol": r.topped_up_lamports as f64 / SOL as f64,
+    })
+}
 /// The feed down this long is a warning.
 /// How long after the gateway starts its bots' fallback calls aren't an issue
 /// (they start first and reach the localhost endpoint once it's up).
@@ -70,7 +82,7 @@ pub fn watched_wallets(st: &Shared) -> Vec<(String, Pubkey, u64)> {
     }
     if let Some(f) = &st.faucet {
         use solana_signer::Signer;
-        out.push(("faucet".into(), f.pubkey(), SOL / 2));
+        out.push(("faucet".into(), f.pubkey(), FAUCET_LOW_LAMPORTS));
     }
     if let Ok(list) = std::env::var("PREDICANT_HEALTH_WALLETS") {
         for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -378,12 +390,7 @@ pub async fn compute(st: &Shared) -> Value {
                 "sol": w.lamports.map(|l| l as f64 / SOL as f64),
                 "lamports": w.lamports,
                 "low_sol": w.low_lamports as f64 / SOL as f64,
-                "runway": {
-                    "burn_sol_per_day": r.burn_lamports_per_day.map(|b| (b / SOL as f64 * 1e4).round() / 1e4),
-                    "days_left": r.days_left.map(|d| (d * 10.0).round() / 10.0),
-                    "measured_hours": (r.measured_secs as f64 / 360.0).round() / 10.0,
-                    "topped_up_sol": r.topped_up_lamports as f64 / SOL as f64,
-                },
+                "runway": runway_json(r),
             })
         })
         .collect();

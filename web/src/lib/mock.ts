@@ -843,9 +843,9 @@ export class MockSource implements DataSource {
   // ------------------------------------------------------------------ reads
 
   /** The Health page's demo answers (detail, history, events), pointing at the demo's own markets. */
-  health(): { detail: () => unknown; history: (range: "24h" | "7d" | "30d") => unknown; events: (q: { kind?: string; level?: string }) => unknown } {
+  health(): { detail: () => unknown; history: (range: "24h" | "7d" | "30d") => unknown; events: (q: { kind?: string; level?: string }) => unknown; faucetLog: (ours: "" | "true" | "false") => unknown } {
     const views = () => [...this.markets.values()].map((m) => m.view);
-    return { detail: () => mockHealthDetail(views()), history: (range) => mockHealthHistory(range), events: (q) => mockOpsEvents(views(), q) };
+    return { detail: () => mockHealthDetail(views()), history: (range) => mockHealthHistory(range), events: (q) => mockOpsEvents(views(), q), faucetLog: (ours) => mockFaucetLog(ours) };
   }
 
   async listMarkets(filter: MarketFilter) {
@@ -1442,6 +1442,63 @@ export function mockOpsEvents(views: MarketView[], q: { kind?: string; level?: s
   ];
   const lv = q.level === "error" ? ["error"] : q.level === "warn" ? ["warn", "error"] : null;
   return { now, full: false, source: "memory", events: all.filter((e) => (!q.kind || e.kind === q.kind) && (!lv || lv.includes(e.level))) };
+}
+
+/** GET /v1/faucet/log in demo form: a week of claims from visitors and from our own bots and demo wallet. */
+export function mockFaucetLog(ours: "" | "true" | "false", now = Math.floor(Date.now() / 1000)): unknown {
+  const r = rng(31);
+  const mine = [DEMO_WALLET, ...BOTS];
+  const visitors = Array.from({ length: 14 }, (_, i) => key(`faucet-visitor-${i}`));
+  const seen = new Set<string>();
+  const claims: Array<{ ts: number; wallet: string; pusdc: number; sol_lamports: number; signatures: string[]; ours: boolean }> = [];
+  let ts = now - 7 * 86_400 + 1_800;
+  for (let i = 0; ts < now - 120; i++) {
+    const isOurs = r() < 0.3;
+    const wallet = isOurs ? mine[Math.floor(r() * mine.length)] : visitors[Math.floor(r() * visitors.length)];
+    const first = !seen.has(wallet);
+    seen.add(wallet);
+    const signature = `${key(`faucet-sig-${i}`)}${key(`faucet-sig-${i}b`)}`.slice(0, 88);
+    claims.push({ ts, wallet, pusdc: 100 * U, sol_lamports: first && !isOurs ? MOCK_FAUCET_SOL : 0, signatures: [signature], ours: isOurs });
+    ts += Math.round(2_400 + r() * 14_000);
+  }
+  claims.reverse();
+  type C = (typeof claims)[number];
+  const sum = (l: C[], f: (x: C) => number) => l.reduce((a, x) => a + f(x), 0);
+  const totals = (secs: number) => {
+    const c = claims.filter((x) => x.ts >= now - secs);
+    const o = c.filter((x) => x.ours);
+    const day = secs <= 86_400;
+    const refused = { hourly_limit: day ? 0 : 3, wallet_limit: day ? 2 : 9, cluster: 0, faucet_empty: 0 };
+    return {
+      claims: c.length,
+      wallets: new Set(c.map((x) => x.wallet)).size,
+      pusdc: sum(c, (x) => x.pusdc),
+      sol_lamports: sum(c, (x) => x.sol_lamports),
+      claims_with_sol: c.filter((x) => x.sol_lamports > 0).length,
+      refused,
+      refused_total: Object.values(refused).reduce((a, b) => a + b, 0),
+      ours: { claims: o.length, wallets: new Set(o.map((x) => x.wallet)).size, pusdc: sum(o, (x) => x.pusdc), sol_lamports: sum(o, (x) => x.sol_lamports) },
+      ours_share: c.length ? Math.round((sum(o, (x) => x.pusdc) / sum(c, (x) => x.pusdc)) * 1e4) / 1e4 : null,
+    };
+  };
+  const minute = (t: number) => t - (t % 60);
+  return {
+    now,
+    enabled: true,
+    stored: true,
+    covers_from: now - 30 * 86_400,
+    keep_days: 30,
+    wallet: { address: DEVNET_DONATE_ADDRESS, sol: 3.463, lamports: 3_463_000_000, low_sol: 0.5, runway: { burn_sol_per_day: 0.09, days_left: 38.5, measured_hours: 24, topped_up_sol: 2 } },
+    issues: [],
+    totals: { "24h": totals(86_400), "7d": totals(7 * 86_400) },
+    claims: claims.filter((c) => ours === "" || c.ours === (ours === "true")),
+    more: false,
+    refusals: [
+      { ts: minute(now - 5_400), reason: "wallet_limit", count: 2 },
+      { ts: minute(now - 2 * 86_400), reason: "hourly_limit", count: 3 },
+      { ts: minute(now - 3 * 86_400), reason: "wallet_limit", count: 7 },
+    ],
+  };
 }
 
 let instance: MockSource | null = null;

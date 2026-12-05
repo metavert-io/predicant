@@ -3,7 +3,7 @@
 //!
 //! The gateway records its own (start, feed drops, watchdog issues opening and
 //! closing, history-check catches, money-check failures, faucet and relay send
-//! failures, browser error reports). The other processes append JSON lines to
+//! failures, faucet claims and refusals (faucet_log.rs), browser error reports). The other processes append JSON lines to
 //! `$PREDICANT_HEALTH_DIR/<name>.events.jsonl`, one object per line:
 //! `{"ts", "kind", "level", "msg", "market"?, "data"?}`; the gateway tails those
 //! files, ingests each line once and truncates a file it may write once it has
@@ -138,7 +138,7 @@ impl Event {
         d
     }
 
-    fn from_doc(d: &Document) -> Option<Event> {
+    pub(crate) fn from_doc(d: &Document) -> Option<Event> {
         Some(Event {
             ts: d.get_datetime("ts").ok()?.timestamp_millis() / 1000,
             kind: d.get_str("kind").ok()?.to_string(),

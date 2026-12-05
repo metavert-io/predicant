@@ -1,8 +1,9 @@
 /**
  * Health: how the hosted deployment is running. A summary first (is everything fine, what needs
  * attention, the commit and uptime, the RPC budget), then sections behind tabs: markets and
- * settlement, bots, witnesses and sources, chain and feed, RPC budget, wallets, recent events.
- * Everything comes from the gateway (GET /v1/health/detail, /v1/health/history, /v1/ops/events);
+ * settlement, bots, witnesses and sources, chain and feed, RPC budget, wallets, the faucet, recent
+ * events. Everything comes from the gateway (GET /v1/health/detail, /v1/health/history,
+ * /v1/faucet/log, /v1/ops/events);
  * an older gateway leaves sections out, and those say so instead of breaking the page.
  */
 import { CheckCircle, Heartbeat, Warning, WarningOctagon } from "@phosphor-icons/react";
@@ -12,6 +13,7 @@ import { ErrorNote, Skeleton, Stat } from "../components/bits";
 import { BotsSection } from "../components/health/Bots";
 import { ChainSection } from "../components/health/Chain";
 import { EventQuery, EventsSection } from "../components/health/Events";
+import { FaucetSection } from "../components/health/Faucet";
 import { MarketsSection } from "../components/health/Markets";
 import { clock, dayClock, MarketLink } from "../components/health/parts";
 import { PlanMeter, planShare, Range, RpcSection } from "../components/health/Rpc";
@@ -19,6 +21,7 @@ import { WalletsSection } from "../components/health/Wallets";
 import { WitnessesSection } from "../components/health/Witnesses";
 import { config } from "../lib/config";
 import { useData } from "../lib/data";
+import { OursFilter } from "../lib/faucetlog";
 import { ago, count, HealthDetail, Issue, normalize, sortIssues, Tab, tabOf } from "../lib/health";
 import { mockSource } from "../lib/mock";
 import { pollVisible } from "../lib/visible";
@@ -30,6 +33,7 @@ const TABS: Array<{ id: Tab; label: string; title: string }> = [
   { id: "chain", label: "Chain and feed", title: "Chain and feed" },
   { id: "rpc", label: "RPC budget", title: "RPC budget" },
   { id: "wallets", label: "Wallets", title: "Wallets" },
+  { id: "faucet", label: "Faucet", title: "Faucet" },
   { id: "events", label: "Events", title: "Recent events" },
 ];
 const isTab = (v: string | null): v is Tab => TABS.some((t) => t.id === v);
@@ -38,6 +42,7 @@ interface HealthApi {
   detail(): Promise<unknown>;
   history(range: Range): Promise<unknown>;
   events(q: EventQuery): Promise<unknown>;
+  faucetLog(ours: OursFilter): Promise<unknown>;
 }
 
 /** JSON from the gateway; an older gateway answers a route it lacks with the app's HTML, which counts as missing. */
@@ -52,7 +57,7 @@ async function getJson(path: string): Promise<unknown> {
 function healthApi(): HealthApi | null {
   if (config.mock) {
     const m = mockSource().health();
-    return { detail: async () => m.detail(), history: async (r) => m.history(r), events: async (q) => m.events(q) };
+    return { detail: async () => m.detail(), history: async (r) => m.history(r), events: async (q) => m.events(q), faucetLog: async (o) => m.faucetLog(o) };
   }
   if (!config.gatewayUrl) return null;
   return {
@@ -64,6 +69,7 @@ function healthApi(): HealthApi | null {
       if (q.kind) p.set("kind", q.kind);
       return getJson(`/v1/ops/events?${p}`);
     },
+    faucetLog: (ours) => getJson(`/v1/faucet/log?limit=200${ours ? `&ours=${ours}` : ""}`),
   };
 }
 
@@ -273,6 +279,7 @@ export function HealthPage() {
   );
   const loadHistory = useMemo(() => (api ? (r: Range) => api.history(r) : null), [api]);
   const loadEvents = useMemo(() => (api ? (q: EventQuery) => api.events(q) : null), [api]);
+  const loadFaucet = useMemo(() => (api ? (o: OursFilter) => api.faucetLog(o) : null), [api]);
   const current = TABS.find((t) => t.id === tab)!;
 
   return (
@@ -315,6 +322,7 @@ export function HealthPage() {
             {tab === "chain" && <ChainSection h={h} />}
             {tab === "rpc" && <RpcSection h={h} loadHistory={loadHistory} />}
             {tab === "wallets" && <WalletsSection h={h} />}
+            {tab === "faucet" && <FaucetSection h={h} loadLog={loadFaucet} />}
             {tab === "events" && <EventsSection h={h} loadEvents={loadEvents} />}
           </div>
           <p className="mt-6 text-[13px] text-muted">

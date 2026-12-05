@@ -11,6 +11,7 @@ mod contract;
 mod badges;
 mod explainer;
 mod faucet;
+mod faucet_log;
 mod feed;
 mod health;
 mod headers;
@@ -240,6 +241,8 @@ async fn main() -> anyhow::Result<()> {
             predicant_sdk::health::mark_warm();
             monitor::set_deploy(&st, history.0, history.1, loaded, startup.elapsed());
             tokio::spawn(monitor::run(st.clone()));
+            // The faucet's claims and refusals of the last 30 days, for /v1/faucet/log.
+            tokio::spawn(faucet_log::load(st.clone()));
             // The program's transactions as they land; the indexer follows it when it's up.
             tokio::spawn(feed::run(st.clone()));
             tokio::spawn(indexer::run(st.clone()));
@@ -293,6 +296,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/tx/settle", post(api::tx_settle))
                 .route("/v1/tx/redeem", post(api::tx_redeem))
                 .route("/v1/faucet", post(api::faucet))
+                .route("/v1/faucet/log", get(faucet_log::list))
                 .route("/v1/faucet/{owner}", get(api::faucet_status))
                 .route("/v1/premium/history/{address}", get(x402::premium_history))
                 .route("/v1/stream", get(stream::stream))

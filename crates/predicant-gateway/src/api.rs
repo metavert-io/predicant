@@ -1466,11 +1466,22 @@ async fn faucet_claim(st: &Shared, client: crate::limits::Client, b: &FaucetBody
     let (Some(kp), Some(mint)) = (&st.faucet, st.cfg.collateral_mint) else {
         return Err(Ok(ApiError(StatusCode::SERVICE_UNAVAILABLE, "this gateway has no faucet".into())));
     };
-    faucet_cluster_ok(st).await.map_err(Ok)?;
+    if let Err(e) = faucet_cluster_ok(st).await {
+        if e.0 == StatusCode::FORBIDDEN {
+            crate::faucet_log::refused(st, crate::faucet_log::Reason::Cluster);
+        }
+        return Err(Ok(e));
+    }
     let now = unix_now();
     // Reserve the worst case (fee + a new token account) before any RPC call.
     let reserved = st.faucet_guard.ledger.lock().await.reserve(owner, client, now, FEE_LAMPORTS + ATA_RENT_LAMPORTS, &st.faucet_guard.caps);
     if let Err(why) = reserved {
+        // Recorded by reason; nothing from the per-address guard is.
+        match why {
+            Refusal::Wallet { .. } => crate::faucet_log::refused(st, crate::faucet_log::Reason::WalletLimit),
+            Refusal::Hourly { .. } => crate::faucet_log::refused(st, crate::faucet_log::Reason::HourlyLimit),
+            Refusal::Client { .. } => {}
+        }
         let (next, msg) = match why {
             Refusal::Wallet { next } => (next, format!("one claim per wallet per hour: this wallet can claim again in {}", minutes(next.saturating_sub(now)))),
             Refusal::Client { next } => (next, format!("at most {} claims per hour from one address: try again in {}", st.faucet_guard.caps.per_client, minutes(next.saturating_sub(now)))),
@@ -1519,6 +1530,9 @@ async fn faucet_claim(st: &Shared, client: crate::limits::Client, b: &FaucetBody
                 st,
                 crate::opsevents::Event::gateway("faucet_send_failed", "warn", &format!("A faucet transfer failed: {why}"), Some(json!({"error_name": name}))),
             );
+            if let Some(reason) = crate::faucet_log::Reason::from_send_error(&e) {
+                crate::faucet_log::refused(st, reason);
+            }
             if matches!(e, tx::SendError::Rpc(_) | tx::SendError::Sign(_)) {
                 st.faucet_guard.ledger.lock().await.release(&owner, now);
                 if sol_sent > 0 {
@@ -1531,6 +1545,7 @@ async fn faucet_claim(st: &Shared, client: crate::limits::Client, b: &FaucetBody
     if sol_sent > 0 {
         crate::sol_drop::sent(st, &owner, &sent.signature).await;
     }
+    crate::faucet_log::claimed(st, owner, amount, sol_sent, &sent.signature);
     // The faucet doesn't go through the program, so the feed won't name this wallet.
     st.wallet_cache.touch(&owner);
     Ok(Json(json!({
@@ -1654,6 +1669,65 @@ mod tests {
         let st = faucet_state(&rpc, "mainnet-beta").await;
         assert_eq!(claim(&st, "203.0.113.31").await.status(), StatusCode::FORBIDDEN);
         assert_eq!(rpc.count("sendTransaction"), 0);
+    }
+
+    /// Every event the gateway recorded, as the operator would read them.
+    fn all_events(st: &Shared) -> Vec<crate::opsevents::Event> {
+        crate::faucet_log::tick(st, true);
+        st.monitor.events.latest(&Default::default(), 10_000)
+    }
+
+    #[tokio::test]
+    async fn faucet_claims_and_refusals_are_logged_without_the_client() {
+        let rpc = crate::test_support::MockRpc::start(&[]).await;
+        let st = faucet_state(&rpc, "devnet").await;
+        let ip = "203.0.113.77";
+        let wallet = Pubkey::new_unique();
+        let ask = |w: Pubkey| faucet(State(st.clone()), crate::limits::Client::at(ip), Json(FaucetBody { owner: w.to_string() }));
+        assert_eq!(ask(wallet).await.status(), StatusCode::OK);
+        // The same wallet again: refused by the per-wallet limit.
+        assert_eq!(ask(wallet).await.status(), StatusCode::TOO_MANY_REQUESTS);
+        // Fresh wallets from the same address until the per-address limit: those refusals aren't recorded.
+        for _ in 0..crate::faucet::PER_CLIENT_PER_HOUR + 2 {
+            ask(Pubkey::new_unique()).await;
+        }
+        let events = all_events(&st);
+        let claims: Vec<_> = events.iter().filter(|e| e.kind == crate::faucet_log::CLAIM_KIND).collect();
+        assert_eq!(claims.len(), crate::faucet::PER_CLIENT_PER_HOUR);
+        let first = claims.iter().find(|e| e.data.as_ref().unwrap()["wallet"] == wallet.to_string()).expect("the first claim");
+        let d = first.data.as_ref().unwrap();
+        assert_eq!((d["pusdc"].as_u64(), d["sol_lamports"].as_u64(), d["ours"].as_bool()), (Some(FAUCET_AMOUNT), Some(0), Some(false)), "no database, no SOL drop");
+        assert_eq!(d["signatures"], json!(["mock-signature"]));
+        let refused: Vec<Value> = events.iter().filter(|e| e.kind == crate::faucet_log::REFUSED_KIND).map(|e| e.data.clone().unwrap()).collect();
+        assert_eq!(refused, vec![json!({"reason": "wallet_limit", "count": 1})], "the per-address refusals aren't recorded");
+        // Nothing about the client anywhere: not in the events, not in the route's answer.
+        let everything = serde_json::to_string(&events.iter().map(|e| e.full_view()).collect::<Vec<_>>()).unwrap();
+        assert!(!everything.contains("203.0.113"), "an IP address was recorded: {everything}");
+        let f = crate::faucet_log::Filter::parse(&Default::default(), unix_now() as i64).unwrap();
+        let v = crate::faucet_log::answer(&st.monitor.faucet, &st.cfg.known, &f, unix_now() as i64, true, false, 0, None);
+        assert!(!v.to_string().contains("203.0.113"));
+        assert_eq!(v["totals"]["24h"]["claims"], crate::faucet::PER_CLIENT_PER_HOUR);
+        assert_eq!(v["totals"]["24h"]["refused"]["wallet_limit"], 1);
+        assert_eq!(v["claims"][crate::faucet::PER_CLIENT_PER_HOUR - 1]["wallet"], wallet.to_string());
+    }
+
+    #[tokio::test]
+    async fn faucet_refusals_for_the_cluster_and_an_empty_faucet_are_logged() {
+        let rpc = crate::test_support::MockRpc::start(&[("sendTransaction", json!({"__error": "Transaction simulation failed: Attempt to debit an account but found no record of a prior credit."}))]).await;
+        let st = faucet_state(&rpc, "devnet").await;
+        assert_eq!(claim(&st, "203.0.113.40").await.status(), StatusCode::BAD_GATEWAY);
+        let rpc2 = crate::test_support::MockRpc::start(&[("getGenesisHash", json!(crate::faucet::MAINNET_GENESIS))]).await;
+        let st2 = faucet_state(&rpc2, "devnet").await;
+        assert_eq!(claim(&st2, "203.0.113.41").await.status(), StatusCode::FORBIDDEN);
+        let reasons = |st: &Shared| all_events(st).iter().filter(|e| e.kind == crate::faucet_log::REFUSED_KIND).map(|e| (e.data.clone().unwrap()["reason"].as_str().unwrap().to_string(), e.level.clone())).collect::<Vec<_>>();
+        assert_eq!(reasons(&st), vec![("faucet_empty".to_string(), "warn".to_string())]);
+        assert_eq!(reasons(&st2), vec![("cluster".to_string(), "info".to_string())]);
+        let now = unix_now() as i64;
+        let f = crate::faucet_log::Filter::parse(&Default::default(), now).unwrap();
+        let v = crate::faucet_log::answer(&st.monitor.faucet, &st.cfg.known, &f, now, true, false, 0, None);
+        assert_eq!(v["issues"][0]["kind"], "faucet_empty");
+        assert_eq!(v["issues"][0]["level"], "critical");
+        assert_eq!(v["claims"], json!([]));
     }
 
     #[test]

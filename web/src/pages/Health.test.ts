@@ -34,6 +34,7 @@ describe("the Health page in demo mode", () => {
       ["Chain and feed", /Index[\s\S]*Transaction feed[\s\S]*Live[\s\S]*This gateway/],
       ["RPC budget", /Use against the plan[\s\S]*Credits per 10 minutes[\s\S]*History/],
       ["Wallets", /Operator wallets[\s\S]*2\.5 days left/],
+      ["Faucet", /Faucet[\s\S]*pUSDC handed out[\s\S]*Faucet wallet[\s\S]*Refused claims[\s\S]*Claims[\s\S]*Ours/],
       ["Events", /Event log[\s\S]*Failed sends in browsers/],
     ];
     for (const [name, re] of expected) {
@@ -58,6 +59,22 @@ describe("the Health page in demo mode", () => {
     await click(tab("Markets"));
     await click(button(/See Wallets/));
     expect(tab("Wallets")!.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("lists faucet claims and filters them by whose wallets they were", async () => {
+    await click(tab("Faucet"));
+    const rows = () => [...main().querySelectorAll("[role='tabpanel'] tbody tr")].map((tr) => tr.textContent ?? "");
+    await waitFor(() => rows().length > 0);
+    expect(rows().some((r) => r.includes("Ours")) && rows().some((r) => !r.includes("Ours"))).toBe(true);
+    expect(main().querySelector("[role='tabpanel'] tbody a[href*='/tx/']")).not.toBeNull();
+    await click(button("Outside users", main()));
+    await waitFor(() => rows().length > 0 && rows().every((r) => !r.includes("Ours")));
+    await click(button("Ours", main()));
+    await waitFor(() => rows().length > 0 && rows().every((r) => r.includes("Ours")));
+    // The totals stay those of every wallet.
+    await click(button("7 days", main()));
+    expect(panel()).toMatch(/to our own wallets/);
+    expect(panel()).toMatch(/Wallet claimed within the hour/);
   });
 
   it("filters events by level", async () => {
@@ -97,6 +114,7 @@ describe("each section with an older gateway, or nothing at all", () => {
       const { RpcSection } = await import("../components/health/Rpc");
       const { WalletsSection } = await import("../components/health/Wallets");
       const { EventsSection } = await import("../components/health/Events");
+      const { FaucetSection } = await import("../components/health/Faucet");
       const h = normalize(raw);
       const texts: string[] = [];
       for (const node of [
@@ -107,6 +125,8 @@ describe("each section with an older gateway, or nothing at all", () => {
         createElement(RpcSection, { h, loadHistory: missing }),
         createElement(WalletsSection, { h }),
         createElement(EventsSection, { h, loadEvents: missing }),
+        createElement(FaucetSection, { h, loadLog: missing }),
+        createElement(FaucetSection, { h, loadLog: async () => raw }),
       ])
         texts.push(await render(node));
       expect(texts.every((t) => t.length > 0)).toBe(true);
@@ -116,6 +136,8 @@ describe("each section with an older gateway, or nothing at all", () => {
       expect(texts[4]).toMatch(/doesn't keep hourly history yet/);
       expect(texts[6]).toMatch(/doesn't keep an event log yet/);
       expect(texts[6]).toMatch(/doesn't collect browser reports yet/);
+      expect(texts[7]).toMatch(/doesn't keep a faucet log yet/);
+      expect(texts[8]).toMatch(/No faucet claims in the last 30 days\./);
     });
   }
 });
