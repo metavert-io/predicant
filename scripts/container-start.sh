@@ -173,7 +173,11 @@ if [ -n "$KEEPER_JSON" ]; then
   # account has moved past them; PREDICANT_HERMES_URL (optional) points at another Hermes.
   ( PREDICANT_RPC="$(bot_rpc keeper)"
     if [ -n "$PYTH_KEY" ]; then PYTH_API_KEY="$PYTH_KEY"; fi
-    forever as keeper PREDICANT_RPC PREDICANT_RPC_FALLBACK PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_KEEPER_SPONSORS PREDICANT_HEALTH_DIR PYTH_API_KEY PREDICANT_HERMES_URL -- \
+    # The live end-to-end tests' wallets create short test markets: the keeper works them
+    # (delivers, posts readings, settles) so they don't sit unsettled.
+    E2E_SPONSORS="${PREDICANT_E2E_KNOWN_KEYS_FILE:-/app/e2e-known-keys.txt}"
+    if [ -f "$E2E_SPONSORS" ] && [ "${PREDICANT_E2E_KNOWN_KEYS:-1}" != "0" ]; then PREDICANT_KEEPER_SPONSORS_FILE="$E2E_SPONSORS"; fi
+    forever as keeper PREDICANT_RPC PREDICANT_RPC_FALLBACK PREDICANT_GATEWAY PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_KEEPER_SPONSORS PREDICANT_KEEPER_SPONSORS_FILE PREDICANT_HEALTH_DIR PYTH_API_KEY PREDICANT_HERMES_URL -- \
       predicant --keypair "$KEEPER" keeper --interval-ms "${KEEPER_INTERVAL_MS:-3000}" ) 2>&1 | logpipe keeper &
 fi
 KEEPER_JSON=
