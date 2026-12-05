@@ -12,6 +12,7 @@ import { BuildPage } from "./pages/Build";
 import { CreatePage } from "./pages/Create";
 import { DisclaimerPage } from "./pages/Disclaimer";
 import { FaucetPage } from "./pages/Faucet";
+import { GetInvolvedPage } from "./pages/GetInvolved";
 import { MarketPage } from "./pages/Market";
 import { MarketsPage } from "./pages/Markets";
 import { LivePage } from "./pages/Live";
@@ -75,6 +76,7 @@ const router = createHashRouter([
       { path: "/sources", element: <SourcesPage /> },
       { path: "/agents", element: <AgentsPage /> },
       { path: "/build", element: <BuildPage /> },
+      { path: "/get-involved", element: <GetInvolvedPage /> },
       { path: "/policy", element: <PolicyPage /> },
       { path: "/pilot", element: <PilotPage /> },
       { path: "/whitepaper", element: <WhitepaperPage /> },

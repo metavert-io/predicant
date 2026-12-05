@@ -1,10 +1,11 @@
-import { CaretDown, Code, FileText, Globe, Heartbeat, UsersThree, Wrench } from "@phosphor-icons/react";
+import { CaretDown, Code, FileText, Globe, Handshake, Heartbeat, UsersThree, Wrench } from "@phosphor-icons/react";
 import { KeyboardEvent as ReactKeyboardEvent, ReactNode, useEffect, useId, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router";
 
-/** The header's Protocol menu: how it works, who it relies on and how it is running. */
+/** The header's Protocol menu: how it works, how to take part, who it relies on and how it is running. */
 export const PROTOCOL: ReadonlyArray<{ to: string; label: string; note: string; icon: ReactNode }> = [
   { to: "/whitepaper", label: "White paper", note: "How Predicant works, in full", icon: <FileText size={18} aria-hidden /> },
+  { to: "/get-involved", label: "Get involved", note: "Every way to take part, and what each pays", icon: <Handshake size={18} aria-hidden /> },
   { to: "/agents", label: "API", note: "REST, WebSocket and MCP for apps and agents", icon: <Code size={18} aria-hidden /> },
   { to: "/build", label: "Build on Predicant", note: "How the program works, with code to start from", icon: <Wrench size={18} aria-hidden /> },
   { to: "/sources", label: "Sources", note: "Every site a market reads", icon: <Globe size={18} aria-hidden /> },
