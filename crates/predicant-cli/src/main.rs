@@ -1177,7 +1177,7 @@ pub fn market_json(key: &Pubkey, m: &Market) -> Value {
         "rule_kind": render::rule_kind(&m.rule),
         "rule_text": render::market_rule_text(&m),
         "close_ts": m.close_ts,
-        "status": status_name(m.status),
+        "status": predicant_sdk::market_status(&m, predicant_sdk::health::unix_now()),
         "outcome": outcome_name(m.outcome),
         "price_yes": predicant_sdk::price_yes(m),
         "liquidity": display(m.b, d),
@@ -1324,6 +1324,7 @@ async fn main() -> Result<()> {
         }
         Cmd::Markets { status: want, tag, limit } => {
             let ms = client::markets(&c.rpc).await?;
+            let now = predicant_sdk::health::unix_now();
             let want_tag = tag.as_deref().map(|t| checked_tags(&[t.to_string()]).map(|v| v[0].clone())).transpose()?;
             // One query for every market's tags; none (an older program) reads as untagged.
             let all_tags = client::all_market_tags(&c.rpc).await.unwrap_or_default();
@@ -1331,7 +1332,7 @@ async fn main() -> Result<()> {
             let tags_of = |k: &Pubkey| all_tags.get(k).unwrap_or(&no_tags);
             let rows: Vec<(Pubkey, Market)> = ms
                 .into_iter()
-                .filter(|(_, m)| want.as_deref().map(|w| status_name(m.status) == w).unwrap_or(true))
+                .filter(|(_, m)| want.as_deref().map(|w| predicant_sdk::market_status(m, now) == w).unwrap_or(true))
                 .filter(|(k, _)| want_tag.as_ref().map(|t| tags_of(k).contains(t)).unwrap_or(true))
                 .take(limit)
                 .collect();
@@ -1357,7 +1358,7 @@ async fn main() -> Result<()> {
                             format!(
                                 "{:>5.1}%  {:<9} {}\n        {}{}{}",
                                 predicant_sdk::price_yes(m) * 100.0,
-                                if m.status == status::SETTLED { outcome_name(m.outcome) } else { status_name(m.status) },
+                                if m.status == status::SETTLED { outcome_name(m.outcome) } else { predicant_sdk::market_status(m, now) },
                                 render::market_title(m),
                                 k,
                                 if tags.is_empty() { String::new() } else { format!("  {}", tags_words(tags)) },
@@ -1392,7 +1393,7 @@ async fn main() -> Result<()> {
                         "{}\nYES {:.1}%   status {}   outcome {}\n\n{} {}\n\nCloses {} ({}).",
                         render::market_title(&m),
                         predicant_sdk::price_yes(&m) * 100.0,
-                        status_name(m.status),
+                        predicant_sdk::market_status(&m, predicant_sdk::health::unix_now()),
                         outcome_name(m.outcome),
                         render::market_rule_text(&m),
                         match render::schedule_text(&m) {

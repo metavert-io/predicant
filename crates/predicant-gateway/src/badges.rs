@@ -666,7 +666,7 @@ pub async fn build_claim(st: &Shared, body: ClaimBody) -> R {
 }
 
 /// POST /v1/tx/claim-badge
-pub async fn tx_claim(State(st): State<Shared>, Json(b): Json<ClaimBody>) -> R {
+pub async fn tx_claim(State(st): State<Shared>, crate::api::Body(b): crate::api::Body<ClaimBody>) -> R {
     build_claim(&st, b).await
 }
 

@@ -10,7 +10,9 @@ export function StatusBadge({ m }: { m: MarketView }) {
   // Orders have stopped: at close, or earlier when the creator set an end of trading.
   const closed = marketTradingEnd(m) <= Date.now() / 1000;
   const [text, color] =
-    m.status === "settled"
+    m.status === "never_opened" || (closed && m.opened === false && m.status === "trading")
+      ? ["Never opened", "var(--p-muted)"]
+      : m.status === "settled"
       ? [m.outcome === "invalid" ? "Settled: invalid" : `Settled: ${m.outcome.toUpperCase()}`, m.outcome === "yes" ? "var(--yes)" : m.outcome === "no" ? "var(--no)" : "var(--p-accent)"]
       : m.rule_kind === "question"
         ? [closed ? "Retired: settles INVALID" : "Retired question", "var(--p-accent)"]

@@ -7111,6 +7111,134 @@
       "url": "https://example.org/path\\x"
     }
   ],
+  "market_status": [
+    {
+      "now": 999,
+      "opened": false,
+      "shown": "trading",
+      "status": "trading",
+      "trading_end": 1000
+    },
+    {
+      "now": 1000,
+      "opened": false,
+      "shown": "never_opened",
+      "status": "trading",
+      "trading_end": 1000
+    },
+    {
+      "now": 1001,
+      "opened": false,
+      "shown": "never_opened",
+      "status": "trading",
+      "trading_end": 1000
+    },
+    {
+      "now": 999,
+      "opened": true,
+      "shown": "trading",
+      "status": "trading",
+      "trading_end": 1000
+    },
+    {
+      "now": 1000,
+      "opened": true,
+      "shown": "trading",
+      "status": "trading",
+      "trading_end": 1000
+    },
+    {
+      "now": 1001,
+      "opened": true,
+      "shown": "trading",
+      "status": "trading",
+      "trading_end": 1000
+    },
+    {
+      "now": 999,
+      "opened": false,
+      "shown": "observed",
+      "status": "observed",
+      "trading_end": 1000
+    },
+    {
+      "now": 1000,
+      "opened": false,
+      "shown": "observed",
+      "status": "observed",
+      "trading_end": 1000
+    },
+    {
+      "now": 1001,
+      "opened": false,
+      "shown": "observed",
+      "status": "observed",
+      "trading_end": 1000
+    },
+    {
+      "now": 999,
+      "opened": true,
+      "shown": "observed",
+      "status": "observed",
+      "trading_end": 1000
+    },
+    {
+      "now": 1000,
+      "opened": true,
+      "shown": "observed",
+      "status": "observed",
+      "trading_end": 1000
+    },
+    {
+      "now": 1001,
+      "opened": true,
+      "shown": "observed",
+      "status": "observed",
+      "trading_end": 1000
+    },
+    {
+      "now": 999,
+      "opened": false,
+      "shown": "settled",
+      "status": "settled",
+      "trading_end": 1000
+    },
+    {
+      "now": 1000,
+      "opened": false,
+      "shown": "settled",
+      "status": "settled",
+      "trading_end": 1000
+    },
+    {
+      "now": 1001,
+      "opened": false,
+      "shown": "settled",
+      "status": "settled",
+      "trading_end": 1000
+    },
+    {
+      "now": 999,
+      "opened": true,
+      "shown": "settled",
+      "status": "settled",
+      "trading_end": 1000
+    },
+    {
+      "now": 1000,
+      "opened": true,
+      "shown": "settled",
+      "status": "settled",
+      "trading_end": 1000
+    },
+    {
+      "now": 1001,
+      "opened": true,
+      "shown": "settled",
+      "status": "settled",
+      "trading_end": 1000
+    }
+  ],
   "mixed": {
     "fills": [
       {

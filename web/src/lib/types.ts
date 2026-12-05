@@ -10,8 +10,12 @@
  * the reading): none can be created; existing ones still display and settle.
  */
 export type RuleKind = "pyth_price" | "token_supply" | "token_balance" | "web_proof" | "question";
-/** "proposed" and "voting" only ever appear on retired question markets. */
-export type MarketStatus = "trading" | "observed" | "proposed" | "voting" | "settled";
+/**
+ * "proposed" and "voting" only ever appear on retired question markets.
+ * "never_opened": created, never opened, and past its end of trading, so it can
+ * no longer open, trade or settle (on chain it still says trading; see `shownStatus`).
+ */
+export type MarketStatus = "trading" | "observed" | "proposed" | "voting" | "settled" | "never_opened";
 export type Outcome = "none" | "yes" | "no" | "invalid";
 export type CmpName = "gte" | "gt" | "lte" | "lt" | "eq" | "ne";
 export type WebMode = "final_result" | "before_deadline";

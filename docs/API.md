@@ -85,7 +85,7 @@ sources (space-separated).
   "trading_end_ts": null,      // the creator's own end of trading before close (unix seconds), or null: trading runs to close
   "schedule_text": null,       // with trading_end_ts: "Trading stops at …, before the result is read at … (orders close a few seconds earlier)." 
   "created_ts": 1795990000,
-  "status": "trading" | "observed" | "settled",
+  "status": "trading" | "observed" | "settled" | "never_opened",   // never_opened: created, never opened, and past its end of trading, so it can no longer open, trade or settle (the program still says trading)
   "outcome": "none" | "yes" | "no" | "invalid",
   "price_yes": 0.62,
   "invalid": {                 // what INVALID pays
@@ -214,7 +214,7 @@ from sources (teams, venues, stations) are third-party text: the MCP tools list 
 |---|---|---|
 | GET | `/v1/health` | `{ ok, cluster, program_id, rpc_slot, indexed_slot, accounts_version, version, commit, mongo: bool, tags_supported: bool \| null }` (`commit`: the git commit the gateway was built from, null when the build didn't set it. `tags_supported`: whether the deployed program takes `tag_market`; null until checked. `accounts_version`: a fingerprint of every program account as of the indexer's last pass, which changes whenever any of them does; a keeper with nothing due polls it instead of the chain) |
 | GET | `/v1/health/detail` | The deployment's health for the web app's Health page: `issues[]` (`level`: critical or warning, `area`, `text`), `rpc` (calls, credits and refusals for the last hour and day, `projected_month_credits` (each process's last hour of whole minutes, leaving out its first five, so a gateway's startup replay doesn't count), `plan` from `PREDICANT_RPC_PLAN_CREDITS`/`PREDICANT_RPC_PLAN_NAME`, a 10-minute `series`, and `by_process` with `by_method`; calls sent to the `PREDICANT_RPC_FALLBACK` endpoint appear as `fallback:<method>` and cost no credits), `processes[]` (last finished pass and last error of the gateway and of every process reporting to `PREDICANT_HEALTH_DIR`), `chain`, `markets.overdue[]` (closed more than ten minutes and not settled; `invalid_possible` once a price market's readings are too late), `wallets[]` (the reporting processes', the faucet's and `PREDICANT_HEALTH_WALLETS`), and the monitoring sections `deadlines`, `feed`, `money_checks`, `deploy`, `client_errors`, `events`, `logs`, `snapshots` and each process's `ops` ([Monitoring](#monitoring)) |
-| GET | `/v1/markets?status=&kind=&q=&tag=&limit=` | `{ slot, markets: [MarketView] }` (newest first). `tag` keeps markets carrying it; it is normalized as the program does (`NBA` finds `nba`), and an invalid tag is a 400 |
+| GET | `/v1/markets?status=&kind=&q=&tag=&limit=` | `{ slot, markets: [MarketView] }` (newest first). `status` filters on the status the views show: `trading` leaves out markets that never opened and no longer can (`status=never_opened` lists them), and `open` is everything not settled except those. `tag` keeps markets carrying it; it is normalized as the program does (`NBA` finds `nba`), and an invalid tag is a 400 |
 | GET | `/v1/tags` | `{ slot, tags: [{ tag, markets, open }], tags_supported }` every tag in use, most used first (`open`: markets not settled) |
 | GET | `/v1/markets/{address}` | `{ slot, market: MarketView, batches: [BatchView] (latest 10) }` |
 | GET | `/v1/markets/{address}/history` | `{ slot, points: [{ slot, ts, price_yes, volume }] }` (one per cleared batch) |
@@ -341,6 +341,14 @@ the opening price when every reading in the transaction is within 2% of it (send
 reading must be at most 60 s old when it lands); 4. `open` (the creator funds it), within 10 minutes of
 steps 2 and 3. Steps 2 and 3 may be signed by anyone. If the witnesses can't show what is needed, they
 answer 422 with each witness's reading.
+
+Numbers in these bodies (and in `rule`, `rule.check` and `params`) may be JSON numbers or numeric text:
+`"b": 100000000` and `"b": "100000000"` mean the same. Anything else where a number belongs (a
+fraction, a word, a negative amount, a value out of the field's range), a flag that isn't `true` or
+`false` (or their text), a key `params` doesn't have, or a body that doesn't parse answers 400
+`{ "error" }` naming the field: nothing is silently replaced by a default. Missing or `null` means
+"use the default". The MCP `build_*` tools and their `limit`, `shares` and `budget` arguments follow the
+same rules.
 
 | Path | Body | Extra |
 |---|---|---|

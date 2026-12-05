@@ -565,7 +565,21 @@ fn vectors() -> Value {
         "pda": {"market": tag_market.to_string(), "tags": predicant_sdk::pda::market_tags(&tag_market).to_string()},
     });
 
+    // The status a market view shows: "never_opened" once an unopened market is past its end of trading.
+    let market_status: Vec<Value> = [status::TRADING, status::OBSERVED, status::SETTLED]
+        .iter()
+        .flat_map(|&s| {
+            [false, true].into_iter().flat_map(move |opened| {
+                [999i64, 1_000, 1_001].into_iter().map(move |now| {
+                    json!({"status": predicant_sdk::status_name(s), "opened": opened, "trading_end": 1_000, "now": now,
+                           "shown": predicant_sdk::market_status_name(s, opened, 1_000, now)})
+                })
+            })
+        })
+        .collect();
+
     let out = json!({
+        "market_status": market_status,
         "tags": tags,
         "pdas": pdas,
         "created_ts": CREATED_TS,

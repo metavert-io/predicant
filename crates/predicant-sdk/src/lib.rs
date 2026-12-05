@@ -11,6 +11,7 @@ pub mod client;
 pub mod events;
 pub mod feeds;
 pub mod ix;
+pub mod jsonarg;
 pub mod net;
 pub mod pda;
 pub mod pyth_history;
@@ -130,6 +131,24 @@ pub fn status_name(s: u8) -> &'static str {
     }
 }
 
+/// The status a market view shows at unix time `now`: the program's status,
+/// except that a market that was created but never opened, and can no longer
+/// open because its end of trading has passed (`open_market` refuses it), is
+/// "never_opened". Nobody could ever trade it and it never settles, so
+/// "trading" would be untrue. `trading_end` is `Market::trading_end()`.
+pub fn market_status_name(status: u8, opened: bool, trading_end: i64, now: i64) -> &'static str {
+    if !opened && status == status::TRADING && now >= trading_end {
+        "never_opened"
+    } else {
+        status_name(status)
+    }
+}
+
+/// [`market_status_name`] for a market at `now`.
+pub fn market_status(m: &Market, now: i64) -> &'static str {
+    market_status_name(m.status, m.opened, m.trading_end(), now)
+}
+
 pub fn outcome_name(o: u8) -> &'static str {
     match o {
         outcome::YES => "yes",
@@ -172,5 +191,22 @@ mod price_limit_tests {
         assert!(super::price_limits_problem(100, 86_401).is_some());
         assert!(super::price_limits_problem(0, 120).is_some());
         assert!(super::price_limits_problem(10_001, 120).is_some());
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn a_market_that_never_opened_says_so_once_it_no_longer_can() {
+        // Unopened before its end of trading: it may still open (price markets open in steps).
+        assert_eq!(market_status_name(status::TRADING, false, 1_000, 999), "trading");
+        assert_eq!(market_status_name(status::TRADING, false, 1_000, 1_000), "never_opened");
+        assert_eq!(market_status_name(status::TRADING, false, 1_000, 5_000), "never_opened");
+        // Opened markets keep the program's status, closed or not.
+        assert_eq!(market_status_name(status::TRADING, true, 1_000, 5_000), "trading");
+        assert_eq!(market_status_name(status::SETTLED, false, 1_000, 5_000), "settled");
+        assert_eq!(market_status_name(status::OBSERVED, false, 1_000, 5_000), "observed");
     }
 }

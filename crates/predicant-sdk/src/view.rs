@@ -4,7 +4,7 @@ use anchor_lang::prelude::Pubkey;
 use serde_json::{json, Value};
 
 use crate::render;
-use crate::{batch_status, feeds, order_state, outcome_name, side, status_name, Batch, Cmp, Market, Order, Rule};
+use crate::{batch_status, feeds, order_state, outcome_name, side, Batch, Cmp, Market, Order, Rule};
 
 fn cmp_name(c: Cmp) -> &'static str {
     match c {
@@ -139,7 +139,7 @@ pub fn price_test_from_json(v: &Value, expo: i32) -> Result<crate::PriceTest, St
     };
     match v.get("type").and_then(Value::as_str) {
         Some("level") => Ok(crate::PriceTest::Level { cmp: cmp_from_name(Some(v.get("cmp").and_then(Value::as_str).unwrap_or("gte")))?, level: price("level")? }),
-        Some("move") => Ok(crate::PriceTest::Move { bps: v.get("bps").and_then(Value::as_i64).ok_or("move needs bps")? as i32 }),
+        Some("move") => Ok(crate::PriceTest::Move { bps: crate::jsonarg::opt_named::<i32>(v, "bps", "test.bps")?.ok_or("move needs bps")? }),
         Some("range") => Ok(crate::PriceTest::Range { low: price("low")?, high: price("high")? }),
         _ => Err("test.type must be level, move or range".into()),
     }
@@ -345,7 +345,8 @@ pub fn market_view_with(
         "trading_end_ts": if m.trading_end_ts > 0 { json!(m.trading_end_ts) } else { Value::Null },
         "schedule_text": render::schedule_text(m),
         "created_ts": m.created_ts,
-        "status": status_name(m.status),
+        // "never_opened" once a market that never opened can no longer open (see `market_status`).
+        "status": crate::market_status(m, crate::health::unix_now()),
         "outcome": outcome_name(m.outcome),
         "price_yes": crate::price_yes(m),
         "invalid": invalid_json(m),
@@ -446,7 +447,7 @@ pub fn order_view(index: usize, o: &Order) -> Value {
 pub fn check_from_json(c: &Value) -> Result<crate::WebCheck, String> {
     let st = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
     let req = |v: &Value, k: &str, what: &str| st(v, k).ok_or_else(|| bad(format!("check: {what}.{k} is required")));
-    let flag = |v: &Value, k: &str, d: bool| v.get(k).and_then(|x| x.as_bool()).unwrap_or(d);
+    let flag = |v: &Value, k: &str, d: bool| -> Result<bool, String> { Ok(crate::jsonarg::opt_bool(v, k, &format!("check.{k}"))?.unwrap_or(d)) };
     // JSON literals may be given as JSON values ("Final", 3, true) or as their text.
     let literal = |v: &Value, k: &str, what: &str| -> Result<String, String> {
         match v.get(k) {
@@ -468,8 +469,8 @@ pub fn check_from_json(c: &Value) -> Result<crate::WebCheck, String> {
             crate::WebCheck::TextContains {
                 text,
                 marker,
-                visible: flag(c, "visible", true),
-                case_insensitive: flag(c, "case_insensitive", false),
+                visible: flag(c, "visible", true)?,
+                case_insensitive: flag(c, "case_insensitive", false)?,
             }
         }
         Some("json") => {
@@ -518,7 +519,7 @@ pub fn check_from_json(c: &Value) -> Result<crate::WebCheck, String> {
                     crate::JsonTest::Equals { value }
                 }
                 Some("number") => {
-                    let decimals = t.get("decimals").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let decimals: u64 = crate::jsonarg::opt_named(t, "decimals", "check.test.decimals")?.unwrap_or(0);
                     if decimals > 18 {
                         return Err(bad("check.test.decimals must be at most 18"));
                     }
@@ -526,7 +527,7 @@ pub fn check_from_json(c: &Value) -> Result<crate::WebCheck, String> {
                         cmp: cmp_from_name(t.get("cmp").and_then(|v| v.as_str()))?,
                         value: t.get("value").and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|x| x.parse().ok()))).ok_or_else(|| bad("check.test.value must be an integer (fixed point with decimals), as a number or a string"))?,
                         decimals: decimals as u8,
-                        allow_string: flag(t, "allow_string", false),
+                        allow_string: flag(t, "allow_string", false)?,
                     }
                 }
                 Some("floor") => crate::JsonTest::Floor {
