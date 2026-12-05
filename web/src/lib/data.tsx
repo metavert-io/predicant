@@ -2,8 +2,9 @@
  * The unified data source. Pages call `useData()` and never know whether the
  * answer came from a gateway, straight from Solana, or from the demo fixtures.
  *
- * - "auto" (default): the gateway while /v1/health answers, Solana RPC
- *   otherwise. A failed gateway call flips to RPC at once and retries there,
+ * - "auto" (default): the gateway while /v1/health answers (and while the
+ *   first check is still out, so nothing reads Solana's public RPC before the
+ *   gateway has had its say), Solana RPC otherwise. A failed gateway call flips to RPC at once and retries there,
  *   so killing the gateway mid-session never interrupts reading or trading.
  * - "gateway" / "chain": the visitor's manual choice (the toggle in the footer bar).
  */
@@ -137,9 +138,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return () => stopPoll();
   }, [check, gatewaySrc, mock]);
 
+  // While the first health check is out, reads go to the gateway too: reading Solana
+  // first (the old start-up) sent ~70 public RPC calls per market page, among them a
+  // 60-call getTransaction batch, all 429-prone, before the gateway even answered.
+  // A gateway that turns out to be down falls back below (read) and in the health check.
   const kind: SourceKind = mock
     ? "mock"
-    : gatewaySrc && (preference === "gateway" || (preference === "auto" && gateway === "up"))
+    : gatewaySrc && (preference === "gateway" || (preference === "auto" && (gateway === "up" || gateway === "checking")))
       ? "gateway"
       : "chain";
   const raw: DataSource = kind === "mock" ? mock! : kind === "gateway" ? gatewaySrc! : chain;

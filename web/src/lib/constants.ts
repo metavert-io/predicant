@@ -45,6 +45,8 @@ export function tradingEnd(closeTs: number, batchSlots: number, finalResultObser
 /** create_market::MIN_BATCH_SLOTS: batches collect for at least this many slots. */
 export const MIN_BATCH_SLOTS = 5;
 export const MAX_BATCH_SLOTS = 150;
+/** create_market::MIN_TRADING_SECS: a new market must leave at least this long for trading. */
+export const MIN_TRADING_SECS = 60;
 
 /** Approximate slot time on Solana (about 200 ms on devnet, measured December 2026), used only to
  * turn slot counts into seconds for display. */

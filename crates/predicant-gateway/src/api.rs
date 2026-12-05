@@ -686,11 +686,17 @@ pub async fn feeds_live(State(st): State<Shared>) -> R {
 // ---------------------------------------------------------------- writes
 
 pub(crate) async fn unsigned(st: &Shared, groups: Vec<Vec<Instruction>>, payer: &Pubkey, message: String, extra: Value) -> R {
+    unsigned_with_limit(st, groups, payer, message, extra, 1_000_000).await
+}
+
+/// `unsigned` with a compute-unit limit sized for what the transactions do
+/// (wallets such as Phantom price their priority fee by the requested limit).
+pub(crate) async fn unsigned_with_limit(st: &Shared, groups: Vec<Vec<Instruction>>, payer: &Pubkey, message: String, extra: Value, units: u32) -> R {
     let (blockhash, _) = st.rpc.latest_blockhash().await?;
     let txs: Vec<String> = groups
         .into_iter()
         .map(|mut ixs| {
-            ixs.insert(0, ix::compute_limit(1_000_000));
+            ixs.insert(0, ix::compute_limit(units));
             tx::unsigned_base64(&ixs, payer, blockhash)
         })
         .collect();
@@ -792,16 +798,10 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
                 _ => {}
             }
             let (witnesses, threshold) = witness_panel(r)?;
-            Rule::PythPrice {
-                feed_id,
-                expo,
-                mint,
-                test,
-                max_conf_bps: u16_of("max_conf_bps", 100)?,
-                max_delay_secs: u32_of("max_delay_secs", 120)?,
-                witnesses,
-                threshold,
-            }
+            let max_conf_bps = u16_of("max_conf_bps", 100)?;
+            let max_delay_secs = u32_of("max_delay_secs", 120)?;
+            predicant_sdk::price_limits_problem(max_conf_bps, max_delay_secs).map_or(Ok(()), |why| Err(bad(why)))?;
+            Rule::PythPrice { feed_id, expo, mint, test, max_conf_bps, max_delay_secs, witnesses, threshold }
         }
         // The program refuses new token-state markets (TokenStateRetired): a
         // balance or supply can be staged around the reading in one bundle.
@@ -1029,12 +1029,13 @@ pub async fn build_order(st: &Shared, b: OrderBody) -> R {
         if sell { "receive at least" } else { "pay at most" },
         limit
     );
-    unsigned(
+    unsigned_with_limit(
         st,
         vec![ixs],
         &owner,
         words,
         json!({"batch_id": batch_id, "quote": q, "limit": limit, "order_fee": m.order_fee, "max_spend": max_spend}),
+        ix::ORDER_COMPUTE_UNITS,
     )
     .await
 }
@@ -1827,6 +1828,15 @@ mod tests {
         ] {
             assert!(rule_from_json(&bad_rule).is_err(), "{bad_rule}");
         }
+        // The program refuses a reading window under MIN_PRICE_DELAY_SECS (90 s) with BadRule:
+        // the builder says so instead of returning a transaction that fails.
+        let limits = |conf: u64, delay: u64| json!({"kind": "pyth_price", "feed": "SOL/USD", "test": {"type": "move", "bps": 100}, "witnesses": ws, "max_conf_bps": conf, "max_delay_secs": delay});
+        let msg = rule_from_json(&limits(100, 60)).err().expect("60 s is under the program's minimum").message();
+        assert!(msg.contains("max_delay_secs must be between 90"), "{msg}");
+        assert!(rule_from_json(&limits(0, 120)).is_err());
+        assert!(rule_from_json(&limits(10_001, 120)).is_err());
+        assert!(rule_from_json(&limits(100, 86_401)).is_err());
+        assert!(rule_from_json(&limits(100, 90)).is_ok());
     }
 
     fn att(addr: u8, fetched_at: i64, extracted: &str) -> predicant_sdk::attest::Attestation {

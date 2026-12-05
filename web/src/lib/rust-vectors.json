@@ -7200,6 +7200,19 @@
     "witness_address": "4a62316623ad457f02cdc5d997ded67a383ec569"
   },
   "price": {
+    "create": {
+      "max_challenge_slots": 864000,
+      "max_fee_rate_bps": 700,
+      "min_batch_slots": 5,
+      "min_no_window_secs": 300,
+      "min_price_challenge_slots": 600,
+      "min_price_delay_secs": 90,
+      "min_trading_secs": 60,
+      "min_web_challenge_slots": 600,
+      "pre_close_halt_secs": 15,
+      "price_readings": 3,
+      "price_spacing_secs": 30
+    },
     "decimals": [
       {
         "expo": -8,

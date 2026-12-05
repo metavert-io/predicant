@@ -6,14 +6,14 @@ import { Hint } from "../components/bits";
 import { FinalityTimer, useTx } from "../components/tx";
 import { CreateParams, upfrontCost } from "../lib/actions";
 import { config } from "../lib/config";
-import { MAX_BATCH_SLOTS, MIN_BATCH_SLOTS, STAKE_CAP_MULTIPLE } from "../lib/constants";
+import { MAX_BATCH_SLOTS, MIN_BATCH_SLOTS, MIN_TRADING_SECS, STAKE_CAP_MULTIPLE, tradingEnd as tradingEndOf } from "../lib/constants";
 import { useWarningInputs } from "../components/Warnings";
 import { useData } from "../lib/data";
 import { WebRulePicker, WebPick } from "../components/WebRulePicker";
 import { PricePick, PriceRulePicker } from "../components/PriceRulePicker";
 import { PriceOpening } from "../components/PriceMarket";
 import { TagInput } from "../components/Tags";
-import { priceTestFromSpec, pythRuleView } from "../lib/price";
+import { priceRuleProblem, priceTestFromSpec, pythRuleView } from "../lib/price";
 import { feePerShare } from "../lib/clearing";
 import { eventIdHex, EventSpec, hexToBytes } from "../lib/eventspec";
 import { duration, parseAmount, pct, slotsToSeconds, usd, utcDate } from "../lib/format";
@@ -101,7 +101,7 @@ export function CreatePage() {
   const [opening, setOpening] = useState<string | null>(null);
   const [tags, setTags] = useState<string[]>([]);
   const [tagNote, setTagNote] = useState<string | null>(null);
-  const tagsOk = useTagsSupported(sourceKind, chain, health?.tags_supported);
+  const tagsOk = useTagsSupported(sourceKind, chain, health === null ? null : (health.tags_supported ?? undefined));
 
   const isWeb = kind === "web_proof";
   const typedClose = Math.floor(new Date(`${close}:00Z`).getTime() / 1000);
@@ -154,7 +154,7 @@ export function CreatePage() {
         witnesses: r.witnesses,
         threshold: r.threshold,
       }) as unknown as RuleView;
-      return { spec: { version: 1, closeTs, rule: r }, rule, error };
+      return { spec: { version: 1, closeTs, rule: r }, rule, error: error ?? priceRuleProblem(r) };
     }
     // Web proof: the template (or the advanced editor) plus the chosen witnesses.
     if (!web) return null;
@@ -219,7 +219,14 @@ export function CreatePage() {
       ? `At ${STAKE_CAP_MULTIPLE}× your witnesses' stake this market could hold about ${usd(stakeCapUsd)}, less than its liquidity needs up front: lower the liquidity or pick better-staked witnesses.`
       : null;
   const liquidityError = b < 1_000n ? `Liquidity must be at least 0.001 ${CASH}.` : b > 1_000_000_000_000_000n ? `Liquidity can be at most 1,000,000,000 ${CASH}.` : null;
-  const error = built?.error ?? tradingEndError ?? liquidityError ?? stakeCapError ?? feeError ?? moneyError;
+  // create_market::MIN_TRADING_SECS: trading must still run a minute when the market is
+  // created (orders stop a batch and 15 s before its end), with a minute's room for signing.
+  const webObserveAfter = built && !built.error && built.spec.rule.kind === "web_proof" && built.spec.rule.mode === "final_result" ? built.spec.rule.observeAfter : undefined;
+  const tradingTooShort =
+    Number.isFinite(closeTs) && tradingEndOf(closeTs, batchSlots, webObserveAfter, tradingEndTs) < Date.now() / 1000 + MIN_TRADING_SECS + 60
+      ? "Trading would be over almost as soon as the market is created: pick a later close (or end of trading), or a shorter batch length."
+      : null;
+  const error = built?.error ?? tradingEndError ?? tradingTooShort ?? liquidityError ?? stakeCapError ?? feeError ?? moneyError;
   const preview: Pick<MarketView, "rule_kind" | "rule" | "close_ts"> | null = built && !built.error ? { rule_kind: kind, rule: built.rule, close_ts: closeTs } : null;
   const eid = built && !built.error ? eventIdHex(built.spec) : null;
   const marketAddr = eid && actor.address ? marketPda(hexToBytes(eid), new PublicKey(actor.address)).toBase58() : null;
@@ -535,6 +542,8 @@ function useTagsSupported(kind: string, chain: { tagsSupported(): Promise<boolea
   useEffect(() => {
     if (kind === "mock") return setOk(true);
     if (kind === "gateway" && typeof fromGateway === "boolean") return setOk(fromGateway);
+    // The gateway's health hasn't arrived yet: wait for it rather than read the chain.
+    if (kind === "gateway" && fromGateway === null) return;
     let live = true;
     chain.tagsSupported().then((v) => live && setOk(v));
     return () => {
