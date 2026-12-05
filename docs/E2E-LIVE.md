@@ -67,7 +67,8 @@ tests) exports:
 - `sweep(kp)`: the run wallet's pUSDC back to the treasury's reserve, other tokens
   burned, every token account closed and the remaining SOL returned to the treasury.
   Global teardown runs it after every run, passed or failed; `npm run e2e:live:sweep`
-  finds and sweeps wallets a killed run left behind.
+  finds and sweeps what's left in any run wallet: a killed run's, or the refunds and sale
+  proceeds a keeper delivers after a run's sweep. The nightly workflow runs it after the tests.
 
 The treasury is a devnet-only keypair: `PREDICANT_E2E_TREASURY` names its file
 (default `~/.config/predicant/devnet/e2e-treasury.json`); in CI it is the repository

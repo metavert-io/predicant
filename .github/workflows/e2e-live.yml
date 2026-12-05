@@ -63,6 +63,9 @@ jobs:
           unset TREASURY_JSON
           status=0
           npx playwright test -c playwright.live.config.ts || status=$?
+          # Earlier runs' wallets: orders delivered after their sweep leave a little SOL and
+          # pUSDC behind (about 21 RPC calls to check every wallet).
+          npm run -s e2e:live:sweep || true
           rm -f "$PREDICANT_E2E_TREASURY"
           exit $status
       - name: Cost of the run
