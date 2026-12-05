@@ -1,0 +1,109 @@
+{
+  "now": 1799172800,
+  "enabled": true,
+  "stored": false,
+  "covers_from": 1799165600,
+  "keep_days": 30,
+  "wallet": {
+    "address": "Eechuq54TEzmBHXX7Ltbmpu6K5Vf3qgdsRdYmn41vJ9o",
+    "sol": 2.4,
+    "lamports": 2400000000,
+    "low_sol": 0.5,
+    "runway": {
+      "burn_sol_per_day": 0.09,
+      "days_left": 26.7,
+      "measured_hours": 24.0,
+      "topped_up_sol": 0.0
+    }
+  },
+  "issues": [],
+  "totals": {
+    "24h": {
+      "claims": 2,
+      "wallets": 2,
+      "pusdc": 200000000,
+      "sol_lamports": 30000000,
+      "claims_with_sol": 1,
+      "refused": {
+        "cluster": 0,
+        "faucet_empty": 0,
+        "hourly_limit": 0,
+        "wallet_limit": 2
+      },
+      "refused_total": 2,
+      "ours": {
+        "claims": 1,
+        "wallets": 1,
+        "pusdc": 100000000,
+        "sol_lamports": 30000000
+      },
+      "ours_share": 0.5
+    },
+    "7d": {
+      "claims": 3,
+      "wallets": 2,
+      "pusdc": 300000000,
+      "sol_lamports": 60000000,
+      "claims_with_sol": 2,
+      "refused": {
+        "cluster": 0,
+        "faucet_empty": 0,
+        "hourly_limit": 1,
+        "wallet_limit": 2
+      },
+      "refused_total": 3,
+      "ours": {
+        "claims": 1,
+        "wallets": 1,
+        "pusdc": 100000000,
+        "sol_lamports": 30000000
+      },
+      "ours_share": 0.3333
+    }
+  },
+  "claims": [
+    {
+      "ts": 1799172200,
+      "wallet": "EnTJCS15dqbDTU2XywYSMaScoPv4Py4GzExrtY9DQxoD",
+      "pusdc": 100000000,
+      "sol_lamports": 30000000,
+      "signatures": [
+        "5bobFirstClaim"
+      ],
+      "ours": true
+    },
+    {
+      "ts": 1799167800,
+      "wallet": "EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW",
+      "pusdc": 100000000,
+      "sol_lamports": 0,
+      "signatures": [
+        "5aliceAgain"
+      ],
+      "ours": false
+    },
+    {
+      "ts": 1798913600,
+      "wallet": "EiY148Y53YHzKNn2YeDX4hfrZEhriuNTRqJCqA6cfdUW",
+      "pusdc": 100000000,
+      "sol_lamports": 30000000,
+      "signatures": [
+        "5aliceFirstClaim"
+      ],
+      "ours": false
+    }
+  ],
+  "more": false,
+  "refusals": [
+    {
+      "ts": 1799171880,
+      "reason": "wallet_limit",
+      "count": 2
+    },
+    {
+      "ts": 1798827180,
+      "reason": "hourly_limit",
+      "count": 1
+    }
+  ]
+}

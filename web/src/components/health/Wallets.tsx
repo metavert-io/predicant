@@ -3,9 +3,9 @@ import { ExplorerLink } from "../bits";
 import { HealthDetail, processName, short, WalletRow } from "../../lib/health";
 import { Ok, Panel } from "./parts";
 
-const sol = (v: number) => `${v.toFixed(v >= 100 ? 0 : 3)} SOL`;
+export const sol = (v: number) => `${v.toFixed(v >= 100 ? 0 : 3)} SOL`;
 
-function runwayWords(w: WalletRow): { text: string; tone: "ok" | "warn" | "bad" | "quiet" } {
+export function runwayWords(w: Pick<WalletRow, "runway">): { text: string; tone: "ok" | "warn" | "bad" | "quiet" } {
   const r = w.runway;
   if (!r) return { text: "", tone: "quiet" };
   if (r.burn_sol_per_day == null) return { text: `Measuring its spending (${r.measured_hours} h so far; it takes an hour).`, tone: "quiet" };

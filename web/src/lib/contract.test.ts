@@ -26,6 +26,7 @@ const CASES: Array<[string, string, string]> = [
   ["history", "GET /v1/history/{owner}", "WalletHistoryView"],
   ["badges", "GET /v1/badges/{owner}", "BadgesView"],
   ["stats", "GET /v1/stats", "Stats"],
+  ["faucet_log", "GET /v1/faucet/log", "FaucetLogRaw"],
 ];
 
 /** Fields the gateway sends that the app's type doesn't declare: allowed. */
@@ -38,6 +39,7 @@ function check(): Map<string, string[]> {
     'import type { HistoryPoint, MarketDetail, MarketView, PnlView, TotalsView, TradesPage, WalletHistoryView } from "./types";',
     'import type { BadgesView } from "./badges";',
     'import type { Stats } from "../pages/Pilot";',
+    'import type { FaucetLogRaw } from "./faucetlog";',
   ];
   for (const [name, , type] of CASES) {
     const json = readFileSync(resolve(SNAPSHOTS, `${name}.json`), "utf8").trim();

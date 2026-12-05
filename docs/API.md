@@ -21,7 +21,7 @@ with a `Retry-After` header (seconds) and `{ error, retry_after }`.
 
 | Routes | Burst | Refill |
 |---|---|---|
-| Everything else (lists, history, explainer reads, trades, the stream, `/mcp`, `POST /v1/tx/status`, `GET /v1/blockhash`) | 240 | 8 a second |
+| Everything else (lists, history, explainer reads, trades, the stream, `/mcp`, `POST /v1/tx/status`, `GET /v1/blockhash`, `GET /v1/faucet/log`) | 240 | 8 a second |
 | Reads and builds that go to Solana RPC: `GET /v1/markets/{address}`, `/v1/quote`, `/v1/positions/{owner}`, `/v1/balances/{owner}`, `/v1/pnl/{owner}`, `/v1/feeds`, `/v1/stats`, `/v1/witnesses/{address}`, `/v1/sources/{host}`, `GET /v1/faucet/{owner}`, `POST /v1/tx/*` (including `/v1/tx/send`), the MCP tools that do the same, and `/v1/ops/events` and `/v1/ops/logs` (MongoDB reads) | 60 | 1 a second |
 | Requests that spend something: `POST /v1/faucet`, `/v1/tx/check-volume`, `/v1/tx/open-price`, `POST /v1/markets/{address}/explainer`, `/witness/{n}/attest`, `POST /v1/telemetry/client` | 20 | 1 every 5 s |
 | x402 payment attempts (`/v1/premium/*`) | 5 | 1 every 10 s |
@@ -446,6 +446,7 @@ Besides `issues`, `rpc`, `processes`, `chain`, `markets` and `wallets`:
 |---|---|---|
 | GET | `/v1/health/history?range=24h\|7d\|30d` | `{ range, now, stored, snapshots[] }`, one per hour, oldest first: `{ hour, rpc: { calls, credits, by_process: { <name>: { calls, credits, by_method } } }, issues: { critical, warning, kinds }, wallets[] ({ label, address, lamports }), feed, processes, money, client_errors, logs, commit }`. `by_method` and `kinds` only for 24h. Snapshots are kept 90 days in MongoDB (`health_snapshots`), the last 30 in memory |
 | GET | `/v1/ops/events?kind=&level=&since=&market=&source=&limit=` | `{ now, full, source, events[] }` newest first (`limit` 1–500, default 100; `since` unix seconds, default a day ago, at most 30 days; `level=warn` includes errors). Each event `{ ts, kind, level (info, warn, error), msg, market, market_title, source }` (`market_title`: the market's title when it names one the gateway knows, else null); with the operator's token also `data` and `public`, and every event, not only public ones |
+| GET | `/v1/faucet/log?limit=&since=&ours=` | The devnet faucet's log ([below](#the-faucets-log)): `{ now, enabled, stored, covers_from, keep_days, wallet, issues[], totals: { 24h, 7d }, claims[], more, refusals[] }`, claims newest first (`limit` 1–500, default 100; `since` unix seconds, default and at most 30 days ago; `ours` `true`, `false` or `all`). Public, served from memory |
 | GET | `/v1/ops/logs?process=&level=&since=&until=&q=&limit=&format=text` | Operator's token only. `{ since, until, truncated, lines[] ({ ts, ts_ms, process, level, msg }) }`: the newest `limit` lines (1–5,000, default 500) that match, oldest first; `since` defaults to an hour ago; `q` is a case-insensitive substring; `level=warn` includes errors. `format=text` answers `text/plain`, one `ts process LEVEL msg` line each. 404 when `PREDICANT_OPS_TOKEN` isn't set, 401 without the token |
 | POST | `/v1/telemetry/client` | A browser's failed send or simulation (below). `202 { ok: true }` |
 
@@ -463,8 +464,8 @@ Kept 30 days in MongoDB (`ops_events`), the latest 2,000 in memory, at most
 `gateway_started`, `feed_disconnected`, `feed_reconnected`, `history_catch`,
 `issue_opened`, `issue_escalated`, `issue_closed`, `money_check_failed`,
 `money_check_cleared` (public), and `faucet_send_failed`, `relay_send_failed`
-(with the program's error name when there is one) and `client_error` (token
-only). The other processes append one JSON object per line to
+(with the program's error name when there is one), `faucet_claim`,
+`faucet_refused` (below) and `client_error` (token only). The other processes append one JSON object per line to
 `$PREDICANT_HEALTH_DIR/<name>.events.jsonl`:
 
 ```json
@@ -478,6 +479,52 @@ read all of it (the start script makes each file writable by the gateway's
 group; a file the writer moved aside to `<name>.events.jsonl.1` is read to its
 end first). A process event about a market is public, without its `data`; one
 about no market needs the token.
+
+### The faucet's log
+
+Every claim the devnet faucet pays is a `faucet_claim` event: `data` is `{
+wallet, pusdc (base units), sol_lamports (the new-wallet SOL that went with
+it, 0 if none), signatures[], ours }`. `ours`: the wallet is a known demo, bot
+or test key (`PREDICANT_KNOWN_KEYS`, as in `/v1/stats`); the route also marks
+wallets added to that list later. Refused claims are counted by reason and
+written once a minute per reason as a `faucet_refused` event (`data`: `{
+reason, count }`): `hourly_limit` (the hourly allowance for everyone is used
+up), `wallet_limit` (the wallet claimed within the hour), `cluster` (the RPC
+isn't devnet) and `faucet_empty` (the send failed because the faucet wallet
+couldn't pay the fee or the rent; level `warn`). Nothing about the person
+asking is kept: no IP address, no wallet with a refusal, and refusals by the
+per-address limit aren't recorded at all.
+
+`GET /v1/faucet/log` answers from memory: the last 30 days (at most 50,000
+claims), read back from MongoDB when the gateway starts (`stored`: true once it
+has; otherwise the log covers the time since the start, `covers_from`). No RPC
+call:
+
+```json
+{ "now": 1796500000, "enabled": true, "stored": true, "covers_from": 1793908000, "keep_days": 30,
+  "wallet": { "address": "base58", "sol": 2.4, "lamports": 2400000000, "low_sol": 0.5,
+              "runway": { "burn_sol_per_day": 0.09, "days_left": 26.7, "measured_hours": 24, "topped_up_sol": 0 } },
+  "issues": [ { "level": "warning", "kind": "faucet_empty", "text": "One sentence." } ],
+  "totals": { "24h": { "claims": 2, "wallets": 2, "pusdc": 200000000, "sol_lamports": 30000000, "claims_with_sol": 1,
+                       "refused": { "cluster": 0, "faucet_empty": 0, "hourly_limit": 0, "wallet_limit": 2 }, "refused_total": 2,
+                       "ours": { "claims": 1, "wallets": 1, "pusdc": 100000000, "sol_lamports": 30000000 }, "ours_share": 0.5 },
+              "7d": { … } },
+  "claims": [ { "ts": 1796499400, "wallet": "base58", "pusdc": 100000000, "sol_lamports": 30000000, "signatures": ["base58"], "ours": true } ],
+  "more": false,
+  "refusals": [ { "ts": 1796499060, "reason": "wallet_limit", "count": 2 } ] }
+```
+
+- `wallet`: the faucet wallet's balance and `runway` as in `/v1/health/detail`'s
+  `wallets[]` (the monitor's minute samples); null on a gateway with no faucet.
+- `issues[]`: `wallet_low` (under 0.5 SOL; critical under 0.1), `wallet_runway`
+  (under 3 days at the last day's rate; critical under 1) and `faucet_empty`
+  (claims refused because the faucet wallet couldn't pay: critical within the
+  hour, a warning within the day).
+- `totals`: over the last 24 hours and 7 days, whatever the filters; `ours_share`
+  is our wallets' share of the pUSDC (null when none was handed out).
+- `claims[]`: `since`, `ours` and `limit` apply; `more` is true when more claims
+  match. `refusals[]`: one row per minute and reason (start of the minute),
+  newest first, `since` and `limit` apply.
 
 ### Browser error reports
 

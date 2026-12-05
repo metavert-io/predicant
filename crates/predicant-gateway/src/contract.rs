@@ -430,3 +430,28 @@ async fn read_endpoints_match_their_snapshots() {
         check_snapshot("stats", &body(crate::stats::stats(s()).await).await);
     }
 }
+
+#[test]
+fn the_faucet_log_matches_its_snapshot() {
+    use crate::faucet_log::{answer, Claim, FaucetWallet, Filter, Log, Reason};
+    let k = keys();
+    let now = T0 + 2 * DAY;
+    let log = Log::default();
+    let claim = |ts: i64, wallet: Pubkey, sol: u64, sig: &str| Claim { ts, wallet, pusdc: 100_000_000, sol_lamports: sol, signatures: vec![sig.to_string()], ours: false };
+    log.push_claim(claim(now - 3 * DAY, k.alice, 30_000_000, "5aliceFirstClaim"));
+    log.push_claim(claim(now - 5_000, k.alice, 0, "5aliceAgain"));
+    log.push_claim(claim(now - 600, k.bob, 30_000_000, "5bobFirstClaim"));
+    log.push_refusal(now - 900, Reason::WalletLimit);
+    log.push_refusal(now - 890, Reason::WalletLimit);
+    log.push_refusal(now - 4 * DAY, Reason::HourlyLimit);
+    // Bob is one of our test wallets.
+    let known = crate::stats::KnownKeys::of(&[&k.bob.to_string()]);
+    let wallet = FaucetWallet {
+        address: k.creator.to_string(),
+        lamports: Some(2_400_000_000),
+        low_lamports: 500_000_000,
+        runway: crate::snapshots::Runway { burn_lamports_per_day: Some(90_000_000.0), days_left: Some(26.7), measured_secs: 86_400, topped_up_lamports: 0 },
+    };
+    let f = Filter::parse(&Default::default(), now).unwrap();
+    check_snapshot("faucet_log", &answer(&log, &known, &f, now, true, false, now - 7_200, Some(wallet)));
+}

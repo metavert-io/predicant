@@ -48,6 +48,11 @@ fn add_monitoring(d: &mut Value) {
         "security": [{}, {"opsToken": []}],
         "responses": {"200": {"description": "now, full, source (mongodb or memory), events[] ({ts, kind, level, msg, market, source}; with the token also data and public)"}, "400": {"description": "A filter isn't valid"}}
     }});
+    p["/v1/faucet/log"] = json!({"get": {
+        "summary": "The devnet faucet's claims, newest first (wallet, pUSDC, SOL, transaction, whether the wallet is ours), its refusals by reason, totals for the last 24 h and 7 d, and the faucet wallet's SOL and runway. From memory: no RPC call, no IP addresses",
+        "parameters": [q("limit", "integer"), q("since", "integer"), {"name": "ours", "in": "query", "required": false, "schema": {"type": "string", "enum": ["all", "true", "false"], "default": "all"}}],
+        "responses": {"200": {"description": "now, enabled, stored, covers_from, keep_days, wallet ({address, sol, lamports, low_sol, runway}) or null, issues[] ({level, kind, text}), totals {24h, 7d} ({claims, wallets, pusdc, sol_lamports, claims_with_sol, refused {hourly_limit, wallet_limit, cluster, faucet_empty}, refused_total, ours {claims, wallets, pusdc, sol_lamports}, ours_share}), claims[] ({ts, wallet, pusdc, sol_lamports, signatures, ours}), more, refusals[] ({ts, reason, count})", "content": {"application/json": {}}}, "400": {"description": "ours isn't true, false or all"}}
+    }});
     p["/v1/ops/logs"] = json!({"get": {
         "summary": "Every process's log lines, kept 30 days: the newest `limit` that match, oldest first. Operator's token only; off (404) when PREDICANT_OPS_TOKEN isn't set",
         "parameters": [q("process", "string"), q("level", "string"), q("since", "integer"), q("until", "integer"), q("q", "string"), q("limit", "integer"), q("format", "string")],

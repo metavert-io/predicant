@@ -525,7 +525,7 @@ export function agentsOf(ops: unknown): Agent[] {
 
 // ---------------------------------------------------------------- where each issue belongs
 
-export type Tab = "markets" | "bots" | "witnesses" | "chain" | "rpc" | "wallets" | "events";
+export type Tab = "markets" | "bots" | "witnesses" | "chain" | "rpc" | "wallets" | "faucet" | "events";
 
 /** The section of the page an issue belongs to, by its kind (newer gateways) or its area (older ones). */
 export function tabOf(i: Pick<Issue, "kind" | "area">): Tab {
