@@ -12,7 +12,7 @@
  *
  * Pure functions: the component keeps when each stage was first seen.
  */
-import type { BatchView, OrderView } from "./types";
+import type { BatchView, OrderView, TradeView } from "./types";
 
 export interface TrackedOrder {
   id: string;
@@ -31,8 +31,12 @@ export interface TrackedOrder {
 
 export type Stage = "sent" | "collecting" | "clearing" | "delivering" | "landing" | "done";
 
-/** When each stage was first seen (ms), per tracked order. */
-export type Seen = Partial<Record<Stage, number>>;
+/**
+ * When each stage was first seen (ms), per tracked order, and the last batch
+ * and order the page saw for it: a batch's account is closed once every order
+ * in it is delivered, so it can vanish before the page has seen it cleared.
+ */
+export type Seen = Partial<Record<Stage, number>> & { last?: { batch: BatchView; order: OrderView } };
 
 export interface Progress {
   t: TrackedOrder;
@@ -78,6 +82,8 @@ export function landed(t: TrackedOrder, o: OrderView | null, holdings: { yes: nu
 /**
  * Each tracked order's stage. `seen` is updated in place with the first time each
  * stage was seen; stages only move forward, so a stale reload can't step one back.
+ * `trades` (the gateway's records, when it has them) tell how an order ended
+ * when its batch was closed before the page saw it cleared.
  */
 export function progressOf(args: {
   tracked: TrackedOrder[];
@@ -86,19 +92,34 @@ export function progressOf(args: {
   slot: number;
   now: number;
   seen: Record<string, Seen>;
+  trades?: TradeView[] | null;
 }): Progress[] {
-  const { tracked, batches, holdings, slot, now, seen } = args;
+  const { tracked, batches, holdings, slot, now, seen, trades } = args;
   const used = new Set<string>();
   const order: Stage[] = ["sent", "collecting", "clearing", "delivering", "landing", "done"];
   return tracked.map((t) => {
     const s = (seen[t.id] ??= {});
-    const b = batches.find((x) => x.id === t.batchId && x.market === t.market) ?? null;
+    let b = batches.find((x) => x.id === t.batchId && x.market === t.market) ?? null;
     // The newest matching order in the batch not already taken by another tracked order.
-    const o = b ? ([...b.orders].reverse().find((x) => matches(t, x) && !used.has(k(b.id, x.index))) ?? null) : null;
+    let o = b ? ([...b.orders].reverse().find((x) => matches(t, x) && !used.has(k(b!.id, x.index))) ?? null) : null;
+    // Seen before, gone now: the batch was closed, which needs every order in it delivered.
+    let gone = false;
+    if (b && o) s.last = { batch: b, order: o };
+    else if (!b && s.last) {
+      // Only once it is known to have cleared: a batch can also be missing
+      // from one reload while the sources catch up with each other.
+      const last = s.last.order.state === "pending" ? settledFrom(t, s.last.order, trades) : s.last.order;
+      if (last) {
+        b = s.last.batch;
+        o = last;
+        gone = true;
+      }
+    }
     if (b && o) used.add(k(b.id, o.index));
 
     let stage: Stage = "sent";
-    if (b && o) {
+    if (gone) stage = "landing";
+    else if (b && o) {
       // A close slot of 0 means it isn't known yet: still collecting as far as anyone can tell.
       if (b.status === "open") stage = b.close_slot === 0 || slot < b.close_slot ? "collecting" : "clearing";
       else if (o.state === "pending") stage = "clearing";
@@ -112,7 +133,7 @@ export function progressOf(args: {
     for (const st of order.slice(0, order.indexOf(stage) + 1)) s[st] ??= now;
 
     const filled = o ? o.state === "filled" || (o.state === "claimed" && o.amount > 0) : false;
-    const cleared = b?.status === "cleared" && !!o && o.state !== "pending";
+    const cleared = (gone || b?.status === "cleared") && !!o && o.state !== "pending";
     const result = cleared ? (filled ? "filled" : "refund") : null;
     const price = result === "filled" && o && o.shares > 0 ? o.amount / o.shares : null;
     const since = s[stage] ?? now;
@@ -120,6 +141,15 @@ export function progressOf(args: {
       stage === "sent" ? now - t.placedAt > SLOW_SENT_MS : stage === "clearing" || stage === "delivering" ? now - since > SLOW_MS : false;
     return { t, stage, batch: b, order: o, result, price, closeSlot: b && b.status === "open" ? b.close_slot : null, slow };
   });
+}
+
+/** How a closed batch's order ended, from the gateway's trade records (null when they don't say). */
+function settledFrom(t: TrackedOrder, o: OrderView, trades: TradeView[] | null | undefined): OrderView | null {
+  const tr = trades?.find(
+    (x) => x.market === t.market && x.batch_id === t.batchId && x.index === o.index && x.trader === t.owner && x.status !== "placed",
+  );
+  if (!tr || (tr.status === "filled" && tr.amount === null)) return null;
+  return tr.status === "filled" ? { ...o, state: "claimed", amount: tr.amount ?? 0, fee: tr.fee ?? 0 } : { ...o, state: "claimed", amount: 0, fee: 0 };
 }
 
 /**
