@@ -392,6 +392,14 @@ pub fn create_ata_idempotent(payer: &Pubkey, owner: &Pubkey, mint: &Pubkey, toke
     }
 }
 
+/// The compute-unit limit for one order transaction (the collateral account,
+/// idempotent, and place_order): what the costliest order measured in LiteSVM
+/// uses, times 1.5 plus 50,000 for instructions a wallet adds before signing
+/// (tests/lifecycle.rs orders_fit_the_gateways_compute_limit). Wallets such as
+/// Phantom set their priority fee in proportion to the limit, so asking for
+/// 1,000,000 made an order cost many times the base fee.
+pub const ORDER_COMPUTE_UNITS: u32 = 200_000;
+
 /// Request a compute-unit limit (ComputeBudget SetComputeUnitLimit).
 pub fn compute_limit(units: u32) -> Instruction {
     let mut d = vec![2u8];

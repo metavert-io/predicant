@@ -115,6 +115,21 @@ fn price_vectors(mint: &Pubkey) -> Value {
         "price_witness_window_secs": p::PRICE_WITNESS_WINDOW_SECS,
         "max_price_gap_bps": p::MAX_PRICE_GAP_BPS as i64,
         "open_price_max_age_secs": p::OPEN_PRICE_MAX_AGE_SECS,
+        // What create_market accepts (instructions/create_market.rs validate), so the
+        // app's defaults and checks can't drift from the program's.
+        "create": {
+            "min_price_delay_secs": predicant::instructions::create_market::MIN_PRICE_DELAY_SECS,
+            "price_spacing_secs": PRICE_SPACING_SECS,
+            "price_readings": PRICE_READINGS,
+            "min_price_challenge_slots": predicant::instructions::create_market::MIN_PRICE_CHALLENGE_SLOTS,
+            "min_web_challenge_slots": predicant::instructions::create_market::MIN_WEB_CHALLENGE_SLOTS,
+            "max_challenge_slots": predicant::instructions::create_market::MAX_CHALLENGE_SLOTS,
+            "min_batch_slots": predicant::instructions::create_market::MIN_BATCH_SLOTS,
+            "max_fee_rate_bps": predicant::instructions::create_market::MAX_FEE_RATE_BPS,
+            "min_trading_secs": predicant::instructions::create_market::MIN_TRADING_SECS,
+            "min_no_window_secs": predicant::instructions::create_market::MIN_NO_WINDOW_SECS,
+            "pre_close_halt_secs": PRE_CLOSE_HALT_SECS,
+        },
         "decimals": decimals,
         "feeds": predicant_sdk::feeds::FEEDS.iter().map(|f| json!({"symbol": f.symbol, "feed_id": f.feed_id_hex, "account": f.account, "expo": f.expo, "mint": f.mint})).collect::<Vec<_>>(),
     })

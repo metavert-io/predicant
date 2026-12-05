@@ -5,7 +5,7 @@ import { FEEDS, FeedInfo } from "../lib/constants";
 import { useLoad } from "../lib/data";
 import type { Cmp, PythRuleSpec } from "../lib/eventspec";
 import { shortAddr } from "../lib/format";
-import { MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceInExpo, usdWhole } from "../lib/price";
+import { DEFAULT_MAX_CONF_BPS, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, MIN_PRICE_DELAY_SECS, priceInExpo, usdWhole } from "../lib/price";
 import { CMP_WORDS, defaultThreshold, faultTolerance, MAX_WITNESSES, validThresholds } from "../lib/webproof";
 import { ExplorerLink } from "./bits";
 import { sol } from "./WebProof";
@@ -28,6 +28,18 @@ const LEVEL_CMPS: Cmp[] = ["gte", "gt", "lte", "lt"];
 /** Pyth keeps these feeds' accounts fresh on devnet; a price market needs a fresh opening reading. */
 const OFFERED: FeedInfo[] = FEEDS.filter((f) => f.liveOnDevnet);
 const EXPO = -8;
+/**
+ * The limits every price market made here asks for: Pyth's confidence within
+ * 1%, and the program's shortest reading window (create_market refuses less
+ * as BadRule).
+ */
+/**
+ * The readings window: 120 s, like the gateway and CLI, not the program's 90 s
+ * minimum. The third reading (close + 60 s) must be published inside it, and
+ * devnet's SOL/USD feed is pushed only about every 31 s, so 90 s left too little room.
+ */
+export const DEFAULT_PRICE_DELAY_SECS = Math.max(MIN_PRICE_DELAY_SECS, 120);
+export const PRICE_RULE_LIMITS = { maxConfBps: DEFAULT_MAX_CONF_BPS, maxDelaySecs: DEFAULT_PRICE_DELAY_SECS } as const;
 
 /** "5" or "2.5" percent as basis points (at most two decimals), or null. */
 function percentBps(text: string): number | null {
@@ -92,7 +104,7 @@ export function PriceRulePicker({ onChange }: { onChange: (p: PricePick) => void
     }
     if (n === 0) return { rule: null, error: "Pick at least one witness to check the token before the market opens." };
     return {
-      rule: { kind: "pyth_price", feedId: feed.feedIdHex, expo: feed.expo, mint: feed.mint, test, maxConfBps: 100, maxDelaySecs: 60, witnesses: chosen, threshold: k },
+      rule: { kind: "pyth_price", feedId: feed.feedIdHex, expo: feed.expo, mint: feed.mint, test, ...PRICE_RULE_LIMITS, witnesses: chosen, threshold: k },
       error: null,
     };
   }, [feed, testKind, cmp, level, direction, percent, low, high, n, k, chosen]);

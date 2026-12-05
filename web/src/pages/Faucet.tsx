@@ -6,18 +6,12 @@ import { useBalances } from "../lib/balances";
 import { CASH, CASH_MINT, HAS_FAUCET, SOL_FAUCET_URL } from "../lib/cash";
 import { explorerUrl } from "../lib/config";
 import { useData } from "../lib/data";
-import { claimLabel, claimToast, solCovers, solOffer, solText } from "../lib/faucet";
+import { claimLabel, claimToast, solCovers, solOffer, solText, waitText } from "../lib/faucet";
 import { shortAddr, solAmount as sol, usd } from "../lib/format";
 import type { FaucetStatus } from "../lib/types";
 import { useActor } from "../lib/wallet";
 
 const EXT = { target: "_blank", rel: "noopener noreferrer" } as const;
-
-function waitText(secs: number): string {
-  if (secs <= 60) return "less than a minute";
-  const m = Math.ceil(secs / 60);
-  return `${m} minute${m === 1 ? "" : "s"}`;
-}
 
 function useNow(): number {
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));

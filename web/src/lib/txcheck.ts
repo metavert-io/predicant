@@ -12,6 +12,8 @@ import idlJson from "../idl/predicant.json";
 import type { Action } from "./actions";
 import { ATA_PROGRAM, PROGRAM_ID } from "./constants";
 import { bytesToHex, eventId } from "./eventspec";
+import { marketPda } from "./pda";
+import { marketTagsPda, normalizeTags } from "./tags";
 
 export class UnexpectedTransaction extends Error {
   constructor(reason: string) {
@@ -43,7 +45,8 @@ const ALLOWED: Record<Action["type"], { names: string[]; max: number }> = {
   redeem: { names: ["redeem"], max: 1 },
   /** Its max is the number of markets asked for (checkBuilt). */
   redeem_many: { names: ["redeem"], max: 0 },
-  create: { names: ["create_market", "open_market"], max: 2 },
+  /** Each at most once; set_trading_end and tag_market only when asked for (checkPredicant). */
+  create: { names: ["create_market", "set_trading_end", "tag_market", "open_market"], max: 4 },
   check_volume: { names: ["check_volume"], max: 2 },
   open_price: { names: ["record_open_price"], max: 2 },
   open: { names: ["open_market"], max: 1 },
@@ -73,7 +76,9 @@ export function signerOf(a: Action): string {
 }
 
 function marketOf(a: Action): string | null {
-  return a.type === "create" || a.type === "redeem_many" ? null : a.market.address;
+  // A new market's address follows from its rule, close time and creator.
+  if (a.type === "create") return marketPda(eventId(a.spec), new PublicKey(a.creator)).toBase58();
+  return a.type === "redeem_many" ? null : a.market.address;
 }
 
 interface Decoded {
@@ -176,9 +181,20 @@ function checkPredicant(a: Action, d: Decoded, signer: string) {
       return;
     }
     case "set_trading_end": {
-      if (a.type !== "create") break;
+      if (a.type !== "create" || !a.tradingEndTs) break;
       if (d.accounts.get("creator") !== a.creator) throw new UnexpectedTransaction("a market created by someone else");
-      if (Number(big(d.data.trading_end_ts)) !== (a.tradingEndTs ?? 0)) throw new UnexpectedTransaction("a different end of trading");
+      if (Number(big(d.data.trading_end_ts)) !== a.tradingEndTs) throw new UnexpectedTransaction("a different end of trading");
+      return;
+    }
+    case "tag_market": {
+      if (a.type !== "create" || !a.tags?.length) break;
+      if (d.accounts.get("payer") !== signer) throw new UnexpectedTransaction("tags paid for by someone else");
+      if (d.accounts.get("creator") !== a.creator) throw new UnexpectedTransaction("tags signed by someone else");
+      if (d.accounts.get("tags") !== marketTagsPda(new PublicKey(marketOf(a)!)).toBase58()) throw new UnexpectedTransaction("tags stored somewhere else");
+      // The gateway normalizes tags as the program does (tags.rs); anything else is a different request.
+      const want = normalizeTags(a.tags);
+      const got = d.data.tags as string[];
+      if (!("tags" in want) || !Array.isArray(got) || got.length !== want.tags.length || got.some((t, i) => t !== want.tags[i])) throw new UnexpectedTransaction("different tags");
       return;
     }
     case "open_market": {
@@ -206,6 +222,7 @@ export function checkBuilt(a: Action, txs: Transaction[]): void {
   const signer = signerOf(a);
   const allowed = ALLOWED[a.type];
   let count = 0;
+  const seen = new Set<string>();
   for (const tx of txs) {
     if (tx.feePayer?.toBase58() !== signer) throw new UnexpectedTransaction("someone else as the fee payer");
     let atas = 0;
@@ -219,6 +236,8 @@ export function checkBuilt(a: Action, txs: Transaction[]): void {
       } else if (program.equals(PROGRAM_ID)) {
         const d = decodePredicant(ix);
         if (!allowed.names.includes(d.name)) throw new UnexpectedTransaction(`an unexpected ${d.name}`);
+        if (a.type === "create" && seen.has(d.name)) throw new UnexpectedTransaction(`a second ${d.name}`);
+        seen.add(d.name);
         if (++count > (a.type === "redeem_many" ? a.items.length : allowed.max)) throw new UnexpectedTransaction("more instructions than asked for");
         checkPredicant(a, d, signer);
       } else {

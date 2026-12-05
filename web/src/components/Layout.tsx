@@ -216,7 +216,7 @@ function PortfolioStat() {
  */
 function RewardsButton() {
   const actor = useActor();
-  const { view } = useBadges();
+  const { view, refresh } = useBadges();
   if (!actor.address) return null;
   const n = view?.claimable ?? 0;
   const next = closestBadge(view);
@@ -228,6 +228,7 @@ function RewardsButton() {
   return (
     <NavLink
       to="/rewards"
+      onClick={refresh}
       className={`btn btn--secondary gift-btn relative h-11 w-11 shrink-0 px-0 ${next ? "gift-btn--near" : ""}`}
       aria-label={words ? `Rewards: ${words}` : "Rewards"}
       title={words || "Rewards"}

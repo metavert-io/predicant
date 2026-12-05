@@ -22,6 +22,24 @@ export function solOffer(s: FaucetStatus | null | undefined): SolOffer {
   return { state: "unavailable", note: sol.note?.trim() || null };
 }
 
+/**
+ * Seconds until this wallet may claim again (0: now), by the faucet's own
+ * clock: `next_claim_at` and `now` both come from the gateway, so the
+ * browser's clock only counts down between reads.
+ */
+export function claimWaitSecs(s: FaucetStatus | null | undefined, browserNowSecs = Math.floor(Date.now() / 1000), readAtSecs = browserNowSecs): number {
+  if (!s?.next_claim_at) return 0;
+  const skew = s.now - readAtSecs;
+  return Math.max(0, s.next_claim_at - (browserNowSecs + skew));
+}
+
+/** "less than a minute", "1 minute", "42 minutes". */
+export function waitText(secs: number): string {
+  if (secs <= 60) return "less than a minute";
+  const m = Math.ceil(secs / 60);
+  return `${m} minute${m === 1 ? "" : "s"}`;
+}
+
 /** Lamports as SOL with no trailing zeros: 30_000_000 → "0.03". */
 export function solText(lamports: number): string {
   return (lamports / 1e9).toLocaleString("en-US", { maximumFractionDigits: 9 });

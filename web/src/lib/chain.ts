@@ -1006,9 +1006,11 @@ export class ChainSource implements DataSource {
                 ? action.submitter
                 : action.creator,
     );
-    const { blockhash, lastValidBlockHeight } = await this.connection.getLatestBlockhash("confirmed");
+    // No blockhash here: signAndSend (send.ts) sets a fresh one from the gateway's relay or
+    // the RPC just before signing, so fetching one now would only cost a public RPC call
+    // (and fail with 429 when it's busy).
     const transactions = groups.map((ixs) => {
-      const tx = new Transaction({ feePayer, blockhash, lastValidBlockHeight });
+      const tx = new Transaction({ feePayer });
       tx.add(...ixs);
       return tx;
     });

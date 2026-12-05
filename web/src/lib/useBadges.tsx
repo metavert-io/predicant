@@ -10,7 +10,7 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 import { BadgeItem, BadgesView, buildClaim, checkClaimTx, demoBadges, fetchBadges, readBadgesFromChain, stem, tierNumber } from "./badges";
 import { config } from "./config";
 import { useData } from "./data";
-import { SendProgress, signAndSend, TxTiming } from "./send";
+import { NOT_LANDED, SendProgress, signAndSend, TxTiming } from "./send";
 import { useActor } from "./wallet";
 import { pollVisible } from "./visible";
 
@@ -27,6 +27,12 @@ interface BadgesApi {
   /** Mints sent from this browser and not yet showing as held, by badge (`stem`). */
   pending: Record<string, PendingMint>;
   reload(): void;
+  /**
+   * Read the badges again now (at most once a second): the Rewards page calls it
+   * as it opens and the header's gift when it's clicked, so a badge just earned
+   * shows at once instead of at the next minute's poll.
+   */
+  refresh(): void;
   /** Mint a claimable badge. Throws with a plain sentence when anything is off. */
   mint(b: BadgeItem, onProgress: (p: SendProgress) => void): Promise<TxTiming[]>;
 }
@@ -127,6 +133,14 @@ export function BadgesProvider({ children }: { children: ReactNode }) {
     setTimeout(() => void load(), 3_000);
   }, [load]);
 
+  // Opening Rewards from the gift both clicks and mounts the page: one read is enough.
+  const lastRefresh = useRef(0);
+  const refresh = useCallback(() => {
+    if (Date.now() - lastRefresh.current < 1_000) return;
+    lastRefresh.current = Date.now();
+    void load();
+  }, [load]);
+
   const mint = useCallback<BadgesApi["mint"]>(
     async (b, onProgress) => {
       if (!owner || !actor.signer) throw new Error("Connect a wallet first.");
@@ -144,6 +158,8 @@ export function BadgesProvider({ children }: { children: ReactNode }) {
       const timings = await signAndSend(chain.connection, actor.signer, [tx], (p) => {
         const sig = p.timings[0]?.signature;
         if (sig && !p.timings[0]?.error) setPending((all) => (all[key]?.signature === sig ? all : { ...all, [key]: { signature: sig, at: Date.now() } }));
+        // Its blockhash expired before any copy landed: nothing is on its way any more.
+        if (sig && p.timings[0]?.error === NOT_LANDED) setPending((all) => Object.fromEntries(Object.entries(all).filter(([k]) => k !== key)));
         onProgress(p);
       }, { telemetry: "badge" });
       reload();
@@ -182,8 +198,8 @@ export function BadgesProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<BadgesApi>(() => {
     const mineNow = state.owner === owner && !!owner;
-    return { view: mineNow ? state.view : null, loading: mineNow ? state.loading : !!owner, error: mineNow ? state.error : null, pending: mineNow ? pending : {}, reload, mint };
-  }, [state, owner, reload, mint, pending]);
+    return { view: mineNow ? state.view : null, loading: mineNow ? state.loading : !!owner, error: mineNow ? state.error : null, pending: mineNow ? pending : {}, reload, refresh, mint };
+  }, [state, owner, reload, refresh, mint, pending]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -191,4 +207,12 @@ export function useBadges(): BadgesApi {
   const c = useContext(Ctx);
   if (!c) throw new Error("useBadges must be used inside BadgesProvider");
   return c;
+}
+
+/** useBadges, read again as the component mounts (the Rewards page). */
+export function useFreshBadges(): BadgesApi {
+  const b = useBadges();
+  const { refresh } = b;
+  useEffect(() => refresh(), [refresh]);
+  return b;
 }

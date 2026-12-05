@@ -9,7 +9,7 @@
  * view.rs exactly (checked against rust-vectors.json).
  */
 import { feedById } from "./constants";
-import type { PriceTestSpec } from "./eventspec";
+import type { PriceTestSpec, PythRuleSpec } from "./eventspec";
 import { fmtScaled } from "./format";
 import type { CheckJson, CmpName, PriceTestJson, PythRuleView, RuleView } from "./types";
 import { CMP_SYMBOL, CMP_WORDS, faultTolerance, WEB_RESULT } from "./webproof";
@@ -30,6 +30,41 @@ export const CLOCK_SKEW_SECS = 30;
 export const PRICE_SPACING_SECS = 30;
 /** After the reading window, how long readings may still be posted before INVALID (resolve::INVALID_GRACE_SECS). */
 export const INVALID_GRACE_SECS = 86_400;
+/** state::PRICE_READINGS: readings at close, +30 s and +60 s. */
+export const PRICE_READINGS = 3;
+/**
+ * create_market::MIN_PRICE_DELAY_SECS: the shortest max_delay_secs the program
+ * accepts (three readings 30 s apart; the last needs 30 s to find an update).
+ * Anything less is refused as BadRule.
+ */
+export const MIN_PRICE_DELAY_SECS = PRICE_SPACING_SECS * PRICE_READINGS;
+/** create_market: the longest max_delay_secs (a day). */
+export const MAX_PRICE_DELAY_SECS = 86_400;
+/** The confidence limit the app asks for: Pyth's interval at most 1% of the price (the program takes 1 to 10,000). */
+export const DEFAULT_MAX_CONF_BPS = 100;
+
+/**
+ * Why create_market would refuse this price rule (BadRule, FeedNotForMint),
+ * in plain words, or null. The same checks as the program's validate(), so a
+ * rule the app builds never reaches the wallet only to fail.
+ */
+export function priceRuleProblem(r: PythRuleSpec): string | null {
+  if (!Number.isInteger(r.maxConfBps) || r.maxConfBps < 1 || r.maxConfBps > 10_000) return "The price's confidence limit must be between 0.01% and 100%.";
+  if (!Number.isInteger(r.maxDelaySecs) || r.maxDelaySecs < MIN_PRICE_DELAY_SECS || r.maxDelaySecs > MAX_PRICE_DELAY_SECS)
+    return `The closing price must be allowed at least ${durationWords(MIN_PRICE_DELAY_SECS)} to arrive (three readings 30 seconds apart), and at most a day.`;
+  if (!Number.isInteger(r.expo) || r.expo < -18 || r.expo > 0) return "This feed's exponent isn't one the program takes.";
+  const feed = feedById(r.feedId);
+  if (!feed || feed.mint !== r.mint || feed.expo !== r.expo) return "This feed doesn't price that token.";
+  const t = r.test;
+  if (t.type === "move" && (t.bps === 0 || t.bps < -9_999 || t.bps > 100_000)) return "A move must be non-zero, a fall of less than 100% or a rise of at most 1,000%.";
+  if (t.type === "range" && (t.low < 0n || t.low >= t.high)) return "The low end must be below the high end.";
+  const n = r.witnesses.length;
+  if (n < 1 || n > 5) return "Pick between one and five witnesses.";
+  if (new Set(r.witnesses.map((w) => w.toLowerCase())).size !== n) return "A witness is listed twice.";
+  const f = n - r.threshold;
+  if (!Number.isInteger(r.threshold) || r.threshold < 1 || r.threshold > n || r.threshold > 4 || n < 3 * f + 1) return "That number of readings doesn't fit this many witnesses.";
+  return null;
+}
 
 /** "24 hours", "90 minutes", "45 seconds" (render::duration_words). */
 export function durationWords(secs: number): string {

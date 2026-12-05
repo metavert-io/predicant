@@ -12,7 +12,7 @@
  * refusal (400) or the RPC's rejection through the relay (502) is shown as is,
  * never retried elsewhere.
  */
-import { ComputeBudgetProgram, Connection, SendTransactionError, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Connection, PublicKey, SendTransactionError, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
 import idl from "../idl/predicant.json";
 import { CASH } from "./cash";
 import { Relay, RelayError, RelayStatus } from "./relay";
@@ -128,6 +128,39 @@ export class Route {
     }
   }
 
+  /**
+   * Send the same signed transaction again while it hasn't been confirmed (the
+   * RPC drops transactions it can't place, and the relay's RPC doesn't retry).
+   * "sent": it went out, or it had already landed; "expired": its blockhash is
+   * gone, so it can never land; "stop": the network refused it for another
+   * reason, so further copies are pointless.
+   */
+  async resend(tx: Transaction): Promise<ResendResult> {
+    const wire = tx.serialize();
+    const said = (e: unknown): ResendResult => {
+      const text = e instanceof Error ? e.message : String(e);
+      if (/already been processed|AlreadyProcessed/i.test(text)) return "sent";
+      if (/Blockhash not found|block height exceeded|BlockhashNotFound/i.test(text)) return "expired";
+      return "stop";
+    };
+    if (this.relayOn) {
+      try {
+        await this.relay!.send(wire);
+        return "sent";
+      } catch (e) {
+        if (!(e instanceof RelayError) || !e.fallsBack) return said(e);
+      }
+    }
+    try {
+      await this.connection.sendRawTransaction(wire, { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 0 });
+      return "sent";
+    } catch (e) {
+      // A 429 or a dropped connection says nothing about the transaction: try again next time.
+      const text = e instanceof Error ? e.message : String(e);
+      return /429|Too Many|fetch failed|Failed to fetch|NetworkError/i.test(text) ? "sent" : said(e);
+    }
+  }
+
   /** Statuses, or null when neither route answered this time (the caller polls again). */
   statuses: Statuses = async (signatures) => {
     if (this.relayOn) {
@@ -142,19 +175,69 @@ export class Route {
   };
 }
 
-/** Poll a signature's status quickly until finalized (or timeout). Calls onUpdate on every new stage. */
+export type ResendResult = "sent" | "expired" | "stop";
+
+/**
+ * Status polling: the first wait, the longest, and the growth between them
+ * (400 ms, 600 ms, 900 ms … up to 2 s). Every poll is one getSignatureStatuses
+ * on the gateway's paid RPC (or the public one), so it slows down quickly.
+ */
+export const POLL_MS = { fast: 400, slow: 2_000 };
+const POLL_GROWTH = 1.5;
+/** How often an unconfirmed transaction is sent again. */
+export const RESEND_MS = 2_500;
+/** The longest a transaction is tracked (a blockhash lives about 60 to 90 s). */
+export const TRACK_MS = 90_000;
+/** The transaction can no longer land: its blockhash expired before any copy was processed. */
+export const NOT_LANDED = "The transaction didn't land before it expired, so nothing was charged. Please try again.";
+
+/**
+ * Poll a signature's status until finalized (or timeout), more slowly as it
+ * goes (`pollMs.fast` rising to `pollMs.slow`). Calls onUpdate on every new
+ * stage. With `resend`, the same signed transaction goes out again every
+ * `resendMs` until it is confirmed; once its blockhash has expired with no
+ * copy processed, it fails with NOT_LANDED (nothing was charged).
+ */
 export async function trackSignature(
   statuses: Statuses,
   t: TxTiming,
   onUpdate: () => void,
-  opts: { untilFinalized: boolean; timeoutMs?: number; pollMs?: { fast: number; slow: number } } = { untilFinalized: true },
+  opts: { untilFinalized: boolean; timeoutMs?: number; pollMs?: { fast: number; slow: number }; resend?: () => Promise<ResendResult>; resendMs?: number } = { untilFinalized: true },
 ): Promise<void> {
-  const deadline = t.sentAt + (opts.timeoutMs ?? 90_000);
-  const poll = opts.pollMs ?? { fast: 120, slow: 400 };
+  const deadline = t.sentAt + (opts.timeoutMs ?? TRACK_MS);
+  const poll = opts.pollMs ?? POLL_MS;
+  const resendMs = opts.resendMs ?? RESEND_MS;
+  let wait = poll.fast;
+  let resending = !!opts.resend;
+  let nextResend = t.sentAt + resendMs;
+  let nextPoll = now();
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
   while (now() < deadline) {
+    // Re-sends keep their own clock (every resendMs while unconfirmed), polls theirs.
+    if (resending && t.confirmedMs === undefined && now() >= nextResend) {
+      const r = await opts.resend!().catch((): ResendResult => "sent");
+      nextResend = now() + resendMs;
+      if (r === "stop") resending = false;
+      if (r === "expired") {
+        resending = false;
+        // One last look: a copy may have been processed just before the blockhash went.
+        if (!(await statuses([t.signature]).catch(() => null))?.[0]) {
+          t.error = NOT_LANDED;
+          onUpdate();
+          return;
+        }
+        nextPoll = now();
+      }
+    }
+    if (now() < nextPoll) {
+      await sleep(Math.min(nextPoll, resending && t.confirmedMs === undefined ? nextResend : Infinity) - now());
+      continue;
+    }
     const res = await statuses([t.signature]).catch(() => null);
     const st = res?.[0];
     const elapsed = now() - t.sentAt;
+    nextPoll = now() + wait;
+    wait = Math.min(poll.slow, Math.ceil(wait * POLL_GROWTH));
     if (st?.err) {
       t.error = JSON.stringify(st.err);
       onUpdate();
@@ -178,8 +261,6 @@ export async function trackSignature(
       if (changed) onUpdate();
       if (t.finalizedMs !== undefined || (!opts.untilFinalized && t.confirmedMs !== undefined)) return;
     }
-    // Poll fast until confirmed, then gently until finalized.
-    await new Promise((r) => setTimeout(r, t.confirmedMs === undefined ? poll.fast : poll.slow));
   }
   if (t.confirmedMs === undefined) t.error = "Not confirmed in time. It may still land; check the explorer.";
   onUpdate();
@@ -205,12 +286,46 @@ const DATA_EXTRA = 8 * 1024 * 1024;
 const MAX_LOADED_DATA = 64 * 1024 * 1024;
 
 /**
+ * Programs whose cost simulation may not show in units consumed: signature
+ * precompiles (a passkey's Secp256r1, Ed25519, Secp256k1) and the Swig smart
+ * wallet that passkey transactions go through (AgentBudget.tsx sets their limit
+ * on purpose). A transaction calling one keeps the limit it was built with.
+ */
+const KEEP_LIMIT_PROGRAMS = [
+  "Secp256r1SigVerify1111111111111111111111111",
+  "Ed25519SigVerify111111111111111111111111111",
+  "KeccakSecp256k11111111111111111111111111111",
+  "swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB",
+].map((k) => new PublicKey(k));
+
+/**
+ * Lower a transaction's own SetComputeUnitLimit to `units` (what simulation
+ * measured, with room), never raise it. Wallets such as Phantom set their
+ * priority fee in proportion to the limit: a fixed 1,000,000 on a ~60,000-unit
+ * order made it cost about 76 times the base fee. Left alone: a transaction
+ * with more than one limit, or one calling a program in KEEP_LIMIT_PROGRAMS.
+ */
+export function lowerUnitLimit(tx: Transaction, units: number): boolean {
+  if (tx.instructions.some((ix) => KEEP_LIMIT_PROGRAMS.some((p) => ix.programId.equals(p)))) return false;
+  const at = tx.instructions.flatMap((ix, i) => (ix.programId.equals(ComputeBudgetProgram.programId) && ix.data[0] === 2 && ix.data.length === 5 ? [i] : []));
+  if (at.length !== 1) return false;
+  const current = tx.instructions[at[0]].data.readUInt32LE(1);
+  if (units >= current) return false;
+  const instructions = [...tx.instructions];
+  instructions[at[0]] = ComputeBudgetProgram.setComputeUnitLimit({ units });
+  tx.instructions = instructions;
+  return true;
+}
+
+/**
  * Simulate `tx` (signatures not checked) before the wallet sees it, and when it
  * carries no compute-budget instruction of its own, add explicit compute-unit
  * and loaded-account-data limits from what the simulation measured. Wallets
  * (Phantom) warn when they can't predict a transaction; their guidance is to
- * simulate first and set these limits explicitly. Returns whether it simulated
- * cleanly; false also when the RPC couldn't simulate at all (nothing changes then).
+ * simulate first and set these limits explicitly. A transaction that already
+ * has a compute-unit limit gets it lowered to the same measured size (never
+ * raised; see lowerUnitLimit). Returns whether it simulated cleanly; false also
+ * when the RPC couldn't simulate at all (nothing changes then).
  */
 export async function prepareForWallet(
   connection: Connection,
@@ -235,8 +350,9 @@ export async function prepareForWallet(
       return false;
     }
     const hasBudget = tx.instructions.some((ix) => ix.programId.equals(ComputeBudgetProgram.programId));
-    if (!hasBudget && v.unitsConsumed) {
-      const units = Math.min(MAX_UNITS, Math.ceil(v.unitsConsumed * UNITS_HEADROOM) + UNITS_EXTRA);
+    const units = v.unitsConsumed ? Math.min(MAX_UNITS, Math.ceil(v.unitsConsumed * UNITS_HEADROOM) + UNITS_EXTRA) : 0;
+    if (hasBudget && units) lowerUnitLimit(tx, units);
+    if (!hasBudget && units) {
       const limits = [ComputeBudgetProgram.setComputeUnitLimit({ units })];
       if (v.loadedAccountsDataSize) {
         // SetLoadedAccountsDataSizeLimit (tag 4, u32 bytes); web3.js has no helper for it.
@@ -251,6 +367,12 @@ export async function prepareForWallet(
   } catch {
     return false;
   }
+}
+
+/** A failed simulation as one sentence: the program's error by its IDL name and message when there is one. */
+function simulationFailure(f: { err: unknown; logs: string[] }): string {
+  const text = `${typeof f.err === "string" ? f.err : JSON.stringify(f.err)}\n${f.logs.join("\n")}`;
+  return friendlyErrorText(text);
 }
 
 /** A send failure as one sentence: the relay's refusal as it said it, anything else through friendlyError. */
@@ -275,7 +397,7 @@ export async function signAndSend(
   wallet: Signer,
   txs: Transaction[],
   onProgress: (p: SendProgress) => void,
-  opts: { relay?: Relay | null; pollMs?: { fast: number; slow: number }; telemetry?: TelemetryAction } = {},
+  opts: { relay?: Relay | null; pollMs?: { fast: number; slow: number }; resendMs?: number; telemetry?: TelemetryAction } = {},
 ): Promise<TxTiming[]> {
   const route = new Route(connection, opts.relay !== undefined ? opts.relay : defaultRelay);
   const timings: TxTiming[] = [];
@@ -304,7 +426,20 @@ export async function signAndSend(
   }
   // A later transaction may fail its first simulation only because an earlier one has to
   // land first: only the first one's failure is reported here, the others' when re-simulated.
-  const simulated = await Promise.all(txs.map((tx, i) => prepareForWallet(connection, tx, i === 0 ? simFailed : undefined)));
+  let firstFailed: { err: unknown; logs: string[] } | null = null;
+  const onFirstFail = (err: unknown, logs: string[]) => {
+    firstFailed = { err, logs };
+    simFailed(err, logs);
+  };
+  const simulated = await Promise.all(txs.map((tx, i) => prepareForWallet(connection, tx, i === 0 ? onFirstFail : undefined)));
+  // The first transaction depends on nothing sent here: when simulation says it fails, it
+  // will fail on chain too. Say why now instead of opening the wallet. (Only when the RPC
+  // couldn't simulate at all does it go on to the wallet unchecked.)
+  if (firstFailed) {
+    const msg = simulationFailure(firstFailed);
+    report("error", 0, msg);
+    throw new Error(msg);
+  }
   const together = txs.length > 1 && !!wallet.signAllTransactions && simulated.every(Boolean);
   const signed = together ? await step("sign", () => wallet.signAllTransactions!(txs)) : [];
   for (let i = 0; i < txs.length; i++) {
@@ -329,6 +464,9 @@ export async function signAndSend(
     const tracking = trackSignature(route.statuses, t, () => report(t.error ? "error" : t.finalizedMs !== undefined && last ? "done" : "confirming", i, t.error), {
       untilFinalized: true,
       pollMs: opts.pollMs,
+      // The same signed transaction again every few seconds until it is confirmed.
+      resend: () => route.resend(tx),
+      resendMs: opts.resendMs,
     });
     // Wait for confirmation before the next transaction; keep tracking the last one to finalized.
     while (t.confirmedMs === undefined && !t.error) await new Promise((r) => setTimeout(r, 50));
@@ -352,7 +490,11 @@ export async function friendlyError(err: unknown, connection?: Connection): Prom
   if (err instanceof SendTransactionError && connection) {
     logs = (await err.getLogs(connection).catch(() => [])) ?? [];
   }
-  const text = `${err instanceof Error ? err.message : String(err)}\n${logs.join("\n")}`;
+  return friendlyErrorText(`${err instanceof Error ? err.message : String(err)}\n${logs.join("\n")}`);
+}
+
+/** An error's text (with any program logs) as one plain sentence. */
+export function friendlyErrorText(text: string): string {
   const anchorMsg = /Error Message: ([^\n.]+)/.exec(text);
   if (anchorMsg) return `${anchorMsg[1]}.`;
   const custom = /custom program error: 0x([0-9a-f]+)/i.exec(text) ?? /"Custom":(\d+)/.exec(text);
