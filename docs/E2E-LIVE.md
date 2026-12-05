@@ -105,7 +105,10 @@ markets and orders count as ours from the next deploy on, past runs included (th
 is computed from history). A run picks an index with no transaction history, so each run
 still starts with a fresh wallet that can earn badges. The list holds public keys only;
 regenerate it with `npm run e2e:live:keys` (it needs the treasury key) after raising
-`POOL_SIZE` or changing the treasury.
+`POOL_SIZE` or changing the treasury. The gateway also gets the file as
+`PREDICANT_TEST_KEYS_FILE`: the Health page shows the late deadlines of the markets these
+wallets create (a short price market whose window devnet's Pyth feed skipped) as notes,
+not warnings.
 
 ## The e2e agent wallet
 

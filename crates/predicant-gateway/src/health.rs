@@ -100,7 +100,8 @@ pub fn watched_wallets(st: &Shared) -> Vec<(String, Pubkey, u64)> {
 
 #[derive(Serialize)]
 struct Issue {
-    /// "critical" (something is failing now) or "warning".
+    /// "critical" (something is failing now), "warning", or "info" (a note:
+    /// nothing to act on, such as a live-test market's late deadline).
     level: &'static str,
     area: &'static str,
     /// What kind of problem (snake_case), for grouping and the event log.
@@ -148,6 +149,15 @@ fn ops_objects() -> std::collections::HashMap<String, Value> {
     out
 }
 
+/// Issues in order of severity: critical, warning, then notes.
+fn level_rank(level: &str) -> u8 {
+    match level {
+        "critical" => 0,
+        "warning" => 1,
+        _ => 2,
+    }
+}
+
 fn ago(secs: i64) -> String {
     let s = secs.max(0);
     if s < 90 {
@@ -163,7 +173,41 @@ fn ago(secs: i64) -> String {
 
 fn window(rpc: &[Minute], since: i64) -> Value {
     let (calls, credits, limited) = health::totals(rpc, since);
-    json!({"calls": calls, "credits": credits, "limited": limited})
+    json!({"calls": calls, "credits": credits, "limited": limited, "fallback_limited": health::fallback_limited(rpc, since)})
+}
+
+/// The RPC issues from the last ten minutes' refusals: the paid provider's are
+/// critical (`rpc_limited`); the free fallback's (`rpc_fallback_limited`) only
+/// a note, since that endpoint is used while the gateway restarts or the
+/// provider fails, and refusing there costs nothing and blocks nothing the
+/// provider can't do.
+fn refusal_issues(merged: &[Minute], now: i64) -> Vec<Issue> {
+    let mut out = vec![];
+    let (_, _, limited) = health::totals(merged, now - 600);
+    let plural = |n: u64| if n == 1 { "" } else { "s" };
+    if limited > 0 {
+        out.push(Issue::new(
+            "critical",
+            "rpc",
+            "rpc_limited",
+            "",
+            format!("The RPC provider refused {limited} call{} in the last 10 minutes (a rate limit or a used-up plan). Keepers can't settle markets while this lasts.", plural(limited)),
+        ));
+    }
+    let fallback = health::fallback_limited(merged, now - 600);
+    if fallback > 0 {
+        out.push(Issue::new(
+            "info",
+            "rpc",
+            "rpc_fallback_limited",
+            "",
+            format!(
+                "The free fallback RPC endpoint refused {fallback} call{} in the last 10 minutes (its rate limit). The bots use it only while the gateway restarts or the main endpoint fails; those calls are retried.",
+                plural(fallback)
+            ),
+        ));
+    }
+    out
 }
 
 pub async fn detail(State(st): State<Shared>) -> R {
@@ -208,25 +252,13 @@ pub async fn compute(st: &Shared) -> Value {
         }));
     }
     let merged: Vec<Minute> = all.iter().flat_map(|r| r.rpc.iter().cloned()).collect();
-    let (_, _, limited_10m) = health::totals(&merged, now - 600);
     // Project a month from each process's recent steady rate: its last hour of
     // whole minutes, leaving out its first five minutes (a gateway replays the
     // chain's history when it starts, which says nothing about the month).
     let (projected_month, measured_secs) = project_month(&all, now);
     let plan_credits: Option<u64> = std::env::var("PREDICANT_RPC_PLAN_CREDITS").ok().and_then(|v| v.parse().ok());
     let plan_name = std::env::var("PREDICANT_RPC_PLAN_NAME").ok().filter(|v| !v.is_empty());
-    if limited_10m > 0 {
-        issues.push(Issue::new(
-            "critical",
-            "rpc",
-            "rpc_limited",
-            "",
-            format!(
-                "The RPC provider refused {limited_10m} call{} in the last 10 minutes (a rate limit or a used-up plan). Keepers can't settle markets while this lasts.",
-                if limited_10m == 1 { "" } else { "s" }
-            ),
-        ));
-    }
+    issues.extend(refusal_issues(&merged, now));
     // While the gateway starts, the bots (started first) reach its localhost
     // endpoint only after it's up and use the fallback meanwhile: expected, not a failure.
     let settled_from = now - st.started.elapsed().as_secs() as i64 + STARTUP_GRACE_SECS;
@@ -362,7 +394,7 @@ pub async fn compute(st: &Shared) -> Value {
     }
     overdue.sort_by_key(|v| std::cmp::Reverse(v["late_secs"].as_i64().unwrap_or(0)));
     // The deadline watchdog: everything late, from memory.
-    let findings = crate::watchdog::check(&c, now);
+    let findings = crate::watchdog::check(&c, now, &st.cfg.test_keys);
     for f in &findings {
         let area = if matches!(f.kind, "batch_overdue" | "orders_undelivered") { "batches" } else { "markets" };
         issues.push(Issue::for_market(f.level, area, f.kind, &f.market, f.text.clone()));
@@ -372,7 +404,7 @@ pub async fn compute(st: &Shared) -> Value {
     let mut missing_readings: Vec<Value> = findings
         .iter()
         .filter(|f| f.kind.starts_with("price_"))
-        .map(|f| json!({"address": f.market, "title": f.title, "close_ts": f.detail["close_ts"], "missing": f.detail["missing"], "invalid_from": f.detail["invalid_from_ts"]}))
+        .map(|f| json!({"address": f.market, "title": f.title, "close_ts": f.detail["close_ts"], "missing": f.detail["missing"], "invalid_from": f.detail["invalid_from_ts"], "test_market": f.detail["test_market"] == true}))
         .collect();
     missing_readings.sort_by_key(|v| v["close_ts"].as_i64().unwrap_or(0));
     let runways: Vec<crate::snapshots::Runway> = {
@@ -463,7 +495,7 @@ pub async fn compute(st: &Shared) -> Value {
         json!({"kept_in_memory": list.len(), "last_hour": list.back().and_then(|v| v["hour"].as_i64()), "stored": st.db.is_some()})
     };
 
-    issues.sort_by_key(|i| if i.level == "critical" { 0 } else { 1 });
+    issues.sort_by_key(|i| level_rank(i.level));
     let series: Vec<Value> = series.into_iter().map(|(ts, credits)| json!({"ts": ts, "credits": credits})).collect();
     json!({
         "now": now,
@@ -555,9 +587,25 @@ fn project_month(all: &[health::Report], now: i64) -> (f64, i64) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_the_providers_refusals_are_critical() {
+        let now = 1_800_000_000;
+        let m = |limited, fallback_limited| Minute { ts: now - 120, limited, fallback_limited, ..Default::default() };
+        let of = |minutes: &[Minute]| refusal_issues(minutes, now).into_iter().map(|i| (i.kind, i.level)).collect::<Vec<_>>();
+        // The keeper on the public fallback while the gateway restarted: a note.
+        assert_eq!(of(&[m(0, 302)]), vec![("rpc_fallback_limited", "info")]);
+        assert!(refusal_issues(&[m(0, 302)], now)[0].text.starts_with("The free fallback RPC endpoint refused 302 calls"));
+        // The paid provider refusing: critical, as before.
+        assert_eq!(of(&[m(3, 0)]), vec![("rpc_limited", "critical")]);
+        assert_eq!(of(&[m(1, 1)]), vec![("rpc_limited", "critical"), ("rpc_fallback_limited", "info")]);
+        // Older than ten minutes: nothing.
+        assert!(refusal_issues(&[Minute { ts: now - 700, limited: 5, fallback_limited: 5, ..Default::default() }], now).is_empty());
+        assert!(level_rank("critical") < level_rank("warning") && level_rank("warning") < level_rank("info"));
+    }
+
     async fn state() -> Shared {
         let rpc = crate::test_support::MockRpc::start(&[]).await;
-        let cfg = crate::state::Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default() };
+        let cfg = crate::state::Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default(), test_keys: Default::default() };
         std::sync::Arc::new(crate::state::AppState::new(cfg, predicant_sdk::rpc::Rpc::new(&rpc.url), None, 16, None, None))
     }
 
@@ -565,7 +613,7 @@ mod tests {
     fn the_projection_leaves_out_the_startup_replay() {
         let now = 1_800_000_000 - 1_800_000_000 % 60 + 30;
         let start = now - 2 * 3600;
-        let minute = |ts: i64, n: u64| Minute { ts, calls: [("getTransaction".to_string(), n)].into(), limited: 0 };
+        let minute = |ts: i64, n: u64| Minute { ts, calls: [("getTransaction".to_string(), n)].into(), ..Default::default() };
         // A replay of 5,000 calls in the first two minutes, then 10 calls a minute.
         let mut rpc = vec![minute(start - start % 60, 3_000), minute(start - start % 60 + 60, 2_000)];
         let mut t = start - start % 60 + 120;

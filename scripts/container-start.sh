@@ -199,6 +199,9 @@ if [ -f "$E2E_KNOWN" ] && [ "${PREDICANT_E2E_KNOWN_KEYS:-1}" != "0" ]; then
   cat "$E2E_KNOWN" >> "$BASE_KNOWN"
   chown gateway:gateway "$BASE_KNOWN"
   export PREDICANT_KNOWN_KEYS_FILE="$BASE_KNOWN"
+  # The markets these wallets create are test markets: the Health page shows their late
+  # deadlines (a short price market devnet's Pyth feed skipped) as notes, not problems.
+  export PREDICANT_TEST_KEYS_FILE="${PREDICANT_TEST_KEYS_FILE:-$E2E_KNOWN}"
 fi
 
 # Devnet test apparatus: thirty-four procedural agents trading through the gateway's MCP tools

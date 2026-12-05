@@ -315,7 +315,7 @@ fn serve(rpc: &MockRpc, txs: &[Tx], n: usize) {
 }
 
 async fn fresh(rpc: &MockRpc) -> Shared {
-    let cfg = Config { cluster: "devnet".into(), collateral_mint: Some(keys().usdc), x402_pay_to: None, x402_price: 0, known: Default::default() };
+    let cfg = Config { cluster: "devnet".into(), collateral_mint: Some(keys().usdc), x402_pay_to: None, x402_price: 0, known: Default::default(), test_keys: Default::default() };
     let st: Shared = std::sync::Arc::new(AppState::new(cfg, predicant_sdk::rpc::Rpc::new(&rpc.url), None, 64, None, None));
     accounts(&mut *st.cache.write().await, &keys());
     st

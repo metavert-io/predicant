@@ -149,12 +149,12 @@ pub fn rpc_between(reports: &[predicant_sdk::health::Report], from: i64, to: i64
 /// The snapshot of the hour starting at `hour`, from a `/v1/health/detail` answer.
 pub fn build(hour: i64, detail: &Value, reports: &[predicant_sdk::health::Report]) -> Value {
     let mut kinds: BTreeMap<String, u64> = BTreeMap::new();
-    let (mut critical, mut warning) = (0, 0);
+    let (mut critical, mut warning, mut info) = (0, 0, 0);
     for i in detail["issues"].as_array().into_iter().flatten() {
-        if i["level"] == "critical" {
-            critical += 1;
-        } else {
-            warning += 1;
+        match i["level"].as_str() {
+            Some("critical") => critical += 1,
+            Some("info") => info += 1,
+            _ => warning += 1,
         }
         *kinds.entry(i["kind"].as_str().unwrap_or("other").to_string()).or_insert(0) += 1;
     }
@@ -176,7 +176,7 @@ pub fn build(hour: i64, detail: &Value, reports: &[predicant_sdk::health::Report
     json!({
         "hour": hour,
         "rpc": rpc_between(reports, hour, hour + 3600),
-        "issues": {"critical": critical, "warning": warning, "kinds": kinds},
+        "issues": {"critical": critical, "warning": warning, "info": info, "kinds": kinds},
         "wallets": wallets,
         "feed": {"live": f["live"], "reconnects": f["reconnects"], "drops_last_hour": f["drops_last_hour"], "polling_secs": f["polling_secs"], "missed_last_hour": f["missed_last_hour"]},
         "processes": processes,
@@ -365,7 +365,7 @@ mod tests {
     #[test]
     fn a_snapshot_has_the_hours_rpc_and_counts() {
         let hour: i64 = 1_800_003_600 - 1_800_003_600_i64.rem_euclid(3600);
-        let m = |ts, method: &str, n| predicant_sdk::health::Minute { ts, calls: [(method.to_string(), n)].into(), limited: 0 };
+        let m = |ts, method: &str, n| predicant_sdk::health::Minute { ts, calls: [(method.to_string(), n)].into(), ..Default::default() };
         let r = predicant_sdk::health::Report {
             name: "keeper".into(),
             rpc: vec![m(hour - 60, "getAccountInfo", 9), m(hour, "getProgramAccounts", 2), m(hour + 3540, "getAccountInfo", 3), m(hour + 3600, "getAccountInfo", 7)],
@@ -385,7 +385,7 @@ mod tests {
         assert_eq!(s["rpc"]["calls"], 5);
         assert_eq!(s["rpc"]["credits"], 23);
         assert_eq!(s["rpc"]["by_process"]["keeper"]["by_method"]["getProgramAccounts"], 2);
-        assert_eq!(s["issues"], json!({"critical": 1, "warning": 2, "kinds": {"batch_overdue": 1, "wallet_low": 2}}));
+        assert_eq!(s["issues"], json!({"critical": 1, "warning": 2, "info": 0, "kinds": {"batch_overdue": 1, "wallet_low": 2}}));
         assert_eq!(s["logs"]["lines_last_hour"], 15);
         assert_eq!(s["wallets"][0]["lamports"], 5);
         assert_eq!(s["commit"], "abc");

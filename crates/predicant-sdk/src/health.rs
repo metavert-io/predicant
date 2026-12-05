@@ -23,9 +23,18 @@ pub struct Minute {
     /// Unix time of the minute's start.
     pub ts: i64,
     pub calls: BTreeMap<String, u64>,
-    /// Calls the endpoint refused for rate or quota (HTTP 429).
+    /// Calls the primary endpoint (the billed provider) refused for rate or
+    /// quota (HTTP 429, or Helius's -32429).
     #[serde(default)]
     pub limited: u64,
+    /// Calls the fallback endpoint (`PREDICANT_RPC_FALLBACK`, free public RPC)
+    /// refused the same way: not the provider refusing, so counted apart.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fallback_limited: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// A process's report.
@@ -110,9 +119,14 @@ pub fn record_call(method: &str) {
     });
 }
 
-/// A call the endpoint refused for rate or quota.
+/// A call the primary endpoint (the billed provider) refused for rate or quota.
 pub fn record_limited() {
     with(|s| bucket(s, unix_now()).limited += 1);
+}
+
+/// A call the fallback endpoint refused for rate or quota.
+pub fn record_fallback_limited() {
+    with(|s| bucket(s, unix_now()).fallback_limited += 1);
 }
 
 /// Start-up work is done; from now on the calls show the steady rate.
@@ -222,7 +236,12 @@ pub fn read_reports(dir: &str) -> Vec<Report> {
     out
 }
 
-/// Calls, credits and refusals in `rpc` at or after `since`.
+/// Calls the fallback endpoint refused in `rpc` at or after `since`.
+pub fn fallback_limited(rpc: &[Minute], since: i64) -> u64 {
+    rpc.iter().filter(|m| m.ts >= since).map(|m| m.fallback_limited).sum()
+}
+
+/// Calls, credits and the primary endpoint's refusals in `rpc` at or after `since`.
 pub fn totals(rpc: &[Minute], since: i64) -> (u64, u64, u64) {
     let (mut calls, mut credits_used, mut limited) = (0, 0, 0);
     for m in rpc.iter().filter(|m| m.ts >= since) {
@@ -448,10 +467,25 @@ mod tests {
             ts,
             calls: BTreeMap::from([("getProgramAccounts".to_string(), gpa), ("getMultipleAccounts".to_string(), other)]),
             limited,
+            fallback_limited: 0,
         };
         let rpc = vec![m(0, 1, 5, 0), m(60, 2, 3, 4)];
         assert_eq!(totals(&rpc, 0), (11, 15 + 23, 4));
         assert_eq!(totals(&rpc, 60), (5, 23, 4));
+    }
+
+    #[test]
+    fn the_fallbacks_refusals_are_counted_apart_from_the_providers() {
+        let rpc = vec![
+            Minute { ts: 0, limited: 1, fallback_limited: 300, ..Default::default() },
+            Minute { ts: 60, limited: 0, fallback_limited: 2, ..Default::default() },
+        ];
+        assert_eq!(totals(&rpc, 0).2, 1, "only the primary's refusals");
+        assert_eq!((fallback_limited(&rpc, 0), fallback_limited(&rpc, 60)), (302, 2));
+        // Old reports have no fallback count; a minute without one doesn't write it.
+        let old: Minute = serde_json::from_str(r#"{"ts":0,"calls":{},"limited":3}"#).unwrap();
+        assert_eq!((old.limited, old.fallback_limited), (3, 0));
+        assert!(!serde_json::to_string(&old).unwrap().contains("fallback_limited"));
     }
 
     #[test]

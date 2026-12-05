@@ -21,6 +21,9 @@ pub struct Config {
     pub x402_price: u64,
     /// Keys whose activity /v1/stats reports as "ours" (demo, bot and operator keys).
     pub known: crate::stats::KnownKeys,
+    /// The live end-to-end tests' wallets: markets they create are test markets,
+    /// whose late deadlines the Health page shows as notes, not problems.
+    pub test_keys: crate::stats::KnownKeys,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -252,7 +255,7 @@ impl AppState {
     /// State for tests: devnet config, no MongoDB, and an RPC address nothing listens on.
     #[cfg(test)]
     pub fn for_tests() -> Shared {
-        let cfg = Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default() };
+        let cfg = Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default(), test_keys: Default::default() };
         Arc::new(AppState::new(cfg, Rpc::new("http://127.0.0.1:9"), None, 16, None, None))
     }
 }

@@ -106,6 +106,10 @@ pub struct Rpc {
 
 /// How long the primary endpoint is left alone after it fails.
 const PRIMARY_REST_MS: i64 = 60_000;
+/// ...or when the primary is the gateway's localhost endpoint: refused there
+/// means the gateway is (re)starting, which takes a few seconds, and a minute
+/// on the public fallback meanwhile is hundreds of calls it mostly refuses.
+const LOCAL_PRIMARY_REST_MS: i64 = 5_000;
 
 fn unix_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -131,6 +135,46 @@ pub fn ws_url_of(url: &str) -> String {
 /// Errors that mean "this endpoint can't serve us now", not "this request is wrong".
 fn endpoint_failed(e: &RpcError) -> bool {
     matches!(e, RpcError::Transport(_) | RpcError::RateLimited { .. })
+}
+
+/// Who refused a call.
+#[derive(Debug, PartialEq, Eq)]
+enum Refuser {
+    /// The billed provider.
+    Primary,
+    /// The free fallback endpoint.
+    Fallback,
+    /// The gateway's localhost endpoint, passing on the provider's refusal
+    /// (the gateway counts it).
+    Local,
+}
+
+fn refused_by(url: &str, primary: &str) -> Refuser {
+    if is_local(url) {
+        Refuser::Local
+    } else if url == primary {
+        Refuser::Primary
+    } else {
+        Refuser::Fallback
+    }
+}
+
+/// How many calls of a relayed reply the provider refused for rate or quota:
+/// all of them on HTTP 429, else each JSON-RPC error 429 or -32429 (Helius)
+/// in the reply (one object, or a batch's array).
+fn refusals(status: u16, body: &[u8]) -> usize {
+    if status == 429 {
+        return 1;
+    }
+    if !body.windows(7).any(|w| w == b"\"error\"") {
+        return 0;
+    }
+    let refused = |v: &Value| matches!(v.pointer("/error/code").and_then(|c| c.as_i64()), Some(429 | -32429));
+    match serde_json::from_slice::<Value>(body) {
+        Ok(Value::Array(a)) => a.iter().filter(|v| refused(v)).count(),
+        Ok(v) => refused(&v) as usize,
+        Err(_) => 0,
+    }
 }
 
 const V2_UNKNOWN: u8 = 0;
@@ -177,8 +221,9 @@ impl Rpc {
         }
         match self.call_once(&self.url, &body).await {
             Err(e) if endpoint_failed(&e) => {
-                self.primary_rest_until.store(unix_ms() + PRIMARY_REST_MS, Ordering::Relaxed);
-                tracing::warn!(method, "primary RPC failed ({e}); using the fallback for a minute");
+                let rest = if is_local(&self.url) { LOCAL_PRIMARY_REST_MS } else { PRIMARY_REST_MS };
+                self.primary_rest_until.store(unix_ms() + rest, Ordering::Relaxed);
+                tracing::warn!(method, "primary RPC failed ({e}); using the fallback for {} s", rest / 1000);
                 match self.call_once(fallback, &body).await {
                     Err(e) if endpoint_failed(&e) => self.call_retrying(&self.url, &body).await,
                     done => done,
@@ -247,16 +292,30 @@ impl Rpc {
             .await
             .map_err(|e| RpcError::Transport(e.without_url().to_string()))?;
         let status = resp.status().as_u16();
-        if status == 429 {
+        let bytes = resp.bytes().await.map_err(|e| RpcError::Transport(e.without_url().to_string()))?;
+        // The provider refused this process's call: counted here, where it was
+        // refused (the process that asked doesn't count a refusal from localhost).
+        for _ in 0..refusals(status, &bytes) {
             crate::health::record_limited();
         }
-        let bytes = resp.bytes().await.map_err(|e| RpcError::Transport(e.without_url().to_string()))?;
         Ok((status, bytes.to_vec()))
     }
 
     /// The primary endpoint's WebSocket address (https → wss, http → ws).
     pub fn ws_url(&self) -> String {
         ws_url_of(&self.url)
+    }
+
+    /// Counts a refusal (rate or quota) by who refused: the primary provider is
+    /// what `rpc_limited` on the Health page is about; the free fallback's
+    /// refusals are counted apart; a refusal passed on by the gateway's localhost
+    /// endpoint was counted by the gateway, which made the call.
+    fn record_refused(&self, url: &str) {
+        match refused_by(url, &self.url) {
+            Refuser::Primary => crate::health::record_limited(),
+            Refuser::Fallback => crate::health::record_fallback_limited(),
+            Refuser::Local => {}
+        }
     }
 
     async fn call_once(&self, url: &str, body: &Value) -> Result<Value, RpcError> {
@@ -279,7 +338,7 @@ impl Rpc {
             .map_err(|e| RpcError::Transport(e.without_url().to_string()))?;
         let status = resp.status();
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            crate::health::record_limited();
+            self.record_refused(url);
             return Err(RpcError::RateLimited { retry_after: retry_after(resp.headers()) });
         }
         if status.is_server_error() {
@@ -289,7 +348,7 @@ impl Rpc {
         if let Some(err) = v.get("error") {
             // 429, or Helius's -32429 (rate limit or used-up credits).
             if matches!(err.get("code").and_then(|c| c.as_i64()), Some(429 | -32429)) {
-                crate::health::record_limited();
+                self.record_refused(url);
                 return Err(RpcError::RateLimited { retry_after: None });
             }
             let logs = err
@@ -495,6 +554,44 @@ impl Rpc {
 
     pub async fn health(&self) -> bool {
         matches!(self.call("getHealth", json!([])).await, Ok(v) if v == "ok")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusals_are_told_apart_by_who_refused() {
+        let paid = "https://devnet.helius-rpc.com/?api-key=x";
+        assert_eq!(refused_by(paid, paid), Refuser::Primary);
+        assert_eq!(refused_by("https://api.devnet.solana.com", paid), Refuser::Fallback);
+        // A bot whose primary is the gateway's localhost endpoint: the gateway
+        // counted the provider's refusal it passed on; the public fallback's are the fallback's.
+        let local = "http://127.0.0.1:8898/rpc/keeper";
+        assert_eq!(refused_by(local, local), Refuser::Local);
+        assert_eq!(refused_by("https://api.devnet.solana.com", local), Refuser::Fallback);
+    }
+
+    #[test]
+    fn a_relayed_reply_counts_each_refused_call() {
+        assert_eq!(refusals(429, b"Too Many Requests"), 1);
+        assert_eq!(refusals(200, br#"{"jsonrpc":"2.0","id":1,"result":{"value":[]}}"#), 0);
+        assert_eq!(refusals(200, br#"{"jsonrpc":"2.0","id":1,"error":{"code":-32429,"message":"credits used up"}}"#), 1);
+        assert_eq!(refusals(200, br#"{"jsonrpc":"2.0","id":1,"error":{"code":-32002,"message":"simulation failed"}}"#), 0);
+        let batch = br#"[{"id":1,"error":{"code":429,"message":"slow down"}},{"id":2,"result":1},{"id":3,"error":{"code":-32429,"message":"x"}}]"#;
+        assert_eq!(refusals(200, batch), 2);
+    }
+
+    #[tokio::test]
+    async fn a_restarting_local_gateway_is_tried_again_within_seconds() {
+        // Nothing listens on port 9: the localhost primary is refused, the
+        // fallback (also unreachable here) gets the call, and the primary rests
+        // only a few seconds rather than a minute.
+        let rpc = Rpc::new("http://127.0.0.1:9/rpc/keeper").with_fallback(Some("http://127.0.0.1:10"));
+        assert!(rpc.call("getSlot", json!([])).await.is_err());
+        let rest = rpc.primary_rest_until.load(std::sync::atomic::Ordering::Relaxed) - unix_ms();
+        assert!(rest > 0 && rest <= LOCAL_PRIMARY_REST_MS, "rested {rest} ms");
     }
 }
 

@@ -775,7 +775,7 @@ mod tests {
         ]);
         let tx = json!({"slot": 1001, "blockTime": 4, "meta": {"err": null, "logMessages": []}});
         let rpc = MockRpc::start(&[("getSignaturesForAddress", sigs), ("getTransaction", tx)]).await;
-        let cfg = crate::state::Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default() };
+        let cfg = crate::state::Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default(), test_keys: Default::default() };
         let st: Shared = std::sync::Arc::new(crate::state::AppState::new(cfg, predicant_sdk::rpc::Rpc::new(&rpc.url), None, 16, None, None));
         {
             let mut c = st.cache.write().await;

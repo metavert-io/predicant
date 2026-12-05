@@ -101,6 +101,7 @@ has keeper "PREDICANT_KEEPER_SPONSORS=Sponsor1" "the keeper gets its sponsors"
 has mm "PREDICANT_MM_CREATORS=Creator1" "the market maker gets its creators"
 lacks mm PREDICANT_WITNESS_URLS "only the keeper gets the witness URLs"
 has gateway "PREDICANT_CLIENT_IP_HEADER=fly-client-ip" "the gateway reads the client address from Fly's header"
+has gateway "PREDICANT_TEST_KEYS_FILE=/app/e2e-known-keys.txt" "the gateway knows the live tests' wallets (their markets are test markets)"
 has gateway "PREDICANT_CONTEXT_PROXY=socks5://127.0.0.1:40000" "the gateway reaches blocked context sources through WARP"
 lacks keeper PREDICANT_CONTEXT_PROXY "only the gateway gets the context proxy"
 # Logs: every part's output goes through a logpipe run as the gateway, into a folder only

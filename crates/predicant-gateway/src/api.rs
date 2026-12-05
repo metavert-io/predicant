@@ -1627,7 +1627,7 @@ mod tests {
 
     /// A gateway with a faucet, talking to a fake RPC on 127.0.0.1.
     async fn faucet_state(rpc: &crate::test_support::MockRpc, cluster: &str) -> Shared {
-        let cfg = crate::state::Config { cluster: cluster.into(), collateral_mint: Some(Pubkey::new_unique()), x402_pay_to: None, x402_price: 0, known: Default::default() };
+        let cfg = crate::state::Config { cluster: cluster.into(), collateral_mint: Some(Pubkey::new_unique()), x402_pay_to: None, x402_price: 0, known: Default::default(), test_keys: Default::default() };
         let kp = solana_keypair::Keypair::new();
         std::sync::Arc::new(crate::state::AppState::new(cfg, predicant_sdk::rpc::Rpc::new(&rpc.url), None, 16, Some(kp), None))
     }

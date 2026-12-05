@@ -15,6 +15,12 @@
 //! - Orders cleared but not delivered after about ten minutes.
 //! - Markets closed and unsettled: a warning after ten minutes (unless they're
 //!   in a challenge window), critical past their grace period.
+//!
+//! Markets the live end-to-end tests create (their creator is one of the
+//! tests' wallets, `PREDICANT_TEST_KEYS_FILE`) are test markets: their findings
+//! are the same, at level "info" and marked as a test market. A short test
+//! price market can miss its readings when devnet's Pyth feed pushes nothing in
+//! its window, and settle INVALID: expected, nothing for anyone to do.
 
 use anchor_lang::prelude::Pubkey;
 use predicant::instructions::resolve::INVALID_GRACE_SECS;
@@ -22,7 +28,10 @@ use predicant_sdk::{batch_status, order_state, pda, readings, status, Market, Ru
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use std::str::FromStr;
+
 use crate::state::Cache;
+use crate::stats::KnownKeys;
 
 /// A reading is late this long after its reading time.
 pub const READING_LATE_SECS: i64 = 60;
@@ -49,7 +58,7 @@ pub struct Finding {
     /// web_invalid_possible, batch_overdue, orders_undelivered,
     /// market_unsettled, market_past_grace.
     pub kind: &'static str,
-    /// "critical" or "warning".
+    /// "critical" or "warning"; "info" for a test market's.
     pub level: &'static str,
     pub market: String,
     pub title: String,
@@ -84,8 +93,24 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// Everything late now. `now` is the wall clock (used until the chain's clock is known).
-pub fn check(c: &Cache, now: i64) -> Vec<Finding> {
+/// Everything late now. `now` is the wall clock (used until the chain's clock
+/// is known); markets created by `test_keys` are test markets.
+pub fn check(c: &Cache, now: i64, test_keys: &KnownKeys) -> Vec<Finding> {
+    let mut out = late(c, now);
+    for f in &mut out {
+        let test = Pubkey::from_str(&f.market).ok().and_then(|k| c.markets.get(&k)).is_some_and(|m| test_keys.has(&m.creator));
+        if test {
+            f.level = "info";
+            f.text = format!("Test market (live end-to-end tests): {}", f.text);
+            if let Some(d) = f.detail.as_object_mut() {
+                d.insert("test_market".into(), json!(true));
+            }
+        }
+    }
+    out
+}
+
+fn late(c: &Cache, now: i64) -> Vec<Finding> {
     let chain_now = c.chain_now(now);
     let slot = c.slot_now();
     let mut out = vec![];
@@ -296,34 +321,58 @@ mod tests {
     }
 
     #[test]
+    fn a_live_test_markets_late_deadlines_are_notes() {
+        let tester = Pubkey::new_unique();
+        let tests = KnownKeys::of(&[&tester.to_string()]);
+        let (test, real) = (Pubkey::new_unique(), Pubkey::new_unique());
+        // Both missing all three readings with the window closed (critical for a real market).
+        let mut tm = price_market(NOW - 400);
+        tm.creator = tester;
+        let mut c = cache_with(test, tm);
+        c.markets.insert(real, price_market(NOW - 400));
+        let f = check(&c, NOW, &tests);
+        let by = |k: &Pubkey| f.iter().find(|f| f.market == k.to_string()).unwrap();
+        assert_eq!((by(&real).kind, by(&real).level), ("price_readings_missing", "critical"));
+        assert!(by(&real).detail.get("test_market").is_none());
+        assert_eq!((by(&test).kind, by(&test).level), ("price_readings_missing", "info"));
+        assert!(by(&test).text.starts_with("Test market (live end-to-end tests): "), "{}", by(&test).text);
+        assert_eq!(by(&test).detail["test_market"], true);
+        // Without the list, a test market is like any other.
+        assert!(check(&c, NOW, &KnownKeys::default()).iter().all(|f| f.level == "critical"));
+        // Every rule is downgraded, not just readings: past the grace period too.
+        c.markets.get_mut(&test).unwrap().close_ts = NOW - 400 - INVALID_GRACE_SECS;
+        assert_eq!(kinds(&check(&c, NOW, &tests).into_iter().filter(|f| f.market == test.to_string()).collect::<Vec<_>>()), vec![("price_invalid_possible", "info")]);
+    }
+
+    #[test]
     fn price_readings_are_late_a_minute_after_each_reading_time() {
         let k = Pubkey::new_unique();
         // Closed 70 s ago: only the first reading (at close) is late.
         let mut c = cache_with(k, price_market(NOW - 70));
-        let f = check(&c, NOW);
+        let f = check(&c, NOW, &KnownKeys::default());
         assert_eq!(kinds(&f), vec![("price_readings_missing", "warning")]);
         assert_eq!(f[0].detail["missing"], json!([0]));
         assert!(f[0].text.contains("missing 1 of its 3 price readings"), "{}", f[0].text);
         // The first posted: nothing late yet.
         c.program_accounts.insert(pda::price_readings(&k), readings([true, false, false]));
-        assert!(check(&c, NOW).is_empty());
+        assert!(check(&c, NOW, &KnownKeys::default()).is_empty());
         // Past the readings window (300 s): critical.
         c.markets.get_mut(&k).unwrap().close_ts = NOW - 400;
-        let f = check(&c, NOW);
+        let f = check(&c, NOW, &KnownKeys::default());
         assert_eq!(kinds(&f), vec![("price_readings_missing", "critical")]);
         assert_eq!(f[0].detail["missing"], json!([1, 2]));
         // Past the grace period too: anyone can settle INVALID.
         c.markets.get_mut(&k).unwrap().close_ts = NOW - 400 - INVALID_GRACE_SECS;
-        let f = check(&c, NOW);
+        let f = check(&c, NOW, &KnownKeys::default());
         assert_eq!(kinds(&f), vec![("price_invalid_possible", "critical")]);
         assert!(f[0].text.ends_with("anyone can now settle it INVALID."));
         // All three in, but an hour on and still not settled: past its (soft) grace.
         c.program_accounts.insert(pda::price_readings(&k), readings([true, true, true]));
         c.markets.get_mut(&k).unwrap().close_ts = NOW - 2 * SOFT_GRACE_SECS;
-        assert_eq!(kinds(&check(&c, NOW)), vec![("market_past_grace", "critical")]);
+        assert_eq!(kinds(&check(&c, NOW, &KnownKeys::default())), vec![("market_past_grace", "critical")]);
         // Settled: nothing.
         c.markets.get_mut(&k).unwrap().status = status::SETTLED;
-        assert!(check(&c, NOW).is_empty());
+        assert!(check(&c, NOW, &KnownKeys::default()).is_empty());
     }
 
     #[test]
@@ -343,18 +392,18 @@ mod tests {
             observe_after: 0,
         };
         let mut c = cache_with(k, m);
-        assert_eq!(kinds(&check(&c, NOW)), vec![("web_evidence_missing", "warning")]);
+        assert_eq!(kinds(&check(&c, NOW, &KnownKeys::default())), vec![("web_evidence_missing", "warning")]);
         // The last quarter of the window: critical.
         c.markets.get_mut(&k).unwrap().close_ts = NOW - 3_000;
-        assert_eq!(kinds(&check(&c, NOW)), vec![("web_evidence_missing", "critical")]);
+        assert_eq!(kinds(&check(&c, NOW, &KnownKeys::default())), vec![("web_evidence_missing", "critical")]);
         c.markets.get_mut(&k).unwrap().close_ts = NOW - 4_000;
-        assert_eq!(kinds(&check(&c, NOW)), vec![("web_invalid_possible", "critical")]);
+        assert_eq!(kinds(&check(&c, NOW, &KnownKeys::default())), vec![("web_invalid_possible", "critical")]);
         // Readings that can't count before observe_after: not late yet.
         if let Rule::WebProof { observe_after, .. } = &mut c.markets.get_mut(&k).unwrap().rule {
             *observe_after = NOW - 100;
         }
         c.markets.get_mut(&k).unwrap().close_ts = NOW - 700;
-        assert!(check(&c, NOW).is_empty());
+        assert!(check(&c, NOW, &KnownKeys::default()).is_empty());
     }
 
     fn batch(id: u64, status: u8, close_slot: u64, cleared_slot: u64, states: &[u8]) -> (Pubkey, Batch) {
@@ -398,16 +447,16 @@ mod tests {
                 batch(3, batch_status::OPEN, 9_900, 0, &[order_state::PENDING]),       // closed 100 slots ago: on time
             ],
         );
-        let f = check(&c, NOW);
+        let f = check(&c, NOW, &KnownKeys::default());
         assert_eq!(kinds(&f), vec![("orders_undelivered", "warning")]);
         assert_eq!(f[0].detail["orders"], 2);
         assert!(f[0].text.contains("2 orders cleared about 53 min ago"), "{}", f[0].text);
         c.batches.get_mut(&k).unwrap().push(batch(4, batch_status::OPEN, 9_800, 0, &[order_state::PENDING]));
-        let f = check(&c, NOW);
+        let f = check(&c, NOW, &KnownKeys::default());
         assert_eq!(kinds(&f), vec![("batch_overdue", "warning"), ("orders_undelivered", "warning")]);
         assert_eq!(f[0].detail["oldest_batch"], 4);
         c.batches.get_mut(&k).unwrap().push(batch(5, batch_status::OPEN, 5_000, 0, &[order_state::PENDING]));
-        let f = check(&c, NOW);
+        let f = check(&c, NOW, &KnownKeys::default());
         assert_eq!(kinds(&f)[0], ("batch_overdue", "critical"));
         assert!(f[0].text.contains("2 batches closed about 33 min ago"), "{}", f[0].text);
     }
@@ -420,7 +469,7 @@ mod tests {
         m.close_ts = NOW - 900;
         m.rule = Rule::TokenSupply { mint: Pubkey::default(), cmp: predicant_sdk::Cmp::Gte, threshold: 1 };
         let mut c = cache_with(k, m);
-        let f = check(&c, NOW);
+        let f = check(&c, NOW, &KnownKeys::default());
         assert_eq!(kinds(&f), vec![("market_unsettled", "warning")]);
         assert!(f[0].text.ends_with("\u{201d} closed 15 min ago and hasn't settled."), "{}", f[0].text);
         {
@@ -428,12 +477,12 @@ mod tests {
             m.status = status::OBSERVED;
             m.challenge_end_slot = 20_000;
         }
-        assert!(check(&c, NOW).is_empty());
+        assert!(check(&c, NOW, &KnownKeys::default()).is_empty());
         c.markets.get_mut(&k).unwrap().challenge_end_slot = 0;
         c.markets.get_mut(&k).unwrap().close_ts = NOW - 2 * SOFT_GRACE_SECS;
-        assert_eq!(kinds(&check(&c, NOW)), vec![("market_past_grace", "critical")]);
+        assert_eq!(kinds(&check(&c, NOW, &KnownKeys::default())), vec![("market_past_grace", "critical")]);
         // Not opened: nothing to watch.
         c.markets.get_mut(&k).unwrap().opened = false;
-        assert!(check(&c, NOW).is_empty());
+        assert!(check(&c, NOW, &KnownKeys::default()).is_empty());
     }
 }

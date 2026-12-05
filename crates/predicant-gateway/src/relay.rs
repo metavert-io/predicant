@@ -404,7 +404,7 @@ mod tests {
     async fn relay_with(answers: &[(&str, Value)]) -> (Shared, crate::test_support::MockRpc) {
         use crate::state::{AppState, Config};
         let rpc = crate::test_support::MockRpc::start(answers).await;
-        let cfg = Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default() };
+        let cfg = Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default(), test_keys: Default::default() };
         (std::sync::Arc::new(AppState::new(cfg, predicant_sdk::rpc::Rpc::new(&rpc.url), None, 16, None, None)), rpc)
     }
 

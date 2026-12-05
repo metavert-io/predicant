@@ -60,7 +60,11 @@ function Today({ h }: { h: HealthDetail }) {
           value={count(h.rpc.projected_month_credits)}
           sub={plan ? `${share != null ? `${Math.round(share * 100)}% of` : "of"} ${plan.name ?? "the plan"}'s ${count(plan.credits_month)}` : "no plan set"}
         />
-        <Stat label="Refused, last hour" value={<span className={h.rpc.last_hour.limited > 0 ? "text-no" : ""}>{h.rpc.last_hour.limited}</span>} sub="rate limit or used-up plan" />
+        <Stat
+          label="Refused, last hour"
+          value={<span className={h.rpc.last_hour.limited > 0 ? "text-no" : ""}>{h.rpc.last_hour.limited}</span>}
+          sub={`by the provider (rate limit or used-up plan)${h.rpc.last_hour.fallback_limited ? `; the free fallback refused ${count(h.rpc.last_hour.fallback_limited)} more` : ""}`}
+        />
       </Stats>
       {share != null && (
         <div className="mt-5">

@@ -80,6 +80,10 @@ struct Cli {
     /// A file of such keys: a JSON array (strings or {key, label}) or one key per line (# comments).
     #[arg(long, env = "PREDICANT_KNOWN_KEYS_FILE", global = true)]
     known_keys_file: Option<PathBuf>,
+    /// The live end-to-end tests' wallets (same formats): the deadline watchdog
+    /// shows the markets they create as test markets (info, not warnings).
+    #[arg(long, env = "PREDICANT_TEST_KEYS_FILE", global = true)]
+    test_keys_file: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -154,11 +158,15 @@ async fn main() -> anyhow::Result<()> {
     if known.len() > 0 {
         tracing::info!("{} known demo/bot/operator keys: /v1/stats reports their activity as \"ours\"", known.len());
     }
+    let test_keys = stats::KnownKeys::from_parts(None, cli.test_keys_file.as_deref())?;
+    if test_keys.len() > 0 {
+        tracing::info!("{} live-test wallets: their markets' deadlines are notes on the Health page", test_keys.len());
+    }
 
     match cli.cmd {
         Cmd::Logpipe { .. } => unreachable!("handled above"),
         Cmd::Reindex => {
-            let cfg = Config { cluster: cli.cluster, collateral_mint, x402_pay_to: None, x402_price: 0, known };
+            let cfg = Config { cluster: cli.cluster, collateral_mint, x402_pay_to: None, x402_price: 0, known, test_keys };
             let st = Arc::new(AppState::new(cfg, Rpc::new(&cli.rpc), db.clone(), 16, None, None));
             if let Some(db) = &db {
                 for c in ["markets", "history", "events"] {
@@ -174,7 +182,7 @@ async fn main() -> anyhow::Result<()> {
             let faucet = faucet_keypair.map(|p| predicant_sdk::tx::load_keypair(&p)).transpose().map_err(|e| anyhow::anyhow!(e))?;
             let fee_payer = x402_fee_payer.map(|p| predicant_sdk::tx::load_keypair(&p)).transpose().map_err(|e| anyhow::anyhow!(e))?;
             let pay_to = x402_pay_to.as_deref().map(Pubkey::from_str).transpose()?;
-            let cfg = Config { cluster: cli.cluster, collateral_mint, x402_pay_to: pay_to, x402_price, known };
+            let cfg = Config { cluster: cli.cluster, collateral_mint, x402_pay_to: pay_to, x402_price, known, test_keys };
             let x402 = pay_to.map(|_| x402::X402::new(fee_payer));
             let mut state = AppState::new(cfg, Rpc::new(&cli.rpc), db, 1024, faucet, x402);
             // On Fly.io the proxy sets Fly-Client-IP; elsewhere only a configured header is trusted.

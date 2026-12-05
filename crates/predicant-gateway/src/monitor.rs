@@ -123,7 +123,11 @@ pub fn diff_issues(open: &mut HashMap<String, OpenIssue>, issues: &[Value], now:
 }
 
 fn issue_event(kind: &str, i: &Value) -> crate::opsevents::Event {
-    let level = if i["level"] == "critical" { "error" } else { "warn" };
+    let level = match i["level"].as_str() {
+        Some("critical") => "error",
+        Some("info") => "info",
+        _ => "warn",
+    };
     let mut e = crate::opsevents::Event::gateway(kind, level, i["text"].as_str().unwrap_or_default(), Some(json!({"id": i["id"], "area": i["area"], "issue_kind": i["kind"]})));
     e.market = i["market"].as_str().map(String::from);
     e
