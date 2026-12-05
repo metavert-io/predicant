@@ -1,0 +1,16 @@
+{
+  "name": "Predicant USD (devnet)",
+  "symbol": "pUSDC",
+  "description": "Predicant's test dollar on Solana devnet, the collateral every devnet market trades in. Free from the faucet at https://predicant.metavert.io/#/faucet. Play money: it has no value and can't be moved to mainnet.",
+  "image": "https://predicant.metavert.io/tokens/pusdc.png",
+  "external_url": "https://predicant.metavert.io",
+  "properties": {
+    "category": "image",
+    "files": [
+      {
+        "uri": "https://predicant.metavert.io/tokens/pusdc.png",
+        "type": "image/png"
+      }
+    ]
+  }
+}

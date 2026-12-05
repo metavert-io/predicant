@@ -25,6 +25,7 @@
   "include": [
     "src",
     "tools/agent",
+    "tools/token",
     "e2e",
     "e2e-live",
     "e2e-wallets",

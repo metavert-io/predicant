@@ -64,6 +64,31 @@ pub fn key(s: &str) -> Result<Pubkey, ApiError> {
 
 pub type R = Result<Json<Value>, ApiError>;
 
+/// A JSON request body for the `/v1/tx/*` builders: a body that doesn't fit
+/// (a missing field, a word where a number goes) answers 400 `{error}` naming
+/// the field, like every other refusal, instead of axum's plain-text 422.
+pub struct Body<T>(pub T);
+
+impl<T: serde::de::DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<S> for Body<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(v)) => Ok(Body(v)),
+            Err(e) => Err(bad(e.body_text())),
+        }
+    }
+}
+
+/// `obj[key]` as a whole number (a JSON number or numeric text); None when missing or null.
+fn num<T: TryFrom<i128>>(obj: &Value, key: &str, name: &str) -> Result<Option<T>, ApiError> {
+    predicant_sdk::jsonarg::opt_named(obj, key, name).map_err(bad)
+}
+
+/// The keys `params` of /v1/tx/create-market takes.
+pub const MARKET_PARAM_KEYS: [&str; 11] =
+    ["b", "initial_price_bps", "fee_bps", "batch_slots", "challenge_slots", "keeper_bounty", "max_vault", "witness_fee", "clear_reward", "clear_reserve", "order_fee"];
+
 // ---------------------------------------------------------------- reads
 
 pub async fn health(State(st): State<Shared>) -> R {
@@ -110,10 +135,21 @@ pub async fn list_markets(State(st): State<Shared>, Query(q): Query<ListQ>) -> R
     let mut rows: Vec<(&Pubkey, &Market)> = c.markets.iter().collect();
     rows.sort_by_key(|(_, m)| std::cmp::Reverse(m.created_slot));
     let needle = q.q.as_ref().map(|s| s.to_lowercase());
+    let now = unix_now() as i64;
     let tag = q.tag.as_deref().map(crate::tags::query_tag).transpose()?;
     let out: Vec<Value> = rows
         .into_iter()
-        .filter(|(_, m)| q.status.as_deref().map(|s| s == status_name(m.status) || (s == "open" && m.status != status::SETTLED)).unwrap_or(true))
+        // The status the views show ("never_opened" for a market that never opened and now
+        // can't); "open" is everything that may still settle, so not those either.
+        .filter(|(_, m)| {
+            q.status
+                .as_deref()
+                .map(|s| {
+                    let shown = predicant_sdk::market_status(m, now);
+                    s == shown || (s == "open" && m.status != status::SETTLED && shown != "never_opened")
+                })
+                .unwrap_or(true)
+        })
         .filter(|(_, m)| q.kind.as_deref().map(|k| k == render::rule_kind(&m.rule)).unwrap_or(true))
         .filter(|(_, m)| q.event_id.as_deref().map(|e| e == hex::encode(m.event_id)).unwrap_or(true))
         .filter(|(_, m)| needle.as_ref().map(|n| render::market_title(m).to_lowercase().contains(n)).unwrap_or(true))
@@ -713,6 +749,7 @@ pub(crate) async fn unsigned_with_limit(st: &Shared, groups: Vec<Vec<Instruction
 pub struct CreateBody {
     creator: String,
     rule: Value,
+    #[serde(deserialize_with = "predicant_sdk::jsonarg::de::whole")]
     close_ts: i64,
     params: Option<Value>,
     collateral_mint: Option<String>,
@@ -720,6 +757,7 @@ pub struct CreateBody {
     tags: Option<Vec<String>>,
     /// Stop trading before close (unix seconds, after now, at most close_ts):
     /// a set_trading_end instruction in the create transaction.
+    #[serde(default, deserialize_with = "predicant_sdk::jsonarg::de::opt_whole")]
     trading_end_ts: Option<i64>,
 }
 
@@ -742,7 +780,7 @@ fn witness_panel(r: &Value) -> Result<(Vec<[u8; 20]>, u8), ApiError> {
     }
     let n = witnesses.len();
     let default_k = (n - (n.saturating_sub(1)) / 3) as u64;
-    let threshold = u8::try_from(r.get("threshold").and_then(|v| v.as_u64()).unwrap_or(default_k)).map_err(|_| bad("threshold is out of range"))?;
+    let threshold: u8 = num::<u8>(r, "threshold", "rule.threshold")?.unwrap_or(default_k as u8);
     let f = n.saturating_sub(threshold as usize);
     if threshold == 0 || (threshold as usize) > n || threshold > 4 || n < 3 * f + 1 {
         return Err(bad("threshold k must leave f = n − k faulty witnesses with n ≥ 3f + 1, and k ≤ 4 (1–3 witnesses: all sign; 4: 3; 5: 4)"));
@@ -752,9 +790,8 @@ fn witness_panel(r: &Value) -> Result<(Vec<[u8; 20]>, u8), ApiError> {
 
 pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
     let kind = r.get("kind").and_then(|k| k.as_str()).ok_or_else(|| bad("rule.kind is required"))?;
-    let u = |k: &str| r.get(k).and_then(|v| v.as_u64());
-    let u16_of = |k: &str, d: u64| u16::try_from(u(k).unwrap_or(d)).map_err(|_| bad(format!("{k} is out of range")));
-    let u32_of = |k: &str, d: u64| u32::try_from(u(k).unwrap_or(d)).map_err(|_| bad(format!("{k} is out of range")));
+    let u16_of = |k: &str, d: u16| Ok::<u16, ApiError>(num::<u16>(r, k, &format!("rule.{k}"))?.unwrap_or(d));
+    let u32_of = |k: &str, d: u32| Ok::<u32, ApiError>(num::<u32>(r, k, &format!("rule.{k}"))?.unwrap_or(d));
     Ok(match kind {
         "pyth_price" => {
             // The feed by symbol ("feed" or "feed_symbol") or by id.
@@ -773,7 +810,7 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
                 _ => unreachable!(),
             };
             let known = known.or_else(|| feeds::by_id(&feed_id));
-            let expo = match r.get("expo").and_then(|v| v.as_i64()) {
+            let expo = match num::<i64>(r, "expo", "rule.expo")? {
                 Some(e) => e,
                 None => known.map(|f| f.expo as i64).unwrap_or(-8),
             };
@@ -824,7 +861,7 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
             if sources.is_empty() || sources.len() > 3 {
                 return Err(bad("sources: 1 to 3"));
             }
-            let sources_needed = r.get("sources_needed").and_then(|v| v.as_u64()).unwrap_or(sources.len() as u64) as u8;
+            let sources_needed: u8 = num::<u8>(r, "sources_needed", "rule.sources_needed")?.unwrap_or(sources.len() as u8);
             if sources_needed == 0 || sources_needed as usize > sources.len() {
                 return Err(bad("sources_needed must be between 1 and the number of sources"));
             }
@@ -842,7 +879,7 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
                 max_age_secs: u32_of("max_age_secs", 300)?,
                 grace_secs: u32_of("grace_secs", 86_400)?,
                 mode,
-                observe_after: r.get("observe_after").and_then(|v| v.as_i64()).unwrap_or(0),
+                observe_after: num::<i64>(r, "observe_after", "rule.observe_after")?.unwrap_or(0),
             }
         }
         other => return Err(bad(format!("unknown rule kind {other}"))),
@@ -852,6 +889,21 @@ pub fn rule_from_json(r: &Value) -> Result<Rule, ApiError> {
 /// A web check in the JSON shape `view::check_json` produces.
 pub fn check_from_json(c: &Value) -> Result<WebCheck, ApiError> {
     predicant_sdk::view::check_from_json(c).map_err(bad)
+}
+
+/// `params` as an object of known keys (missing or null: all defaults). An
+/// unknown key is refused rather than ignored, so a misspelt `b` never
+/// quietly becomes the default liquidity.
+fn market_params_json(p: Option<Value>) -> Result<Value, ApiError> {
+    let p = match p {
+        None | Some(Value::Null) => return Ok(json!({})),
+        Some(p) => p,
+    };
+    let obj = p.as_object().ok_or_else(|| bad("params must be an object"))?;
+    if let Some(k) = obj.keys().find(|k| !MARKET_PARAM_KEYS.contains(&k.as_str())) {
+        return Err(bad(format!("params.{k} isn't a market parameter; they are {}", MARKET_PARAM_KEYS.join(", "))));
+    }
+    Ok(p)
 }
 
 pub async fn build_create(st: &Shared, b: CreateBody) -> R {
@@ -871,12 +923,12 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
     if cmint.owner != TOKEN_PROGRAM || cmint.data.len() != 82 {
         return Err(bad("collateral must be a classic SPL token mint"));
     }
-    let p = b.params.unwrap_or(json!({}));
-    let pu = |k: &str, d: u64| p.get(k).and_then(|v| v.as_u64()).unwrap_or(d);
-    let narrow16 = |k: &str, d: u64| u16::try_from(pu(k, d)).map_err(|_| bad(format!("{k} is out of range")));
-    let narrow32 = |k: &str, d: u64| u32::try_from(pu(k, d)).map_err(|_| bad(format!("{k} is out of range")));
+    let p = market_params_json(b.params)?;
+    let pu = |k: &str, d: u64| Ok::<u64, ApiError>(num::<u64>(&p, k, &format!("params.{k}"))?.unwrap_or(d));
+    let narrow16 = |k: &str, d: u16| Ok::<u16, ApiError>(num::<u16>(&p, k, &format!("params.{k}"))?.unwrap_or(d));
+    let narrow32 = |k: &str, d: u32| Ok::<u32, ApiError>(num::<u32>(&p, k, &format!("params.{k}"))?.unwrap_or(d));
     let params = MarketParams {
-        b: pu("b", 100_000_000),
+        b: pu("b", 100_000_000)?,
         initial_price_bps: narrow16("initial_price_bps", 5000)?,
         fee_bps: narrow16("fee_bps", 200)?,
         batch_slots: narrow16("batch_slots", 10)?,
@@ -884,17 +936,17 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
         challenge_slots: narrow32(
             "challenge_slots",
             if matches!(rule, Rule::WebProof { .. }) {
-                predicant::instructions::MIN_WEB_CHALLENGE_SLOTS as u64
+                predicant::instructions::MIN_WEB_CHALLENGE_SLOTS as u32
             } else {
-                predicant::instructions::MIN_PRICE_CHALLENGE_SLOTS as u64
+                predicant::instructions::MIN_PRICE_CHALLENGE_SLOTS as u32
             },
         )?,
-        keeper_bounty: pu("keeper_bounty", 1_000_000),
-        max_vault: pu("max_vault", 0),
-        witness_fee: if matches!(rule, Rule::WebProof { .. }) { pu("witness_fee", 250_000) } else { 0 },
-        clear_reward: pu("clear_reward", 10_000),
-        clear_reserve: pu("clear_reserve", 1_000_000),
-        order_fee: pu("order_fee", 10_000),
+        keeper_bounty: pu("keeper_bounty", 1_000_000)?,
+        max_vault: pu("max_vault", 0)?,
+        witness_fee: if matches!(rule, Rule::WebProof { .. }) { pu("witness_fee", 250_000)? } else { 0 },
+        clear_reward: pu("clear_reward", 10_000)?,
+        clear_reserve: pu("clear_reserve", 1_000_000)?,
+        order_fee: pu("order_fee", 10_000)?,
     };
     if !(100..=9900).contains(&params.initial_price_bps) {
         return Err(bad("initial_price_bps must be between 100 and 9900"));
@@ -976,7 +1028,7 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
     .await
 }
 
-pub async fn tx_create(State(st): State<Shared>, Json(b): Json<CreateBody>) -> R {
+pub async fn tx_create(State(st): State<Shared>, Body(b): Body<CreateBody>) -> R {
     build_create(&st, b).await
 }
 
@@ -986,9 +1038,13 @@ pub struct OrderBody {
     pub market: String,
     pub side: String,
     pub action: Option<String>,
+    #[serde(default, deserialize_with = "predicant_sdk::jsonarg::de::opt_whole")]
     pub shares: Option<u64>,
+    #[serde(default, deserialize_with = "predicant_sdk::jsonarg::de::opt_whole")]
     pub budget: Option<u64>,
+    #[serde(default, deserialize_with = "predicant_sdk::jsonarg::de::opt_whole")]
     pub limit: Option<u64>,
+    #[serde(default, deserialize_with = "predicant_sdk::jsonarg::de::opt_whole")]
     pub slippage_bps: Option<u16>,
 }
 
@@ -1040,7 +1096,7 @@ pub async fn build_order(st: &Shared, b: OrderBody) -> R {
     .await
 }
 
-pub async fn tx_order(State(st): State<Shared>, Json(b): Json<OrderBody>) -> R {
+pub async fn tx_order(State(st): State<Shared>, Body(b): Body<OrderBody>) -> R {
     build_order(&st, b).await
 }
 
@@ -1048,11 +1104,13 @@ pub async fn tx_order(State(st): State<Shared>, Json(b): Json<OrderBody>) -> R {
 pub struct ClaimBody {
     payer: String,
     market: String,
+    #[serde(deserialize_with = "predicant_sdk::jsonarg::de::whole")]
     batch_id: u64,
+    #[serde(deserialize_with = "predicant_sdk::jsonarg::de::whole")]
     index: u8,
 }
 
-pub async fn tx_claim(State(st): State<Shared>, Json(b): Json<ClaimBody>) -> R {
+pub async fn tx_claim(State(st): State<Shared>, Body(b): Body<ClaimBody>) -> R {
     let payer = key(&b.payer)?;
     let mk = key(&b.market)?;
     let m = fresh_market(&st, &mk).await?;
@@ -1066,11 +1124,13 @@ pub async fn tx_claim(State(st): State<Shared>, Json(b): Json<ClaimBody>) -> R {
 pub struct SetsBody {
     owner: String,
     market: String,
+    #[serde(deserialize_with = "predicant_sdk::jsonarg::de::whole")]
     amount: u64,
+    #[serde(deserialize_with = "predicant_sdk::jsonarg::de::flag")]
     mint: bool,
 }
 
-pub async fn tx_sets(State(st): State<Shared>, Json(b): Json<SetsBody>) -> R {
+pub async fn tx_sets(State(st): State<Shared>, Body(b): Body<SetsBody>) -> R {
     let owner = key(&b.owner)?;
     let mk = key(&b.market)?;
     let m = fresh_market(&st, &mk).await?;
@@ -1085,7 +1145,7 @@ pub struct ObserveBody {
     price_update: Option<String>,
 }
 
-pub async fn tx_observe(State(st): State<Shared>, Json(b): Json<ObserveBody>) -> R {
+pub async fn tx_observe(State(st): State<Shared>, Body(b): Body<ObserveBody>) -> R {
     let obs = key(&b.observer)?;
     let mk = key(&b.market)?;
     let m = fresh_market(&st, &mk).await?;
@@ -1229,7 +1289,7 @@ pub async fn build_check_volume(st: &Shared, b: PriceStepBody) -> R {
     .await
 }
 
-pub async fn tx_check_volume(State(st): State<Shared>, Json(b): Json<PriceStepBody>) -> R {
+pub async fn tx_check_volume(State(st): State<Shared>, Body(b): Body<PriceStepBody>) -> R {
     build_check_volume(&st, b).await
 }
 
@@ -1295,7 +1355,7 @@ pub async fn build_open_price(st: &Shared, b: PriceStepBody) -> R {
     .await
 }
 
-pub async fn tx_open_price(State(st): State<Shared>, Json(b): Json<PriceStepBody>) -> R {
+pub async fn tx_open_price(State(st): State<Shared>, Body(b): Body<PriceStepBody>) -> R {
     build_open_price(&st, b).await
 }
 
@@ -1336,7 +1396,7 @@ pub async fn build_open(st: &Shared, b: PriceStepBody) -> R {
     unsigned(st, vec![vec![ixs[1].clone()]], &submitter, words, json!({"market": mk.to_string()})).await
 }
 
-pub async fn tx_open(State(st): State<Shared>, Json(b): Json<PriceStepBody>) -> R {
+pub async fn tx_open(State(st): State<Shared>, Body(b): Body<PriceStepBody>) -> R {
     build_open(&st, b).await
 }
 
@@ -1367,7 +1427,7 @@ pub async fn build_settle(st: &Shared, b: SettleBody) -> R {
     unsigned(st, vec![ixs], &s, "Settle the market from its posted readings.".into(), json!({})).await
 }
 
-pub async fn tx_settle(State(st): State<Shared>, Json(b): Json<SettleBody>) -> R {
+pub async fn tx_settle(State(st): State<Shared>, Body(b): Body<SettleBody>) -> R {
     build_settle(&st, b).await
 }
 
@@ -1377,7 +1437,7 @@ pub struct RedeemBody {
     market: String,
 }
 
-pub async fn tx_redeem(State(st): State<Shared>, Json(b): Json<RedeemBody>) -> R {
+pub async fn tx_redeem(State(st): State<Shared>, Body(b): Body<RedeemBody>) -> R {
     let owner = key(&b.owner)?;
     let mk = key(&b.market)?;
     let m = fresh_market(&st, &mk).await?;
@@ -1931,5 +1991,92 @@ mod tests {
         assert!(get_source(State(st.clone()), Path("statsapi.mlb.com".into())).await.is_ok());
         // Not in the index: only then is the chain asked (and here it can't answer).
         assert!(get_source(State(st), Path("other.example".into())).await.is_err());
+    }
+
+    // ------------------------------------------------------------ numbers as text
+
+    /// A gateway whose RPC holds a classic SPL mint (6 decimals) as the collateral.
+    async fn create_state() -> (crate::test_support::MockRpc, Shared) {
+        use base64::Engine;
+        let mut mint = vec![0u8; 82];
+        mint[44] = 6;
+        mint[45] = 1;
+        let acct = json!({"context": {"slot": 1}, "value": {"data": [base64::engine::general_purpose::STANDARD.encode(&mint), "base64"], "owner": TOKEN_PROGRAM.to_string(), "lamports": 1_461_600, "executable": false, "rentEpoch": 0, "space": 82}});
+        let rpc = crate::test_support::MockRpc::start(&[("getAccountInfo", acct)]).await;
+        let st = faucet_state(&rpc, "devnet").await;
+        (rpc, st)
+    }
+
+    fn web_market(params: Value) -> Value {
+        json!({
+            "creator": Pubkey::new_unique().to_string(),
+            "rule": {"kind": "web_proof", "url": "https://statsapi.mlb.com/api/v1/game/1/feed/live",
+                     "check": {"type": "text_contains", "text": "Final", "marker": "MLB"},
+                     "witnesses": ["0x1111111111111111111111111111111111111111"]},
+            "close_ts": (unix_now() + 86_400).to_string(),
+            "params": params,
+        })
+    }
+
+    async fn create(st: &Shared, body: Value) -> Result<Value, String> {
+        let b: CreateBody = serde_json::from_value(body).map_err(|e| e.to_string())?;
+        build_create(st, b).await.map(|Json(v)| v).map_err(|e| e.message())
+    }
+
+    #[tokio::test]
+    async fn create_market_takes_numbers_as_text() {
+        let (_rpc, st) = create_state().await;
+        let v = create(&st, web_market(json!({"b": "1000000", "fee_bps": "150", "initial_price_bps": 6000}))).await.unwrap();
+        let want = predicant_sdk::lmsr::opening(1_000_000, 6000).2;
+        assert_eq!(v["subsidy"], json!(want), "b as text is the b that was asked for, not the default");
+        assert_ne!(want, predicant_sdk::lmsr::opening(100_000_000, 6000).2);
+        // No params at all, or null: every default.
+        let v = create(&st, web_market(Value::Null)).await.unwrap();
+        assert_eq!(v["subsidy"], json!(predicant_sdk::lmsr::opening(100_000_000, 5000).2));
+    }
+
+    #[tokio::test]
+    async fn create_market_refuses_what_it_cant_read_instead_of_defaulting() {
+        let (_rpc, st) = create_state().await;
+        for (params, needle) in [
+            (json!({"b": "lots"}), "params.b must be a whole number"),
+            (json!({"b": 1.5}), "params.b must be a whole number"),
+            (json!({"b": -100}), "params.b is out of range"),
+            (json!({"fee_bps": "70000"}), "params.fee_bps is out of range"),
+            (json!({"liquidity": 100}), "params.liquidity isn't a market parameter"),
+            (json!({"subsidy": "69"}), "params.subsidy isn't a market parameter"),
+            (json!(["b", 100]), "params must be an object"),
+        ] {
+            let err = create(&st, web_market(params.clone())).await.unwrap_err();
+            assert!(err.contains(needle), "{params}: {err}");
+        }
+        let mut body = web_market(json!({}));
+        body["rule"]["max_age_secs"] = json!("ten");
+        assert!(create(&st, body).await.unwrap_err().contains("rule.max_age_secs"));
+        let mut body = web_market(json!({}));
+        body["rule"]["max_age_secs"] = json!("120");
+        assert!(create(&st, body).await.is_ok());
+        let mut body = web_market(json!({}));
+        body["rule"]["check"]["case_insensitive"] = json!("yes");
+        assert!(create(&st, body).await.unwrap_err().contains("check.case_insensitive must be true or false"));
+    }
+
+    #[tokio::test]
+    async fn tx_bodies_take_numbers_as_text_and_answer_400_for_the_rest() {
+        use axum::extract::FromRequest;
+        let req = |body: Value| axum::extract::Request::builder().method("POST").header("content-type", "application/json").body(axum::body::Body::from(body.to_string())).unwrap();
+        let o = Pubkey::new_unique().to_string();
+        let Body(b) = Body::<OrderBody>::from_request(req(json!({"owner": o, "market": o, "side": "yes", "budget": "2000000", "slippage_bps": "300"})), &()).await.ok().unwrap();
+        assert_eq!((b.budget, b.slippage_bps, b.shares), (Some(2_000_000), Some(300), None));
+        let err = Body::<OrderBody>::from_request(req(json!({"owner": o, "market": o, "side": "yes", "budget": "two"})), &()).await.err().unwrap();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        assert!(err.1.contains("budget") && err.1.contains("whole number"), "{}", err.1);
+        let Body(c) = Body::<ClaimBody>::from_request(req(json!({"payer": o, "market": o, "batch_id": "41", "index": "2"})), &()).await.ok().unwrap();
+        assert_eq!((c.batch_id, c.index), (41, 2));
+        let Body(s) = Body::<SetsBody>::from_request(req(json!({"owner": o, "market": o, "amount": "5", "mint": "true"})), &()).await.ok().unwrap();
+        assert_eq!((s.amount, s.mint), (5, true));
+        let err = Body::<SetsBody>::from_request(req(json!({"owner": o, "market": o, "amount": 5})), &()).await.err().unwrap();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        assert!(err.1.contains("mint"), "{}", err.1);
     }
 }

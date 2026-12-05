@@ -105,8 +105,13 @@ elif [ ! -f "$TREASURY" ] || [ ! -d "$ROOT/web/node_modules/@playwright/test" ];
   echo "canary: skip live e2e (needs the e2e treasury key at $TREASURY and npm ci in web/)"
 else
   echo "canary: live e2e against $BASE (traces of failures in web/test-results-live)"
+  # The operator's token (Keychain predicant/OPS_TOKEN, through `secret exec`, never printed)
+  # lifts the gateway's per-address rate limits for this run.
+  SECRET="$(command -v secret || echo "$HOME/.local/bin/secret")"
+  WITH_TOKEN=""
+  if [ -x "$SECRET" ] && "$SECRET" check predicant/OPS_TOKEN >/dev/null 2>&1; then WITH_TOKEN="$SECRET exec PREDICANT_OPS_TOKEN=predicant/OPS_TOKEN --"; fi
   if ( cd "$ROOT/web" && PREDICANT_E2E_URL="$BASE" PREDICANT_E2E_TREASURY="$TREASURY" \
-       PREDICANT_E2E_SETTLE_MIN="${CANARY_E2E_SETTLE_MIN:-0}" npx playwright test -c playwright.live.config.ts ); then
+       PREDICANT_E2E_SETTLE_MIN="${CANARY_E2E_SETTLE_MIN:-0}" $WITH_TOKEN npx playwright test -c playwright.live.config.ts ); then
     ok "live e2e"
   else
     fail "live e2e (npx playwright show-report web/playwright-report-live)"

@@ -55,6 +55,8 @@ jobs:
       - name: Live tests
         env:
           TREASURY_JSON: ${{ secrets.PREDICANT_E2E_TREASURY }}
+          # Lifts the gateway's per-address rate limits for the run (sent only to its own routes).
+          PREDICANT_OPS_TOKEN: ${{ secrets.PREDICANT_OPS_TOKEN }}
         run: |
           if [ -z "$TREASURY_JSON" ]; then echo "::error::The PREDICANT_E2E_TREASURY secret is not set"; exit 1; fi
           umask 077

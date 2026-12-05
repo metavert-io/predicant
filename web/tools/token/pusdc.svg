@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <circle cx="256" cy="256" r="256" fill="#0c0a08"/>
+  <circle cx="256" cy="256" r="232" fill="#181512" stroke="#c9a45a" stroke-width="12"/>
+  <circle cx="256" cy="256" r="206" fill="none" stroke="#c9a45a" stroke-opacity="0.35" stroke-width="3"/>
+  <path transform="translate(136 108) scale(10)" fill="#c9a45a" d="M2.5 21.5V12a9.5 9.5 0 0 1 19 0v9.5h-6V12a3.5 3.5 0 0 0-7 0v9.5z"/>
+  <text x="256" y="408" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="700" font-size="58" letter-spacing="6" fill="#c9a45a">pUSDC</text>
+</svg>

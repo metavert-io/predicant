@@ -10,7 +10,10 @@ fn post(summary: &str, required: &[&str], props: Value) -> Value {
     json!({"post": {
         "summary": summary,
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": required, "properties": props}}}},
-        "responses": {"200": {"description": "Unsigned transactions to sign and send in order", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Unsigned"}}}}}
+        "responses": {
+            "200": {"description": "Unsigned transactions to sign and send in order", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Unsigned"}}}},
+            "400": {"description": "A field that can't be read (numbers may be JSON numbers or numeric text; nothing unreadable is replaced by a default): {error} names it", "content": {"application/json": {"schema": {"type": "object", "properties": {"error": {"type": "string"}}}}}}
+        }
     }})
 }
 
@@ -172,7 +175,7 @@ fn add_tags(d: &mut Value) {
         props.insert("tags".into(), t);
         props.insert(
             "trading_end_ts".into(),
-            json!({"type": "integer", "description": "Optional: stop trading before close (unix seconds, after now, at most close_ts), e.g. a game's start or a while before a price reading. Readings and settlement stay at close. Added to the create transaction (set_trading_end)."}),
+            json!({"oneOf": [{"type": "integer"}, {"type": "string", "pattern": "^\\s*-?[0-9]+\\s*$"}], "description": "Optional: stop trading before close (unix seconds, after now, at most close_ts), e.g. a game's start or a while before a price reading. Readings and settlement stay at close. Added to the create transaction (set_trading_end)."}),
         );
     }
     paths["/v1/tx/tag-market"] = post(
@@ -185,6 +188,8 @@ fn add_tags(d: &mut Value) {
 fn base() -> Value {
     let s = json!({"type": "string"});
     let i = json!({"type": "integer"});
+    // Request bodies take whole numbers as JSON numbers or as their text.
+    let n = json!({"oneOf": [{"type": "integer"}, {"type": "string", "pattern": "^\\s*-?[0-9]+\\s*$"}]});
     let mut doc = json!({
         "openapi": "3.1.0",
         "info": {
@@ -239,16 +244,16 @@ fn base() -> Value {
                 "parameters": [],
                 "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stats"}}}}}
             }},
-            "/v1/tx/create-market": post("Create and fund a market", &["creator", "rule", "close_ts"], json!({"creator": s, "rule": {"type": "object", "description": "{kind: pyth_price | web_proof, ...} (token_balance and token_supply are retired); pyth_price takes feed (SOL/USD | BTC/USD) or feed_id, mint (optional, defaults to the feed's token), test ({type: level, cmp, level} | {type: move, bps} | {type: range, low, high}; prices as decimal text), witnesses, threshold, max_conf_bps, max_delay_secs, and returns only the create transaction (then check-volume, open-price, open); web_proof takes url, check (the shape rule.check has in a MarketView: text_contains needs marker; json needs guard when mode is final_result), witnesses (0x addresses), threshold, max_age_secs, grace_secs, mode (final_result | before_deadline), observe_after"}, "close_ts": i, "params": {"type": "object", "description": "b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee"}, "collateral_mint": s})),
+            "/v1/tx/create-market": post("Create and fund a market", &["creator", "rule", "close_ts"], json!({"creator": s, "rule": {"type": "object", "description": "{kind: pyth_price | web_proof, ...} (token_balance and token_supply are retired); pyth_price takes feed (SOL/USD | BTC/USD) or feed_id, mint (optional, defaults to the feed's token), test ({type: level, cmp, level} | {type: move, bps} | {type: range, low, high}; prices as decimal text), witnesses, threshold, max_conf_bps, max_delay_secs, and returns only the create transaction (then check-volume, open-price, open); web_proof takes url, check (the shape rule.check has in a MarketView: text_contains needs marker; json needs guard when mode is final_result), witnesses (0x addresses), threshold, max_age_secs, grace_secs, mode (final_result | before_deadline), observe_after"}, "close_ts": n, "params": {"type": "object", "additionalProperties": false, "description": "Whole numbers (JSON numbers or numeric text); unknown keys are refused. b, initial_price_bps, fee_bps, batch_slots, challenge_slots, keeper_bounty, max_vault, witness_fee, clear_reward, clear_reserve, order_fee"}, "collateral_mint": s})),
             "/v1/tx/check-volume": post("Price markets, step 2 of 4: the gateway asks the market's witnesses for the token's 24-hour volume and returns a check_volume transaction with n − f readings showing at least $50M", &["submitter", "market"], json!({"submitter": s, "market": s})),
             "/v1/tx/open-price": post("Price markets, step 3 of 4: witnesses' prices and a fresh Pyth reading; returns a record_open_price transaction (send at once: the reading must be ≤ 60 s old when it lands)", &["submitter", "market"], json!({"submitter": s, "market": s, "price_update": s})),
             "/v1/tx/open": post("Open a created market (price markets: step 4 of 4, within 10 minutes of the checks); the creator signs and funds it", &["submitter", "market"], json!({"submitter": {"type": "string", "description": "The market's creator"}, "market": s})),
-            "/v1/tx/order": post("Place an order in the open batch", &["owner", "market", "side"], json!({"owner": s, "market": s, "side": {"enum": ["yes", "no"]}, "action": {"enum": ["buy", "sell"]}, "shares": i, "budget": {"type": "integer", "description": "Total to spend on a buy, the market's placement fee (order_fee) included"}, "limit": i, "slippage_bps": i})),
-            "/v1/tx/claim": post("Deliver a cleared order", &["payer", "market", "batch_id", "index"], json!({"payer": s, "market": s, "batch_id": i, "index": i})),
+            "/v1/tx/order": post("Place an order in the open batch", &["owner", "market", "side"], json!({"owner": s, "market": s, "side": {"enum": ["yes", "no"]}, "action": {"enum": ["buy", "sell"]}, "shares": n, "budget": {"oneOf": [{"type": "integer"}, {"type": "string", "pattern": "^\\s*-?[0-9]+\\s*$"}], "description": "Total to spend on a buy, the market's placement fee (order_fee) included"}, "limit": n, "slippage_bps": n})),
+            "/v1/tx/claim": post("Deliver a cleared order", &["payer", "market", "batch_id", "index"], json!({"payer": s, "market": s, "batch_id": n, "index": n})),
             "/v1/tx/send": post("Relay a signed Predicant transaction through the gateway's RPC (422: not one it carries; send it yourself)", &["transaction"], json!({"transaction": s})),
             "/v1/tx/status": post("Statuses of up to 32 transaction signatures", &["signatures"], json!({"signatures": {"type": "array", "items": s}})),
             "/v1/blockhash": get("A recent blockhash at confirmed", json!([])),
-            "/v1/tx/sets": post("Mint or redeem complete sets", &["owner", "market", "amount", "mint"], json!({"owner": s, "market": s, "amount": i, "mint": {"type": "boolean"}})),
+            "/v1/tx/sets": post("Mint or redeem complete sets", &["owner", "market", "amount", "mint"], json!({"owner": s, "market": s, "amount": n, "mint": {"oneOf": [{"type": "boolean"}, {"enum": ["true", "false"]}]}})),
             "/v1/tx/observe": post("Post the deciding reading", &["observer", "market"], json!({"observer": s, "market": s, "price_update": s})),
             "/v1/tx/settle": post("Settle a market", &["settler", "market"], json!({"settler": s, "market": s})),
             "/v1/tx/redeem": post("Redeem all holdings in a settled market", &["owner", "market"], json!({"owner": s, "market": s})),

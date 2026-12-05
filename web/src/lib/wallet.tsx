@@ -1,8 +1,9 @@
 import "@solana/wallet-adapter-react-ui/styles.css";
-import { ConnectionProvider, useWallet, WalletProvider } from "@solana/wallet-adapter-react";
+import { ConnectionProvider, useConnection, useWallet, WalletProvider } from "@solana/wallet-adapter-react";
 import { useWalletModal, WalletModalProvider } from "@solana/wallet-adapter-react-ui";
 import { Transaction } from "@solana/web3.js";
 import { ReactNode, useMemo } from "react";
+import { NetworkGuideProvider, useNetworkGuide } from "../components/WalletNetworkGuide";
 import { config } from "./config";
 import { DEMO_WALLET } from "./mock";
 import type { Signer } from "./send";
@@ -17,7 +18,9 @@ export function WalletProviders({ children }: { children: ReactNode }) {
   return (
     <ConnectionProvider endpoint={config.rpcUrl} config={{ commitment: "confirmed", wsEndpoint: config.rpcWsUrl }}>
       <WalletProvider wallets={wallets} autoConnect>
-        <WalletModalProvider>{children}</WalletModalProvider>
+        <WalletModalProvider>
+          <NetworkGuideProvider>{children}</NetworkGuideProvider>
+        </WalletModalProvider>
       </WalletProvider>
     </ConnectionProvider>
   );
@@ -36,6 +39,8 @@ export interface Actor {
 export function useActor(): Actor {
   const { publicKey, signTransaction, signAllTransactions, wallet, disconnect } = useWallet();
   const { setVisible } = useWalletModal();
+  const guide = useNetworkGuide();
+  const { connection } = useConnection();
   return useMemo<Actor>(() => {
     if (config.mock) {
       const demo: Signer = {
@@ -44,12 +49,33 @@ export function useActor(): Actor {
       };
       return { address: DEMO_WALLET, signer: demo, demo: true, walletName: "Demo wallet", connect: () => undefined, disconnect: () => undefined };
     }
+    // Before the wallet is asked to sign, the devnet guide for wallets that block devnet
+    // transactions on mainnet. The visitor may spend a while in their wallet's settings, so a
+    // transaction only the wallet signs gets a fresh blockhash afterwards.
+    const ready = async (txs: Transaction[]) => {
+      if (!guide || !(await guide.ensure())) return;
+      const unsigned = txs.filter((tx) => tx.signatures.every((s) => !s.signature));
+      if (!unsigned.length) return;
+      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+      for (const tx of unsigned) {
+        tx.recentBlockhash = blockhash;
+        tx.lastValidBlockHeight = lastValidBlockHeight;
+      }
+    };
     const signer: Signer | null =
       publicKey && signTransaction
         ? {
             publicKey,
-            signTransaction: (tx) => signTransaction(tx),
-            signAllTransactions: signAllTransactions ? (txs) => signAllTransactions(txs) : undefined,
+            signTransaction: async (tx) => {
+              await ready([tx]);
+              return signTransaction(tx);
+            },
+            signAllTransactions: signAllTransactions
+              ? async (txs) => {
+                  await ready(txs);
+                  return signAllTransactions(txs);
+                }
+              : undefined,
           }
         : null;
     return {
@@ -60,5 +86,5 @@ export function useActor(): Actor {
       connect: () => setVisible(true),
       disconnect: () => void disconnect(),
     };
-  }, [publicKey, signTransaction, signAllTransactions, wallet, setVisible, disconnect]);
+  }, [publicKey, signTransaction, signAllTransactions, wallet, setVisible, disconnect, guide, connection]);
 }
