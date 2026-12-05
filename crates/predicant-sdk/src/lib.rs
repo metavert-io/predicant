@@ -138,3 +138,39 @@ pub fn outcome_name(o: u8) -> &'static str {
         _ => "none",
     }
 }
+
+/// Why create_market would refuse a price rule's confidence and delay limits
+/// (BadRule), in plain words, or None: the confidence limit is 1 to 10,000
+/// basis points, and the reading window at least
+/// create_market::MIN_PRICE_DELAY_SECS (three readings 30 s apart) and at most
+/// a day. The gateway's builder and the CLI check this before building, so a
+/// rule the program refuses never reaches a wallet.
+pub fn price_limits_problem(max_conf_bps: u16, max_delay_secs: u32) -> Option<String> {
+    use predicant::instructions::create_market::MIN_PRICE_DELAY_SECS;
+    if max_conf_bps == 0 || max_conf_bps > 10_000 {
+        return Some("max_conf_bps must be between 1 and 10000".into());
+    }
+    if !(MIN_PRICE_DELAY_SECS..=86_400).contains(&max_delay_secs) {
+        return Some(format!(
+            "max_delay_secs must be between {MIN_PRICE_DELAY_SECS} (readings at close, +30 s and +60 s, the last with 30 s to find an update) and 86400"
+        ));
+    }
+    None
+}
+
+#[cfg(test)]
+mod price_limit_tests {
+    #[test]
+    fn price_limits_are_the_programs() {
+        let min = predicant::instructions::create_market::MIN_PRICE_DELAY_SECS;
+        assert_eq!(min, 90);
+        assert_eq!(super::price_limits_problem(100, min), None);
+        assert_eq!(super::price_limits_problem(100, 120), None);
+        assert_eq!(super::price_limits_problem(10_000, 86_400), None);
+        assert!(super::price_limits_problem(100, 60).unwrap().contains("between 90"));
+        assert!(super::price_limits_problem(100, min - 1).is_some());
+        assert!(super::price_limits_problem(100, 86_401).is_some());
+        assert!(super::price_limits_problem(0, 120).is_some());
+        assert!(super::price_limits_problem(10_001, 120).is_some());
+    }
+}

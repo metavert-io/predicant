@@ -24,13 +24,16 @@ export function SourceSwitch({ compact = false }: { compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const prev = useRef(kind);
-  // Only a gateway that was lost can come back (at start-up the app reads
-  // from Solana until the gateway answers; that isn't news).
+  // Only a gateway that was lost can come back. At start-up the app reads
+  // through the gateway while its first health check is out; one that turns
+  // out to be down at start-up wasn't lost, so that isn't news either.
   const lost = useRef(false);
+  const everUp = useRef(false);
+  if (gateway === "up") everUp.current = true;
 
   useEffect(() => {
     if (prev.current === kind) return;
-    if (prev.current === "gateway" && kind === "chain") {
+    if (prev.current === "gateway" && kind === "chain" && everUp.current) {
       lost.current = true;
       if (once("lost")) toast({ title: "Gateway stopped answering", body: "Reading directly from Solana now. Trading keeps working.", tone: "info" });
     } else if (prev.current === "chain" && kind === "gateway" && preference === "auto" && lost.current) {

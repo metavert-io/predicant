@@ -131,19 +131,28 @@ describe("signAndSend's reports", () => {
     return t;
   };
 
-  it("report a failed simulation and a failed send, and the send's own error is unchanged", async () => {
+  it("report a failed simulation (and stop before the wallet), and a failed send with its own error unchanged", async () => {
     const { calls, fetchFn } = recorder();
     resetTelemetryForTests({ fetch: fetchFn });
     setTelemetryGateway("https://gw.example");
-    const connection = {
+    const base = {
       getLatestBlockhash: async () => ({ blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 100 }),
+      getSignatureStatuses: async () => ({ context: { slot: 1 }, value: [null] }),
+    };
+    const failing = {
+      ...base,
       simulateTransaction: async () => ({ context: { slot: 1 }, value: { err: { InstructionError: [0, { Custom: 6001 }] }, logs: ["Program log: Error Code: BadCloseTime."] } }),
+      sendRawTransaction: async () => "never",
+    } as unknown as Connection;
+    await expect(signAndSend(failing, signer, [tx()], () => undefined, { relay: null, telemetry: "settle" })).rejects.toThrow(/Close time/);
+    const unsent = {
+      ...base,
+      simulateTransaction: async () => ({ context: { slot: 1 }, value: { err: null, logs: [] } }),
       sendRawTransaction: async () => {
         throw new Error("Transaction simulation failed: Blockhash not found");
       },
-      getSignatureStatuses: async () => ({ context: { slot: 1 }, value: [null] }),
     } as unknown as Connection;
-    await expect(signAndSend(connection, signer, [tx()], () => undefined, { relay: null, telemetry: "settle" })).rejects.toThrow(/network moved on/);
+    await expect(signAndSend(unsent, signer, [tx()], () => undefined, { relay: null, telemetry: "settle" })).rejects.toThrow(/network moved on/);
     await tick();
     expect(calls.map((c) => [c.body.action, c.body.phase, c.body.error_name])).toEqual([
       ["settle", "simulate", "BadCloseTime"],
@@ -152,7 +161,7 @@ describe("signAndSend's reports", () => {
     expect(JSON.stringify(calls)).not.toContain(payer.publicKey.toBase58());
   });
 
-  it("still send when the report itself fails", async () => {
+  it("say the same thing when the report itself fails", async () => {
     resetTelemetryForTests({ fetch: (async () => Promise.reject(new Error("offline"))) as unknown as typeof fetch });
     setTelemetryGateway("https://gw.example");
     const connection = {
@@ -161,8 +170,7 @@ describe("signAndSend's reports", () => {
       sendRawTransaction: async () => "sig",
       getSignatureStatuses: async () => ({ context: { slot: 1 }, value: [{ slot: 1, confirmations: null, err: null, confirmationStatus: "finalized" }] }),
     } as unknown as Connection;
-    const timings = await signAndSend(connection, signer, [tx()], () => undefined, { relay: null, pollMs: { fast: 1, slow: 1 } });
-    expect(timings[0].signature).toBe("sig");
+    await expect(signAndSend(connection, signer, [tx()], () => undefined, { relay: null, pollMs: { fast: 1, slow: 1 } })).rejects.toThrow("Your wallet has no devnet SOL for fees yet.");
     await tick();
   });
 });

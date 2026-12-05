@@ -6,7 +6,7 @@ import { FinalityTimer } from "../components/tx";
 import { allSlots, askText, BadgeItem, displayName, rewardsOrder, stem } from "../lib/badges";
 import { config, explorerUrl } from "../lib/config";
 import type { SendProgress } from "../lib/send";
-import { PendingMint, useBadges } from "../lib/useBadges";
+import { PendingMint, useFreshBadges } from "../lib/useBadges";
 import { useActor } from "../lib/wallet";
 
 /** Public files are served next to the app (relative paths, so any host or IPFS path works). */
@@ -100,7 +100,8 @@ function BadgeCard({ b, busy, onMint, chainOnly, pending }: { b: BadgeItem; busy
 
 export function RewardsPage() {
   const actor = useActor();
-  const { view, loading, error, reload, mint, pending } = useBadges();
+  // Read again on opening: the provider otherwise polls once a minute.
+  const { view, loading, error, reload, mint, pending } = useFreshBadges();
   const { toast } = useDialog();
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<SendProgress | null>(null);

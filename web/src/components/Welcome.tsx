@@ -5,9 +5,9 @@ import { useBalances } from "../lib/balances";
 import { CASH, HAS_FAUCET, SOL_FAUCET_URL } from "../lib/cash";
 import { config } from "../lib/config";
 import { useData } from "../lib/data";
-import { claimLabel, claimToast, solCovers, SolOffer, solOffer, solText } from "../lib/faucet";
+import { claimLabel, claimToast, claimWaitSecs, solCovers, SolOffer, solOffer, solText, waitText } from "../lib/faucet";
 import { solAmount } from "../lib/format";
-import type { FaucetClaim } from "../lib/types";
+import type { FaucetClaim, FaucetStatus } from "../lib/types";
 import { useActor } from "../lib/wallet";
 import { Modal } from "./Dialog";
 import { WalletNetworkHint } from "./WalletNetworkHint";
@@ -56,6 +56,9 @@ export function WelcomeDialog({ owner, onClose }: { owner: string; onClose(): vo
   const [claim, setClaim] = useState<{ state: "idle" | "busy" | "done" | "error"; note?: string; res?: FaucetClaim }>({ state: "idle" });
   const [offer, setOffer] = useState<SolOffer>({ state: "none" });
   const [amount, setAmount] = useState(CASH_PER_CLAIM);
+  // The faucet's answer for this wallet, and when it came (its clock decides when the next claim opens).
+  // "loading" until it answers; "failed" when it couldn't say (the button is offered then).
+  const [status, setStatus] = useState<{ state: "loading" | "failed" } | { state: "read"; s: FaucetStatus; at: number }>({ state: "loading" });
   const primary = useRef<HTMLButtonElement>(null);
   const headId = useId();
 
@@ -68,8 +71,9 @@ export function WelcomeDialog({ owner, onClose }: { owner: string; onClose(): vo
         if (!alive) return;
         setOffer(solOffer(s));
         setAmount(s.amount);
+        setStatus({ state: "read", s, at: Math.floor(Date.now() / 1000) });
       })
-      .catch(() => undefined);
+      .catch(() => alive && setStatus({ state: "failed" }));
     return () => {
       alive = false;
     };
@@ -88,6 +92,9 @@ export function WelcomeDialog({ owner, onClose }: { owner: string; onClose(): vo
   }
 
   const sent = claim.res ? claimToast(claim.res, amount) : null;
+  // A wallet that claimed recently can't claim again yet: say when instead of offering a button that fails.
+  const wait = status.state === "read" ? claimWaitSecs(status.s, Math.floor(Date.now() / 1000), status.at) : 0;
+  const checking = !!faucetStatus && status.state === "loading";
   const solSent = (claim.res?.sol_sent ?? 0) > 0;
 
   return (
@@ -113,11 +120,26 @@ export function WelcomeDialog({ owner, onClose }: { owner: string; onClose(): vo
                 <CheckCircle size={18} weight="fill" aria-hidden /> {sent.title.replace(/ sent$/, "")} {solSent ? "are" : "is"} on the way to your wallet.
               </p>
             </>
+          ) : faucet && wait > 0 ? (
+            <p className="mt-2 text-[14px] text-soft" data-testid="welcome-wait">
+              This wallet has claimed {CASH} recently. Its next claim opens in {waitText(wait)}, on the{" "}
+              <Link to="/faucet" className="link" onClick={onClose}>
+                Faucet page
+              </Link>
+              .
+            </p>
           ) : faucet ? (
             <>
               {offer.state === "available" && <p className="mt-1 text-[14px] text-soft">{solCovers(offer.lamports)}</p>}
-              <button ref={primary} type="button" className="btn btn--primary btn--sm mt-3 max-sm:h-11" disabled={claim.state === "busy"} onClick={getCash} data-testid="welcome-claim">
-                <Drop size={16} aria-hidden /> {claim.state === "busy" ? "Sending…" : claimLabel(amount, offer)}
+              <button
+                ref={primary}
+                type="button"
+                className="btn btn--primary btn--sm mt-3 max-sm:h-11"
+                disabled={claim.state === "busy" || checking}
+                onClick={getCash}
+                data-testid="welcome-claim"
+              >
+                <Drop size={16} aria-hidden /> {claim.state === "busy" ? "Sending…" : checking ? "Checking the faucet…" : claimLabel(amount, offer)}
               </button>
               {claim.state === "error" && <p className="mt-2 text-[14px] text-soft">The faucet didn't send: {claim.note}</p>}
             </>
@@ -155,7 +177,7 @@ export function WelcomeDialog({ owner, onClose }: { owner: string; onClose(): vo
         <Link to="/faucet" className="link text-[14px]" onClick={onClose}>
           Faucet page
         </Link>
-        <button ref={claim.state === "done" || !faucet ? primary : undefined} type="button" className="btn btn--secondary" onClick={onClose}>
+        <button ref={claim.state === "done" || !faucet || wait > 0 ? primary : undefined} type="button" className="btn btn--secondary" onClick={onClose}>
           Start exploring
         </button>
       </div>

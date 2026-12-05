@@ -89,11 +89,32 @@ pub async fn send(State(st): State<Shared>, Json(b): Json<SendBody>) -> Response
     }
     match st.rpc.send_transaction(&wire).await {
         Ok(sig) => reply(StatusCode::OK, json!({"signature": sig})),
+        // The app re-sends the same signed transaction every few seconds until it
+        // is confirmed (the RPC doesn't retry: maxRetries 0). Once one copy has
+        // landed, the RPC's preflight answers "already been processed": that is
+        // the signature the app is waiting for, not a failure.
+        Err(e) if already_processed(&e) => match first_signature(&wire) {
+            Some(sig) => reply(StatusCode::OK, json!({"signature": sig, "already_processed": true})),
+            None => reply(StatusCode::BAD_GATEWAY, json!({"error": e.to_string()})),
+        },
         Err(e) => {
             record_failure(&st, &e);
             reply(StatusCode::BAD_GATEWAY, json!({"error": e.to_string()}))
         }
     }
+}
+
+/// The RPC refused a send because this very transaction has already been
+/// processed (TransactionError::AlreadyProcessed, in the preflight's words).
+fn already_processed(e: &predicant_sdk::rpc::RpcError) -> bool {
+    let s = e.to_string();
+    s.contains("already been processed") || s.contains("AlreadyProcessed")
+}
+
+/// A wire transaction's signature (its first, the fee payer's), in base58.
+fn first_signature(wire: &[u8]) -> Option<String> {
+    let tx = crate::x402::parse_tx(wire)?;
+    tx.sigs.first().filter(|s| s.iter().any(|b| *b != 0)).map(|s| bs58::encode(s).into_string())
 }
 
 /// A relayed send that failed goes in the event log (token only): the program's
@@ -183,5 +204,41 @@ mod tests {
         assert_eq!(refusal(&wire(&[predicant::ID], false)).map(|r| r.0), Some(StatusCode::BAD_REQUEST));
         assert_eq!(refusal(&[0u8; 1300]).map(|r| r.0), Some(StatusCode::BAD_REQUEST));
         assert_eq!(refusal(b"junk").map(|r| r.0), Some(StatusCode::UNPROCESSABLE_ENTITY));
+    }
+
+    async fn relay_with(answers: &[(&str, Value)]) -> (Shared, crate::test_support::MockRpc) {
+        use crate::state::{AppState, Config};
+        let rpc = crate::test_support::MockRpc::start(answers).await;
+        let cfg = Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default() };
+        (std::sync::Arc::new(AppState::new(cfg, predicant_sdk::rpc::Rpc::new(&rpc.url), None, 16, None, None)), rpc)
+    }
+
+    async fn body(r: Response) -> (StatusCode, Value) {
+        let code = r.status();
+        let bytes = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
+        (code, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    /// The app re-sends a signed transaction until it is confirmed: a copy that
+    /// already landed must come back as its signature, not as an error.
+    #[tokio::test]
+    async fn a_resend_of_a_landed_transaction_answers_with_its_signature() {
+        let w = wire(&[predicant::ID], true);
+        let sig = bs58::encode([9u8; 64]).into_string();
+        let send_it = |st: Shared| send(State(st), Json(SendBody { transaction: base64::engine::general_purpose::STANDARD.encode(&w) }));
+
+        let (st, rpc) = relay_with(&[("sendTransaction", json!(sig))]).await;
+        assert_eq!(body(send_it(st.clone()).await).await, (StatusCode::OK, json!({"signature": sig})));
+        rpc.set("sendTransaction", json!({"__error": "Transaction simulation failed: This transaction has already been processed"}));
+        let (code, v) = body(send_it(st.clone()).await).await;
+        assert_eq!(code, StatusCode::OK, "{v}");
+        assert_eq!(v["signature"], json!(sig));
+        assert_eq!(rpc.count("sendTransaction"), 2);
+
+        // Any other refusal is still passed on (and an expired blockhash tells the app to stop).
+        rpc.set("sendTransaction", json!({"__error": "Transaction simulation failed: Blockhash not found"}));
+        let (code, v) = body(send_it(st).await).await;
+        assert_eq!(code, StatusCode::BAD_GATEWAY);
+        assert!(v["error"].as_str().unwrap().contains("Blockhash not found"), "{v}");
     }
 }

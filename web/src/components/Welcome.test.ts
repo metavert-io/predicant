@@ -82,4 +82,26 @@ describe("the Welcome modal's faucet step", () => {
     expect(claimButton().textContent?.trim()).toBe("Get 100 pUSDC");
     expect(dialog().textContent).toContain("faucet.solana.com");
   });
+
+  it("says when the next claim opens instead of offering a claim that would fail", async () => {
+    // The faucet's clock, not the browser's: next claim 42 minutes after its "now".
+    status = { ...base, now: 1_000_000, next_claim_at: 1_000_000 + 42 * 60 };
+    claim = { signature: "s" };
+    await render();
+    expect(claimButton()).toBeNull();
+    expect(document.querySelector("[data-testid='welcome-wait']")?.textContent).toContain("next claim opens in 42 minutes");
+    expect(claims).toEqual([]);
+  });
+
+  it("checks the faucet before offering the claim", async () => {
+    const real = api.faucetStatus;
+    api.faucetStatus = () => new Promise<FaucetStatus>(() => undefined);
+    try {
+      await render();
+      expect(claimButton().disabled).toBe(true);
+      expect(claimButton().textContent).toContain("Checking the faucet");
+    } finally {
+      api.faucetStatus = real;
+    }
+  });
 });

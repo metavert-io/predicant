@@ -11,6 +11,7 @@ import idlJson from "../idl/predicant.json";
 import type { Action, CreateParams } from "./actions";
 import { ATA_PROGRAM, PROGRAM_ID, TOKEN_PROGRAM } from "./constants";
 import { encodeEventSpec, eventId, EventSpec } from "./eventspec";
+import { marketPda } from "./pda";
 import { checkBuilt, UnexpectedTransaction } from "./txcheck";
 import type { MarketView } from "./types";
 
@@ -109,6 +110,8 @@ describe("market creation through a gateway", () => {
     predicantIx("create_market", Buffer.concat([discriminator("create_market"), Buffer.from(id), Buffer.from(encodeEventSpec(s)), paramBytes(p)]), {
       creator: owner,
       collateral_mint: collateral,
+      // The market's address follows from the honest rule and the creator.
+      market: marketPda(eventId(spec), owner),
     });
 
   it("an honest create passes", () => {

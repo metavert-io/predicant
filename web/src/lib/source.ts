@@ -61,7 +61,7 @@ export interface DataSource {
   slot(): Promise<number>;
   /** Live updates. Returns an unsubscribe function. */
   subscribe(onMessage: (m: StreamMessage) => void): () => void;
-  /** Unsigned transactions for an action (fee payer set, signatures empty). */
+  /** Unsigned transactions for an action (fee payer set, signatures empty; signAndSend sets the blockhash). */
   build(action: Action): Promise<BuiltTx>;
 }
 

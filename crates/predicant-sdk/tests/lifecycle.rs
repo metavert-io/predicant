@@ -671,6 +671,42 @@ fn budget_quotes_give_limits_the_program_accepts() {
     assert_eq!(h.usdc_of(&alice.pubkey()), before - USDC / 100);
 }
 
+/// Orders as the gateway builds them (the collateral account, idempotent, then
+/// place_order) use well under ix::ORDER_COMPUTE_UNITS, with the same room a
+/// browser leaves over what simulation measured (1.5× + 50,000 for a wallet's
+/// own instructions). Wallets like Phantom price their priority fee by the
+/// requested limit, so the gateway asks for this instead of 1,000,000.
+#[test]
+fn orders_fit_the_gateways_compute_limit() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let k = create(&mut h, &creator, &price_spec(NOW + 3_600, 80), &params());
+    let room = |cu: u64| cu * 3 / 2 + 50_000;
+    let mut worst = 0u64;
+    let mut measure = |h: &mut H, who: &Keypair, ixs: &[anchor_lang::solana_program::instruction::Instruction], what: &str| {
+        let cu = h.ok(ixs, who, &[]).compute_units_consumed;
+        println!("{what}: {cu} compute units");
+        worst = worst.max(cu);
+    };
+    let ata = |who: &Keypair| ix::create_ata_idempotent(&who.pubkey(), &who.pubkey(), &k.collateral_mint, &k.collateral_program);
+    // The first order opens the batch account; later ones append to it (up to 32).
+    let first = h.user(100 * USDC);
+    measure(&mut h, &first, &[ata(&first), ix::place_order(&k, &first.pubkey(), 0, side::YES, true, 5 * USDC, 4 * USDC)], "first buy (opens the batch)");
+    for i in 1..31u64 {
+        let u = h.user(100 * USDC);
+        h.ok(&[ix::place_order(&k, &u.pubkey(), 0, if i % 2 == 0 { side::YES } else { side::NO }, true, USDC, USDC)], &u, &[]);
+    }
+    let last = h.user(100 * USDC);
+    measure(&mut h, &last, &[ata(&last), ix::place_order(&k, &last.pubkey(), 0, side::NO, true, 5 * USDC, 4 * USDC)], "32nd buy");
+    // A sell with a placement fee into a fresh batch (outcome tokens from a delivered buy).
+    let keeper = h.user(0);
+    h.warp(6);
+    clear_and_claim(&mut h, &k, &keeper, 0);
+    measure(&mut h, &first, &[ata(&first), ix::place_order(&k, &first.pubkey(), 1, side::YES, false, USDC, 1)], "sell with a placement fee (opens the batch)");
+    assert!(room(worst) <= ix::ORDER_COMPUTE_UNITS as u64, "{worst} CU measured: raise ORDER_COMPUTE_UNITS to at least {}", room(worst));
+    assert!(ix::ORDER_COMPUTE_UNITS <= 400_000, "keep the limit near what orders use, not 1,000,000");
+}
+
 #[test]
 fn the_largest_orders_still_clear_within_compute() {
     // Orders at the size cap, alternating sides, limits stepping 1%: the

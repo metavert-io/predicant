@@ -1444,6 +1444,10 @@ async fn main() -> Result<()> {
                         None => default_threshold(witnesses.len()).ok_or_else(|| anyhow!("list 1 to 5 witnesses"))?,
                     };
                     check_panel(&witnesses, threshold)?;
+                    // The program refuses less than a 90 s reading window (BadRule): say so before signing.
+                    if let Some(why) = predicant_sdk::price_limits_problem(max_conf_bps, max_delay_secs) {
+                        bail!("--{}", why.replacen("max_conf_bps", "max-conf-bps", 1).replacen("max_delay_secs", "max-delay-secs", 1));
+                    }
                     Rule::PythPrice { feed_id: f.id(), expo: f.expo, mint, test, max_conf_bps, max_delay_secs, witnesses, threshold }
                 }
                 CreateKind::Web {
