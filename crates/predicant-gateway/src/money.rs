@@ -483,8 +483,7 @@ mod tests {
         // The checks now take everything from the registry read, never the market
         // or vault the indexer read since.
         let k = Pubkey::new_unique();
-        let mut c = Cache::default();
-        c.registry_gen = 5;
+        let mut c = Cache { registry_gen: 5, ..Default::default() };
         let mut fresh = m.clone();
         fresh.pending_yes = 0;
         c.markets.insert(k, fresh);
@@ -507,8 +506,7 @@ mod tests {
         let mut m = market();
         m.pending_yes = 10;
         m.vault_tracked = 105;
-        let mut c = Cache::default();
-        c.registry_gen = 1;
+        let mut c = Cache { registry_gen: 1, ..Default::default() };
         c.markets.insert(k, m.clone());
         c.supplies.insert(k, from_read(&[market_account(&m), mint(100), mint(50)], Some(105), 1).unwrap());
         let r = run_checks(&c);

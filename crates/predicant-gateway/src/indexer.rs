@@ -14,11 +14,16 @@ use anchor_lang::prelude::Pubkey;
 use mongodb::bson::{doc, to_document};
 use predicant_sdk::events::{self, Event};
 use predicant_sdk::witness::address_hex;
+use predicant_sdk::rpc::AccountData;
 use predicant_sdk::{client, pda, PROGRAM_ID};
 use serde_json::json;
 
 use crate::state::{Fill, Point, Shared};
 use crate::trades::{self, Trade};
+
+/// A market's money check as read: the market, the accounts read for it, and
+/// its vault's balance when that was read in the same call already.
+type MoneyRead<'a> = (Pubkey, &'a [Option<AccountData>], Option<u64>);
 
 /// One refresh of accounts. Broadcasts a `market` message for every market whose view changed.
 pub async fn refresh_accounts(state: &Shared) -> anyhow::Result<()> {
@@ -104,7 +109,7 @@ pub async fn refresh(state: &Shared, registry: bool, touched: Option<&str>) -> a
     }
     vaults.extend(kept_vaults);
     let per = crate::money::keys_per_market(money_with_vault);
-    let money_reads: Vec<(Pubkey, &[Option<predicant_sdk::rpc::AccountData>], Option<u64>)> = mint_markets
+    let money_reads: Vec<MoneyRead> = mint_markets
         .iter()
         .enumerate()
         .filter_map(|(i, (k, _, _))| {
