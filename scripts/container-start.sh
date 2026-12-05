@@ -137,6 +137,9 @@ if [ -n "$WK" ]; then
           && printf "WGConfig = %s/wgcf-profile.conf\n\n[Socks5]\nBindAddress = 127.0.0.1:40000\n" "$WARP" > wireproxy.conf' ); then
       forever as witness -- wireproxy -c "$WD/wireproxy.conf" 2>&1 | logpipe wireproxy &
       PREDICANT_WITNESS_FALLBACK_PROXY=socks5://127.0.0.1:40000
+      # The gateway fetches market context (team names, records) through it too, from sources
+      # that refuse this machine's address (ESPN). Exported: only the gateway keeps the environment.
+      export PREDICANT_CONTEXT_PROXY="${PREDICANT_CONTEXT_PROXY:-$PREDICANT_WITNESS_FALLBACK_PROXY}"
     else
       echo "WARP setup failed; witnesses fetch directly only" >&2
     fi

@@ -134,6 +134,18 @@
       "stake_value": false
     },
     "slot": 230,
+    "context": {
+      "kind": "web",
+      "mode": "final_result",
+      "deadline_ts": 1799043200,
+      "sources": [
+        {
+          "host": "api.example.org",
+          "name": null
+        }
+      ],
+      "sources_needed": 1
+    },
     "evidence": null
   },
   "batches": []

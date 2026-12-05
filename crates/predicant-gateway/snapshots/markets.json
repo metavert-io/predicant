@@ -134,7 +134,19 @@
         "witness_records": false,
         "stake_value": false
       },
-      "slot": 230
+      "slot": 230,
+      "context": {
+        "kind": "web",
+        "mode": "final_result",
+        "deadline_ts": 1799043200,
+        "sources": [
+          {
+            "host": "api.example.org",
+            "name": null
+          }
+        ],
+        "sources_needed": 1
+      }
     },
     {
       "address": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd",
@@ -246,7 +258,22 @@
       "volume_checked_ts": 0,
       "open_price": "0",
       "open_price_display": null,
-      "open_publish_time": 0
+      "open_publish_time": 0,
+      "context": {
+        "kind": "price",
+        "feed": "SOL/USD",
+        "symbol": "SOL",
+        "name": "Solana",
+        "quote": "USD",
+        "test": {
+          "type": "level",
+          "cmp": "gte",
+          "level": "18000000000",
+          "level_display": "180.00"
+        },
+        "open_price": null,
+        "close_ts": 1799172800
+      }
     }
   ]
 }

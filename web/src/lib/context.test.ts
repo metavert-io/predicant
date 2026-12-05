@@ -1,0 +1,144 @@
+import { describe, expect, it } from "vitest";
+import { contextLine, contextSentence, localWhen, ruleContext } from "./context";
+import { espnTemplate, noaaTemplate, treasuryTemplate, webRuleView } from "./webproof";
+import { pythRuleView } from "./price";
+import { FEEDS } from "./constants";
+import type { MarketView, SportsContext, WeatherContext } from "./types";
+
+const NY = { timeZone: "America/New_York", now: Date.UTC(2026, 11, 4) / 1000 };
+const at = (iso: string) => Date.parse(iso) / 1000;
+
+/** The context the gateway builds from ESPN's summary of NHL game 401892859 (context.rs tests). */
+const NHL: SportsContext = {
+  kind: "sports",
+  source: "espn",
+  sport: "hockey",
+  league: "NHL",
+  league_name: "National Hockey League",
+  event_id: "401892859",
+  season_type: "regular season",
+  start_ts: at("2026-12-05T18:00:00Z"),
+  neutral_site: false,
+  venue: { name: "TD Garden", city: "Boston", state: "MA" },
+  home: { name: "Boston Bruins", short_name: "Bruins", abbreviation: "BOS", record: "16-10-1" },
+  away: { name: "Detroit Red Wings", short_name: "Red Wings", abbreviation: "DET", record: "10-15-3" },
+  yes: "home",
+  fetched_ts: 0,
+  records_ts: 0,
+};
+
+const KMIA: WeatherContext = {
+  kind: "weather",
+  station: "KMIA",
+  station_name: "Miami, Miami International Airport",
+  place: "Miami International Airport",
+  city: "Miami",
+  measure: "temperature",
+  unit: "celsius",
+  cmp: "gte",
+  threshold: "30",
+  threshold_f: "86",
+  mode: "before_deadline",
+  deadline_ts: at("2026-12-06T00:00:00Z"),
+  sources: [
+    { host: "api.weather.gov", name: "National Weather Service" },
+    { host: "api.open-meteo.com", name: "Open-Meteo" },
+  ],
+  sources_needed: 2,
+};
+
+const SOL = FEEDS[0];
+const priceMarket = (test: Parameters<typeof pythRuleView>[0]["test"], extra: Partial<MarketView> = {}) => ({
+  rule_kind: "pyth_price" as const,
+  rule: pythRuleView({ feed_id: SOL.feedIdHex, expo: -8, mint: SOL.mint, test, max_conf_bps: 100, max_delay_secs: 120, witnesses: [], threshold: 3 }) as unknown as MarketView["rule"],
+  close_ts: at("2026-12-04T22:00:00Z"),
+  ...extra,
+});
+
+const webMarket = (draft: ReturnType<typeof noaaTemplate>, closeTs: number) => ({
+  rule_kind: "web_proof" as const,
+  rule: webRuleView({
+    sources: draft.sources,
+    sources_needed: draft.sourcesNeeded,
+    witnesses: ["0x01", "0x02", "0x03", "0x04"],
+    threshold: 3,
+    max_age_secs: draft.maxAgeSecs,
+    grace_secs: draft.graceSecs,
+    mode: draft.mode,
+    observe_after: draft.observeAfter,
+  }) as unknown as MarketView["rule"],
+  close_ts: closeTs,
+});
+
+describe("the line under a market's question", () => {
+  it("spells out a game: teams, records, venue, league, start and the side YES backs", () => {
+    expect(contextSentence(NHL, NY)).toBe(
+      "Boston Bruins (16-10-1) host the Detroit Red Wings (10-15-3) at TD Garden, Boston. NHL regular season, Sat Dec 5, 1:00 PM. YES if the Bruins win.",
+    );
+    // In the viewer's own time zone.
+    expect(contextSentence(NHL, { ...NY, timeZone: "America/Los_Angeles" })).toContain("Sat Dec 5, 10:00 AM.");
+  });
+
+  it("leaves out what the source didn't say", () => {
+    const bare: SportsContext = {
+      ...NHL,
+      source: "mlb",
+      sport: "baseball",
+      league: "MLB",
+      season_type: null,
+      start_ts: null,
+      venue: { name: "Angel Stadium", city: "Anaheim", state: "CA" },
+      home: { name: "Los Angeles Angels", short_name: null, abbreviation: null, record: null },
+      away: { name: "Houston Astros", short_name: null, abbreviation: null, record: "87-75" },
+      yes: "away",
+    };
+    expect(contextSentence(bare, NY)).toBe("Los Angeles Angels host the Houston Astros (87-75) at Angel Stadium, Anaheim. MLB. YES if the Houston Astros win.");
+    expect(contextSentence({ ...bare, yes: null, league: null, venue: null }, NY)).toBe("Los Angeles Angels host the Houston Astros (87-75).");
+    expect(contextSentence({ ...NHL, neutral_site: true, venue: { name: "Avicii Arena", city: "Stockholm", state: null } }, NY)).toMatch(/^Boston Bruins \(16-10-1\) and the Detroit Red Wings \(10-15-3\) meet at Avicii Arena, Stockholm\./);
+    expect(contextSentence({ ...NHL, sport: "soccer", home: { ...NHL.home, name: "Arsenal", short_name: "Arsenal" }, away: { ...NHL.away, name: "Chelsea" } }, NY)).toMatch(
+      /^Arsenal \(16-10-1\) host Chelsea .* YES if Arsenal win\.$/,
+    );
+  });
+
+  it("names the weather station and both units", () => {
+    expect(contextSentence(KMIA, NY)).toBe(
+      "Will it reach 30 °C (86 °F) at Miami International Airport by Sat Dec 5, 7:00 PM? Read from the National Weather Service station and Open-Meteo; both must agree.",
+    );
+    expect(contextSentence({ ...KMIA, place: "Logan International Airport", city: "Boston", cmp: "lte", threshold: "-5", threshold_f: "23", sources: KMIA.sources.slice(0, 1), sources_needed: 1 }, NY)).toBe(
+      "Will it drop to -5 °C (23 °F) at Logan International Airport, Boston by Sat Dec 5, 7:00 PM? Read from the National Weather Service station.",
+    );
+  });
+
+  it("builds a temperature market's line from the rule alone, with the station as its code", () => {
+    const m = webMarket(noaaTemplate({ station: "kmia", cmp: "gte", celsius: "30" }), KMIA.deadline_ts);
+    const c = ruleContext(m) as WeatherContext;
+    expect(c).toMatchObject({ kind: "weather", station: "KMIA", station_name: null, threshold: "30", threshold_f: "86", sources_needed: 1 });
+    expect(contextSentence(c, NY)).toBe("Will it reach 30 °C (86 °F) at weather station KMIA by Sat Dec 5, 7:00 PM? Read from the National Weather Service station.");
+    // A gateway's context wins over the rule's.
+    expect(contextLine({ ...m, context: KMIA }, NY)).toContain("Miami International Airport");
+  });
+
+  it("says a price market's token, test, opening price and close", () => {
+    const move = priceMarket({ type: "move", bps: 200 }, { open_price_display: "70.82", open_publish_time: 1 });
+    expect(contextLine(move, NY)).toBe("Will Solana be up at least 2% from its opening price of $70.82 on Fri Dec 4, 5:00 PM?");
+    expect(contextLine({ ...move, open_publish_time: 0, open_price_display: null }, NY)).toBe("Will Solana be up at least 2% from its opening price on Fri Dec 4, 5:00 PM?");
+    expect(contextLine(priceMarket({ type: "move", bps: -350 }), NY)).toBe("Will Solana be down at least 3.5% from its opening price on Fri Dec 4, 5:00 PM?");
+    expect(contextLine(priceMarket({ type: "level", cmp: "gte", level: "6000000000000" }), NY)).toBe("Will Solana be at or above $60,000 on Fri Dec 4, 5:00 PM?");
+    expect(contextLine(priceMarket({ type: "range", low: "7000000000", high: "7550000000" }), NY)).toBe("Will Solana be at least $70 and below $75.50 on Fri Dec 4, 5:00 PM?");
+  });
+
+  it("says only where other web markets read, and nothing for a game without its source's answer", () => {
+    const t = treasuryTemplate({ date: "2026-12-01", cmp: "gte", dollars: "38000000000000" });
+    expect(contextLine(webMarket(t, at("2026-12-02T20:00:00Z")), NY)).toBe("Decided by the final record on US Treasury Fiscal Data.");
+    const espn = webMarket(espnTemplate({ sport: "hockey", league: "nhl", event: "401892859", team: "BOS" }), NHL.start_ts!);
+    expect(ruleContext(espn)).toBeNull();
+    expect(contextLine(espn, NY)).toBeNull();
+    expect(contextLine({ ...espn, context: NHL }, NY)).toContain("host the Detroit Red Wings");
+    expect(contextLine({ rule_kind: "token_supply", rule: {}, close_ts: 0 })).toBeNull();
+  });
+
+  it("dates in the viewer's zone, with the year only when it isn't this one", () => {
+    expect(localWhen(at("2026-12-05T18:00:00Z"), NY)).toBe("Sat Dec 5, 1:00 PM");
+    expect(localWhen(at("2027-01-02T01:30:00Z"), NY)).toBe("Fri Jan 1 2027, 8:30 PM");
+  });
+});

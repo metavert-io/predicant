@@ -104,6 +104,8 @@ pub struct Cache {
     pub registry_gen: u64,
     /// Each market's YES and NO token supply as of the registry pass `gen`.
     pub supplies: HashMap<Pubkey, Supplies>,
+    /// What markets are about, fetched from their sources (context.rs).
+    pub context: crate::context::Facts,
 }
 
 /// A market's outcome-token supplies, read with its vault (money.rs).
@@ -164,6 +166,7 @@ impl Cache {
         let mut v = view::market_view_with(k, m, vault, self.open_batch(k), slot, &ctx);
         add_price_opening(&mut v, m);
         view::set_tags(&mut v, self.market_tags(k));
+        v["context"] = crate::context::build(m, &self.context);
         v
     }
 }

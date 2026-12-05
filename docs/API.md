@@ -125,6 +125,9 @@ sources (space-separated).
   "warnings_basis": { "witness_records": true, "stake_value": true },   // which optional inputs the warnings used
   // The creator's tags (MarketTags account): 1–3 lowercase words, fixed once set; [] when untagged
   "tags": ["nba", "playoffs"],
+  // What the market is about, for a line under its question (see "Market context" below); null when
+  // there's nothing reliable to say yet
+  "context": null | { "kind": "sports" | "weather" | "price" | "web", ... },
   "slot": 412345000
 }
 
@@ -161,6 +164,49 @@ sources (space-separated).
 { "side": "yes", "action": "buy", "shares": 10000000, "amount": 6100000, "fee": 61000,
   "avg_price": 0.61, "price_yes_after": 0.64, "batch_orders": 2, "suggested_limit": 6222000 }
 ```
+
+### Market context
+
+`context` in every market view (`/v1/markets`, `/v1/markets/{address}`, the stream's `market`
+messages and the MCP tools) says what the market is about, so an interface can put one plain
+sentence under the question: who plays whom, where and when; which weather station; which token.
+Every value comes from the market's own rule and fields or from the sources its rule reads. Nothing
+is AI-written and none of it decides anything: the question and the rule stay as they are.
+
+```jsonc
+// A game (ESPN's game summary, or MLB's schedule), once the gateway has fetched it; null until then
+{ "kind": "sports", "source": "espn" | "mlb", "sport": "hockey", "league": "NHL", "league_name": "National Hockey League",
+  "event_id": "401892859", "season_type": "regular season" | "preseason" | "postseason" | null,
+  "start_ts": 1796493600, "neutral_site": false,
+  "venue": null | { "name": "TD Garden", "city": "Boston", "state": "MA" },
+  "home": { "name": "Boston Bruins", "short_name": "Bruins", "abbreviation": "BOS", "record": "16-10-1" },
+  "away": { "name": "Detroit Red Wings", "short_name": "Red Wings", "abbreviation": "DET", "record": "10-15-3" },
+  "yes": "home" | "away" | null,          // the team YES backs, from the rule's winner check
+  "fetched_ts": 1796440000, "records_ts": 1796440000 }
+// A temperature at a National Weather Service station before a deadline
+{ "kind": "weather", "station": "KMIA", "station_name": null | "Miami, Miami International Airport",
+  "place": null | "Miami International Airport", "city": null | "Miami",
+  "measure": "temperature", "unit": "celsius", "cmp": "gte", "threshold": "30", "threshold_f": "86",
+  "mode": "before_deadline", "deadline_ts": 1796446800, "sources_needed": 2,
+  "sources": [{ "host": "api.weather.gov", "name": "National Weather Service" }, { "host": "api.open-meteo.com", "name": "Open-Meteo" }] }
+// A price market (from the rule and the market's fields; no fetch)
+{ "kind": "price", "feed": "SOL/USD", "symbol": "SOL", "name": "Solana", "quote": "USD",
+  "test": { "type": "move", "bps": 200 },  // as rule.test
+  "open_price": null | "70.82", "close_ts": 1796504400 }
+// Any other web-proof market: where it reads
+{ "kind": "web", "mode": "final_result", "deadline_ts": 1796500000, "sources_needed": 1,
+  "sources": [{ "host": "api.fiscaldata.treasury.gov", "name": "US Treasury Fiscal Data" }] }
+```
+
+The gateway fetches in the background, never while answering a request, and keeps what it fetched
+in MongoDB (`market_context`): at most one outside request every 3 s, 10 s timeouts, 4 MB answers.
+A station's name is fetched once. A game is fetched once, then every 6 hours until it starts (start
+times and match-ups move); its teams' records are replaced at most once a day, and nothing is
+fetched after the game starts. A failed fetch waits an hour (a day for "not found"). Hosts that
+refuse the gateway's address are reached through `PREDICANT_CONTEXT_PROXY` (a `socks5://` URL; in
+the container, the witnesses' WARP tunnel). `PREDICANT_CONTEXT_FETCH=off` turns fetching off. Names
+from sources (teams, venues, stations) are third-party text: the MCP tools list them under
+`untrusted`.
 
 ## Reads
 

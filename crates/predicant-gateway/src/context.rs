@@ -1,0 +1,1044 @@
+//! What a market is about, in facts a person reads at a glance: the teams,
+//! their records, the venue and start time of a game; the weather station's
+//! name and place; the token and test of a price market. Every value comes
+//! from the market's own rule and fields, or from the sources its rule reads
+//! (ESPN's game summary, MLB's schedule, the National Weather Service's
+//! station record). Nothing is written by a model and nothing decides
+//! anything: the program never reads it.
+//!
+//! The web app turns `context` into one plain sentence under the question.
+//!
+//! Outside fetches run in the background, never on a request: at most one
+//! request every few seconds, with timeouts and a size cap, and each answer is
+//! kept in MongoDB (`market_context`). A station's name is fetched once. A
+//! game is fetched once, then again every few hours until it starts (start
+//! times and match-ups can move), and its teams' records are taken at most
+//! once a day. No Solana RPC calls.
+
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use anchor_lang::prelude::Pubkey;
+use predicant_sdk::{feeds, render, status, view, JsonSelect, JsonTest, Market, Rule, SourceSpec, WebCheck, WebMode};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::state::Shared;
+
+/// Between two outside requests.
+const SPACING: Duration = Duration::from_secs(3);
+/// Outside requests per pass at most.
+const MAX_PER_PASS: usize = 15;
+/// Between passes.
+const PASS_EVERY: Duration = Duration::from_secs(60);
+/// A game not started yet is fetched again after this long (start time, teams).
+pub const REFRESH_BEFORE_START: i64 = 6 * 3600;
+/// Teams' records are replaced at most this often.
+pub const RECORDS_EVERY: i64 = 86_400;
+/// After a failed fetch, wait this long before trying again (a day for "not found").
+const RETRY_AFTER: i64 = 3600;
+const RETRY_AFTER_MISSING: i64 = 86_400;
+/// A host that refused a direct request is reached through the proxy this long.
+const BLOCKED_FOR: Duration = Duration::from_secs(6 * 3600);
+const TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_BYTES: usize = 4 * 1024 * 1024;
+/// Longest third-party name kept (characters).
+const MAX_NAME: usize = 80;
+const COLLECTION: &str = "market_context";
+const USER_AGENT: &str = concat!("predicant-gateway/", env!("CARGO_PKG_VERSION"), " (+https://github.com/metavert-io/predicant)");
+
+// ---------------------------------------------------------------- facts from sources
+
+/// One team in a game, as the source names it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Team {
+    /// "Boston Bruins".
+    pub name: String,
+    /// "Bruins" (ESPN only).
+    pub short_name: Option<String>,
+    /// "BOS" (ESPN only).
+    pub abbreviation: Option<String>,
+    /// Season record as the source prints it: "16-10-1".
+    pub record: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Venue {
+    pub name: String,
+    pub city: Option<String>,
+    pub state: Option<String>,
+}
+
+/// A game as its source describes it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Game {
+    /// "espn" or "mlb".
+    pub source: String,
+    pub sport: Option<String>,
+    /// "NHL".
+    pub league: Option<String>,
+    /// "National Hockey League".
+    pub league_name: Option<String>,
+    pub event_id: String,
+    /// "regular season", "preseason" or "postseason".
+    pub season_type: Option<String>,
+    /// Scheduled start, unix seconds.
+    pub start_ts: Option<i64>,
+    /// The source's state when fetched: "pre", "in" or "post".
+    pub state: Option<String>,
+    pub neutral_site: bool,
+    pub venue: Option<Venue>,
+    pub home: Team,
+    pub away: Team,
+    /// When it was fetched, and when the records were last taken.
+    pub fetched_ts: i64,
+    pub records_ts: i64,
+}
+
+/// A weather station's own record.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Station {
+    pub id: String,
+    /// As NWS names it: "Miami, Miami International Airport".
+    pub name: String,
+    pub fetched_ts: i64,
+}
+
+/// Everything fetched so far, by key (see `Need::key`).
+#[derive(Default)]
+pub struct Facts {
+    pub games: HashMap<String, Game>,
+    pub stations: HashMap<String, Station>,
+}
+
+/// Printable third-party text: no control characters, trimmed, bounded.
+fn clean(s: &str) -> Option<String> {
+    let t: String = s.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(MAX_NAME).collect();
+    (!t.is_empty()).then_some(t)
+}
+
+fn text(v: &Value, pointer: &str) -> Option<String> {
+    v.pointer(pointer).and_then(Value::as_str).and_then(clean)
+}
+
+/// "2026-12-05T18:00Z" or "2025-09-28T19:07:00Z" as unix seconds.
+fn iso_ts(s: &str) -> Option<i64> {
+    use chrono::NaiveDateTime;
+    ["%Y-%m-%dT%H:%MZ", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S%.fZ"]
+        .iter()
+        .find_map(|f| NaiveDateTime::parse_from_str(s, f).ok())
+        .map(|t| t.and_utc().timestamp())
+}
+
+fn espn_season_type(n: i64) -> Option<&'static str> {
+    match n {
+        1 => Some("preseason"),
+        2 => Some("regular season"),
+        3 => Some("postseason"),
+        _ => None,
+    }
+}
+
+/// ESPN's game summary (header.competitions[0] and gameInfo.venue).
+pub fn parse_espn(v: &Value, sport: &str, league: &str, event: &str, now: i64) -> Option<Game> {
+    let comp = v.pointer("/header/competitions/0")?;
+    if comp.get("id").and_then(Value::as_str).is_some_and(|id| id != event) {
+        return None;
+    }
+    let competitors = comp.get("competitors")?.as_array()?;
+    let side = |which: &str| -> Option<Team> {
+        let c = competitors.iter().find(|c| c.get("homeAway").and_then(Value::as_str) == Some(which))?;
+        let record = c
+            .get("record")
+            .and_then(Value::as_array)
+            .and_then(|rs| rs.iter().find(|r| r.get("type").and_then(Value::as_str) == Some("total")))
+            .and_then(|r| text(r, "/summary"));
+        Some(Team { name: text(c, "/team/displayName")?, short_name: text(c, "/team/name"), abbreviation: text(c, "/team/abbreviation"), record })
+    };
+    let venue = text(v, "/gameInfo/venue/fullName").map(|name| Venue { name, city: text(v, "/gameInfo/venue/address/city"), state: text(v, "/gameInfo/venue/address/state") });
+    Some(Game {
+        source: "espn".into(),
+        sport: clean(sport),
+        league: text(v, "/header/league/abbreviation").or_else(|| clean(&league.to_uppercase())),
+        league_name: text(v, "/header/league/name"),
+        event_id: event.to_string(),
+        season_type: v.pointer("/header/season/type").and_then(Value::as_i64).and_then(espn_season_type).map(String::from),
+        start_ts: comp.get("date").and_then(Value::as_str).and_then(iso_ts),
+        state: text(comp, "/status/type/state"),
+        neutral_site: comp.get("neutralSite").and_then(Value::as_bool).unwrap_or(false),
+        venue,
+        home: side("home")?,
+        away: side("away")?,
+        fetched_ts: now,
+        records_ts: now,
+    })
+}
+
+fn mlb_season_type(code: &str) -> Option<&'static str> {
+    match code {
+        "R" => Some("regular season"),
+        "S" | "E" => Some("preseason"),
+        "F" | "D" | "L" | "W" => Some("postseason"),
+        _ => None,
+    }
+}
+
+/// MLB's schedule for one game (with `hydrate=venue(location)`).
+pub fn parse_mlb(v: &Value, pk: &str, now: i64) -> Option<Game> {
+    let g = v.pointer("/dates/0/games")?.as_array()?.iter().find(|g| g.get("gamePk").map(|p| p.to_string()) == Some(pk.to_string()))?;
+    let team = |side: &str| -> Option<Team> {
+        let t = g.pointer(&format!("/teams/{side}"))?;
+        let rec = t.get("leagueRecord");
+        let record = rec.and_then(|r| Some(format!("{}-{}", r.get("wins")?.as_u64()?, r.get("losses")?.as_u64()?)));
+        Some(Team { name: text(t, "/team/name")?, short_name: None, abbreviation: None, record })
+    };
+    let venue = text(g, "/venue/name").map(|name| Venue { name, city: text(g, "/venue/location/city"), state: text(g, "/venue/location/stateAbbrev") });
+    let state = match g.pointer("/status/abstractGameState").and_then(Value::as_str) {
+        Some("Preview") => Some("pre".to_string()),
+        Some("Live") => Some("in".to_string()),
+        Some("Final") => Some("post".to_string()),
+        _ => None,
+    };
+    Some(Game {
+        source: "mlb".into(),
+        sport: Some("baseball".into()),
+        league: Some("MLB".into()),
+        league_name: Some("Major League Baseball".into()),
+        event_id: pk.to_string(),
+        season_type: g.get("gameType").and_then(Value::as_str).and_then(mlb_season_type).map(String::from),
+        start_ts: g.get("gameDate").and_then(Value::as_str).and_then(iso_ts),
+        state,
+        neutral_site: false,
+        venue,
+        home: team("home")?,
+        away: team("away")?,
+        fetched_ts: now,
+        records_ts: now,
+    })
+}
+
+/// NWS's station record (`properties.name`).
+pub fn parse_station(v: &Value, id: &str, now: i64) -> Option<Station> {
+    let p = v.get("properties")?;
+    if p.get("stationIdentifier").and_then(Value::as_str).is_some_and(|s| !s.eq_ignore_ascii_case(id)) {
+        return None;
+    }
+    Some(Station { id: id.to_string(), name: text(p, "/name")?, fetched_ts: now })
+}
+
+/// A newly fetched game, keeping the last records while they are less than a day old.
+pub fn merge_game(old: Option<&Game>, mut new: Game, now: i64) -> Game {
+    if let Some(o) = old {
+        let same_teams = o.home.name == new.home.name && o.away.name == new.away.name;
+        if same_teams && now - o.records_ts < RECORDS_EVERY {
+            new.home.record = o.home.record.clone();
+            new.away.record = o.away.record.clone();
+            new.records_ts = o.records_ts;
+        }
+    }
+    new
+}
+
+/// Whether a kept game should be fetched again: only before it starts.
+pub fn game_due(g: &Game, now: i64) -> bool {
+    g.start_ts.is_some_and(|s| now < s) && now - g.fetched_ts >= REFRESH_BEFORE_START
+}
+
+// ---------------------------------------------------------------- what a market needs
+
+/// An outside record a market's context needs. Every URL is built here from
+/// checked parts of the rule's URL, never taken from the rule as it is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Need {
+    Espn { sport: String, league: String, event: String },
+    Mlb { pk: String },
+    Station { id: String },
+}
+
+impl Need {
+    pub fn key(&self) -> String {
+        match self {
+            Need::Espn { sport, league, event } => format!("espn:{sport}/{league}/{event}"),
+            Need::Mlb { pk } => format!("mlb:{pk}"),
+            Need::Station { id } => format!("nws:{id}"),
+        }
+    }
+
+    pub fn url(&self) -> String {
+        match self {
+            Need::Espn { sport, league, event } => format!("https://site.api.espn.com/apis/site/v2/sports/{sport}/{league}/summary?event={event}"),
+            Need::Mlb { pk } => format!("https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk={pk}&hydrate=venue(location)"),
+            Need::Station { id } => format!("https://api.weather.gov/stations/{id}"),
+        }
+    }
+}
+
+fn slug_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+}
+
+fn digits_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The outside record one listed source points at, if it is one this module knows.
+pub fn need_of(url: &str) -> Option<Need> {
+    let u = reqwest::Url::parse(url).ok()?;
+    if u.scheme() != "https" {
+        return None;
+    }
+    let host = u.host_str()?;
+    let path: Vec<&str> = u.path().split('/').collect();
+    let param = |k: &str| u.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
+    match host {
+        "site.api.espn.com" => match path.as_slice() {
+            ["", "apis", "site", "v2", "sports", sport, league, "summary"] if slug_ok(sport) && slug_ok(league) => {
+                let event = param("event").filter(|e| digits_ok(e))?;
+                Some(Need::Espn { sport: sport.to_string(), league: league.to_string(), event })
+            }
+            _ => None,
+        },
+        "statsapi.mlb.com" if u.path() == "/api/v1/schedule" => param("gamePk").filter(|p| digits_ok(p)).map(|pk| Need::Mlb { pk }),
+        "api.weather.gov" => match path.as_slice() {
+            ["", "stations", id, "observations", "latest"] if (3..=6).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+                Some(Need::Station { id: id.to_ascii_uppercase() })
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn web_sources(m: &Market) -> Option<(&[SourceSpec], u8, WebMode)> {
+    match &m.rule {
+        Rule::WebProof { sources, sources_needed, mode, .. } => Some((sources.as_slice(), *sources_needed, *mode)),
+        _ => None,
+    }
+}
+
+/// The outside records a market's context needs.
+pub fn needs(m: &Market) -> Vec<Need> {
+    let Some((sources, _, _)) = web_sources(m) else { return vec![] };
+    let mut out = vec![];
+    for s in sources {
+        if let Some(n) = need_of(&s.url) {
+            if !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- building the context
+
+/// Names for the hosts markets commonly read; others go by their host name.
+pub fn host_name(host: &str) -> Option<&'static str> {
+    match host {
+        "api.weather.gov" => Some("National Weather Service"),
+        "api.open-meteo.com" => Some("Open-Meteo"),
+        "site.api.espn.com" => Some("ESPN"),
+        "statsapi.mlb.com" => Some("MLB Stats API"),
+        "api.fiscaldata.treasury.gov" => Some("US Treasury Fiscal Data"),
+        _ => None,
+    }
+}
+
+/// A token's everyday name from its symbol (the feeds markets settle on).
+pub fn token_name(symbol: &str) -> Option<&'static str> {
+    match symbol {
+        "SOL" => Some("Solana"),
+        "BTC" => Some("Bitcoin"),
+        "ETH" => Some("Ethereum"),
+        _ => None,
+    }
+}
+
+fn host_of(url: &str) -> String {
+    reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default()
+}
+
+fn sources_json(sources: &[SourceSpec]) -> Value {
+    json!(sources
+        .iter()
+        .map(|s| {
+            let host = host_of(&s.url);
+            json!({"host": host, "name": host_name(&host)})
+        })
+        .collect::<Vec<_>>())
+}
+
+/// A decimal from fixed point, without trailing zeros: (300, 1) → "30", (-45, 1) → "-4.5".
+fn decimal(v: i64, decimals: u8) -> String {
+    let mut s = render::fmt_scaled(v as i128, -(decimals.min(18) as i32));
+    if s.contains('.') {
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+    }
+    s
+}
+
+/// °C in fixed point as °F, to a tenth, without trailing zeros: (300, 1) → "86".
+fn fahrenheit(v: i64, decimals: u8) -> String {
+    let c = v as f64 / 10f64.powi(decimals.min(18) as i32);
+    let tenths = ((c * 1.8 + 32.0) * 10.0).round() as i64;
+    decimal(tenths, 1)
+}
+
+fn cmp_name(c: predicant_sdk::Cmp) -> &'static str {
+    use predicant_sdk::Cmp::*;
+    match c {
+        Gte => "gte",
+        Gt => "gt",
+        Lte => "lte",
+        Lt => "lt",
+        Eq => "eq",
+        Ne => "ne",
+    }
+}
+
+fn price_context(m: &Market) -> Value {
+    let Rule::PythPrice { feed_id, expo, test, .. } = &m.rule else { return Value::Null };
+    let feed = feeds::by_id(feed_id).map(|f| f.symbol);
+    let (symbol, quote) = match feed.and_then(|f| f.split_once('/')) {
+        Some((b, q)) => (Some(b), Some(q)),
+        None => (None, None),
+    };
+    json!({
+        "kind": "price",
+        "feed": feed,
+        "symbol": symbol,
+        "name": symbol.and_then(token_name),
+        "quote": quote,
+        "test": view::price_test_json(test, *expo),
+        "open_price": (m.open_publish_time > 0).then(|| render::fmt_scaled(m.open_price as i128, *expo)),
+        "close_ts": m.close_ts,
+    })
+}
+
+/// Which side YES backs, from a winner check on a game source: "home", "away" or None.
+fn yes_side(check: &WebCheck, game: &Game) -> Option<&'static str> {
+    let WebCheck::Json { select: JsonSelect::Find { key, key_value, field, .. }, test: JsonTest::Equals { value }, .. } = check else { return None };
+    if value.trim() != "true" {
+        return None;
+    }
+    // ESPN's checks pick a team by a JSON string; MLB's pick the game by its number.
+    let lit = || serde_json::from_str::<String>(key_value).ok();
+    match (game.source.as_str(), key.as_str(), field.as_str()) {
+        ("espn", "/team/abbreviation", "/winner") => {
+            let lit = lit()?;
+            let is = |t: &Team| t.abbreviation.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(&lit));
+            match (is(&game.home), is(&game.away)) {
+                (true, false) => Some("home"),
+                (false, true) => Some("away"),
+                _ => None,
+            }
+        }
+        ("espn", "/homeAway", "/winner") => match lit()?.as_str() {
+            "home" => Some("home"),
+            "away" => Some("away"),
+            _ => None,
+        },
+        ("mlb", "/gamePk", "/teams/home/isWinner") => Some("home"),
+        ("mlb", "/gamePk", "/teams/away/isWinner") => Some("away"),
+        _ => None,
+    }
+}
+
+fn team_json(t: &Team) -> Value {
+    json!({"name": t.name, "short_name": t.short_name, "abbreviation": t.abbreviation, "record": t.record})
+}
+
+fn sports_context(g: &Game, check: &WebCheck) -> Value {
+    json!({
+        "kind": "sports",
+        "source": g.source,
+        "sport": g.sport,
+        "league": g.league,
+        "league_name": g.league_name,
+        "event_id": g.event_id,
+        "season_type": g.season_type,
+        "start_ts": g.start_ts,
+        "neutral_site": g.neutral_site,
+        "venue": g.venue.as_ref().map(|v| json!({"name": v.name, "city": v.city, "state": v.state})),
+        "home": team_json(&g.home),
+        "away": team_json(&g.away),
+        "yes": yes_side(check, g),
+        "fetched_ts": g.fetched_ts,
+        "records_ts": g.records_ts,
+    })
+}
+
+/// A station's name split as NWS writes it, "City, Place": (place, city).
+fn station_place(name: &str) -> (String, Option<String>) {
+    match name.split_once(", ") {
+        Some((city, place)) if !place.is_empty() => (place.to_string(), Some(city.to_string())),
+        _ => (name.to_string(), None),
+    }
+}
+
+/// A before-deadline temperature market on an NWS station (the create page's template, with any second source).
+fn weather_context(m: &Market, facts: &Facts) -> Option<Value> {
+    let (sources, needed, mode) = web_sources(m)?;
+    if mode != WebMode::BeforeDeadline {
+        return None;
+    }
+    let (id, cmp, value, decimals) = sources.iter().find_map(|s| {
+        let Some(Need::Station { id }) = need_of(&s.url) else { return None };
+        match &s.check {
+            WebCheck::Json { select: JsonSelect::Pointer { pointer }, test: JsonTest::Number { cmp, value, decimals, .. }, .. } if pointer == "/properties/temperature/value" => {
+                Some((id, *cmp, *value, *decimals))
+            }
+            _ => None,
+        }
+    })?;
+    let station = facts.stations.get(&Need::Station { id: id.clone() }.key());
+    let (place, city) = match station {
+        Some(s) => {
+            let (p, c) = station_place(&s.name);
+            (Some(p), c)
+        }
+        None => (None, None),
+    };
+    Some(json!({
+        "kind": "weather",
+        "station": id,
+        "station_name": station.map(|s| s.name.clone()),
+        "place": place,
+        "city": city,
+        "measure": "temperature",
+        "unit": "celsius",
+        "cmp": cmp_name(cmp),
+        "threshold": decimal(value, decimals),
+        "threshold_f": fahrenheit(value, decimals),
+        "mode": view::mode_name(mode),
+        "deadline_ts": m.close_ts,
+        "sources": sources_json(sources),
+        "sources_needed": needed,
+    }))
+}
+
+/// A market's context from its rule and what has been fetched: null when there's nothing reliable to say.
+pub fn build(m: &Market, facts: &Facts) -> Value {
+    match &m.rule {
+        Rule::PythPrice { .. } => price_context(m),
+        Rule::WebProof { .. } => {
+            let (sources, needed, mode) = web_sources(m).expect("web rule");
+            // A game: from the first game source that has been fetched.
+            let mut game_source = false;
+            for s in sources {
+                if let Some(n @ (Need::Espn { .. } | Need::Mlb { .. })) = need_of(&s.url) {
+                    game_source = true;
+                    if let Some(g) = facts.games.get(&n.key()) {
+                        return sports_context(g, &s.check);
+                    }
+                }
+            }
+            if game_source {
+                // Not fetched yet (or the source didn't answer): nothing rather than something vaguer.
+                return Value::Null;
+            }
+            if let Some(w) = weather_context(m, facts) {
+                return w;
+            }
+            json!({
+                "kind": "web",
+                "mode": view::mode_name(mode),
+                "deadline_ts": m.close_ts,
+                "sources": sources_json(sources),
+                "sources_needed": needed,
+            })
+        }
+        _ => Value::Null,
+    }
+}
+
+// ---------------------------------------------------------------- fetching
+
+/// Outside HTTP: direct, or through the fallback proxy (PREDICANT_CONTEXT_PROXY,
+/// a socks5:// URL such as the witnesses' WARP tunnel) for hosts that refuse
+/// this server's address.
+struct Fetcher {
+    direct: reqwest::Client,
+    proxied: Option<reqwest::Client>,
+    blocked: HashMap<String, Instant>,
+}
+
+/// Why a fetch failed: a missing record is retried much later.
+enum FetchError {
+    Missing,
+    Failed(String),
+}
+
+fn client(proxy: Option<&str>) -> anyhow::Result<reqwest::Client> {
+    let mut b = reqwest::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(USER_AGENT)
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(TIMEOUT);
+    b = match proxy {
+        Some(p) => b.proxy(reqwest::Proxy::all(p)?),
+        None => b.no_proxy(),
+    };
+    Ok(b.build()?)
+}
+
+fn looks_blocked(status: u16) -> bool {
+    matches!(status, 401 | 403 | 429 | 451 | 503)
+}
+
+impl Fetcher {
+    fn from_env() -> anyhow::Result<Fetcher> {
+        let proxy = std::env::var("PREDICANT_CONTEXT_PROXY").ok().filter(|p| p.starts_with("socks5://"));
+        Ok(Fetcher { direct: client(None)?, proxied: proxy.as_deref().map(|p| client(Some(p))).transpose()?, blocked: HashMap::new() })
+    }
+
+    async fn once(c: &reqwest::Client, url: &str) -> Result<(u16, Vec<u8>), String> {
+        let mut resp = c.get(url).header("accept", "application/json").send().await.map_err(|e| format!("request: {e}"))?;
+        let status = resp.status().as_u16();
+        if resp.content_length().is_some_and(|n| n as usize > MAX_BYTES) {
+            return Err("answer too large".into());
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|e| format!("body: {e}"))? {
+            body.extend_from_slice(&chunk);
+            if body.len() > MAX_BYTES {
+                return Err("answer too large".into());
+            }
+        }
+        Ok((status, body))
+    }
+
+    async fn get_json(&mut self, url: &str) -> Result<Value, FetchError> {
+        let host = host_of(url);
+        let blocked = self.blocked.get(&host).is_some_and(|t| t.elapsed() < BLOCKED_FOR);
+        let mut answer = match (&self.proxied, blocked) {
+            (Some(p), true) => Self::once(p, url).await,
+            _ => Self::once(&self.direct, url).await,
+        };
+        let refused = match &answer {
+            Ok((s, _)) => looks_blocked(*s),
+            Err(_) => true,
+        };
+        if refused && !blocked {
+            if let Some(p) = &self.proxied {
+                let again = Self::once(p, url).await;
+                if again.as_ref().is_ok_and(|(s, _)| !looks_blocked(*s)) {
+                    self.blocked.insert(host, Instant::now());
+                    answer = again;
+                }
+            }
+        }
+        let (status, body) = answer.map_err(FetchError::Failed)?;
+        if status == 404 {
+            return Err(FetchError::Missing);
+        }
+        if !(200..300).contains(&status) {
+            return Err(FetchError::Failed(format!("HTTP {status}")));
+        }
+        serde_json::from_slice(&body).map_err(|e| FetchError::Failed(format!("not JSON: {e}")))
+    }
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// What to fetch now, unsettled markets first, without repeats.
+pub fn due(markets: &HashMap<Pubkey, Market>, facts: &Facts, retry_at: &HashMap<String, i64>, now: i64) -> Vec<Need> {
+    let mut rows: Vec<&Market> = markets.values().filter(|m| matches!(m.rule, Rule::WebProof { .. })).collect();
+    rows.sort_by_key(|m| (m.status == status::SETTLED, std::cmp::Reverse(m.created_slot)));
+    let mut seen = HashSet::new();
+    let mut out = vec![];
+    for m in rows {
+        for n in needs(m) {
+            let k = n.key();
+            if !seen.insert(k.clone()) || retry_at.get(&k).is_some_and(|t| now < *t) {
+                continue;
+            }
+            let wanted = match &n {
+                Need::Station { .. } => !facts.stations.contains_key(&k),
+                Need::Espn { .. } | Need::Mlb { .. } => facts.games.get(&k).is_none_or(|g| game_due(g, now)),
+            };
+            if wanted {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    #[serde(rename = "_id")]
+    id: String,
+    game: Option<Game>,
+    station: Option<Station>,
+}
+
+async fn load(st: &Shared) -> anyhow::Result<usize> {
+    use futures::TryStreamExt;
+    let Some(db) = &st.db else { return Ok(0) };
+    let rows: Vec<Stored> = db.collection::<Stored>(COLLECTION).find(mongodb::bson::doc! {}).await?.try_collect().await?;
+    let mut c = st.cache.write().await;
+    let n = rows.len();
+    for r in rows {
+        if let Some(g) = r.game {
+            c.context.games.insert(r.id.clone(), g);
+        }
+        if let Some(s) = r.station {
+            c.context.stations.insert(r.id, s);
+        }
+    }
+    Ok(n)
+}
+
+async fn store(st: &Shared, row: Stored) {
+    let Some(db) = &st.db else { return };
+    let id = row.id.clone();
+    if let Err(e) = db.collection::<Stored>(COLLECTION).replace_one(mongodb::bson::doc! {"_id": &id}, &row).upsert(true).await {
+        tracing::warn!("context: couldn't keep {id}: {e}");
+    }
+}
+
+/// Fetch, parse and keep one record. Err: when to try again.
+async fn fetch_one(st: &Shared, f: &mut Fetcher, n: &Need, now: i64) -> Result<(), i64> {
+    let k = n.key();
+    let v = match f.get_json(&n.url()).await {
+        Ok(v) => v,
+        Err(FetchError::Missing) => return Err(now + RETRY_AFTER_MISSING),
+        Err(FetchError::Failed(e)) => {
+            tracing::warn!("context: {k}: {e}");
+            return Err(now + RETRY_AFTER);
+        }
+    };
+    let row = match n {
+        Need::Station { id } => {
+            let s = parse_station(&v, id, now).ok_or(now + RETRY_AFTER_MISSING)?;
+            st.cache.write().await.context.stations.insert(k.clone(), s.clone());
+            Stored { id: k, game: None, station: Some(s) }
+        }
+        Need::Espn { sport, league, event } => {
+            let g = parse_espn(&v, sport, league, event, now).ok_or(now + RETRY_AFTER_MISSING)?;
+            keep_game(st, &k, g, now).await
+        }
+        Need::Mlb { pk } => {
+            let g = parse_mlb(&v, pk, now).ok_or(now + RETRY_AFTER_MISSING)?;
+            keep_game(st, &k, g, now).await
+        }
+    };
+    store(st, row).await;
+    Ok(())
+}
+
+async fn keep_game(st: &Shared, k: &str, g: Game, now: i64) -> Stored {
+    let mut c = st.cache.write().await;
+    let g = merge_game(c.context.games.get(k), g, now);
+    c.context.games.insert(k.to_string(), g.clone());
+    Stored { id: k.to_string(), game: Some(g), station: None }
+}
+
+/// The background task: load what was kept, then fetch what's missing or due, a few at a time.
+/// PREDICANT_CONTEXT_FETCH=off serves only what is kept (and the rule-only contexts).
+pub async fn run(st: Shared) {
+    match load(&st).await {
+        Ok(n) if n > 0 => tracing::info!("context: {n} records from MongoDB"),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("context: couldn't read kept records: {e:#}"),
+    }
+    if std::env::var("PREDICANT_CONTEXT_FETCH").is_ok_and(|v| v == "off" || v == "0") {
+        return;
+    }
+    let mut fetcher = match Fetcher::from_env() {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::warn!("context: no HTTP client ({e:#}); not fetching");
+            return;
+        }
+    };
+    let mut retry_at: HashMap<String, i64> = HashMap::new();
+    loop {
+        let now = now_secs();
+        let todo = {
+            let c = st.cache.read().await;
+            due(&c.markets, &c.context, &retry_at, now)
+        };
+        for (i, n) in todo.into_iter().take(MAX_PER_PASS).enumerate() {
+            if i > 0 {
+                tokio::time::sleep(SPACING).await;
+            }
+            match fetch_one(&st, &mut fetcher, &n, now_secs()).await {
+                Ok(()) => {
+                    retry_at.remove(&n.key());
+                }
+                Err(at) => {
+                    retry_at.insert(n.key(), at);
+                }
+            }
+        }
+        tokio::time::sleep(PASS_EVERY).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use predicant_sdk::{Cmp, JsonGuard, PriceTest};
+
+    const NHL: &str = include_str!("../fixtures/context/espn-nhl-401892859.json");
+    const NBA: &str = include_str!("../fixtures/context/espn-nba-401909452.json");
+    const NFL: &str = include_str!("../fixtures/context/espn-nfl-401873096.json");
+    const MLB: &str = include_str!("../fixtures/context/mlb-schedule-776135.json");
+    const KMIA: &str = include_str!("../fixtures/context/nws-station-KMIA.json");
+    const NOW: i64 = 1_796_440_000;
+
+    fn blank_market() -> Market {
+        use anchor_lang::{AnchorDeserialize, Space};
+        let zeros = vec![0u8; Market::INIT_SPACE + 64];
+        Market::deserialize(&mut &zeros[..]).unwrap()
+    }
+
+    fn web_market(sources: Vec<SourceSpec>, needed: u8, mode: WebMode, close_ts: i64) -> Market {
+        let mut m = blank_market();
+        m.rule = Rule::WebProof { sources, sources_needed: needed, witnesses: vec![[1; 20]; 4], threshold: 3, max_age_secs: 300, grace_secs: 172_800, mode, observe_after: close_ts };
+        m.close_ts = close_ts;
+        m
+    }
+
+    /// The create page's ESPN template: YES if `team` is the winner once the game is completed.
+    fn espn_source(path: &str, event: &str, team: &str) -> SourceSpec {
+        let comps = "/header/competitions/0";
+        SourceSpec {
+            url: format!("https://site.api.espn.com/apis/site/v2/sports/{path}/summary?event={event}"),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: format!("{comps}/status/type/completed") }, value: "true".into() }),
+                select: JsonSelect::Find { array: format!("{comps}/competitors"), key: "/team/abbreviation".into(), key_value: format!("\"{team}\""), field: "/winner".into() },
+                test: JsonTest::Equals { value: "true".into() },
+            },
+        }
+    }
+
+    fn temperature_source(url: &str, pointer: &str) -> SourceSpec {
+        SourceSpec {
+            url: url.into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: pointer.into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 300, decimals: 1, allow_string: false } },
+        }
+    }
+
+    fn facts_with(n: &Need, body: &str) -> Facts {
+        let v: Value = serde_json::from_str(body).unwrap();
+        let mut f = Facts::default();
+        match n {
+            Need::Espn { sport, league, event } => {
+                f.games.insert(n.key(), parse_espn(&v, sport, league, event, NOW).unwrap());
+            }
+            Need::Mlb { pk } => {
+                f.games.insert(n.key(), parse_mlb(&v, pk, NOW).unwrap());
+            }
+            Need::Station { id } => {
+                f.stations.insert(n.key(), parse_station(&v, id, NOW).unwrap());
+            }
+        }
+        f
+    }
+
+    #[test]
+    fn an_nhl_game_from_espns_summary() {
+        let m = web_market(vec![espn_source("hockey/nhl", "401892859", "BOS")], 1, WebMode::FinalResult, 1_796_493_600);
+        let n = needs(&m);
+        assert_eq!(n, vec![Need::Espn { sport: "hockey".into(), league: "nhl".into(), event: "401892859".into() }]);
+        let c = build(&m, &facts_with(&n[0], NHL));
+        assert_eq!(
+            c,
+            json!({
+                "kind": "sports", "source": "espn", "sport": "hockey", "league": "NHL", "league_name": "National Hockey League",
+                "event_id": "401892859", "season_type": "regular season", "start_ts": 1_796_493_600, "neutral_site": false,
+                "venue": {"name": "TD Garden", "city": "Boston", "state": "MA"},
+                "home": {"name": "Boston Bruins", "short_name": "Bruins", "abbreviation": "BOS", "record": "16-10-1"},
+                "away": {"name": "Detroit Red Wings", "short_name": "Red Wings", "abbreviation": "DET", "record": "10-15-3"},
+                "yes": "home", "fetched_ts": NOW, "records_ts": NOW,
+            })
+        );
+        // Not fetched yet: nothing, rather than a vaguer web context.
+        assert_eq!(build(&m, &Facts::default()), Value::Null);
+    }
+
+    #[test]
+    fn yes_backs_the_away_team_and_a_finished_game_keeps_its_facts() {
+        let m = web_market(vec![espn_source("basketball/nba", "401909452", "BOS")], 1, WebMode::FinalResult, 1_796_517_000);
+        let c = build(&m, &facts_with(&needs(&m)[0], NBA));
+        assert_eq!(c["home"]["name"], "Detroit Pistons");
+        assert_eq!(c["away"]["record"], "14-8");
+        assert_eq!(c["yes"], "away");
+        assert_eq!(c["venue"], json!({"name": "Little Caesars Arena", "city": "Detroit", "state": "MI"}));
+
+        let m = web_market(vec![espn_source("football/nfl", "401873096", "LAR")], 1, WebMode::FinalResult, 1_796_346_900);
+        let f = facts_with(&needs(&m)[0], NFL);
+        let g = f.games.values().next().unwrap();
+        assert_eq!(g.state.as_deref(), Some("post"));
+        assert!(!game_due(g, NOW + 30 * 86_400), "a game that has started is never fetched again");
+        let c = build(&m, &f);
+        assert_eq!((c["league"].as_str(), c["yes"].as_str(), c["venue"]["city"].as_str()), (Some("NFL"), Some("home"), Some("Inglewood")));
+        // A team the summary doesn't list: the teams are still shown, without a side.
+        let m = web_market(vec![espn_source("football/nfl", "401873096", "XYZ")], 1, WebMode::FinalResult, 1_796_346_900);
+        assert_eq!(build(&m, &f)["yes"], Value::Null);
+    }
+
+    #[test]
+    fn an_mlb_game_from_mlbs_schedule() {
+        let pk = "776135";
+        let find = |field: &str| JsonSelect::Find { array: "/dates/0/games".into(), key: "/gamePk".into(), key_value: pk.into(), field: field.into() };
+        let src = SourceSpec {
+            url: format!("https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk={pk}"),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: find("/status/abstractGameState"), value: "\"Final\"".into() }),
+                select: find("/teams/away/isWinner"),
+                test: JsonTest::Equals { value: "true".into() },
+            },
+        };
+        let m = web_market(vec![src], 1, WebMode::FinalResult, 1_759_086_420);
+        let n = needs(&m);
+        assert_eq!(n[0].url(), "https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk=776135&hydrate=venue(location)");
+        let c = build(&m, &facts_with(&n[0], MLB));
+        assert_eq!(c["home"], json!({"name": "Los Angeles Angels", "short_name": null, "abbreviation": null, "record": "72-90"}));
+        assert_eq!(c["away"]["record"], "87-75");
+        assert_eq!((c["yes"].as_str(), c["season_type"].as_str(), c["start_ts"].as_i64()), (Some("away"), Some("regular season"), Some(1_759_086_420)));
+        assert_eq!(c["venue"], json!({"name": "Angel Stadium", "city": "Anaheim", "state": "CA"}));
+    }
+
+    #[test]
+    fn a_temperature_market_names_its_station() {
+        let m = web_market(
+            vec![
+                temperature_source("https://api.weather.gov/stations/KMIA/observations/latest", "/properties/temperature/value"),
+                temperature_source("https://api.open-meteo.com/v1/forecast?latitude=25.7959&longitude=-80.2870&current=temperature_2m", "/current/temperature_2m"),
+            ],
+            2,
+            WebMode::BeforeDeadline,
+            1_796_446_800,
+        );
+        let n = needs(&m);
+        assert_eq!(n, vec![Need::Station { id: "KMIA".into() }]);
+        assert_eq!(n[0].url(), "https://api.weather.gov/stations/KMIA");
+        let sources = json!([{"host": "api.weather.gov", "name": "National Weather Service"}, {"host": "api.open-meteo.com", "name": "Open-Meteo"}]);
+        assert_eq!(
+            build(&m, &facts_with(&n[0], KMIA)),
+            json!({
+                "kind": "weather", "station": "KMIA", "station_name": "Miami, Miami International Airport", "place": "Miami International Airport", "city": "Miami",
+                "measure": "temperature", "unit": "celsius", "cmp": "gte", "threshold": "30", "threshold_f": "86",
+                "mode": "before_deadline", "deadline_ts": 1_796_446_800, "sources": sources, "sources_needed": 2,
+            })
+        );
+        // Before the station is fetched: the code stands in for its name.
+        let c = build(&m, &Facts::default());
+        assert_eq!((c["kind"].as_str(), c["station"].as_str(), &c["station_name"]), (Some("weather"), Some("KMIA"), &Value::Null));
+        assert_eq!((fahrenheit(-45, 1), decimal(-45, 1), fahrenheit(155, 1)), ("23.9".to_string(), "-4.5".to_string(), "59.9".to_string()));
+    }
+
+    #[test]
+    fn price_markets_need_no_fetch() {
+        let sol = feeds::by_symbol("SOL/USD").unwrap();
+        let mut m = blank_market();
+        m.rule = Rule::PythPrice { feed_id: sol.id(), expo: -8, mint: sol.mint(), test: PriceTest::Move { bps: 200 }, max_conf_bps: 100, max_delay_secs: 120, witnesses: vec![], threshold: 3 };
+        m.close_ts = 1_796_504_400;
+        assert!(needs(&m).is_empty());
+        let c = build(&m, &Facts::default());
+        assert_eq!(c, json!({"kind": "price", "feed": "SOL/USD", "symbol": "SOL", "name": "Solana", "quote": "USD", "test": {"type": "move", "bps": 200}, "open_price": null, "close_ts": 1_796_504_400}));
+        m.open_price = 7_082_000_000;
+        m.open_publish_time = 1_796_400_000;
+        assert_eq!(build(&m, &Facts::default())["open_price"], "70.82");
+        m.rule = Rule::PythPrice { feed_id: sol.id(), expo: -8, mint: sol.mint(), test: PriceTest::Range { low: 7_000_000_000, high: 7_500_000_000 }, max_conf_bps: 100, max_delay_secs: 120, witnesses: vec![], threshold: 3 };
+        assert_eq!(build(&m, &Facts::default())["test"]["high_display"], "75.00");
+    }
+
+    #[test]
+    fn other_web_markets_say_only_where_they_read() {
+        let src = SourceSpec {
+            url: "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?filter=record_date:eq:2026-12-01".into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/data/0/tot_pub_debt_out_amt".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 1, decimals: 2, allow_string: true } },
+        };
+        let m = web_market(vec![src], 1, WebMode::FinalResult, 1_796_500_000);
+        assert!(needs(&m).is_empty());
+        assert_eq!(
+            build(&m, &Facts::default()),
+            json!({"kind": "web", "mode": "final_result", "deadline_ts": 1_796_500_000, "sources": [{"host": "api.fiscaldata.treasury.gov", "name": "US Treasury Fiscal Data"}], "sources_needed": 1})
+        );
+        // A temperature check read as a final record isn't the weather template.
+        let m = web_market(vec![temperature_source("https://api.weather.gov/stations/KMIA/observations/latest", "/properties/temperature/value")], 1, WebMode::FinalResult, 5);
+        assert_eq!(build(&m, &Facts::default())["kind"], "web");
+    }
+
+    #[test]
+    fn only_urls_built_from_checked_parts_are_fetched() {
+        for bad in [
+            "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/summary?event=4018x",
+            "https://site.api.espn.com/apis/site/v2/sports/hockey/NHL%2F../summary?event=1",
+            "http://site.api.espn.com/apis/site/v2/sports/hockey/nhl/summary?event=1",
+            "https://site.api.espn.com.evil.example/apis/site/v2/sports/hockey/nhl/summary?event=1",
+            "https://api.weather.gov/stations/K/observations/latest",
+            "https://api.weather.gov/stations/KMIA/observations",
+            "https://statsapi.mlb.com/api/v1/schedule?gamePk=1;2",
+            "https://example.com/stations/KMIA/observations/latest",
+        ] {
+            assert_eq!(need_of(bad), None, "{bad}");
+        }
+        assert_eq!(need_of("https://api.weather.gov/stations/kbos/observations/latest"), Some(Need::Station { id: "KBOS".into() }));
+    }
+
+    #[test]
+    fn games_are_refreshed_until_they_start_and_records_at_most_daily() {
+        let v: Value = serde_json::from_str(NHL).unwrap();
+        let g = parse_espn(&v, "hockey", "nhl", "401892859", NOW).unwrap();
+        let start = g.start_ts.unwrap();
+        assert!(!game_due(&g, NOW + 3600));
+        assert!(game_due(&g, NOW + REFRESH_BEFORE_START));
+        assert!(!game_due(&g, start + 1));
+        // Six hours later the start time moved and ESPN shows a new record: the start is taken, the record kept.
+        let mut later = g.clone();
+        later.start_ts = Some(start + 1800);
+        later.home.record = Some("17-10-1".into());
+        let merged = merge_game(Some(&g), parse_moved(later.clone(), NOW + REFRESH_BEFORE_START), NOW + REFRESH_BEFORE_START);
+        assert_eq!((merged.start_ts, merged.home.record.as_deref(), merged.records_ts), (Some(start + 1800), Some("16-10-1"), NOW));
+        // A day after the records were taken, new ones are.
+        let merged = merge_game(Some(&g), parse_moved(later, NOW + RECORDS_EVERY), NOW + RECORDS_EVERY);
+        assert_eq!((merged.home.record.as_deref(), merged.records_ts), (Some("17-10-1"), NOW + RECORDS_EVERY));
+
+        // What's due: missing records once each, a kept station never again.
+        let mut markets = HashMap::new();
+        let espn = web_market(vec![espn_source("hockey/nhl", "401892859", "BOS")], 1, WebMode::FinalResult, start);
+        markets.insert(Pubkey::new_unique(), espn.clone());
+        markets.insert(Pubkey::new_unique(), espn);
+        markets.insert(
+            Pubkey::new_unique(),
+            web_market(vec![temperature_source("https://api.weather.gov/stations/KMIA/observations/latest", "/properties/temperature/value")], 1, WebMode::BeforeDeadline, 9),
+        );
+        let mut facts = Facts::default();
+        assert_eq!(due(&markets, &facts, &HashMap::new(), NOW).len(), 2);
+        let retry: HashMap<String, i64> = [("nws:KMIA".to_string(), NOW + 60)].into_iter().collect();
+        assert_eq!(due(&markets, &facts, &retry, NOW).len(), 1, "a failed fetch waits");
+        facts.games.insert("espn:hockey/nhl/401892859".into(), g);
+        facts.stations.insert("nws:KMIA".into(), parse_station(&serde_json::from_str(KMIA).unwrap(), "KMIA", NOW).unwrap());
+        assert!(due(&markets, &facts, &HashMap::new(), NOW + 3600).is_empty());
+        assert_eq!(due(&markets, &facts, &HashMap::new(), NOW + REFRESH_BEFORE_START).len(), 1);
+    }
+
+    fn parse_moved(mut g: Game, now: i64) -> Game {
+        g.fetched_ts = now;
+        g.records_ts = now;
+        g
+    }
+
+    #[test]
+    fn third_party_names_are_cleaned() {
+        assert_eq!(clean("  Boston\u{0}\u{7} Bruins\n"), Some("Boston Bruins".into()));
+        assert_eq!(clean(&"x".repeat(500)).map(|s| s.len()), Some(MAX_NAME));
+        assert_eq!(clean(" \n"), None);
+        assert_eq!(station_place("New York City, Central Park"), ("Central Park".into(), Some("New York City".into())));
+        assert_eq!(station_place("Somewhere"), ("Somewhere".into(), None));
+    }
+}

@@ -442,7 +442,14 @@ trades only where that can't drain it:
   MongoDB;
 - serves REST, a WebSocket stream, an MCP endpoint for AI agents and an OpenAPI
   document;
-- builds unsigned transactions.
+- builds unsigned transactions;
+- adds a `context` to each market view (teams, records, venue and start of a
+  game; a weather station's name; a price market's token and test), from the
+  rule and, fetched once in the background and kept in MongoDB, the sources the
+  rule reads (ESPN, MLB, the National Weather Service). The web app turns it
+  into one plain sentence under the question; without a gateway it builds the
+  price and weather ones from the rule alone. Nothing in it is AI-written or
+  read by the program.
 
 Its API is public and unauthenticated, so it admits work per client: a token
 bucket per IP address for each kind of route (stricter for routes that reach

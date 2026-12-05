@@ -10,6 +10,7 @@ import { useData, useLoad } from "../lib/data";
 import { cents, relative, usdCompact, utcDate } from "../lib/format";
 import { DEFAULT_SORT, marketSections, outcomeLabel, parseSort, SortKey, SORTS } from "../lib/marketlist";
 import { headline, KIND_LABEL, sourcesLabel, sourcesOf } from "../lib/render";
+import { ContextLine } from "../components/ContextLine";
 import type { MarketFilter, MarketView, RuleKind } from "../lib/types";
 import { listedByDefault, marketWarnings, WarningView } from "../lib/warnings";
 import { scrollToSection } from "../lib/scroll";
@@ -58,11 +59,15 @@ function MarketCard({ m, warnings, tag, mine }: { m: MarketView; warnings: Warni
           <SeriousBadge ws={warnings} />
         </div>
       )}
-      <h3 className="mt-3 line-clamp-3 min-h-[3.9em] text-[20px] leading-[1.3]" style={{ letterSpacing: "-0.01em" }}>
-        <Link to={`/m/${m.address}`} className="card__link text-inherit no-underline">
-          {headline(m)}
-        </Link>
-      </h3>
+      {/* The question and the line under it share one height across cards, so the tags line up. */}
+      <div className="mt-3 min-h-[8.75rem]">
+        <h3 className="line-clamp-3 text-[20px] leading-[1.3]" style={{ letterSpacing: "-0.01em" }}>
+          <Link to={`/m/${m.address}`} className="card__link text-inherit no-underline">
+            {headline(m)}
+          </Link>
+        </h3>
+        <ContextLine m={m} className="mt-2 line-clamp-3 text-[14px] leading-snug text-soft" />
+      </div>
       <TagChips tags={m.tags} current={tag} className="mt-3" />
       {m.rule_kind === "web_proof" && (
         <p className="num mt-2 truncate text-[13px] text-muted" title={sourcesOf(m).map((x) => x.url).join("\n")}>
@@ -155,6 +160,7 @@ function Featured({ m }: { m: MarketView }) {
         <StatusBadge m={m} />
       </div>
       <p className="mt-2 text-[18px] leading-snug">{headline(m)}</p>
+      <ContextLine m={m} className="mt-1.5 line-clamp-2 text-[14px] leading-snug text-soft" />
       <div className="mt-4 flex items-baseline gap-3">
         <span className="num text-[44px] leading-none">{cents(m.price_yes)}</span>
         <span className="text-muted">YES market price</span>

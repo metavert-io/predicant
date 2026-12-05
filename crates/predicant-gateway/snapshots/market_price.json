@@ -111,6 +111,21 @@
     "open_price": "0",
     "open_price_display": null,
     "open_publish_time": 0,
+    "context": {
+      "kind": "price",
+      "feed": "SOL/USD",
+      "symbol": "SOL",
+      "name": "Solana",
+      "quote": "USD",
+      "test": {
+        "type": "level",
+        "cmp": "gte",
+        "level": "18000000000",
+        "level_display": "180.00"
+      },
+      "open_price": null,
+      "close_ts": 1799172800
+    },
     "price_readings": null
   },
   "batches": []

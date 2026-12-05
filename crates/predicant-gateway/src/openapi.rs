@@ -27,7 +27,40 @@ pub fn document() -> Value {
     add_tags(&mut d);
     add_witnesses(&mut d);
     add_monitoring(&mut d);
+    add_context(&mut d);
     d
+}
+
+/// A market view's `context` (context.rs), kept apart from `base` for the same reason as `add_tags`.
+fn add_context(d: &mut Value) {
+    let s = json!({"type": "string"});
+    let ns = json!({"type": ["string", "null"]});
+    let i = json!({"type": "integer"});
+    let ni = json!({"type": ["integer", "null"]});
+    let source = json!({"type": "object", "properties": {"host": s, "name": ns}});
+    let team = json!({"type": "object", "properties": {"name": s, "short_name": ns, "abbreviation": ns, "record": ns}});
+    d["components"]["schemas"]["MarketContext"] = json!({
+        "description": "What a market is about, from its rule and the sources it reads (never AI-written; decides nothing). null when there's nothing reliable to say yet. Fetched in the background and kept in MongoDB: a station's name once; a game once, then every 6 hours until it starts, records at most daily.",
+        "oneOf": [
+            {"type": "object", "title": "sports", "properties": {
+                "kind": {"const": "sports"}, "source": {"type": "string", "enum": ["espn", "mlb"]}, "sport": ns, "league": ns, "league_name": ns, "event_id": s,
+                "season_type": ns, "start_ts": ni, "neutral_site": {"type": "boolean"},
+                "venue": {"type": ["object", "null"], "properties": {"name": s, "city": ns, "state": ns}},
+                "home": team, "away": team,
+                "yes": {"type": ["string", "null"], "enum": ["home", "away", null], "description": "The team YES backs, from the rule's winner check"},
+                "fetched_ts": i, "records_ts": i}},
+            {"type": "object", "title": "weather", "properties": {
+                "kind": {"const": "weather"}, "station": s, "station_name": ns, "place": ns, "city": ns, "measure": {"const": "temperature"}, "unit": {"const": "celsius"},
+                "cmp": s, "threshold": s, "threshold_f": s, "mode": s, "deadline_ts": i, "sources": {"type": "array", "items": source}, "sources_needed": i}},
+            {"type": "object", "title": "price", "properties": {
+                "kind": {"const": "price"}, "feed": ns, "symbol": ns, "name": ns, "quote": ns, "test": {"type": "object", "description": "As rule.test"}, "open_price": ns, "close_ts": i}},
+            {"type": "object", "title": "web", "properties": {
+                "kind": {"const": "web"}, "mode": s, "deadline_ts": i, "sources": {"type": "array", "items": source}, "sources_needed": i}}
+        ]
+    });
+    for path in ["/v1/markets", "/v1/markets/{address}"] {
+        d["paths"][path]["get"]["description"] = json!("Each market carries `context` (components/schemas/MarketContext): what it is about, for a line under its question.");
+    }
 }
 
 /// The monitoring routes: health history, the event log, the logs and browser
