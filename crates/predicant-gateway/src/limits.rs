@@ -321,8 +321,15 @@ pub async fn admit(State(st): State<Shared>, mut req: Request, next: Next) -> Re
     let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
     let client = st.limits.client(req.headers(), peer);
     req.extensions_mut().insert(client);
-    if let Err(r) = st.limits.charge(client, classify(req.method(), req.uri().path())) {
-        return r;
+    // The operator's own traffic (the post-deploy canary and the nightly live tests carry
+    // the ops token) isn't rate-limited: everything on the operator's machine shares one
+    // address, and test runs there used up the per-address allowance. Only the rate
+    // limits are skipped; the faucet's per-address guard and every other check still apply.
+    let operator = crate::opsevents::authorized(req.headers(), crate::opsevents::ops_token().as_deref());
+    if !operator {
+        if let Err(r) = st.limits.charge(client, classify(req.method(), req.uri().path())) {
+            return r;
+        }
     }
     next.run(req).await
 }
