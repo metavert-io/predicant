@@ -15,6 +15,7 @@ import { useLoad, useSlot } from "../lib/data";
 import { cents, duration, slotsToSeconds, usd, usdCompact, utcDate } from "../lib/format";
 import { worstCaseLoss } from "../lib/lmsr";
 import { headline, KIND_LABEL } from "../lib/render";
+import { ContextLine } from "../components/ContextLine";
 import { TagChips } from "../components/Tags";
 import { myOrders } from "../lib/portfolio";
 import { DONE_MS, onTheWay, progressOf, withReported, type Progress, type Seen, type TrackedOrder } from "../lib/tradeprogress";
@@ -233,6 +234,7 @@ export function MarketPage() {
         </div>
         {m.schedule_text && <p className="mt-2 max-w-[70ch] text-[13px] text-muted">{m.schedule_text}</p>}
         <h1 className="mt-3 text-[30px] leading-[1.12] sm:text-[44px]">{headline(m)}</h1>
+        <ContextLine m={m} className="mt-3 max-w-[64ch] text-[17px] leading-relaxed text-soft sm:text-[19px]" />
         <TagChips tags={m.tags} className="mt-4" />
       </header>
 

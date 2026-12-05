@@ -398,7 +398,103 @@ export interface MarketView {
   warnings_basis?: { witness_records: boolean; stake_value: boolean };
   /** The creator's tags (MarketTags account): 1–3 lowercase words, fixed once set; [] or absent when untagged. */
   tags?: string[];
+  /**
+   * Gateway only: what the market is about, from its rule and the sources it reads (teams and
+   * records, the weather station's name, the token): never AI-written, never part of the rule.
+   * null when there's nothing reliable to say yet. lib/context.ts builds price and weather
+   * contexts from the rule alone when it's absent.
+   */
+  context?: MarketContext | null;
 }
+
+/** One team in a game, as its source names it (context.rs Team). */
+export interface ContextTeam {
+  /** "Boston Bruins". */
+  name: string;
+  /** "Bruins" (ESPN only). */
+  short_name: string | null;
+  abbreviation: string | null;
+  /** Season record as the source prints it: "16-10-1". */
+  record: string | null;
+}
+
+/** A source a context names: its host and, for well-known hosts, who publishes it. */
+export interface ContextSource {
+  host: string;
+  name: string | null;
+}
+
+/** A game market, from ESPN's summary or MLB's schedule (fetched by the gateway). */
+export interface SportsContext {
+  kind: "sports";
+  source: string;
+  sport: string | null;
+  /** "NHL". */
+  league: string | null;
+  league_name: string | null;
+  event_id: string;
+  /** "regular season", "preseason" or "postseason". */
+  season_type: string | null;
+  /** Scheduled start, unix seconds. */
+  start_ts: number | null;
+  neutral_site: boolean;
+  venue: { name: string; city: string | null; state: string | null } | null;
+  home: ContextTeam;
+  away: ContextTeam;
+  /** The team YES backs, from the rule's check (null when the check isn't a plain winner check). */
+  yes: "home" | "away" | null;
+  fetched_ts: number;
+  /** When the records were taken (at most daily). */
+  records_ts: number;
+}
+
+/** A temperature reading at a National Weather Service station before a deadline. */
+export interface WeatherContext {
+  kind: "weather";
+  /** "KMIA". */
+  station: string;
+  /** NWS's name for it ("Miami, Miami International Airport"); null until fetched, or without a gateway. */
+  station_name: string | null;
+  /** That name split: "Miami International Airport", "Miami". */
+  place: string | null;
+  city: string | null;
+  measure: "temperature";
+  unit: "celsius";
+  cmp: CmpName;
+  /** °C, then °F to a tenth, without trailing zeros: "30", "86". */
+  threshold: string;
+  threshold_f: string;
+  mode: WebMode;
+  deadline_ts: number;
+  sources: ContextSource[];
+  sources_needed: number;
+}
+
+/** A price market: the token, its test and opening price. */
+export interface PriceContext {
+  kind: "price";
+  /** "SOL/USD"; the rest null for a feed the table doesn't know. */
+  feed: string | null;
+  symbol: string | null;
+  /** "Solana". */
+  name: string | null;
+  quote: string | null;
+  test: PriceTestJson;
+  /** In the feed's units ("70.82"); null until recorded. */
+  open_price: string | null;
+  close_ts: number;
+}
+
+/** Any other web market: where it reads. */
+export interface WebContext {
+  kind: "web";
+  mode: WebMode;
+  deadline_ts: number;
+  sources: ContextSource[];
+  sources_needed: number;
+}
+
+export type MarketContext = SportsContext | WeatherContext | PriceContext | WebContext;
 
 export type OrderStateName = "pending" | "filled" | "excluded" | "claimed";
 

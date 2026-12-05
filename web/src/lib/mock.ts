@@ -16,10 +16,13 @@ import { fmtScaled } from "./format";
 import { ordersInBatches } from "./portfolio";
 import { LmsrState, opening, priceYes } from "./lmsr";
 import { pythRuleView } from "./price";
+import { ruleContext } from "./context";
 import * as pda from "./pda";
 import { headline, ruleSymbolic, ruleText, title } from "./render";
 import { applyFilter, BuiltTx, DataSource } from "./source";
 import type {
+  SportsContext,
+  WeatherContext,
   FaucetClaim,
   FaucetStatus,
   TotalsView,
@@ -316,6 +319,12 @@ export class MockSource implements DataSource {
 
     this.seedWeb(now);
 
+    // What a gateway adds to each market (context.rs): the rule's own context where the web
+    // fixtures didn't give one (their games and station come from their sources).
+    for (const m of this.markets.values()) {
+      if (m.view.context === undefined) m.view.context = ruleContext(m.view);
+    }
+
     // The demo wallet's holdings.
     this.balances.set(m1.view.address, { yes: 180 * U, no: 0 });
     this.balances.set(m2.view.address, { yes: 0, no: 95 * U });
@@ -428,6 +437,7 @@ export class MockSource implements DataSource {
       tipoff,
       { b: 300 * U, bps: 5500, walk: 0.04, points: 34, seed: 41, tags: ["nba", "basketball"] },
     );
+    w1.m.view.context = demoGame("espn", "basketball", "NBA", "401705123", tipoff, ["Boston Celtics", "Celtics", "BOS", "14-8"], ["New York Knicks", "Knicks", "NY", "13-9"], ["TD Garden", "Boston", "MA"], "home");
     this.notes.set(
       w1.m.view.address,
       "This market asks whether the team with the abbreviation BOS is marked as the winner of ESPN game 401705123 in ESPN's public game summary. " +
@@ -445,6 +455,7 @@ export class MockSource implements DataSource {
       points: 28,
       seed: 52,
     });
+    w2.m.view.context = demoGame("mlb", "baseball", "MLB", "778412", now - 4 * hour, ["Los Angeles Dodgers", null, null, "93-69"], ["San Diego Padres", null, null, "90-72"], ["Dodger Stadium", "Los Angeles", "CA"], "home");
     {
       const posted = now - 180;
       const sightings = [0, 1, 2].map((i) => this.sighting(w2.rule.sources[0], i, posted - 40 + i * 6, "true", WEB_RESULT.holds));
@@ -481,6 +492,7 @@ export class MockSource implements DataSource {
       start2,
       { b: 300 * U, bps: 4800, walk: 0.045, points: 32, seed: 58 },
     );
+    w2b.m.view.context = demoGame("mlb", "baseball", "MLB", "778433", start2, ["New York Yankees", null, null, "94-68"], ["Boston Red Sox", null, null, "89-73"], ["Yankee Stadium", "Bronx", "NY"], "away");
     {
       const posted = now - 140;
       const sightings = [0, 1, 3].map((i, j) => this.sighting(w2b.rule.sources[0], i, posted - 50 + j * 7, "true", WEB_RESULT.holds));
@@ -522,6 +534,7 @@ export class MockSource implements DataSource {
       points: 30,
       seed: 63,
     });
+    w3.m.view.context = { ...(ruleContext(w3.m.view) as WeatherContext), station_name: "New York City, Central Park", place: "Central Park", city: "New York City" };
     {
       const posted = now - 40 * 60;
       const fetched = posted - 3 * hour;
@@ -1505,4 +1518,36 @@ let instance: MockSource | null = null;
 export function mockSource(): MockSource {
   if (!instance) instance = new MockSource();
   return instance;
+}
+
+/** A game's context as a gateway would send it (demo teams, records and venues). */
+function demoGame(
+  source: "espn" | "mlb",
+  sport: string,
+  league: string,
+  event: string,
+  start: number,
+  home: [string, string | null, string | null, string],
+  away: [string, string | null, string | null, string],
+  venue: [string, string, string],
+  yes: "home" | "away",
+): SportsContext {
+  const team = ([name, short_name, abbreviation, record]: [string, string | null, string | null, string]) => ({ name, short_name, abbreviation, record });
+  return {
+    kind: "sports",
+    source,
+    sport,
+    league,
+    league_name: null,
+    event_id: event,
+    season_type: "regular season",
+    start_ts: start,
+    neutral_site: false,
+    venue: { name: venue[0], city: venue[1], state: venue[2] },
+    home: team(home),
+    away: team(away),
+    yes,
+    fetched_ts: start - 86_400,
+    records_ts: start - 86_400,
+  };
 }

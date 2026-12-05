@@ -20,6 +20,7 @@ import { duration, parseAmount, pct, slotsToSeconds, usd, utcDate } from "../lib
 import { worstCaseLoss } from "../lib/lmsr";
 import { marketPda } from "../lib/pda";
 import { headline, ruleSymbolic, ruleText } from "../lib/render";
+import { ContextLine } from "../components/ContextLine";
 import type { MarketView, RuleKind, RuleView } from "../lib/types";
 import { MAX_FEE_RATE_BPS, MIN_PRICE_CHALLENGE_SLOTS, MIN_WEB_CHALLENGE_SLOTS, webRuleProblem, webRuleView } from "../lib/webproof";
 import { CASH } from "../lib/cash";
@@ -432,6 +433,7 @@ export function CreatePage() {
               Your market
             </h2>
             <p className="mt-4 text-[22px] leading-snug">{preview ? headline(preview) : <span className="text-muted">Fill in the rule to see it.</span>}</p>
+            {preview && <ContextLine m={preview} className="mt-2 text-[15px] leading-relaxed text-soft" />}
             {tagsOk && tags.length > 0 && (
               <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Tags">
                 {tags.map((t) => (

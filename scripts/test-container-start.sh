@@ -101,6 +101,8 @@ has keeper "PREDICANT_KEEPER_SPONSORS=Sponsor1" "the keeper gets its sponsors"
 has mm "PREDICANT_MM_CREATORS=Creator1" "the market maker gets its creators"
 lacks mm PREDICANT_WITNESS_URLS "only the keeper gets the witness URLs"
 has gateway "PREDICANT_CLIENT_IP_HEADER=fly-client-ip" "the gateway reads the client address from Fly's header"
+has gateway "PREDICANT_CONTEXT_PROXY=socks5://127.0.0.1:40000" "the gateway reaches blocked context sources through WARP"
+lacks keeper PREDICANT_CONTEXT_PROXY "only the gateway gets the context proxy"
 # Logs: every part's output goes through a logpipe run as the gateway, into a folder only
 # the gateway can read. Events: each part's file is its own, writable by the gateway's group.
 pipes=$(docker exec "$tag" sh -c 'for d in /proc/[0-9]*; do [ "$(tr "\0" " " < $d/cmdline 2>/dev/null)" = "cat " ] && awk "/^Uid:/{print \$2}" $d/status; done | sort -u')

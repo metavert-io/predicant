@@ -1,0 +1,1299 @@
+{
+ "header": {
+  "id": "401892859",
+  "uid": "s:70~l:90~e:401892859",
+  "season": {
+   "year": 2027,
+   "current": true,
+   "type": 2
+  },
+  "timeValid": true,
+  "competitions": [
+   {
+    "id": "401892859",
+    "uid": "s:70~l:90~e:401892859~c:401892859",
+    "date": "2026-12-05T18:00Z",
+    "neutralSite": false,
+    "boxscoreAvailable": false,
+    "commentaryAvailable": false,
+    "liveAvailable": false,
+    "shotChartAvailable": true,
+    "onWatchESPN": true,
+    "recent": false,
+    "wallclockAvailable": false,
+    "boxscoreSource": "none",
+    "playByPlaySource": "none",
+    "competitors": [
+     {
+      "id": "1",
+      "uid": "s:70~l:90~t:1",
+      "order": 0,
+      "homeAway": "home",
+      "team": {
+       "id": "1",
+       "guid": "585503ab-1462-2afe-7a70-aafea4f6b1b6",
+       "uid": "s:70~l:90~t:1",
+       "location": "Boston",
+       "name": "Bruins",
+       "nickname": "Bruins",
+       "abbreviation": "BOS",
+       "displayName": "Boston Bruins",
+       "color": "231f20",
+       "alternateColor": "fdb71a",
+       "logos": [
+        {
+         "href": "https://a.espncdn.com/i/teamlogos/nhl/500/bos.png",
+         "width": 500,
+         "height": 500,
+         "alt": "",
+         "rel": [
+          "full",
+          "default"
+         ],
+         "lastUpdated": "2025-09-25T18:13Z"
+        },
+        {
+         "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/bos.png",
+         "width": 500,
+         "height": 500,
+         "alt": "",
+         "rel": [
+          "full",
+          "dark"
+         ],
+         "lastUpdated": "2025-09-25T18:11Z"
+        },
+        {
+         "href": "https://a.espncdn.com/i/teamlogos/nhl/500/scoreboard/bos.png",
+         "width": 500,
+         "height": 500,
+         "alt": "",
+         "rel": [
+          "full",
+          "scoreboard"
+         ],
+         "lastUpdated": "2025-09-25T18:13Z"
+        },
+        {
+         "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/bos.png",
+         "width": 500,
+         "height": 500,
+         "alt": "",
+         "rel": [
+          "full",
+          "scoreboard",
+          "dark"
+         ],
+         "lastUpdated": "2025-09-25T18:12Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/585503ab-1462-2afe-7a70-aafea4f6b1b6/logos/primary_logo_on_white_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "primary_logo_on_white_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/585503ab-1462-2afe-7a70-aafea4f6b1b6/logos/primary_logo_on_black_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "primary_logo_on_black_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/585503ab-1462-2afe-7a70-aafea4f6b1b6/logos/primary_logo_on_primary_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "primary_logo_on_primary_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/585503ab-1462-2afe-7a70-aafea4f6b1b6/logos/primary_logo_on_secondary_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "primary_logo_on_secondary_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/585503ab-1462-2afe-7a70-aafea4f6b1b6/logos/primary_logo_black.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "primary_logo_black"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/585503ab-1462-2afe-7a70-aafea4f6b1b6/logos/primary_logo_white.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "primary_logo_white"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/585503ab-1462-2afe-7a70-aafea4f6b1b6/logos/secondary_logo_on_white_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "secondary_logo_on_white_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/585503ab-1462-2afe-7a70-aafea4f6b1b6/logos/secondary_logo_on_black_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "secondary_logo_on_black_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/585503ab-1462-2afe-7a70-aafea4f6b1b6/logos/secondary_logo_on_primary_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "secondary_logo_on_primary_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/585503ab-1462-2afe-7a70-aafea4f6b1b6/logos/secondary_logo_on_secondary_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "secondary_logo_on_secondary_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/585503ab-1462-2afe-7a70-aafea4f6b1b6/logos/secondary_logo_black.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "secondary_logo_black"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/585503ab-1462-2afe-7a70-aafea4f6b1b6/logos/secondary_logo_white.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "secondary_logo_white"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        }
+       ],
+       "links": [
+        {
+         "rel": [
+          "clubhouse",
+          "desktop",
+          "team"
+         ],
+         "href": "https://www.espn.com/nhl/team/_/name/bos/boston-bruins",
+         "text": "Clubhouse"
+        }
+       ]
+      },
+      "record": [
+       {
+        "type": "total",
+        "summary": "16-10-1",
+        "displayValue": "16-10-1, 33 PTS"
+       },
+       {
+        "type": "home",
+        "summary": "10-7-0",
+        "displayValue": "10-7-0, 0 PTS"
+       }
+      ],
+      "possession": false
+     },
+     {
+      "id": "5",
+      "uid": "s:70~l:90~t:5",
+      "order": 1,
+      "homeAway": "away",
+      "team": {
+       "id": "5",
+       "guid": "285ae6e1-8408-88cf-50ad-1a1e7be66658",
+       "uid": "s:70~l:90~t:5",
+       "location": "Detroit",
+       "name": "Red Wings",
+       "nickname": "Red Wings",
+       "abbreviation": "DET",
+       "displayName": "Detroit Red Wings",
+       "color": "e30526",
+       "alternateColor": "ffffff",
+       "logos": [
+        {
+         "href": "https://a.espncdn.com/i/teamlogos/nhl/500/det.png",
+         "width": 500,
+         "height": 500,
+         "alt": "",
+         "rel": [
+          "full",
+          "default"
+         ],
+         "lastUpdated": "2024-07-02T15:51Z"
+        },
+        {
+         "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/det.png",
+         "width": 500,
+         "height": 500,
+         "alt": "",
+         "rel": [
+          "full",
+          "dark"
+         ],
+         "lastUpdated": "2018-06-05T12:12Z"
+        },
+        {
+         "href": "https://a.espncdn.com/i/teamlogos/nhl/500/scoreboard/det.png",
+         "width": 500,
+         "height": 500,
+         "alt": "",
+         "rel": [
+          "full",
+          "scoreboard"
+         ],
+         "lastUpdated": "2024-07-02T15:51Z"
+        },
+        {
+         "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/det.png",
+         "width": 500,
+         "height": 500,
+         "alt": "",
+         "rel": [
+          "full",
+          "scoreboard",
+          "dark"
+         ],
+         "lastUpdated": "2018-06-05T12:12Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/285ae6e1-8408-88cf-50ad-1a1e7be66658/logos/primary_logo_on_white_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "primary_logo_on_white_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/285ae6e1-8408-88cf-50ad-1a1e7be66658/logos/primary_logo_on_black_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "primary_logo_on_black_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/285ae6e1-8408-88cf-50ad-1a1e7be66658/logos/primary_logo_on_primary_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "primary_logo_on_primary_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/285ae6e1-8408-88cf-50ad-1a1e7be66658/logos/primary_logo_on_secondary_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "primary_logo_on_secondary_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/285ae6e1-8408-88cf-50ad-1a1e7be66658/logos/primary_logo_black.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "primary_logo_black"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/285ae6e1-8408-88cf-50ad-1a1e7be66658/logos/primary_logo_white.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "primary_logo_white"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/285ae6e1-8408-88cf-50ad-1a1e7be66658/logos/secondary_logo_on_white_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "secondary_logo_on_white_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/285ae6e1-8408-88cf-50ad-1a1e7be66658/logos/secondary_logo_on_black_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "secondary_logo_on_black_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/285ae6e1-8408-88cf-50ad-1a1e7be66658/logos/secondary_logo_on_primary_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "secondary_logo_on_primary_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/285ae6e1-8408-88cf-50ad-1a1e7be66658/logos/secondary_logo_on_secondary_color.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "secondary_logo_on_secondary_color"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/285ae6e1-8408-88cf-50ad-1a1e7be66658/logos/secondary_logo_black.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "secondary_logo_black"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        },
+        {
+         "href": "https://a.espncdn.com/guid/285ae6e1-8408-88cf-50ad-1a1e7be66658/logos/secondary_logo_white.png",
+         "width": 4096,
+         "height": 4096,
+         "alt": "",
+         "rel": [
+          "full",
+          "secondary_logo_white"
+         ],
+         "lastUpdated": "2026-07-22T20:31Z"
+        }
+       ],
+       "links": [
+        {
+         "rel": [
+          "clubhouse",
+          "desktop",
+          "team"
+         ],
+         "href": "https://www.espn.com/nhl/team/_/name/det/detroit-red-wings",
+         "text": "Clubhouse"
+        }
+       ]
+      },
+      "record": [
+       {
+        "type": "total",
+        "summary": "10-15-3",
+        "displayValue": "10-15-3, 23 PTS"
+       },
+       {
+        "type": "road",
+        "summary": "5-5-2",
+        "displayValue": "5-5-2, 0 PTS"
+       }
+      ],
+      "possession": false
+     }
+    ],
+    "status": {
+     "type": {
+      "id": "1",
+      "name": "STATUS_SCHEDULED",
+      "state": "pre",
+      "completed": false,
+      "description": "Scheduled",
+      "detail": "Sat, December 5th at 1:00 PM EST",
+      "shortDetail": "12/5 - 1:00 PM EST"
+     }
+    },
+    "odds": [
+     {
+      "awayTeamOdds": {
+       "favorite": false,
+       "underdog": true,
+       "moneyLine": 140,
+       "spreadOdds": -185.0,
+       "open": {
+        "favorite": false,
+        "pointSpread": {
+         "alternateDisplayValue": "+1.5",
+         "american": "+1.5"
+        },
+        "spread": {
+         "value": 1.55,
+         "displayValue": "5/9",
+         "alternateDisplayValue": "-180",
+         "decimal": 1.55,
+         "fraction": "5/9",
+         "american": "-180"
+        },
+        "moneyLine": {
+         "value": 2.4,
+         "displayValue": "7/5",
+         "alternateDisplayValue": "+140",
+         "decimal": 2.4,
+         "fraction": "7/5",
+         "american": "+140"
+        }
+       },
+       "current": {
+        "pointSpread": {
+         "alternateDisplayValue": "+1.5",
+         "american": "+1.5"
+        },
+        "spread": {
+         "value": 1.54,
+         "displayValue": "20/37",
+         "alternateDisplayValue": "-185",
+         "decimal": 1.54,
+         "fraction": "20/37",
+         "american": "-185"
+        },
+        "moneyLine": {
+         "value": 2.4,
+         "displayValue": "7/5",
+         "alternateDisplayValue": "+140",
+         "decimal": 2.4,
+         "fraction": "7/5",
+         "american": "+140"
+        }
+       },
+       "team": {
+        "$ref": "http://sports.core.api.espn.pvt/v2/sports/hockey/leagues/nhl/seasons/2027/teams/5?lang=en&region=us"
+       }
+      },
+      "homeTeamOdds": {
+       "favorite": true,
+       "underdog": false,
+       "moneyLine": -166,
+       "spreadOdds": 154.0,
+       "open": {
+        "favorite": true,
+        "pointSpread": {
+         "alternateDisplayValue": "-1.5",
+         "american": "-1.5"
+        },
+        "spread": {
+         "value": 2.5,
+         "displayValue": "6/4",
+         "alternateDisplayValue": "+150",
+         "decimal": 2.5,
+         "fraction": "6/4",
+         "american": "+150"
+        },
+        "moneyLine": {
+         "value": 1.6,
+         "displayValue": "50/83",
+         "alternateDisplayValue": "-166",
+         "decimal": 1.6,
+         "fraction": "50/83",
+         "american": "-166"
+        }
+       },
+       "current": {
+        "pointSpread": {
+         "alternateDisplayValue": "-1.5",
+         "american": "-1.5"
+        },
+        "spread": {
+         "value": 2.54,
+         "displayValue": "77/50",
+         "alternateDisplayValue": "+154",
+         "decimal": 2.54,
+         "fraction": "77/50",
+         "american": "+154"
+        },
+        "moneyLine": {
+         "value": 1.6,
+         "displayValue": "50/83",
+         "alternateDisplayValue": "-166",
+         "decimal": 1.6,
+         "fraction": "50/83",
+         "american": "-166"
+        }
+       },
+       "team": {
+        "$ref": "http://sports.core.api.espn.pvt/v2/sports/hockey/leagues/nhl/seasons/2027/teams/1?lang=en&region=us"
+       }
+      },
+      "current": {
+       "over": {
+        "value": 1.76,
+        "displayValue": "10/13",
+        "alternateDisplayValue": "-130",
+        "decimal": 1.76,
+        "fraction": "10/13",
+        "american": "-130"
+       },
+       "under": {
+        "value": 2.1,
+        "displayValue": "11/10",
+        "alternateDisplayValue": "+110",
+        "decimal": 2.1,
+        "fraction": "11/10",
+        "american": "+110"
+       },
+       "total": {
+        "alternateDisplayValue": "5.5",
+        "american": "5.5"
+       }
+      },
+      "propBets": [
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "1",
+         "name": "Total Points"
+        }
+       },
+       {
+        "type": {
+         "id": "2",
+         "name": "Total Assists"
+        }
+       },
+       {
+        "type": {
+         "id": "2",
+         "name": "Total Assists"
+        }
+       },
+       {
+        "type": {
+         "id": "2",
+         "name": "Total Assists"
+        }
+       }
+      ]
+     }
+    ],
+    "broadcasts": [
+     {
+      "type": {
+       "id": "4",
+       "shortName": "Streaming"
+      },
+      "market": {
+       "id": "1",
+       "type": "National"
+      },
+      "media": {
+       "shortName": "ESPN+"
+      },
+      "lang": "en",
+      "region": "us",
+      "isNational": true
+     },
+     {
+      "type": {
+       "id": "1",
+       "shortName": "TV"
+      },
+      "market": {
+       "id": "3",
+       "type": "Away"
+      },
+      "media": {
+       "shortName": "DSN"
+      },
+      "lang": "en",
+      "region": "us",
+      "isNational": false
+     },
+     {
+      "type": {
+       "id": "1",
+       "shortName": "TV"
+      },
+      "market": {
+       "id": "2",
+       "type": "Home"
+      },
+      "media": {
+       "shortName": "NESN"
+      },
+      "lang": "en",
+      "region": "us",
+      "isNational": false
+     }
+    ],
+    "series": [
+     {
+      "type": "season",
+      "title": "Regular Season Series",
+      "description": "Regular Season Series",
+      "summary": "BOS leads series 1-0",
+      "completed": false,
+      "totalCompetitions": 4,
+      "competitors": [
+       {
+        "id": "1",
+        "uid": "s:70~l:90~t:1",
+        "wins": 1,
+        "ties": 0,
+        "team": {
+         "$ref": "http://sports.core.api.espn.pvt/v2/sports/hockey/leagues/nhl/seasons/2027/teams/1?lang=en&region=us"
+        }
+       },
+       {
+        "id": "5",
+        "uid": "s:70~l:90~t:5",
+        "wins": 0,
+        "ties": 0,
+        "team": {
+         "$ref": "http://sports.core.api.espn.pvt/v2/sports/hockey/leagues/nhl/seasons/2027/teams/5?lang=en&region=us"
+        }
+       }
+      ],
+      "events": [
+       {
+        "$ref": "http://sports.core.api.espn.pvt/v2/sports/hockey/leagues/nhl/events/401892739?lang=en&region=us",
+        "id": "401892739"
+       },
+       {
+        "$ref": "http://sports.core.api.espn.pvt/v2/sports/hockey/leagues/nhl/events/401892859?lang=en&region=us",
+        "id": "401892859"
+       },
+       {
+        "$ref": "http://sports.core.api.espn.pvt/v2/sports/hockey/leagues/nhl/events/401893107?lang=en&region=us",
+        "id": "401893107"
+       },
+       {
+        "$ref": "http://sports.core.api.espn.pvt/v2/sports/hockey/leagues/nhl/events/401893410?lang=en&region=us",
+        "id": "401893410"
+       }
+      ],
+      "startDate": "2026-11-19T00:30Z"
+     }
+    ],
+    "boxscoreMinutes": false
+   }
+  ],
+  "links": [
+   {
+    "rel": [
+     "summary",
+     "desktop",
+     "event"
+    ],
+    "href": "https://www.espn.com/nhl/game/_/gameId/401892859/red-wings-bruins",
+    "text": "Gamecast",
+    "shortText": "Gamecast",
+    "isExternal": false,
+    "isPremium": false
+   },
+   {
+    "rel": [
+     "preview",
+     "desktop",
+     "event"
+    ],
+    "href": "https://www.espn.com/nhl/preview/_/gameId/401892859",
+    "text": "Preview",
+    "shortText": "Preview",
+    "isExternal": false,
+    "isPremium": false
+   },
+   {
+    "rel": [
+     "odds",
+     "desktop",
+     "event"
+    ],
+    "href": "https://www.espn.com/nhl/odds/_/gameId/401892859",
+    "text": "Odds",
+    "shortText": "Odds",
+    "isExternal": false,
+    "isPremium": false
+   },
+   {
+    "rel": [
+     "tickets",
+     "desktop"
+    ],
+    "href": "https://www.vividseats.com/boston-bruins-tickets-td-garden-12-5-2026/production/7299769?wsUser=717",
+    "text": "Tickets",
+    "shortText": "Tickets",
+    "isExternal": true,
+    "isPremium": false
+   }
+  ],
+  "league": {
+   "id": "90",
+   "uid": "s:70~l:90",
+   "name": "National Hockey League",
+   "abbreviation": "NHL",
+   "shortName": "NHL",
+   "slug": "nhl",
+   "isTournament": false,
+   "links": [
+    {
+     "rel": [
+      "index",
+      "desktop",
+      "league"
+     ],
+     "href": "https://www.espn.com/nhl/",
+     "text": "Index"
+    },
+    {
+     "rel": [
+      "index",
+      "sportscenter",
+      "app",
+      "league"
+     ],
+     "href": "sportscenter://x-callback-url/showClubhouse?uid=s:70~l:90",
+     "text": "Index"
+    },
+    {
+     "rel": [
+      "schedule",
+      "desktop",
+      "league"
+     ],
+     "href": "https://www.espn.com/nhl/schedule",
+     "text": "Schedule"
+    },
+    {
+     "rel": [
+      "schedule",
+      "sportscenter",
+      "app",
+      "league"
+     ],
+     "href": "sportscenter://x-callback-url/showClubhouse?uid=s:70~l:90&section=scores",
+     "text": "Schedule"
+    },
+    {
+     "rel": [
+      "standings",
+      "desktop",
+      "league"
+     ],
+     "href": "https://www.espn.com/nhl/standings",
+     "text": "Standings"
+    },
+    {
+     "rel": [
+      "standings",
+      "sportscenter",
+      "app",
+      "league"
+     ],
+     "href": "sportscenter://x-callback-url/showClubhouse?uid=s:70~l:90&section=standings",
+     "text": "Standings"
+    },
+    {
+     "rel": [
+      "rankings",
+      "desktop",
+      "league"
+     ],
+     "href": "https://www.espn.com/nhl/rankings",
+     "text": "Rankings"
+    },
+    {
+     "rel": [
+      "rankings",
+      "sportscenter",
+      "app",
+      "league"
+     ],
+     "href": "sportscenter://x-callback-url/showClubhouse?uid=s:70~l:90&section=rankings",
+     "text": "Rankings"
+    },
+    {
+     "rel": [
+      "scores",
+      "desktop",
+      "league"
+     ],
+     "href": "https://www.espn.com/nhl/scoreboard",
+     "text": "Scores"
+    },
+    {
+     "rel": [
+      "scores",
+      "sportscenter",
+      "app",
+      "league"
+     ],
+     "href": "sportscenter://x-callback-url/showClubhouse?uid=s:70~l:90&section=scores",
+     "text": "Scores"
+    },
+    {
+     "rel": [
+      "stats",
+      "desktop",
+      "league"
+     ],
+     "href": "https://www.espn.com/nhl/stats",
+     "text": "Stats"
+    },
+    {
+     "rel": [
+      "stats",
+      "sportscenter",
+      "app",
+      "league"
+     ],
+     "href": "sportscenter://x-callback-url/showClubhouse?uid=s:70~l:90&section=stats",
+     "text": "Stats"
+    },
+    {
+     "rel": [
+      "teams",
+      "desktop",
+      "league"
+     ],
+     "href": "https://www.espn.com/nhl/teams",
+     "text": "Teams"
+    },
+    {
+     "rel": [
+      "athletes",
+      "desktop",
+      "league"
+     ],
+     "href": "https://www.espn.com/nhl/players",
+     "text": "Players"
+    },
+    {
+     "rel": [
+      "injuries",
+      "desktop",
+      "league"
+     ],
+     "href": "https://www.espn.com/nhl/injuries",
+     "text": "Injuries"
+    },
+    {
+     "rel": [
+      "odds",
+      "desktop",
+      "league"
+     ],
+     "href": "https://www.espn.com/nhl/odds",
+     "text": "Odds"
+    },
+    {
+     "rel": [
+      "odds",
+      "sportscenter",
+      "app",
+      "league"
+     ],
+     "href": "sportscenter://x-callback-url/showClubhouse?uid=s:70~l:90&section=odds",
+     "text": "Odds"
+    },
+    {
+     "rel": [
+      "playoff-bracket",
+      "desktop",
+      "league"
+     ],
+     "href": "https://www.espn.com/nhl/playoff-bracket",
+     "text": "Bracket"
+    },
+    {
+     "rel": [
+      "playoff-bracket",
+      "sportscenter",
+      "app",
+      "league"
+     ],
+     "href": "sportscenter://x-callback-url/showClubhouse?uid=s:70~l:90&section=bracket",
+     "text": "Bracket"
+    }
+   ],
+   "logos": [
+    {
+     "href": "https://a.espncdn.com/i/teamlogos/leagues/500/nhl.png",
+     "rel": [
+      "full",
+      "default"
+     ]
+    },
+    {
+     "href": "https://a.espncdn.com/i/teamlogos/leagues/500-dark/nhl.png",
+     "rel": [
+      "full",
+      "dark"
+     ]
+    }
+   ]
+  },
+  "standings": [
+   {
+    "team": "Boston",
+    "link": "https://www.espn.com/nhl/team/_/name/bos/boston-bruins",
+    "id": "1",
+    "uid": "s:70~l:90~t:1",
+    "stats": [
+     {
+      "name": "otLosses",
+      "displayName": "Overtime Losses",
+      "shortDisplayName": "OTL",
+      "description": "Number of Overtime Losses",
+      "abbreviation": "OTL",
+      "type": "otlosses",
+      "value": 1.0,
+      "displayValue": "1"
+     },
+     {
+      "name": "losses",
+      "displayName": "Losses",
+      "shortDisplayName": "L",
+      "description": "Losses",
+      "abbreviation": "L",
+      "type": "losses",
+      "value": 10.0,
+      "displayValue": "10"
+     },
+     {
+      "name": "points",
+      "displayName": "Points",
+      "shortDisplayName": "PTS",
+      "description": "Total Points",
+      "abbreviation": "PTS",
+      "type": "points",
+      "value": 33.0,
+      "displayValue": "33"
+     },
+     {
+      "name": "wins",
+      "displayName": "Wins",
+      "shortDisplayName": "W",
+      "description": "Wins",
+      "abbreviation": "W",
+      "type": "wins",
+      "value": 16.0,
+      "displayValue": "16"
+     }
+    ],
+    "logo": [
+     {
+      "href": "https://a.espncdn.com/i/teamlogos/nhl/500/bos.png",
+      "width": 500,
+      "height": 500,
+      "alt": "",
+      "rel": [
+       "full",
+       "default"
+      ],
+      "lastUpdated": "2025-09-25T18:13Z"
+     },
+     {
+      "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/bos.png",
+      "width": 500,
+      "height": 500,
+      "alt": "",
+      "rel": [
+       "full",
+       "scoreboard",
+       "dark"
+      ],
+      "lastUpdated": "2025-09-25T18:12Z"
+     }
+    ]
+   },
+   {
+    "team": "Detroit",
+    "link": "https://www.espn.com/nhl/team/_/name/det/detroit-red-wings",
+    "id": "5",
+    "uid": "s:70~l:90~t:5",
+    "stats": [
+     {
+      "name": "otLosses",
+      "displayName": "Overtime Losses",
+      "shortDisplayName": "OTL",
+      "description": "Number of Overtime Losses",
+      "abbreviation": "OTL",
+      "type": "otlosses",
+      "value": 3.0,
+      "displayValue": "3"
+     },
+     {
+      "name": "losses",
+      "displayName": "Losses",
+      "shortDisplayName": "L",
+      "description": "Losses",
+      "abbreviation": "L",
+      "type": "losses",
+      "value": 15.0,
+      "displayValue": "15"
+     },
+     {
+      "name": "points",
+      "displayName": "Points",
+      "shortDisplayName": "PTS",
+      "description": "Total Points",
+      "abbreviation": "PTS",
+      "type": "points",
+      "value": 23.0,
+      "displayValue": "23"
+     },
+     {
+      "name": "wins",
+      "displayName": "Wins",
+      "shortDisplayName": "W",
+      "description": "Wins",
+      "abbreviation": "W",
+      "type": "wins",
+      "value": 10.0,
+      "displayValue": "10"
+     }
+    ],
+    "logo": [
+     {
+      "href": "https://a.espncdn.com/i/teamlogos/nhl/500/det.png",
+      "width": 500,
+      "height": 500,
+      "alt": "",
+      "rel": [
+       "full",
+       "default"
+      ],
+      "lastUpdated": "2024-07-02T15:51Z"
+     },
+     {
+      "href": "https://a.espncdn.com/i/teamlogos/nhl/500-dark/scoreboard/det.png",
+      "width": 500,
+      "height": 500,
+      "alt": "",
+      "rel": [
+       "full",
+       "scoreboard",
+       "dark"
+      ],
+      "lastUpdated": "2018-06-05T12:12Z"
+     }
+    ]
+   }
+  ]
+ },
+ "gameInfo": {
+  "venue": {
+   "id": "1824",
+   "guid": "58cac4d0-a208-3028-b2a6-ff7aba657bc3",
+   "fullName": "TD Garden",
+   "address": {
+    "city": "Boston",
+    "state": "MA",
+    "country": "USA"
+   },
+   "grass": false,
+   "images": [
+    {
+     "href": "https://a.espncdn.com/i/venues/nhl/day/1824.jpg",
+     "width": 2000,
+     "height": 1125,
+     "alt": "",
+     "rel": [
+      "full",
+      "day"
+     ]
+    }
+   ]
+  },
+  "officials": []
+ }
+}

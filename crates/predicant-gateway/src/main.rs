@@ -6,6 +6,7 @@
 #![recursion_limit = "256"]
 
 mod api;
+mod context;
 #[cfg(test)]
 mod contract;
 mod badges;
@@ -246,6 +247,8 @@ async fn main() -> anyhow::Result<()> {
             // The program's transactions as they land; the indexer follows it when it's up.
             tokio::spawn(feed::run(st.clone()));
             tokio::spawn(indexer::run(st.clone()));
+            // What each market is about (teams, stations, tokens), fetched in the background.
+            tokio::spawn(context::run(st.clone()));
             // The bots' RPC endpoint on localhost (PREDICANT_LOCAL_RPC=off: none).
             let local = std::env::var("PREDICANT_LOCAL_RPC").unwrap_or_else(|_| "127.0.0.1:8898".into());
             if local != "off" && !local.is_empty() {

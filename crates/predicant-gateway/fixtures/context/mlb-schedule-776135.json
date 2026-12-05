@@ -1,0 +1,115 @@
+{
+ "copyright": "Copyright 2026 MLB Advanced Media, L.P.  Use of any content on this page acknowledges agreement to the terms posted here http://gdx.mlb.com/components/copyright.txt",
+ "totalItems": 1,
+ "totalEvents": 0,
+ "totalGames": 1,
+ "totalGamesInProgress": 0,
+ "dates": [
+  {
+   "date": "2025-09-28",
+   "totalItems": 1,
+   "totalEvents": 0,
+   "totalGames": 1,
+   "totalGamesInProgress": 0,
+   "games": [
+    {
+     "gamePk": 776135,
+     "gameGuid": "e6375b78-e657-4caa-a918-4748996df944",
+     "link": "/api/v1.1/game/776135/feed/live",
+     "gameType": "R",
+     "season": "2025",
+     "gameDate": "2025-09-28T19:07:00Z",
+     "officialDate": "2025-09-28",
+     "status": {
+      "abstractGameState": "Final",
+      "codedGameState": "F",
+      "detailedState": "Final",
+      "statusCode": "F",
+      "startTimeTBD": false,
+      "abstractGameCode": "F"
+     },
+     "teams": {
+      "away": {
+       "team": {
+        "id": 117,
+        "name": "Houston Astros",
+        "link": "/api/v1/teams/117"
+       },
+       "leagueRecord": {
+        "wins": 87,
+        "losses": 75,
+        "ties": 0,
+        "pct": ".537"
+       },
+       "score": 6,
+       "isWinner": true,
+       "splitSquad": false,
+       "seriesNumber": 52
+      },
+      "home": {
+       "team": {
+        "id": 108,
+        "name": "Los Angeles Angels",
+        "link": "/api/v1/teams/108"
+       },
+       "leagueRecord": {
+        "wins": 72,
+        "losses": 90,
+        "ties": 0,
+        "pct": ".444"
+       },
+       "score": 2,
+       "isWinner": false,
+       "splitSquad": false,
+       "seriesNumber": 52
+      }
+     },
+     "venue": {
+      "id": 1,
+      "name": "Angel Stadium",
+      "link": "/api/v1/venues/1",
+      "location": {
+       "address1": "2000 Gene Autry Way",
+       "city": "Anaheim",
+       "state": "California",
+       "stateAbbrev": "CA",
+       "postalCode": "92806",
+       "defaultCoordinates": {
+        "latitude": 33.80019044,
+        "longitude": -117.8823996
+       },
+       "azimuthAngle": 43.61,
+       "elevation": 151,
+       "country": "USA",
+       "phone": "(714) 940-2000"
+      },
+      "active": true,
+      "season": "2025"
+     },
+     "content": {
+      "link": "/api/v1/game/776135/content"
+     },
+     "isTie": false,
+     "gameNumber": 1,
+     "publicFacing": true,
+     "doubleHeader": "N",
+     "gamedayType": "P",
+     "tiebreaker": "N",
+     "calendarEventID": "14-776135-2025-09-28",
+     "seasonDisplay": "2025",
+     "dayNight": "day",
+     "scheduledInnings": 9,
+     "reverseHomeAwayStatus": false,
+     "inningBreakLength": 120,
+     "gamesInSeries": 3,
+     "seriesGameNumber": 3,
+     "seriesDescription": "Regular Season",
+     "recordSource": "S",
+     "ifNecessary": "N",
+     "ifNecessaryDescription": "Normal Game"
+    }
+   ],
+   "events": []
+  }
+ ]
+}
