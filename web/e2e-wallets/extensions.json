@@ -1,0 +1,20 @@
+{
+  "phantom": {
+    "id": "bfnaelmomeimhlpmgjnjophhpkkoljpa",
+    "version": "26.44.0",
+    "sha256": "d0e4d233d4d9c841c46424665d8e31da1aacfa1fa09b07ec04e13cb4504b7afd",
+    "pinned": "2026-12-04"
+  },
+  "solflare": {
+    "id": "bhhhlbepdkbapadjdnnojkbgioiodbic",
+    "version": "2.44.2",
+    "sha256": "e74259bbc6bbd97e0d7cd626f6a6cee87f1514bea7c6e13eee18e401b8a433cc",
+    "pinned": "2026-12-04"
+  },
+  "backpack": {
+    "id": "aflkmfhebedbjioipglgcbcmnbpgliof",
+    "version": "0.10.222.1",
+    "sha256": "fa55e9c058791e1062b93ae2df2ed71501a54212b3c3ba36d16cc706e085ca75",
+    "pinned": "2026-12-04"
+  }
+}

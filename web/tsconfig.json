@@ -27,6 +27,7 @@
     "tools/agent",
     "e2e",
     "e2e-live",
+    "e2e-wallets",
     "vite.config.ts",
     "playwright.config.ts",
     "playwright.live.config.ts"
