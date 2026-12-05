@@ -10,7 +10,7 @@
 import { expect, expectClean, open, test } from "./fixtures";
 import { markets, noted } from "./live";
 
-const SETTLE_MIN = Number(process.env.PREDICANT_E2E_SETTLE_MIN ?? 15);
+const SETTLE_MIN = Number(process.env.PREDICANT_E2E_SETTLE_MIN ?? 20);
 
 test("redeem winning shares from the Portfolio", async ({ page, watch }) => {
   test.setTimeout((SETTLE_MIN + 4) * 60_000);

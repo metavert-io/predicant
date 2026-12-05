@@ -28,7 +28,7 @@ load-tests the live site, and a flaky send is a finding, not noise.
 | `07-badge` | Mints a badge the run wallet has earned (First Prediction, after its first fill) and checks the mint finishes |
 | `08-agents` | Gives an agent a budget with a passkey (Chromium's virtual authenticator), then stops it |
 | `09-health` | The Health page and each of its tabs render with no page errors |
-| `10-redeem` | Waits (one market-list read every 30 s, up to `PREDICANT_E2E_SETTLE_MIN`, default 15) for the run's market to settle, then redeems from the Portfolio; skipped with the reason if it hasn't settled |
+| `10-redeem` | Waits (one market-list read every 30 s, up to `PREDICANT_E2E_SETTLE_MIN`, default 20) for the run's market to settle, then redeems from the Portfolio; skipped with the reason if it hasn't settled |
 
 Every test also fails on an uncaught page error, a browser error report (the app's
 `POST /v1/telemetry/client` is intercepted and answered locally, so test failures
@@ -79,7 +79,18 @@ another devnet wallet; its address is the first key in `web/e2e-live/known-keys.
 A run prints and saves (`web/test-results-live-state/cost.json`, and the CI job's
 summary) what it cost: SOL by the treasury's own ledger (what it sent out less what came
 back), the pUSDC reserve, the browser's gateway requests and RPC calls, and the
-helpers' RPC calls. Measured on 2026-12-04: COST_PLACEHOLDER
+helpers' RPC calls. Measured on 2026-12-04, four full runs:
+
+| | Per run |
+|---|---|
+| SOL | about 0.004 without a new market; about 0.021 with one (most of it the new market's rent, which stays with the market). The first run against a deployment also creates the e2e agent wallet: about 0.065 SOL once |
+| pUSDC | about 10 spent (the market's deposit, orders, fees); the faucet test's 100 goes to the treasury's reserve in the sweep, so the reserve grows |
+| Gateway requests (browser) | 470 to 550, about 220 of them on routes that call the gateway's RPC (market, positions, balances, PnL, feeds, transaction builds, relay sends and status): a few hundred credits |
+| Public devnet RPC | 340 to 640 calls from the browser (the app's own reads and simulations) and about 30 from the helpers; neither is billed |
+| Time | about 7 minutes, plus up to `PREDICANT_E2E_SETTLE_MIN` waiting for the run's market to settle (it took about 11 minutes) |
+
+At about 0.02 SOL a run, 0.5 devnet SOL lasts some 25 runs: top the treasury up monthly
+for a nightly schedule.
 
 ## Test wallets count as ours
 

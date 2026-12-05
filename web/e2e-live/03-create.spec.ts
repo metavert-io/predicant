@@ -98,6 +98,8 @@ async function createThroughGateway(owner: import("@solana/web3.js").Keypair, cl
 }
 
 test("create and open a short test market, then buy YES in it", async ({ page, wallet, watch, runKeypair }) => {
+  // Creating, up to nine tries at the opening price (devnet's Pyth account can lag for minutes), and a buy.
+  test.setTimeout(14 * 60_000);
   await ensureCash(wallet.address);
   await open(page, "/create");
   await page.getByRole("button", { name: /^Price/ }).click();
@@ -175,11 +177,15 @@ async function tradeYes(page: Page, watch: Watch, address: string): Promise<void
   await buy.click();
   const card = page.getByTestId("trade-progress").first();
   await expect(card).toBeVisible({ timeout: 60_000 });
-  // Outside the keeper's sponsored markets delivery may take a claim: the card offers one.
-  await expect(card).toHaveAttribute("data-stage", /delivering|landing|done/, { timeout: 180_000 });
-  const claim = card.getByRole("button", { name: /Claim/ });
-  if ((await card.getAttribute("data-stage")) === "delivering" && (await claim.count())) await claim.click();
-  await expect(card).toHaveAttribute("data-stage", "done", { timeout: 180_000 });
+  // The keeper delivers only in markets it sponsors: in this one the card offers "Claim now"
+  // once delivery is slow, and the buyer claims, as a person would.
+  const claim = card.getByRole("button", { name: "Claim now" });
+  await expect(card.locator('[data-stage="done"]').or(claim).or(page.locator('[data-testid="trade-progress"][data-stage="done"]')).first()).toBeVisible({ timeout: 240_000 });
+  if (await claim.isVisible()) {
+    await claim.click();
+    await expect(page.getByRole("status").filter({ hasText: "Delivered to your wallet" })).toBeVisible({ timeout: 120_000 });
+  }
+  await expect(card).toHaveAttribute("data-stage", "done", { timeout: 120_000 });
   await expect(card).toContainText("Filled at");
   await expect(page.getByTestId("position")).toContainText(/\d[\d.,]*\s*YES/, { timeout: 60_000 });
   note("bought", address);

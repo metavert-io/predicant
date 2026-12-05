@@ -77,16 +77,16 @@ export default async function globalTeardown(): Promise<void> {
     helper_rpc: process.env.PREDICANT_E2E_RPC ? "PREDICANT_E2E_RPC" : rpcUrl(),
   };
   writeFileSync(join(dirname(STATE_FILE), "cost.json"), JSON.stringify(cost, null, 2));
-  console.log(
+  const lines = [
     `e2e-live: swept ${cost.swept.sol} SOL, ${cost.swept.pusdc} pUSDC and ${swept.closedAccounts} token accounts back from ${s.address}` +
       (swept.left.length ? ` (left: ${swept.left.join("; ")})` : ""),
-  );
-  console.log(
     `e2e-live: cost ${cost.sol_cost.toFixed(6)} SOL (treasury now ${cost.treasury_sol_now} SOL; ${cost.treasury_balance_change.toFixed(6)} since the start, other users included), ` +
       `pUSDC reserve ${cost.pusdc_reserve_change >= 0 ? "+" : ""}${cost.pusdc_reserve_change} (now ${cost.pusdc_reserve_now}), ${cost.minutes} min`,
-  );
-  console.log(`e2e-live: ${cost.gateway_requests} gateway requests from the browser: ${list(gateway)}`);
-  console.log(`e2e-live: ${cost.browser_rpc_calls} browser RPC calls (the app's own RPC): ${list(browserRpc)}`);
-  console.log(`e2e-live: ${cost.helper_rpc_calls} helper RPC calls (${cost.helper_rpc}): ${list(helperRpc)}`);
+    `e2e-live: ${cost.gateway_requests} gateway requests from the browser: ${list(gateway)}`,
+    `e2e-live: ${cost.browser_rpc_calls} browser RPC calls (the app's own RPC): ${list(browserRpc)}`,
+    `e2e-live: ${cost.helper_rpc_calls} helper RPC calls (${cost.helper_rpc}): ${list(helperRpc)}`,
+  ];
+  writeFileSync(join(dirname(STATE_FILE), "cost.txt"), lines.join("\n") + "\n");
+  process.stdout.write(lines.join("\n") + "\n");
   rmSync(STATE_FILE);
 }
