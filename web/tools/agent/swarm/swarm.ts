@@ -487,7 +487,8 @@ export class Swarm {
     ]);
     const live = markets.filter((m) => this.tradable(m));
     if (!live.length) return this.passed("no market takes orders");
-    const usdc = Number(await walletUsdc(this.opts.io, a.keys, this.opts.mint)) / 1e6;
+    const held = await walletUsdc(this.opts.io, a.keys, this.opts.mint);
+    const usdc = Number(held) / 1e6;
     const swig = await this.opts.io.swig(a.keys.config);
     const mandate = swig ? mandateOf(swig, a.keys.agent.publicKey, this.opts.mint) : null;
     // A dry run without a wallet yet still decides and asks the gateway to build the order, as if it held 100 pUSDC.
@@ -518,7 +519,7 @@ export class Swarm {
       const fair = await this.fairFor(p, m, feeds);
       const v = view(m, fair);
       const d = entryDecision(v, snap(m), opinion(v, snap(m), this.opts.seed, this.rng), this.rng);
-      return d.kind === "buy" ? this.execute(a, m, d) : this.passed(d.reason);
+      return d.kind === "buy" ? this.execute(a, m, d, held) : this.passed(d.reason);
     }
 
     // 1. Positions first: take profit or cut a loss.
@@ -529,7 +530,7 @@ export class Swarm {
       const v = view(m, fair);
       const q = opinion(v, snap(m), this.opts.seed, this.rng);
       const d = exitDecision(v, snap(m), h, q);
-      if (d) return this.execute(a, m, d);
+      if (d) return this.execute(a, m, d, held);
     }
 
     // 2. Maybe something new: markets weighted by how much this agent likes their kind. Scouts
@@ -543,7 +544,7 @@ export class Swarm {
       const fair = await this.fairFor(p, m, feeds);
       const v = view(m, fair);
       const d = entryDecision(v, snap(m), opinion(v, snap(m), this.opts.seed, this.rng), this.rng);
-      if (d.kind === "buy") return this.execute(a, m, d);
+      if (d.kind === "buy") return this.execute(a, m, d, held);
     }
     return null;
   }
@@ -553,10 +554,16 @@ export class Swarm {
     return null;
   }
 
-  private async execute(a: AgentState, m: MarketView, d: Decision): Promise<TradeRecord | null> {
+  /** `held`: the pUSDC the agent's wallet holds, as read this turn (none in a dry run before setup). */
+  private async execute(a: AgentState, m: MarketView, d: Decision, held?: bigint): Promise<TradeRecord | null> {
     if (d.kind === "pass") return null;
     const base = { at: new Date(this.now()).toISOString(), agent: a.persona.name, market: m.address, title: m.title, kind: d.kind, side: d.side, reason: d.reason };
-    const req = d.kind === "buy" ? { market: m.address, side: d.side, budget: BigInt(Math.round(d.budget * 1e6)) } : { market: m.address, side: d.side, shares: BigInt(Math.round(d.shares * 1e6)) };
+    // A dry run before setup assumes 100 pUSDC (see act); the wallet's real balance says nothing then.
+    const walletHeld = this.opts.dryRun ? undefined : held;
+    const req =
+      d.kind === "buy"
+        ? { market: m.address, side: d.side, budget: BigInt(Math.round(d.budget * 1e6)), walletHeld }
+        : { market: m.address, side: d.side, shares: BigInt(Math.round(d.shares * 1e6)), walletHeld };
     let rec: TradeRecord;
     try {
       const r = await placeOrder(this.opts.io, this.opts.mcp, a.keys, this.opts.mint, req, this.opts.dryRun);
@@ -585,7 +592,8 @@ export class Swarm {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       rec = { ...base, spend: 0, shares: 0, signature: null, error: msg };
-      this.log(`${a.persona.name}: order failed in "${shortTitle(m.title)}": ${msg}`);
+      const size = d.kind === "buy" ? `buy ${d.side.toUpperCase()} for at most ${d.budget.toFixed(2)} pUSDC` : `close with ${d.shares.toFixed(2)} ${d.side.toUpperCase()} shares`;
+      this.log(`${a.persona.name}: order failed in "${shortTitle(m.title)}" (${size}): ${msg}`);
       // For the health page: the cause, and the agent's streak of the same failure.
       const cause = classify(msg);
       const at = this.secs();
@@ -596,7 +604,7 @@ export class Swarm {
         event("agent_stuck", "error", `${a.persona.name} has failed the same way ${STUCK_AFTER} times in a row (${cause}): ${msg}`, m.address, { agent: a.persona.name, cause, streak: ch.streak });
       }
       // A mandate or money problem: look at the wallet again on this agent's next turn.
-      if (/budget|window|mandate|insufficient|0x1/i.test(msg)) a.maintainedAt = 0;
+      if (/budget|window|mandate|insufficient|0x1|wallet holds only/i.test(msg)) a.maintainedAt = 0;
     }
     a.trades.unshift(rec);
     a.trades.length = Math.min(a.trades.length, 20);
