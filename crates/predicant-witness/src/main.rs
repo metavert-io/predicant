@@ -59,6 +59,14 @@ struct Cli {
     /// retry through when a direct fetch is blocked or fails.
     #[arg(long, env = "PREDICANT_WITNESS_FALLBACK_PROXY")]
     fallback_proxy: Option<String>,
+    /// A CoinGecko API key (a free Demo key) sent to api.coingecko.com only,
+    /// in a header: it raises the rate limit without changing the signed URL.
+    #[arg(long, env = "PREDICANT_WITNESS_COINGECKO_KEY", hide_env_values = true)]
+    coingecko_key: Option<String>,
+    /// Hosts that need more than a second between fetches, as host=milliseconds
+    /// pairs separated by commas.
+    #[arg(long, env = "PREDICANT_WITNESS_HOST_GAPS", default_value = "api.coingecko.com=2000")]
+    host_gaps: String,
     /// Print this witness's address and exit.
     #[arg(long)]
     address: bool,
@@ -77,8 +85,10 @@ struct App {
     signers: Vec<Signer>,
     name: String,
     fallback_proxy: Option<String>,
-    /// The last fetch time per host (politeness: at most one per second).
+    /// The last fetch time per host (politeness: at most one per second, or
+    /// the host's own gap from `host_gaps`).
     host_last: Mutex<HashMap<String, Arc<Mutex<tokio::time::Instant>>>>,
+    host_gaps: HashMap<String, Duration>,
     limits: Limits,
     /// Fetches running at once (`limits.active`).
     slots: Semaphore,
@@ -92,6 +102,11 @@ struct App {
 }
 
 impl App {
+    /// The least time between two fetches from `host`.
+    fn host_gap(&self, host: &str) -> Duration {
+        self.host_gaps.get(&host.to_ascii_lowercase()).copied().unwrap_or(Duration::from_secs(1))
+    }
+
     fn stats(&self) -> std::sync::MutexGuard<'_, stats::Stats> {
         self.stats.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -250,10 +265,46 @@ impl Drop for Waiting<'_> {
 /// Fetch a URL, directly or through a proxy.
 type Fetcher = Arc<dyn Fn(String, Option<String>) -> BoxFuture<'static, Result<fetch::Fetched, fetch::FetchError>> + Send + Sync>;
 
-fn real_fetcher() -> Fetcher {
-    Arc::new(|url, proxy| {
-        async move { fetch::fetch(&url, MAX_BODY_BYTES, Duration::from_secs(15), proxy.as_deref()).await }.boxed()
+fn real_fetcher(coingecko_key: Option<String>) -> Fetcher {
+    Arc::new(move |url, proxy| {
+        let headers = match fetch::check_url(&url) {
+            Ok((_, host)) => fetch::source_headers(&host, coingecko_key.as_deref()),
+            Err(_) => vec![], // fetch refuses it with the reason
+        };
+        async move { fetch::fetch(&url, MAX_BODY_BYTES, Duration::from_secs(15), proxy.as_deref(), &headers).await }.boxed()
     })
+}
+
+/// `host=milliseconds,...` (bad entries are skipped with a warning).
+fn parse_host_gaps(raw: &str) -> HashMap<String, Duration> {
+    let mut out = HashMap::new();
+    for part in raw.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        match part.split_once('=').and_then(|(h, ms)| Some((h.trim().to_ascii_lowercase(), ms.trim().parse::<u64>().ok()?))) {
+            Some((h, ms)) if !h.is_empty() && (1..=60_000).contains(&ms) => {
+                out.insert(h, Duration::from_millis(ms));
+            }
+            _ => tracing::warn!(entry = part, "ignoring a host gap that isn't host=milliseconds"),
+        }
+    }
+    out
+}
+
+/// A source said 429: give it this long before anyone here asks it again.
+const RETRY_WAIT_DEFAULT_SECS: u64 = 3;
+const RETRY_WAIT_MOST_SECS: u64 = 6;
+/// Retry only while the caller's answer can still be on time (the SDK waits 45 s).
+const RETRY_BUDGET: Duration = Duration::from_secs(12);
+const FALLBACK_RETRY_BUDGET: Duration = Duration::from_secs(26);
+
+/// Push `host`'s next turn to at least `until`, so the other keys wait too.
+async fn hold_host(app: &App, host: &str, until: tokio::time::Instant) {
+    let entry = app.host_last.lock().await.get(host).cloned();
+    if let Some(e) = entry {
+        let mut next = e.lock().await;
+        if *next < until {
+            *next = until;
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -539,7 +590,7 @@ async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCo
         }).clone();
         let mut next = entry.lock().await;
         let now = tokio::time::Instant::now();
-        let turn = (*next + Duration::from_secs(1)).max(now);
+        let turn = (*next + app.host_gap(&host)).max(now);
         let most = if local { app.limits.local_host_wait } else { app.limits.host_wait };
         if turn - now > most {
             let e = refuse(StatusCode::SERVICE_UNAVAILABLE, "the source's host is busy; try again shortly");
@@ -567,14 +618,14 @@ async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCo
         let fut = (app.fetcher)(url.clone(), proxy);
         async move {
             match fut.await {
-                Ok(f) => Ok((f.status, f.content_type, f.body, None)),
+                Ok(f) => Ok((f.status, f.content_type, f.body, None, f.retry_after)),
                 Err(fetch::FetchError::Refused(m)) => Err(m),
-                Err(fetch::FetchError::Failed(m)) => Ok((0u16, None, Vec::new(), Some(m))),
+                Err(fetch::FetchError::Failed(m)) => Ok((0u16, None, Vec::new(), Some(m), None)),
             }
         }
     };
     let mut via = "direct";
-    let (mut status, mut content_type, mut body, mut failure) = match attempt(None).await {
+    let (mut status, mut content_type, mut body, mut failure, mut retry_after) = match attempt(None).await {
         Ok(r) => r,
         Err(m) => {
             let e = refuse(StatusCode::BAD_REQUEST, m);
@@ -593,12 +644,44 @@ async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCo
         if let Ok(r) = attempt(app.fallback_proxy.clone()).await {
             note_fetch(&app, &host, r.0, r.3.as_deref(), true);
             if r.3.is_none() {
-                (status, content_type, body, failure) = r;
+                (status, content_type, body, failure, retry_after) = r;
                 fetched_at = now_secs();
                 via = "fallback";
             }
         }
     }
+    // Rate-limited (429) by every route: wait as the source asks (a few
+    // seconds at most, and only while the caller's answer can still be on
+    // time), holding the host for the other keys too, then try once more
+    // directly and, if still blocked, by the fallback route. A reading taken
+    // a few seconds later is still well inside Pyth's ±120 s window.
+    if failure.is_none() && status == 429 && started.elapsed() < RETRY_BUDGET {
+        let wait = Duration::from_secs(retry_after.unwrap_or(RETRY_WAIT_DEFAULT_SECS).clamp(1, RETRY_WAIT_MOST_SECS));
+        let until = tokio::time::Instant::now() + wait;
+        hold_host(&app, &host, until).await;
+        tokio::time::sleep_until(until).await;
+        let mut routes = vec![None];
+        if app.fallback_proxy.is_some() {
+            routes.push(app.fallback_proxy.clone());
+        }
+        for (i, proxy) in routes.into_iter().enumerate() {
+            if i > 0 && started.elapsed() >= FALLBACK_RETRY_BUDGET {
+                break;
+            }
+            let fallback = proxy.is_some();
+            let Ok(r) = attempt(proxy).await else { break };
+            note_fetch(&app, &host, r.0, r.3.as_deref(), fallback);
+            if r.3.is_none() {
+                (status, content_type, body, failure, retry_after) = r;
+                fetched_at = now_secs();
+                via = if fallback { "fallback" } else { "direct" };
+                if !fetch::looks_blocked(status) {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = retry_after;
     if fetched_at <= *last {
         // Only if the wall clock went backwards during the fetch.
         let e = refuse(StatusCode::SERVICE_UNAVAILABLE, "the clock went backwards; try again shortly");
@@ -708,6 +791,8 @@ fn result_name(r: u8) -> &'static str {
 async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())).init();
     let cli = Cli::parse();
+    // The CoinGecko key is in `cli` now; nothing this process starts needs it.
+    std::env::remove_var("PREDICANT_WITNESS_COINGECKO_KEY");
     // One key (PREDICANT_WITNESS_KEY) or several (PREDICANT_WITNESS_KEYS, comma-separated).
     let raw = std::env::var("PREDICANT_WITNESS_KEYS")
         .or_else(|_| std::env::var("PREDICANT_WITNESS_KEY"))
@@ -748,11 +833,12 @@ async fn main() -> Result<()> {
         name: cli.name,
         fallback_proxy: cli.fallback_proxy.filter(|p| p.starts_with("socks5://")),
         host_last: Mutex::new(HashMap::new()),
+        host_gaps: parse_host_gaps(&cli.host_gaps),
         limits,
         slots: Semaphore::new(limits.active),
         public_slots: Semaphore::new(limits.public_active),
         admission: Default::default(),
-        fetcher: real_fetcher(),
+        fetcher: real_fetcher(cli.coingecko_key.filter(|k| !k.trim().is_empty()).map(|k| k.trim().to_string())),
         stats,
     });
     {
@@ -798,6 +884,7 @@ mod tests {
             name: "t".into(),
             fallback_proxy: None,
             host_last: Mutex::new(HashMap::new()),
+            host_gaps: HashMap::new(),
             limits,
             slots: Semaphore::new(limits.active),
             public_slots: Semaphore::new(limits.public_active),
@@ -813,7 +900,7 @@ mod tests {
             calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             async move {
                 tokio::time::sleep(delay).await;
-                Ok(fetch::Fetched { status: 200, content_type: Some("text/plain".into()), body: b"hello".to_vec() })
+                Ok(fetch::Fetched { status: 200, content_type: Some("text/plain".into()), body: b"hello".to_vec(), retry_after: None })
             }
             .boxed()
         })
@@ -867,7 +954,7 @@ mod tests {
             let gate = gate.clone();
             async move {
                 gate.acquire().await.unwrap().forget();
-                Ok(fetch::Fetched { status: 200, content_type: Some("text/plain".into()), body: b"hello".to_vec() })
+                Ok(fetch::Fetched { status: 200, content_type: Some("text/plain".into()), body: b"hello".to_vec(), retry_after: None })
             }
             .boxed()
         })
@@ -918,6 +1005,39 @@ mod tests {
         // Finished requests give their places back.
         assert_eq!(admit(app.clone(), remote("203.0.113.7"), 1, req("https://three.example.org/a")).await.0, StatusCode::OK);
         assert!(app.admission.lock().unwrap().per_caller.is_empty());
+    }
+
+    #[test]
+    fn host_gaps_parse() {
+        let g = parse_host_gaps(" API.coingecko.com=2000, bad, x.example=0, y.example=abc,z.example=500 ");
+        assert_eq!(g.get("api.coingecko.com"), Some(&Duration::from_millis(2000)));
+        assert_eq!(g.get("z.example"), Some(&Duration::from_millis(500)));
+        assert_eq!(g.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_source_is_asked_once_more_after_a_wait() {
+        let calls = Arc::<std::sync::atomic::AtomicUsize>::default();
+        let c = calls.clone();
+        let fetcher: Fetcher = Arc::new(move |_url, _proxy| {
+            let n = c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move {
+                Ok(if n == 0 {
+                    fetch::Fetched { status: 429, content_type: Some("text/plain".into()), body: b"slow down".to_vec(), retry_after: Some(1) }
+                } else {
+                    fetch::Fetched { status: 200, content_type: Some("text/plain".into()), body: b"hello".to_vec(), retry_after: None }
+                })
+            }
+            .boxed()
+        });
+        let app = Arc::new(app_with(fetcher));
+        let t0 = tokio::time::Instant::now();
+        let (code, body) = admit(app.clone(), Caller::Local, 1, req("https://api.example.org/p")).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["statement"]["http_status"], 200);
+        assert_eq!(body["result"], "holds");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert!(t0.elapsed() >= Duration::from_millis(900), "waited as the source asked");
     }
 
     #[tokio::test]
