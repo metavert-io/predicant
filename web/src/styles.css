@@ -326,6 +326,31 @@ input[type="range"] { width: 100%; accent-color: var(--p-accent); height: 28px; 
 .menu-dot { position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 99px; background: var(--line-strong); box-shadow: 0 0 0 2px var(--p-bg); }
 .menu-dot--money { background: var(--p-accent); }
 .new-pill { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 99px; border: 1px solid color-mix(in oklab, var(--p-accent) 60%, transparent); color: var(--p-accent); font: 600 11px/17px var(--font-text); letter-spacing: 0.02em; vertical-align: 1px; white-space: nowrap; }
+/* Money waiting (Redeem): a gold sweep runs round the button's border, with a soft glow. The ring sits
+   just outside the button (no layout shift, the label untouched); it rests when the button is disabled,
+   and is a still gold ring under reduced motion. Without @property the sweep stands still. */
+@property --shimmer-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+.btn--shimmer { position: relative; isolation: isolate; box-shadow: 0 0 14px color-mix(in oklab, var(--p-accent) 32%, transparent); }
+.btn--shimmer::before {
+  content: ""; position: absolute; inset: -3px; z-index: -1; padding: 2px; border-radius: calc(var(--r-btn) + 3px); pointer-events: none;
+  background: conic-gradient(from var(--shimmer-angle),
+    color-mix(in oklab, var(--p-accent) 40%, transparent) 0deg,
+    color-mix(in oklab, var(--p-accent) 40%, transparent) 240deg,
+    var(--p-accent) 285deg,
+    color-mix(in oklab, var(--p-accent) 55%, var(--p-ink)) 305deg,
+    var(--p-accent) 325deg,
+    color-mix(in oklab, var(--p-accent) 40%, transparent) 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: shimmer-spin 3.2s linear infinite;
+}
+.btn--shimmer:disabled, .btn--shimmer[aria-disabled="true"], .btn--shimmer[aria-busy="true"] { box-shadow: none; }
+.btn--shimmer:disabled::before, .btn--shimmer[aria-disabled="true"]::before, .btn--shimmer[aria-busy="true"]::before { animation: none; opacity: 0; }
+@keyframes shimmer-spin { to { --shimmer-angle: 360deg; } }
+@media (prefers-reduced-motion: reduce) {
+  .btn--shimmer::before { animation: none !important; background: color-mix(in oklab, var(--p-accent) 70%, transparent); }
+}
 .gift-btn { overflow: visible; }
 .gift-ring { position: absolute; inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); pointer-events: none; overflow: visible; }
 .gift-ring rect { fill: none; stroke-width: 2.5; stroke-linecap: round; }

@@ -932,7 +932,8 @@ export class MockSource implements DataSource {
       ];
       past.forEach(([title, side, outcome, n, price, ago], k) => {
         const close = now - ago * day;
-        rows.push(make(i++, { market: key(`demo-past-${k}`), title, status: "settled", outcome, side, shares: n * U, price, ts: close - 2 * day, settled_ts: close + 300, close_ts: close, heldNow: false }));
+        // The SOL $150 call lost, and its worthless YES shares are still in the wallet (Portfolio → Past shows them).
+        rows.push(make(i++, { market: key(`demo-past-${k}`), title, status: "settled", outcome, side, shares: n * U, price, ts: close - 2 * day, settled_ts: close + 300, close_ts: close, heldNow: k === 3 }));
       });
     }
     rows.sort((a, b) => (b.settled_ts ?? b.last_ts ?? 0) - (a.settled_ts ?? a.last_ts ?? 0));
