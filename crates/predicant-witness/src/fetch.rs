@@ -15,6 +15,8 @@ pub struct Fetched {
     pub status: u16,
     pub content_type: Option<String>,
     pub body: Vec<u8>,
+    /// The source's Retry-After, in seconds, when it gave one as a number.
+    pub retry_after: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -44,10 +46,23 @@ pub fn looks_blocked(status: u16) -> bool {
     matches!(status, 401 | 403 | 429 | 451 | 503)
 }
 
+/// The host that takes a CoinGecko API key (a free Demo key raises its rate
+/// limit). The key travels in a header, so the URL the witness signs is unchanged.
+pub const COINGECKO_HOST: &str = "api.coingecko.com";
+
+/// Extra request headers for `host`: CoinGecko's API key when one is set, and
+/// nothing for any other host (the key never goes anywhere else).
+pub fn source_headers(host: &str, coingecko_key: Option<&str>) -> Vec<(&'static str, String)> {
+    match coingecko_key {
+        Some(k) if host.eq_ignore_ascii_case(COINGECKO_HOST) && !k.is_empty() => vec![("x-cg-demo-api-key", k.to_string())],
+        _ => vec![],
+    }
+}
+
 /// Fetch `raw` (at most `max_bytes`), or say why not. With `proxy` (a
 /// `socks5://` URL, e.g. a local WARP tunnel), the request leaves through it;
 /// the address is still resolved, checked and pinned here first.
-pub async fn fetch(raw: &str, max_bytes: usize, timeout: Duration, proxy: Option<&str>) -> Result<Fetched, FetchError> {
+pub async fn fetch(raw: &str, max_bytes: usize, timeout: Duration, proxy: Option<&str>, headers: &[(&'static str, String)]) -> Result<Fetched, FetchError> {
     let (u, host) = check_url(raw)?;
     // Every address the name resolves to must be public, and we connect to the one we checked.
     let addrs = resolve_public(&host, Duration::from_secs(5)).await?;
@@ -67,11 +82,16 @@ pub async fn fetch(raw: &str, max_bytes: usize, timeout: Duration, proxy: Option
         .timeout(timeout)
         .build()
         .map_err(|e| FetchError::Failed(format!("client: {e}")))?;
-    let resp = client.get(u).send().await.map_err(|e| FetchError::Failed(format!("request: {e}")))?;
+    let mut req = client.get(u);
+    for (name, value) in headers {
+        req = req.header(*name, value);
+    }
+    let resp = req.send().await.map_err(|e| FetchError::Failed(format!("request: {e}")))?;
     let status = resp.status().as_u16();
     let content_type = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
     if resp.content_length().is_some_and(|n| n as usize > max_bytes) {
-        return Ok(Fetched { status, content_type, body: vec![0; max_bytes + 1] });
+        return Ok(Fetched { status, content_type, body: vec![0; max_bytes + 1], retry_after });
     }
     let mut body = Vec::new();
     let mut stream = resp.bytes_stream();
@@ -84,7 +104,7 @@ pub async fn fetch(raw: &str, max_bytes: usize, timeout: Duration, proxy: Option
             break;
         }
     }
-    Ok(Fetched { status, content_type, body })
+    Ok(Fetched { status, content_type, body, retry_after })
 }
 
 #[cfg(test)]
@@ -102,6 +122,15 @@ mod tests {
         for good in ["8.8.8.8", "151.101.1.1", "2606:4700::1111"] {
             assert!(is_public(good.parse().unwrap()), "{good}");
         }
+    }
+
+    #[test]
+    fn the_coingecko_key_goes_to_coingecko_only() {
+        assert_eq!(source_headers("api.coingecko.com", Some("k")), vec![("x-cg-demo-api-key", "k".to_string())]);
+        assert!(source_headers("api.geckoterminal.com", Some("k")).is_empty());
+        assert!(source_headers("api.coingecko.com.evil.example", Some("k")).is_empty());
+        assert!(source_headers("api.coingecko.com", None).is_empty());
+        assert!(source_headers("api.coingecko.com", Some("")).is_empty());
     }
 
     #[test]
