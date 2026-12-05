@@ -15,5 +15,5 @@
     "noEmit": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "tools/agent", "e2e", "vite.config.ts", "playwright.config.ts"]
+  "include": ["src", "tools/agent", "e2e", "e2e-wallets", "vite.config.ts", "playwright.config.ts"]
 }

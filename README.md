@@ -211,6 +211,15 @@ the pinned Playwright image CI uses. After a deliberate design change, run
 committing. CI runs these as the `e2e` check and uploads the report and traces when a
 test fails.
 
+**Real wallets.** `web/e2e-wallets` drives the live site with the real Phantom, Solflare
+and Backpack extensions in headless Chromium: connect, donate, a small order and a badge
+mint, each approved in the wallet's own window. It records the wallets' warnings, what
+each wallet changed in a transaction before signing, and any browser error report the app
+sends. Each run funds a fresh devnet wallet from the e2e treasury and sweeps it back.
+`cd web && npm run e2e:wallets` runs all three (`-- --project phantom` for one); it runs on
+the Mac, not in CI, and nightly once `web/e2e-wallets/install-nightly.sh` is installed.
+Versions, setup and known flakiness are in [docs/WALLET-TESTS.md](docs/WALLET-TESTS.md).
+
 **Full stack and load.** `scripts/fullstack/run.sh` runs both programs, the CLI, a
 witness, the keeper and the gateway on a local Surfpool (1.9 or newer, everything on
 127.0.0.1). It trades and settles a price market and a web-proof market, then checks the
