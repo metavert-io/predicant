@@ -145,6 +145,8 @@ test("create and open a short test market, then buy YES in it", async ({ page, w
     if (!badRule) throw new Error(`creating the market failed: ${(await failed.first().textContent()) ?? ""} ${JSON.stringify(watch.reports.slice(reports))}`);
     knownBug("A price market created from the Create page fails with BadRule (6006): the picker's maxDelaySecs 60 is below the program's minimum 90. Created through the gateway's builder instead, then opened from the market page.");
     watch.reports.splice(reports);
+    // The app signed and sent it anyway; the RPC's preflight refused it (BadRule = 0x1776): the same known bug.
+    for (let i = watch.failedSends.length - 1; i >= 0; i--) if (/custom program error: 0x1776/.test(watch.failedSends[i])) watch.failedSends.splice(i, 1);
     await dismissed(page, "That did not go through");
     address = await createThroughGateway(runKeypair, Math.floor(close.getTime() / 1000));
     // The market page reads the gateway's index: wait until it lists the new market.
@@ -180,5 +182,6 @@ async function tradeYes(page: Page, watch: Watch, address: string): Promise<void
   await expect(card).toHaveAttribute("data-stage", "done", { timeout: 180_000 });
   await expect(card).toContainText("Filled at");
   await expect(page.getByTestId("position")).toContainText(/\d[\d.,]*\s*YES/, { timeout: 60_000 });
+  note("bought", address);
   await expectClean(page, watch);
 }

@@ -16,6 +16,7 @@ test("redeem winning shares from the Portfolio", async ({ page, watch }) => {
   test.setTimeout((SETTLE_MIN + 4) * 60_000);
   const address = noted("market");
   test.skip(!address, "The run created no market (03-create didn't finish), so nothing can become redeemable within the run.");
+  test.skip(noted("bought") !== address, "The run's market opened but the YES buy in it didn't finish, so the run holds nothing to redeem.");
   const end = Date.now() + SETTLE_MIN * 60_000;
   let status = "";
   while (Date.now() < end) {
