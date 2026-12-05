@@ -8,6 +8,7 @@ import { Program } from "@anchor-lang/core";
 import { invalidTerms, redeemable as redeemableAmount } from "./invalid";
 import { scheduleText, stakeCapView } from "./render";
 import { SOL_USD_ACCOUNT } from "./constants";
+import { shownStatus } from "./marketlist";
 // bn.js directly: under Node (the agent tool) the CommonJS build of @anchor-lang/core does not expose BN as a named export.
 import BN from "bn.js";
 import {
@@ -385,6 +386,12 @@ export class ChainSource implements DataSource {
     const b = n(m.b);
     const status = STATUS_NAMES[m.status] ?? "trading";
     const isQuestion = kind === "question";
+    const end = tradingEnd(
+      closeTs,
+      m.batchSlots,
+      kind === "web_proof" && (rule as { mode?: string }).mode === "final_result" ? (rule as { observe_after?: number }).observe_after : undefined,
+      n(m.tradingEndTs ?? 0),
+    );
     return {
       address: address.toBase58(),
       event_id: bytesToHex(Uint8Array.from(m.eventId)),
@@ -395,16 +402,12 @@ export class ChainSource implements DataSource {
       rule_text: ruleText(kind, rule, closeTs, n(m.priceAvgTs ?? 0) === 0 || kind === "question"),
       rule_symbolic: ruleSymbolic(kind, rule, closeTs, n(m.createdTs)),
       close_ts: closeTs,
-      trading_end: tradingEnd(
-        closeTs,
-        m.batchSlots,
-        kind === "web_proof" && (rule as { mode?: string }).mode === "final_result" ? (rule as { observe_after?: number }).observe_after : undefined,
-        n(m.tradingEndTs ?? 0),
-      ),
+      trading_end: end,
       trading_end_ts: n(m.tradingEndTs ?? 0) > 0 ? n(m.tradingEndTs) : null,
       schedule_text: scheduleText(closeTs, n(m.tradingEndTs ?? 0)),
       created_ts: n(m.createdTs),
-      status,
+      // As the gateway shows it: "never_opened" once an unopened market is past its end of trading.
+      status: shownStatus(status, !!m.opened, end, Math.floor(Date.now() / 1000)),
       outcome: OUTCOME_NAMES[m.outcome] ?? "none",
       price_yes: priceYes({ qYes, qNo, b }),
       invalid: invalidTerms({

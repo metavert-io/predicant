@@ -115,7 +115,7 @@ pub async fn build_tag_market(st: &Shared, b: TagBody) -> R {
 }
 
 /// POST /v1/tx/tag-market
-pub async fn tx_tag_market(State(st): State<Shared>, Json(b): Json<TagBody>) -> R {
+pub async fn tx_tag_market(State(st): State<Shared>, api::Body(b): api::Body<TagBody>) -> R {
     build_tag_market(&st, b).await
 }
 

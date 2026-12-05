@@ -18,7 +18,7 @@ fn tools() -> Value {
     json!([
         {"name": "find_markets", "description": "List Predicant prediction markets on Solana. Each has a rule settled by code (Pyth price, on-chain token state, or a public web page or API read by staked witnesses), a live YES probability and status.",
          "inputSchema": {"type": "object", "properties": {
-            "status": {"type": "string", "enum": ["open", "trading", "observed", "settled"]},
+            "status": {"type": "string", "enum": ["open", "trading", "observed", "settled", "never_opened"], "description": "open: not settled (markets that never opened are left out); never_opened: created but never opened, and past their end of trading, so they can no longer trade or settle"},
             "kind": {"type": "string", "enum": ["pyth_price", "token_balance", "token_supply", "web_proof"]},
             "query": {"type": "string", "description": "Words to find in the title"},
             "tag": {"type": "string", "description": "Only markets carrying this tag (case-insensitive, e.g. nba). Each market lists its creator's tags in tags; GET /v1/tags lists every tag in use"},
@@ -81,19 +81,20 @@ fn tools() -> Value {
 fn s(a: &Value, k: &str) -> Option<String> {
     a.get(k).and_then(|v| v.as_str()).map(String::from)
 }
-fn u(a: &Value, k: &str) -> Option<u64> {
-    a.get(k).and_then(|v| v.as_u64())
+/// A whole-number argument (a number or numeric text); an error rather than "not given" for anything else.
+fn u(a: &Value, k: &str) -> Result<Option<u64>, String> {
+    predicant_sdk::jsonarg::opt(a, k)
 }
 
 async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
     let r = match name {
         "find_markets" => {
-            let q = serde_json::from_value(json!({"status": s(a, "status"), "kind": s(a, "kind"), "q": s(a, "query"), "tag": s(a, "tag"), "limit": u(a, "limit").unwrap_or(20)})).map_err(|e| e.to_string())?;
+            let q = serde_json::from_value(json!({"status": s(a, "status"), "kind": s(a, "kind"), "q": s(a, "query"), "tag": s(a, "tag"), "limit": u(a, "limit")?.unwrap_or(20)})).map_err(|e| e.to_string())?;
             api::list_markets(State(st.clone()), Query(q)).await
         }
         "describe_market" => api::get_market(State(st.clone()), axum::extract::Path(s(a, "market").ok_or("market is required")?)).await,
         "quote" => {
-            let q = serde_json::from_value(json!({"market": s(a, "market"), "side": s(a, "side"), "action": s(a, "action"), "shares": u(a, "shares"), "budget": u(a, "budget")})).map_err(|e| e.to_string())?;
+            let q = serde_json::from_value(json!({"market": s(a, "market"), "side": s(a, "side"), "action": s(a, "action"), "shares": u(a, "shares")?, "budget": u(a, "budget")?})).map_err(|e| e.to_string())?;
             api::get_quote(State(st.clone()), Query(q)).await
         }
         "build_order" => api::build_order(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
@@ -116,7 +117,7 @@ async fn call(st: &Shared, name: &str, a: &Value) -> Result<Value, String> {
         "badges" => crate::badges::get(State(st.clone()), axum::extract::Path(s(a, "owner").ok_or("owner is required")?)).await,
         "build_claim_badge" => crate::badges::build_claim(st, serde_json::from_value(a.clone()).map_err(|e| e.to_string())?).await,
         "recent_trades" => {
-            let q = crate::trades::TradesQ { limit: Some(u(a, "limit").unwrap_or(25) as usize), before: s(a, "before"), market: s(a, "market") };
+            let q = crate::trades::TradesQ { limit: Some(u(a, "limit")?.unwrap_or(25) as usize), before: s(a, "before"), market: s(a, "market") };
             crate::trades::list(State(st.clone()), Query(q)).await
         }
         "pilot_stats" => crate::stats::stats(State(st.clone())).await,

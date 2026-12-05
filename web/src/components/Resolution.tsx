@@ -7,6 +7,7 @@ import { durationWords, INVALID_GRACE_SECS, priceTestWords, testOf } from "../li
 import { CMP_WORDS, feedName, sourceLine, tokenAmount, webRule } from "../lib/render";
 import type { MarketView, PortfolioView } from "../lib/types";
 import { invalidPaysWords } from "../lib/invalid";
+import { neverOpened } from "../lib/marketlist";
 import { agreementLine, challengeWhen, evidenceBySource, evidenceComplete, fmtDuration, ruleSources, sourcesNeeded } from "../lib/webproof";
 import { ExplorerLink, Hint, SlotCountdown } from "./bits";
 import { FinalityTimer, useTx } from "./tx";
@@ -290,6 +291,17 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
   const slot = useSlot(400);
   const { run, progress, busy, actor } = useTx();
   const now = Date.now() / 1000;
+  if (neverOpened(m, now)) {
+    return (
+      <div className="card p-5" data-testid="never-opened">
+        <p className="label">Never opened</p>
+        <p className="mt-2 text-[15px] leading-relaxed text-soft">
+          This market was created but never opened, and its trading time has passed, so it can't open now. Nobody could trade it and it has no result to
+          wait for. A market's {CASH} funding is paid when it opens, so none went into this one.
+        </p>
+      </div>
+    );
+  }
   if (m.close_ts > now && m.status === "trading") return null;
 
   if (m.status === "settled") {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SORT, isTrading, marketSections, outcomeLabel, parseSort, SORTS, sortMarkets } from "./marketlist";
-import type { MarketView } from "./types";
+import { DEFAULT_SORT, isTrading, marketSections, neverOpened, outcomeLabel, parseSort, shownStatus, SORTS, sortMarkets } from "./marketlist";
+import vectors from "./rust-vectors.json";
+import type { MarketStatus, MarketView } from "./types";
 
 const NOW = 1_800_000_000;
 
@@ -74,5 +75,29 @@ describe("still trading", () => {
     expect(isTrading(m, NOW + 3600 - 21)).toBe(true);
     expect(isTrading(m, NOW + 3600 - 20)).toBe(false);
     expect(isTrading(mk("U", { close_ts: NOW + 7200 }), NOW + 3600)).toBe(true);
+  });
+});
+
+describe("markets that never opened", () => {
+  it("show the status the SDK gives them (shared vectors)", () => {
+    expect(vectors.market_status.length).toBeGreaterThan(0);
+    for (const x of vectors.market_status) {
+      expect(shownStatus(x.status as MarketStatus, x.opened, x.trading_end, x.now), JSON.stringify(x)).toBe(x.shown);
+    }
+  });
+
+  it("are left out of every section, whether the view says so or only its times do", () => {
+    const gone = mk("N", { status: "never_opened", opened: false, close_ts: NOW - 600 });
+    const stale = mk("S", { opened: false, close_ts: NOW - 600 });
+    const opening = mk("O", { opened: false, close_ts: NOW + 3600 });
+    const live = mk("L", { opened: true, close_ts: NOW - 600 });
+    expect(neverOpened(gone, NOW)).toBe(true);
+    expect(neverOpened(stale, NOW)).toBe(true);
+    expect(neverOpened(opening, NOW)).toBe(false);
+    expect(isTrading(gone, NOW)).toBe(false);
+    const s = marketSections([gone, stale, opening, live], "closing", NOW);
+    expect(ids(s.trading)).toBe("O");
+    expect(ids(s.awaiting)).toBe("L");
+    expect(ids(s.settled)).toBe("");
   });
 });
