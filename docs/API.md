@@ -464,9 +464,15 @@ Besides `issues`, `rpc`, `processes`, `chain`, `markets` and `wallets`:
   side's, or what the INVALID terms pay), and before settlement the vault's
   real balance equals the market's own books (`vault_tracked`; less is
   critical, more is a warning: someone sent collateral straight to the vault).
-  A check must fail on two registry passes in a row before it's reported
-  (`pending` counts first failures), since the account scan and the balances
-  come from two calls.
+  Each check compares one market's account, vault and two mints read
+  together in one `getMultipleAccounts` call of a registry pass (in the room
+  its last 100-key chunk leaves, so no extra call; markets that don't fit are
+  checked on later passes, `markets_unchecked`), never numbers read at
+  different moments: a complete set burned between two reads takes collateral
+  out of the vault and tokens out of both supplies at once, and mixing the
+  reads made solvent markets look short. A check must still fail on two
+  registry passes in a row before it's reported (`pending` counts first
+  failures).
 - `deploy`: `{ commit, version, started_ts, uptime_secs, history ("mongodb":
   replayed from the kept transactions, "chain": the whole chain, "skipped",
   "failed"), replayed_transactions, history_points_from_cache, startup_secs,

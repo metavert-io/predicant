@@ -1,24 +1,33 @@
 //! Live money checks: the checks the invariant tests make after every step
 //! (crates/predicant-sdk/tests/invariants.rs), made on the chain's live data the
-//! indexer already holds.
+//! indexer already reads.
 //!
 //! - The vault covers what the market owes: before settlement the larger of
 //!   every YES and every NO token that exists or is owed to a filled buy; after
 //!   settlement the winning side's, or for INVALID what the INVALID terms pay.
+//!   This is the program's own solvency rule (`clear_batch` requires it after
+//!   every clear).
 //! - Before settlement, the market's own books (`vault_tracked`, version 2
 //!   markets) equal the vault's real balance. Less is money missing (critical);
 //!   more is someone sending collateral straight to the vault (a warning).
 //!
-//! The YES and NO supplies come from the indexer's registry pass (every 75 s),
-//! read in the same call as every vault and in the room its last 100-key chunk
-//! has left, so they cost no extra call. The program-account scan comes from a
-//! call just before, so a transaction landing between the two can make one pass
-//! look wrong: a check must fail on two passes in a row before it's reported.
+//! Every number a check compares must come from the same instant: a market's
+//! account, its vault and its two mints are read together in one
+//! `getMultipleAccounts` call of the indexer's registry pass (every 75 s), in
+//! the room its last 100-key chunk has left, so they cost no extra call. Mixing
+//! reads from different moments makes a solvent market look short: a complete
+//! set burned (YES + NO back into collateral, which the swarm's agents do) takes
+//! the collateral out of the vault and the tokens out of both supplies at once,
+//! so a vault read after the burn against supplies read before it is short by
+//! the whole burn. (That is what the checks used to do: supplies from the
+//! registry pass, the market and vault from whatever read came last.) A check
+//! must still fail on two passes in a row before it's reported.
 
 use std::collections::HashMap;
 
 use anchor_lang::prelude::Pubkey;
-use predicant_sdk::{outcome, pda, status, Market};
+use predicant_sdk::rpc::AccountData;
+use predicant_sdk::{outcome, status, Market};
 use serde::Serialize;
 use serde_json::json;
 
@@ -35,14 +44,25 @@ pub fn mint_supply(data: &[u8]) -> Option<u64> {
     (data.len() >= 82).then(|| u64::from_le_bytes(data[36..44].try_into().unwrap()))
 }
 
-/// The markets whose two mints fit in the room the last chunk of a read of
+/// Keys one market's check reads: the market itself, its vault when the read
+/// takes more than one call (`with_vault`; otherwise the vault is read in the
+/// same call already), then its YES and NO mints.
+pub fn keys_per_market(with_vault: bool) -> usize {
+    if with_vault {
+        4
+    } else {
+        3
+    }
+}
+
+/// The markets whose accounts fit in the room the last chunk of a read of
 /// `used` keys leaves: opened, unsettled markets first, then settled ones,
 /// each list taken from a point that moves with `rotation` so every market is
 /// checked in turn when they don't all fit. (market, YES mint, NO mint).
-pub fn mint_markets(markets: &[(Pubkey, Market)], used: usize, rotation: usize) -> Vec<(Pubkey, Pubkey, Pubkey)> {
+pub fn mint_markets(markets: &[(Pubkey, Market)], used: usize, rotation: usize, with_vault: bool) -> Vec<(Pubkey, Pubkey, Pubkey)> {
     let room = (CHUNK - used % CHUNK) % CHUNK;
-    let pairs = room / 2;
-    if pairs == 0 {
+    let fit = room / keys_per_market(with_vault);
+    if fit == 0 {
         return vec![];
     }
     let mut open: Vec<&(Pubkey, Market)> = markets.iter().filter(|(_, m)| m.opened && m.status != status::SETTLED).collect();
@@ -55,11 +75,40 @@ pub fn mint_markets(markets: &[(Pubkey, Market)], used: usize, rotation: usize) 
             v.rotate_left(n);
         }
     };
-    if open.len() > pairs {
+    if open.len() > fit {
         rotate(&mut open);
     }
     rotate(&mut settled);
-    open.into_iter().chain(settled).take(pairs).map(|(k, m)| (*k, m.yes_mint, m.no_mint)).collect()
+    open.into_iter().chain(settled).take(fit).map(|(k, m)| (*k, m.yes_mint, m.no_mint)).collect()
+}
+
+/// The keys to read for one market's check (see `keys_per_market`).
+pub fn read_keys(market: &Pubkey, yes: &Pubkey, no: &Pubkey, with_vault: bool) -> Vec<Pubkey> {
+    let mut v = vec![*market];
+    if with_vault {
+        v.push(predicant_sdk::pda::vault(market));
+    }
+    v.extend([*yes, *no]);
+    v
+}
+
+/// One market's money as read in one call: `got` holds what `read_keys` asked
+/// for; `vault` is the vault's balance from the same call when it wasn't among
+/// them. None when an account is missing or unreadable.
+pub fn from_read(got: &[Option<AccountData>], vault: Option<u64>, gen: u64) -> Option<Supplies> {
+    let market = predicant_sdk::decode_market(&got.first()?.as_ref()?.data)?;
+    let (vault, mints) = match vault {
+        Some(v) => (v, got.get(1..3)?),
+        None => (token_amount(&got.get(1)?.as_ref()?.data)?, got.get(2..4)?),
+    };
+    let yes = mint_supply(&mints[0].as_ref()?.data)?;
+    let no = mint_supply(&mints[1].as_ref()?.data)?;
+    Some(Supplies { yes, no, gen, vault, market: Box::new(market) })
+}
+
+/// An SPL token account's balance.
+pub fn token_amount(data: &[u8]) -> Option<u64> {
+    (data.len() >= 72).then(|| u64::from_le_bytes(data[64..72].try_into().unwrap()))
 }
 
 /// One failed check.
@@ -188,14 +237,16 @@ impl MoneyState {
     }
 }
 
-/// Every market whose supplies came from the latest registry pass, checked.
+/// Every market read in the latest registry pass, checked on that read alone
+/// (never against the market or vault as read since).
 pub fn run_checks(c: &Cache) -> Vec<(Pubkey, String, Vec<Failure>)> {
     let mut out = vec![];
-    for (k, m) in &c.markets {
-        let Some(s) = c.supplies.get(k).filter(|s| s.gen == c.registry_gen) else { continue };
-        let Some(vault) = c.vaults.get(&pda::vault(k)).copied() else { continue };
-        let fails = check(m, vault, s);
-        let title = if fails.is_empty() { String::new() } else { crate::watchdog::title(c, k, m) };
+    for (k, s) in &c.supplies {
+        if s.gen != c.registry_gen {
+            continue;
+        }
+        let fails = check(&s.market, s.vault, s);
+        let title = if fails.is_empty() { String::new() } else { crate::watchdog::title(c, k, c.markets.get(k).unwrap_or(&s.market)) };
         out.push((*k, title, fails));
     }
     out
@@ -268,7 +319,7 @@ mod tests {
     }
 
     fn sup(yes: u64, no: u64) -> Supplies {
-        Supplies { yes, no, gen: 1 }
+        Supplies { yes, no, gen: 1, vault: 0, market: Box::new(market()) }
     }
 
     #[test]
@@ -346,20 +397,128 @@ mod tests {
             (Pubkey::new_unique(), m)
         };
         let markets: Vec<(Pubkey, Market)> = (0..30).map(|i| mk(i % 3 == 0)).collect();
-        // 32 keys used: room for 68 more, 34 markets: all 30 fit.
-        assert_eq!(mint_markets(&markets, 32, 0).len(), 30);
-        // 80 used: room for 10 markets, unsettled first.
-        let some = mint_markets(&markets, 80, 0);
+        // One call (no vault again): three keys a market. 2 keys used: room for 98, 32 markets: all 30 fit.
+        assert_eq!(mint_markets(&markets, 2, 0, false).len(), 30);
+        // 32 used: room for 68 more, 22 markets.
+        assert_eq!(mint_markets(&markets, 32, 0, false).len(), 22);
+        // 70 used: room for 10 markets, unsettled first.
+        let some = mint_markets(&markets, 70, 0, false);
         assert_eq!(some.len(), 10);
         assert!(some.iter().all(|(k, _, _)| markets.iter().any(|(k2, m)| k2 == k && m.status != status::SETTLED)));
         // ...and the next pass moves on to others.
-        assert_ne!(mint_markets(&markets, 80, 1)[0].0, some[0].0);
+        assert_ne!(mint_markets(&markets, 70, 1, false)[0].0, some[0].0);
+        // Over one call: the vault is read again with the rest, four keys a market.
+        assert_eq!(mint_markets(&markets, 160, 0, true).len(), 10);
         // Exactly full: nothing rides along.
-        assert!(mint_markets(&markets, 100, 0).is_empty());
-        assert!(mint_markets(&markets, 99, 0).is_empty(), "one free key isn't room for a pair");
+        assert!(mint_markets(&markets, 100, 0, false).is_empty());
+        assert!(mint_markets(&markets, 98, 0, false).is_empty(), "two free keys aren't room for a market");
+        let (m, y, n) = (Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique());
+        assert_eq!(read_keys(&m, &y, &n, false), vec![m, y, n]);
+        assert_eq!(read_keys(&m, &y, &n, true), vec![m, predicant_sdk::pda::vault(&m), y, n]);
         let mut data = vec![0u8; 82];
         data[36..44].copy_from_slice(&1234u64.to_le_bytes());
         assert_eq!(mint_supply(&data), Some(1234));
         assert_eq!(mint_supply(&data[..50]), None);
+    }
+
+    fn account(data: Vec<u8>) -> Option<AccountData> {
+        Some(AccountData { lamports: 1, owner: Pubkey::default(), data })
+    }
+
+    fn market_account(m: &Market) -> Option<AccountData> {
+        use anchor_lang::AccountSerialize;
+        let mut buf = vec![];
+        m.try_serialize(&mut buf).unwrap();
+        account(buf)
+    }
+
+    fn mint(supply: u64) -> Option<AccountData> {
+        let mut d = vec![0u8; 82];
+        d[36..44].copy_from_slice(&supply.to_le_bytes());
+        account(d)
+    }
+
+    fn token(amount: u64) -> Option<AccountData> {
+        let mut d = vec![0u8; 165];
+        d[64..72].copy_from_slice(&amount.to_le_bytes());
+        account(d)
+    }
+
+    #[test]
+    fn a_read_gives_the_market_its_vault_and_supplies_from_one_call() {
+        let mut m = market();
+        m.pending_no = 7;
+        // The vault already in the same call.
+        let s = from_read(&[market_account(&m), mint(100), mint(80)], Some(120), 3).unwrap();
+        assert_eq!((s.yes, s.no, s.vault, s.gen, s.market.pending_no), (100, 80, 120, 3, 7));
+        // The vault read again with them.
+        let s = from_read(&[market_account(&m), token(119), mint(100), mint(80)], None, 4).unwrap();
+        assert_eq!((s.yes, s.no, s.vault), (100, 80, 119));
+        // A missing account: no check rather than a wrong one.
+        assert!(from_read(&[market_account(&m), None, mint(80)], Some(1), 1).is_none());
+        assert!(from_read(&[account(vec![1, 2, 3]), mint(1), mint(1)], Some(1), 1).is_none());
+    }
+
+    /// The live false alarm of 2026-12-05 09:09 UTC, from the chain's own records:
+    /// HE3pu… held 1032.35 in its vault, then an agent burned 163.00 complete sets
+    /// (YES + NO back into collateral), leaving 869.35 in the vault and 163.00 fewer
+    /// tokens on each side. The old check paired supplies read before the burn
+    /// with the vault read after it ("holds 869.35 but owes 1002.16"). Read
+    /// together, either side of the burn, the market is solvent.
+    #[test]
+    fn a_complete_set_burned_between_two_reads_is_not_a_shortfall() {
+        const U: u64 = 1_000_000;
+        let (yes_before, no_before) = (1_002_157_889u64, 860 * U);
+        let (vault_before, burned) = (1_032_345_924u64, 163 * U);
+        let mut m = market();
+        m.version = 1; // HE3pu… predates the books check
+        // Before the burn, read together: covered.
+        assert!(check(&m, vault_before, &sup(yes_before, no_before)).is_empty());
+        // After it, read together: covered.
+        assert!(check(&m, vault_before - burned, &sup(yes_before - burned, no_before - burned)).is_empty());
+        // Mixed, as the old check read them: a shortfall that never existed.
+        let f = check(&m, vault_before - burned, &sup(yes_before, no_before));
+        assert_eq!((f[0].expected, f[0].found), (1_002_157_889, 869_345_924));
+
+        // The checks now take everything from the registry read, never the market
+        // or vault the indexer read since.
+        let k = Pubkey::new_unique();
+        let mut c = Cache::default();
+        c.registry_gen = 5;
+        let mut fresh = m.clone();
+        fresh.pending_yes = 0;
+        c.markets.insert(k, fresh);
+        c.vaults.insert(predicant_sdk::pda::vault(&k), vault_before - burned);
+        let read = from_read(&[market_account(&m), mint(yes_before), mint(no_before)], Some(vault_before), 5).unwrap();
+        c.supplies.insert(k, read);
+        let results = run_checks(&c);
+        assert_eq!(results.len(), 1);
+        assert!(results[0].2.is_empty(), "{:?}", results[0].2);
+        // A read from an older pass isn't checked again.
+        c.registry_gen = 6;
+        assert!(run_checks(&c).is_empty());
+    }
+
+    #[test]
+    fn a_real_shortfall_in_one_read_is_still_caught() {
+        // The vault short of the larger side, all from one read: critical, and
+        // reported once a second pass confirms it.
+        let k = Pubkey::new_unique();
+        let mut m = market();
+        m.pending_yes = 10;
+        m.vault_tracked = 105;
+        let mut c = Cache::default();
+        c.registry_gen = 1;
+        c.markets.insert(k, m.clone());
+        c.supplies.insert(k, from_read(&[market_account(&m), mint(100), mint(50)], Some(105), 1).unwrap());
+        let r = run_checks(&c);
+        assert_eq!(r[0].2.iter().map(|f| (f.check, f.level, f.expected, f.found)).collect::<Vec<_>>(), vec![("vault_covers", "critical", 110, 105)]);
+        let mut ms = MoneyState::default();
+        assert!(ms.apply(r.clone()).0.is_empty());
+        assert_eq!(ms.apply(r).0.len(), 1);
+        // Money taken out of the vault with the books unchanged: both checks fail.
+        c.supplies.insert(k, from_read(&[market_account(&m), mint(100), mint(50)], Some(90), 1).unwrap());
+        let r = run_checks(&c);
+        assert_eq!(r[0].2.iter().map(|f| f.check).collect::<Vec<_>>(), vec!["vault_covers", "vault_books"]);
     }
 }

@@ -100,21 +100,24 @@ pub struct Cache {
     pub other_accounts: HashMap<Pubkey, predicant_sdk::rpc::AccountData>,
     /// When those were read.
     pub read_at: Option<std::time::Instant>,
-    /// Registry passes so far (each reads every vault, and the mints `supplies` holds).
+    /// Registry passes so far (each reads every vault, and the accounts `supplies` holds).
     pub registry_gen: u64,
-    /// Each market's YES and NO token supply as of the registry pass `gen`.
+    /// Markets' money as read in the registry pass `gen` (money.rs).
     pub supplies: HashMap<Pubkey, Supplies>,
     /// What markets are about, fetched from their sources (context.rs).
     pub context: crate::context::Facts,
 }
 
-/// A market's outcome-token supplies, read with its vault (money.rs).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// A market's account, vault balance and outcome-token supplies, all read in
+/// one call, so the money checks compare numbers from one instant (money.rs).
+#[derive(Clone)]
 pub struct Supplies {
     pub yes: u64,
     pub no: u64,
     /// The registry pass they were read in.
     pub gen: u64,
+    pub vault: u64,
+    pub market: Box<predicant_sdk::Market>,
 }
 
 /// One program event as indexed: when it happened.
