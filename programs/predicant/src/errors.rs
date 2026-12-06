@@ -158,4 +158,8 @@ pub enum PredicantError {
     StakeQuorumMissing,
     #[msg("the listed witnesses' stake is too small for this market's liquidity: at 20 times their stake it couldn't take a single order")]
     StakeTooSmall,
+    #[msg("readings from while trading could still happen must be posted within 30 seconds of being fetched; fetch them again and post right away")]
+    EvidenceTooOldWhileTrading,
+    #[msg("this batch fills 30 seconds after its last order, so any evidence of the result fetched before then can still refund it; try again shortly")]
+    BatchWaitingForEvidenceWindow,
 }

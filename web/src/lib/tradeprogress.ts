@@ -12,7 +12,19 @@
  *
  * Pure functions: the component keeps when each stage was first seen.
  */
-import type { BatchView, OrderView, TradeView } from "./types";
+import type { BatchView, MarketView, OrderView, TradeView } from "./types";
+
+/**
+ * The program's LIVE_POST_SECS: in a before-deadline web market a batch that
+ * fills clears only this long after its last order, so evidence of the result
+ * fetched before then still refunds it.
+ */
+export const EVIDENCE_WAIT_SECS = 30;
+
+/** Whether `m`'s batches fill about EVIDENCE_WAIT_SECS after their last order. */
+export function waitsForEvidence(m: MarketView): boolean {
+  return m.rule_kind === "web_proof" && (m.rule as { mode?: string }).mode === "before_deadline";
+}
 
 export interface TrackedOrder {
   id: string;
@@ -93,8 +105,10 @@ export function progressOf(args: {
   now: number;
   seen: Record<string, Seen>;
   trades?: TradeView[] | null;
+  /** Extra time clearing normally takes in this market (see `waitsForEvidence`). */
+  clearWaitMs?: number;
 }): Progress[] {
-  const { tracked, batches, holdings, slot, now, seen, trades } = args;
+  const { tracked, batches, holdings, slot, now, seen, trades, clearWaitMs = 0 } = args;
   const used = new Set<string>();
   const order: Stage[] = ["sent", "collecting", "clearing", "delivering", "landing", "done"];
   return tracked.map((t) => {
@@ -138,7 +152,7 @@ export function progressOf(args: {
     const price = result === "filled" && o && o.shares > 0 ? o.amount / o.shares : null;
     const since = s[stage] ?? now;
     const slow =
-      stage === "sent" ? now - t.placedAt > SLOW_SENT_MS : stage === "clearing" || stage === "delivering" ? now - since > SLOW_MS : false;
+      stage === "sent" ? now - t.placedAt > SLOW_SENT_MS : stage === "clearing" ? now - since > SLOW_MS + clearWaitMs : stage === "delivering" ? now - since > SLOW_MS : false;
     return { t, stage, batch: b, order: o, result, price, closeSlot: b && b.status === "open" ? b.close_slot : null, slow };
   });
 }

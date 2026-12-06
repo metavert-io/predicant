@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { anyInFlight, LAND_MS, onTheWay, progressOf, Seen, SLOW_MS, TrackedOrder, withReported } from "./tradeprogress";
-import type { BatchView, OrderView, TradeView } from "./types";
+import { anyInFlight, EVIDENCE_WAIT_SECS, LAND_MS, onTheWay, progressOf, Seen, SLOW_MS, TrackedOrder, waitsForEvidence, withReported } from "./tradeprogress";
+import type { BatchView, MarketView, OrderView, TradeView } from "./types";
 
 const ME = "Me1111111111111111111111111111111111111111";
 const M = "Mkt1111111111111111111111111111111111111111";
@@ -106,6 +106,27 @@ describe("trade progress", () => {
     const b = [batch("cleared", [order({ state: "filled", amount: 20 * U })])];
     expect(run(b, { seen, now: 1000 }).p.slow).toBe(false);
     expect(run(b, { seen, now: 1000 + SLOW_MS + 1 }).p.slow).toBe(true);
+  });
+
+  it("gives a before-deadline batch its 30-second evidence wait before calling clearing slow", () => {
+    const b = [batch("open", [order()])];
+    const clearing = (now: number, clearWaitMs: number, seen: Record<string, Seen>) =>
+      progressOf({ tracked: [tracked()], batches: b, holdings: null, slot: 111, now, seen, clearWaitMs })[0];
+    const plain: Record<string, Seen> = {};
+    expect(clearing(1000, 0, plain).stage).toBe("clearing");
+    expect(clearing(1000 + SLOW_MS + 1, 0, plain).slow).toBe(true);
+    const waits: Record<string, Seen> = {};
+    const wait = EVIDENCE_WAIT_SECS * 1000;
+    clearing(1000, wait, waits);
+    expect(clearing(1000 + SLOW_MS + 1, wait, waits).slow).toBe(false);
+    expect(clearing(1000 + SLOW_MS + wait + 1, wait, waits).slow).toBe(true);
+  });
+
+  it("knows which markets wait for evidence before filling", () => {
+    const m = (rule_kind: string, mode?: string) => ({ rule_kind, rule: mode ? { mode } : {} }) as unknown as MarketView;
+    expect(waitsForEvidence(m("web_proof", "before_deadline"))).toBe(true);
+    expect(waitsForEvidence(m("web_proof", "final_result"))).toBe(false);
+    expect(waitsForEvidence(m("pyth_price"))).toBe(false);
   });
 
   it("matches two identical orders in one batch to two different entries", () => {

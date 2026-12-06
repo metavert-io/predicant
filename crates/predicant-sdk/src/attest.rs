@@ -367,12 +367,24 @@ async fn gather_from(
 /// the window the program allows, one per witness). Fewer readings keep the
 /// transaction under Solana's size limit. None if neither side qualifies, or
 /// if both do (the witnesses disagree).
+///
+/// In a before-deadline market, readings fetched while orders could still be
+/// placed must reach the chain within `LIVE_POST_SECS` of their fetch
+/// (`observe_web`): only those at most `LIVE_POST_SECS - LIVE_POST_MARGIN_SECS`
+/// old are picked, leaving the margin for the transaction to land. (A later
+/// source's readings are judged against `trading_end`, which is stricter than
+/// the program when the first post stopped trading early: fresh readings
+/// always pass.)
 pub fn evidence(m: &Market, source: u8, g: &Gathered, now: i64) -> Option<(u8, Vec<Sighting>, Vec<[u8; 20]>)> {
-    let rule = predicant::instructions::web::web_rule(m).ok()?.with_source(source).ok()?;
+    use predicant::instructions::web as w;
+    let rule = w::web_rule(m).ok()?.with_source(source).ok()?;
     let k = rule.threshold as usize;
     let pick = |claim: u8| {
-        let window = predicant::instructions::web::evidence_window(&rule, claim, m.created_ts, m.close_ts, now).ok()?;
-        let (s, w) = g.saying_within(claim, window, k);
+        let (mut lo, hi) = w::evidence_window(&rule, claim, m.created_ts, m.close_ts, now).ok()?;
+        if rule.mode == crate::WebMode::BeforeDeadline {
+            lo = lo.max(m.trading_end().min(now - w::LIVE_POST_SECS + LIVE_POST_MARGIN_SECS));
+        }
+        let (s, w) = g.saying_within(claim, (lo, hi), k);
         (w.len() >= k).then_some((claim, s, w))
     };
     match (pick(web_result::HOLDS), pick(web_result::DOES_NOT_HOLD)) {
@@ -380,6 +392,9 @@ pub fn evidence(m: &Market, source: u8, g: &Gathered, now: i64) -> Option<(u8, V
         _ => None,
     }
 }
+
+/// Seconds of `LIVE_POST_SECS` kept for a live post to land (see `evidence`).
+pub const LIVE_POST_MARGIN_SECS: i64 = 10;
 
 /// Which claim the readings support right now, if any.
 pub fn claimable(m: &Market, source: u8, g: &Gathered, now: i64) -> Option<u8> {

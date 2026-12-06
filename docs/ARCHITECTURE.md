@@ -54,8 +54,12 @@ the rule doesn't do.
 
 Outcome tokens are Token-2022 mints owned by the market, with on-chain metadata
 naming the event id. Collateral is chosen by the market's creator: any classic SPL token mint (USDC on mainnet,
-a test mint on devnet). The reference app creates markets in USDC and warns when a market's collateral
-isn't a known dollar stablecoin.
+a test mint on devnet). `create_market` refuses Token-2022 collateral (`UnsupportedCollateral`): its
+extensions (a permanent delegate, transfer fees, transfer hooks, default-frozen accounts) could move money
+out of a market's vault, deliver less than the market recorded, or block payouts. A classic mint can still
+have a freeze authority, as USDC and USDT do; the issuer could then freeze a market's accounts and stop
+payouts. The program allows it, and the SDK and the app say so (`collateral_freezable`). The reference app
+creates markets in USDC and warns when a market's collateral isn't a known dollar stablecoin.
 
 ### Tags
 
@@ -153,7 +157,22 @@ trading, so a market whose trading stopped early is valued at the prices it
 actually traded at. Older markets read the field from their account's slack as 0. A batch still collecting when the deciding evidence or reading was
 fetched is refunded whole, so nobody can trade on a result already seen; for web
 evidence that moment is the (f + 1)-th earliest fetch of the claim's readings
-(`supported_fetch_time`), so one faulty witness can't backdate it. A batch nobody
+(`supported_fetch_time`), so one faulty witness can't backdate it.
+
+That rule only reaches batches not yet cleared when the evidence lands, so a
+before-deadline web market (whose YES can be seen while trading is open) adds
+two timing rules, both keyed on `LIVE_POST_SECS` (30 s, `instructions/web.rs`):
+a reading fetched while orders could still be placed (before `trading_end`, or
+before the first post, which stops trading) must be posted within 30 s of its
+fetch (`EvidenceTooOldWhileTrading`; later readings keep `max_age_secs`), and a
+batch that would fill clears only once 30 s have passed since its last order
+(`BatchWaitingForEvidenceWindow`; refunded batches clear at once). So evidence
+posted after a batch cleared was fetched after that batch's last order, and
+evidence posted before is applied when the batch clears: either way an order
+placed at or after a reading's fetch is refunded. Fills in these markets come
+about 30 s after a batch's last order; keepers wait for that rather than retry.
+Final-result and price markets are unchanged: their trading ends before any
+reading can count. A batch nobody
 clears within 1,500 slots (about five minutes) of closing can be cleared by
 anyone with every order refunded, so a market can never be stuck.
 

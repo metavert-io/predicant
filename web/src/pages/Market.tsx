@@ -20,7 +20,7 @@ import { headline, KIND_LABEL } from "../lib/render";
 import { ContextLine } from "../components/ContextLine";
 import { TagChips } from "../components/Tags";
 import { myOrders } from "../lib/portfolio";
-import { DONE_MS, onTheWay, progressOf, withReported, type Progress, type Seen, type TrackedOrder } from "../lib/tradeprogress";
+import { DONE_MS, EVIDENCE_WAIT_SECS, onTheWay, progressOf, waitsForEvidence, withReported, type Progress, type Seen, type TrackedOrder } from "../lib/tradeprogress";
 import { TradeProgressList } from "../components/TradeProgress";
 import { useBalances } from "../lib/balances";
 import type { BatchView, MarketView, PendingOrderEntry, PortfolioView, TradeView } from "../lib/types";
@@ -61,10 +61,16 @@ function OpenBatch({ m, batches }: { m: MarketView; batches: BatchView[] }) {
             <span className="num text-ink">{open!.orders}</span> order{open!.orders === 1 ? "" : "s"} so far ({yes} YES, {no} NO) · closes at slot{" "}
             <span className="num">{open!.close_slot.toLocaleString("en-US")}</span>, about <span className="num">{left}</span> slots from now. Then anyone can clear it and every
             YES order fills at one price and every NO order at one minus it.
+            {waitsForEvidence(m) && ` In this market it fills about ${EVIDENCE_WAIT_SECS} seconds after its last order, so nobody can trade on a result someone has already seen.`}
           </p>
         </>
       ) : open ? (
-        <p className="mt-2 text-[15px] text-soft">It closed for new orders. A keeper clears it in the next few slots; a new order opens the next batch.</p>
+        <p className="mt-2 text-[15px] text-soft">
+          It closed for new orders.{" "}
+          {waitsForEvidence(m)
+            ? `It fills about ${EVIDENCE_WAIT_SECS} seconds after its last order, then a keeper clears it; a new order opens the next batch.`
+            : "A keeper clears it in the next few slots; a new order opens the next batch."}
+        </p>
       ) : (
         <p className="mt-2 text-[15px] text-soft">
           The next order opens batch #{m.next_batch_id}, which collects orders for {duration(slotsToSeconds(m.batch_slots))} ({m.batch_slots} slots).
@@ -207,7 +213,8 @@ export function MarketPage() {
   const progress = progressOf({
     tracked: tracked.filter((t) => t.market === m.address && t.owner === actor.address),
     batches: withReported(m.address, batches, portfolio.data),
-    holdings, slot, now: Date.now(), seen: seen.current, trades: closedTrades });
+    holdings, slot, now: Date.now(), seen: seen.current, trades: closedTrades,
+    clearWaitMs: waitsForEvidence(m) ? EVIDENCE_WAIT_SECS * 1_000 : 0 });
   tradesWanted.current = progress.some((p) => p.batch === null && seen.current[p.t.id]?.last !== undefined);
   // Pending and undelivered orders from every view the page has, less the ones followed step by step above them.
   const followed = new Set(progress.filter((p) => p.order).map((p) => `${p.t.batchId}:${p.order!.index}`));

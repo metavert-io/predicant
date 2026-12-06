@@ -197,7 +197,13 @@ fn late(c: &Cache, now: i64) -> Vec<Finding> {
         let batches = c.batches.get(k).map(Vec::as_slice).unwrap_or(&[]);
         let overdue: Vec<(u64, u64)> = batches
             .iter()
-            .filter(|(_, b)| b.status == batch_status::OPEN && slot > b.close_slot + BATCH_LATE_SLOTS)
+            // A before-deadline batch can't clear until 30 s after its last order:
+            // it's late only once that wait is over too.
+            .filter(|(_, b)| {
+                b.status == batch_status::OPEN
+                    && slot > b.close_slot + BATCH_LATE_SLOTS
+                    && chain_now >= predicant_sdk::client::clear_not_before(m, b, slot) + slots_secs(BATCH_LATE_SLOTS)
+            })
             .map(|(_, b)| (b.id, slot - b.close_slot))
             .collect();
         if let Some(&(id, lag)) = overdue.iter().max_by_key(|(_, lag)| *lag) {

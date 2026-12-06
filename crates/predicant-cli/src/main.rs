@@ -1794,6 +1794,9 @@ async fn main() -> Result<()> {
                     continue;
                 }
                 let g = attest::gather(&c.rpc, &m, i as u8, &c.witness_urls).await.map_err(|e| anyhow!("{e}"))?;
+                // The chain's time after asking: before-deadline readings must be
+                // posted within seconds of their fetch.
+                let (_, now) = c.clock().await?;
                 let summary = attest_summary(&g);
                 lines.push(format!("source {} ({}):\n{}", i + 1, render::host_of(&src.url), summary.0));
                 let Some((claim, sightings, signers)) = attest::evidence(&m, i as u8, &g, now) else { continue };
@@ -3066,7 +3069,7 @@ async fn keeper_web(
         }
         memo.asked.insert(*key, now);
     }
-    let Rule::WebProof { sources, sources_needed, .. } = &m.rule else { return Ok(()) };
+    let Rule::WebProof { sources, sources_needed, threshold, .. } = &m.rule else { return Ok(()) };
     let asked_at = std::time::Instant::now();
     let mut gs = attest::gather_all_known(&c.rpc, m, &c.witness_urls, Some(known)).await.map_err(|e| anyhow!("{e}"))?;
     // Asking can take a while: judge the evidence windows by the time now (the
@@ -3100,7 +3103,15 @@ async fn keeper_web(
             if have >= *sources_needed as usize || rec.as_ref().is_some_and(|r| r.evidence.iter().any(|e| e.source as usize == i)) {
                 continue;
             }
-            let Some((claim, sightings, signers)) = attest::evidence(m, i as u8, g, now) else { continue };
+            let Some((claim, sightings, signers)) = attest::evidence(m, i as u8, g, now) else {
+                // Before the deadline, readings from while trading is open must be
+                // posted within seconds: if enough say it held but asking took too
+                // long, ask again next pass rather than in `every` seconds.
+                if before_deadline && g.saying(web_result::HOLDS).1.len() >= *threshold as usize {
+                    locked(&st.memo).asked.remove(key);
+                }
+                continue;
+            };
             if claim_so_far.is_some_and(|c0| c0 != claim) {
                 continue;
             }
@@ -3115,6 +3126,13 @@ async fn keeper_web(
             }
             let s = match c.send(vec![post], kp, &[]).await {
                 Ok(s) => s,
+                // Its readings aged past LIVE_POST_SECS before landing: not a failure,
+                // fetch fresh ones and post again on the next pass.
+                Err(e) if botops::cause_of(&e) == "EvidenceTooOldWhileTrading" => {
+                    eprintln!("{}  web evidence landed too late to count; asking the witnesses again", &key.to_string()[..8]);
+                    locked(&st.memo).asked.remove(key);
+                    return Ok(());
+                }
                 Err(e) => {
                     botops::send_failed("web_evidence", key, &e);
                     return Err(e);
@@ -3273,6 +3291,8 @@ struct KeeperView {
     seq: u64,
     slot: u64,
     now: i64,
+    /// When `now` was read, so later work can tell the chain's time since.
+    taken: std::time::Instant,
     sol_usd: Option<f64>,
     /// Every program account (price readings among them) and the Pyth feeds
     /// unsettled price markets read, so per-market work reads nothing more.
@@ -3306,7 +3326,7 @@ async fn keeper_view(c: &Ctx, seq: u64) -> Result<KeeperView> {
         }
     }
     let markets = markets.into_iter().filter(|(_, m)| m.opened).collect();
-    Ok(KeeperView { seq, slot, now, sol_usd, known, markets, batches })
+    Ok(KeeperView { seq, slot, now, taken: std::time::Instant::now(), sol_usd, known, markets, batches })
 }
 
 /// Whether the keeper sent `what` on `market` and saw it confirmed moments
@@ -3374,7 +3394,7 @@ async fn keeper_batches(c: &Ctx, kp: &Keypair, st: &KeeperState, v: &KeeperView)
         };
         // Batches queued behind the one being cleared are cleared right after it.
         let queued = if actions.iter().any(|a| bots::action_kind(&a.what) == "clear") {
-            client::queued_clears(m, b, slot, bots::MAX_CLEARS_PER_PASS - 1)
+            client::queued_clears(m, b, slot, now, bots::MAX_CLEARS_PER_PASS - 1)
         } else {
             vec![]
         };
@@ -3556,6 +3576,9 @@ async fn keeper_slow(c: &Ctx, kp: &Keypair, st: &KeeperState, v: &KeeperView) {
         let Some(m) = v.markets.get(&key) else { return };
         let finished = if web {
             tokio::time::timeout(st.web_deadline, async {
+                // The chain's time now, not at the scan: live evidence must be posted
+                // within seconds of its fetch (see attest::evidence).
+                let now = now + v.taken.elapsed().as_secs() as i64;
                 if let Err(e) = keeper_web(c, kp, &key, m, now, st, v.sol_usd, &v.known).await {
                     eprintln!("{}  web evidence: {e:#}", &key.to_string()[..8]);
                     // A failed send was counted where it happened; anything else is asking the witnesses.
@@ -3677,6 +3700,12 @@ async fn keeper_send(c: &Ctx, kp: &Keypair, st: &KeeperState, key: &Pubkey, term
                 println!("{}  {}  ({} ms)", &key.to_string()[..8], a.what, s.confirmed_ms.unwrap_or(0));
             }
             true
+        }
+        // Clearing a before-deadline batch too soon after its last order (the
+        // scan's clock lagged the chain's): not a failure, the next pass clears it.
+        Err(e) if kind == "clear" && botops::cause_of(&e) == "BatchWaitingForEvidenceWindow" => {
+            tracing::debug!(market = %key, what = %a.what, "waiting for the evidence window");
+            false
         }
         Err(e) => {
             eprintln!("{}  {} failed: {e:#}", &key.to_string()[..8], a.what);

@@ -257,7 +257,7 @@ pub async fn keeper_actions(
 
     // 1. Clear the next batch if its window has passed, then push its claims.
     for (_, b) in batches {
-        if b.status == batch_status::OPEN && b.id == m.next_to_clear && slot >= b.close_slot {
+        if b.status == batch_status::OPEN && b.id == m.next_to_clear && slot >= b.close_slot && now >= clear_not_before(m, b, slot) {
             out.push(clear_action(keeper, market_key, m, b, slot));
         }
         if b.status == batch_status::CLEARED {
@@ -476,17 +476,34 @@ pub fn close_batch_action(market_key: &Pubkey, m: &Market, b: &Batch) -> KeeperA
     }
 }
 
+/// The earliest unix time (chain clock) the program lets batch `b` clear: in
+/// a before-deadline web market, a batch that would fill waits until
+/// `LIVE_POST_SECS` have passed since its last order (see `clear_batch`);
+/// 0 for every other batch. Mirrors the program.
+pub fn clear_not_before(m: &Market, b: &Batch, slot: u64) -> i64 {
+    use predicant::instructions::trade::STALE_BATCH_SLOTS;
+    use predicant::instructions::web::LIVE_POST_SECS;
+    let before_deadline = matches!(m.rule, Rule::WebProof { mode: crate::WebMode::BeforeDeadline, .. });
+    let caught_by_result =
+        m.has_observation && (b.close_slot > m.obs_slot || (m.obs_first_fetched > 0 && b.last_order_ts >= m.obs_first_fetched));
+    let refunded = caught_by_result || slot > b.close_slot + STALE_BATCH_SLOTS;
+    if !before_deadline || refunded || b.orders.is_empty() {
+        return 0;
+    }
+    b.last_order_ts + LIVE_POST_SECS + 1
+}
+
 /// Batches whose window has passed that wait behind the next one to clear:
 /// the open batches right after `m.next_to_clear`, in order, up to the first
 /// that is missing or still collecting orders, at most `max`. Batches clear
 /// strictly in order, so each can be cleared once the one before it is.
 /// (What clearing one pays is estimated from the market as scanned.)
-pub fn queued_clears<'a>(m: &Market, batches: &'a [(Pubkey, Batch)], slot: u64, max: usize) -> Vec<&'a Batch> {
+pub fn queued_clears<'a>(m: &Market, batches: &'a [(Pubkey, Batch)], slot: u64, now: i64, max: usize) -> Vec<&'a Batch> {
     let mut out = vec![];
     let mut id = m.next_to_clear + 1;
     while out.len() < max {
         match batches.iter().find(|(_, b)| b.id == id) {
-            Some((_, b)) if b.status == batch_status::OPEN && slot >= b.close_slot => out.push(b),
+            Some((_, b)) if b.status == batch_status::OPEN && slot >= b.close_slot && now >= clear_not_before(m, b, slot) => out.push(b),
             _ => break,
         }
         id += 1;
@@ -651,5 +668,27 @@ mod tests {
         m.keeper_bounty = 7;
         m.escrow_reserved = 5;
         assert_eq!(bounty(&m), 5, "the bounty is capped by what is reserved");
+    }
+
+    #[test]
+    fn a_before_deadline_batch_that_fills_waits_for_the_evidence_window() {
+        let rule = |mode| Rule::WebProof {
+            sources: vec![], sources_needed: 1, witnesses: vec![], threshold: 1, max_age_secs: 300, grace_secs: 3_600, mode, observe_after: 0,
+        };
+        let mut m: Market = zeroed();
+        m.rule = rule(crate::WebMode::BeforeDeadline);
+        let mut b: Batch = zeroed();
+        b.close_slot = 1_000;
+        b.last_order_ts = 5_000;
+        assert_eq!(clear_not_before(&m, &b, 1_010), 0, "no orders, no wait");
+        b.orders.push(zeroed());
+        assert_eq!(clear_not_before(&m, &b, 1_010), 5_000 + predicant::instructions::web::LIVE_POST_SECS + 1);
+        assert_eq!(clear_not_before(&m, &b, 1_000 + 1_501), 0, "a stale batch is refunded at once");
+        m.has_observation = true;
+        m.obs_slot = 900;
+        assert_eq!(clear_not_before(&m, &b, 1_010), 0, "caught by the result: refunded at once");
+        m.has_observation = false;
+        m.rule = rule(crate::WebMode::FinalResult);
+        assert_eq!(clear_not_before(&m, &b, 1_010), 0, "final-result markets don't wait");
     }
 }

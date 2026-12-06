@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { collateralUnit } from "../lib/cash";
 import { useSlot } from "../lib/data";
 import { cents, duration, shares as fmtShares, slotsToSeconds, usd } from "../lib/format";
-import type { Progress, Stage } from "../lib/tradeprogress";
+import { EVIDENCE_WAIT_SECS, waitsForEvidence, type Progress, type Stage } from "../lib/tradeprogress";
 import type { MarketView } from "../lib/types";
 import { useTx } from "./tx";
 
@@ -96,7 +96,9 @@ function OneTrade({ m, p, onDismiss, onClaimed }: { m: MarketView; p: Progress; 
         : p.stage === "clearing"
           ? p.slow
             ? `Batch #${p.t.batchId} closed a while ago and no keeper has cleared it yet. Anyone can clear it; it usually takes seconds.`
-            : "A keeper clears it in the next few seconds."
+            : waitsForEvidence(m)
+              ? `It fills about ${EVIDENCE_WAIT_SECS} seconds after the batch's last order, so nobody can trade on a result someone has already seen. A keeper clears it then.`
+              : "A keeper clears it in the next few seconds."
           : null;
   const deliverDetail =
     p.stage === "delivering"
