@@ -1040,6 +1040,24 @@ mod tests {
     }
 
     #[test]
+    fn two_source_weather_markets_take_the_first_sources_title() {
+        // Devnet's B5k4ANQH…: NWS at KMIA, then Open-Meteo at the same spot; both must agree.
+        let nws = SourceSpec {
+            url: "https://api.weather.gov/stations/KMIA/observations/latest".into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/properties/temperature/value".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 300, decimals: 1, allow_string: false } },
+        };
+        let meteo = SourceSpec {
+            url: "https://api.open-meteo.com/v1/forecast?latitude=25.7959&longitude=-80.287&current=temperature_2m".into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/current/temperature_2m".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 300, decimals: 1, allow_string: false } },
+        };
+        let m = web_market(vec![nws, meteo], 2, WebMode::BeforeDeadline, 1_796_446_800);
+        let l = labels(&m.rule, &facts_with(&needs(&m)[0], KMIA)).unwrap();
+        assert_eq!(l.station_name.as_deref(), Some("Miami, Miami International Airport"));
+        assert_eq!(render::market_title_with(&m, Some(&l)), "Will Miami, Miami International Airport (KMIA) report 30 °C (86 °F) or more before 2026-12-05 05:00:00 UTC?");
+        assert_eq!(render::market_title_with(&m, None), "Will weather station KMIA report a temperature at or above 30.0 °C before 2026-12-05 05:00:00 UTC?");
+    }
+
+    #[test]
     fn other_web_markets_say_only_where_they_read() {
         let src = SourceSpec {
             url: "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?filter=record_date:eq:2026-12-01".into(),

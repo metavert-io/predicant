@@ -167,7 +167,9 @@ pub fn title_with(rule: &Rule, close_ts: i64, collateral_decimals: u8, labels: O
             text.clone()
         }
         Rule::WebProof { sources, mode, .. } => match sources.first() {
-            Some(s) if sources.len() == 1 && template_of(s, *mode).is_some() => template_of(s, *mode).map(|t| template_headline(&t, &when, labels)).unwrap_or_default(),
+            // A first source built exactly from a template names the question, however many
+            // sources back it up (rule_text lists every one).
+            Some(s) if template_of(s, *mode).is_some() => template_of(s, *mode).map(|t| template_headline(&t, &when, labels)).unwrap_or_default(),
             Some(s) if sources.len() > 1 => {
                 format!("{} — {} by {} (and {} more source{})", host_of(&s.url), check_short(&s.check), when, sources.len() - 1, if sources.len() > 2 { "s" } else { "" })
             }
@@ -830,13 +832,29 @@ mod tests {
             Some("Will weather station KNYC report a temperature at or above 30.0 °C before 2026-12-06 05:00:00 UTC?")
         );
 
-        // A market title uses labels only where the template headline is the title (one source).
+        // A market title is the template headline when its first source is a template, whatever follows it.
         let rule = |sources: Vec<crate::SourceSpec>| Rule::WebProof { sources, sources_needed: 1, witnesses: vec![[1; 20]; 4], threshold: 3, max_age_secs: 300, grace_secs: 172_800, mode: WebMode::FinalResult, observe_after: 0 };
         let one = rule(vec![espn_nba.clone()]);
         assert_eq!(title_with(&one, 1_796_533_200, 6, Some(&l)), "Will the Boston Celtics beat the New York Knicks (Dec 7)?");
         assert_eq!(title_with(&one, 1_796_533_200, 6, None), title(&one, 1_796_533_200, 6));
-        let two = rule(vec![espn_nba.clone(), espn_nba]);
-        assert_eq!(title_with(&two, 1_796_533_200, 6, Some(&l)), title(&two, 1_796_533_200, 6));
+        let two = rule(vec![espn_nba.clone(), mlb.clone()]);
+        assert_eq!(title_with(&two, 1_796_533_200, 6, Some(&l)), "Will the Boston Celtics beat the New York Knicks (Dec 7)?");
+        assert_eq!(title(&two, 1_796_533_200, 6), "Will BOS win ESPN NBA game 401705123?");
+        // A template second behind a source that isn't one keeps the generic title.
+        let behind = rule(vec![near.clone(), espn_nba]);
+        assert!(title_with(&behind, 1_796_533_200, 6, Some(&l)).starts_with("site.api.espn.com — "), "{}", title_with(&behind, 1_796_533_200, 6, Some(&l)));
+
+        // Two weather sources as the create page makes them (NWS, then Open-Meteo), as on devnet:
+        // the station's name, not the JSON pointer.
+        let meteo = crate::SourceSpec {
+            url: "https://api.open-meteo.com/v1/forecast?latitude=25.7959&longitude=-80.287&current=temperature_2m".into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/current/temperature_2m".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 300, decimals: 1, allow_string: false } },
+        };
+        let kmia = crate::SourceSpec { url: "https://api.weather.gov/stations/KMIA/observations/latest".into(), ..noaa(Cmp::Gte, 300) };
+        let weather = Rule::WebProof { sources: vec![kmia, meteo], sources_needed: 2, witnesses: vec![[1; 20]; 4], threshold: 3, max_age_secs: 300, grace_secs: 21_600, mode: WebMode::BeforeDeadline, observe_after: 0 };
+        let miami = Labels { station_name: Some("Miami, Miami International Airport".into()), ..Default::default() };
+        assert_eq!(title_with(&weather, 1_796_446_800, 6, Some(&miami)), "Will Miami, Miami International Airport (KMIA) report 30 °C (86 °F) or more before 2026-12-05 05:00:00 UTC?");
+        assert_eq!(title(&weather, 1_796_446_800, 6), "Will weather station KMIA report a temperature at or above 30.0 °C before 2026-12-05 05:00:00 UTC?");
         // Labels serialize without the fields they lack.
         assert_eq!(serde_json::to_value(&station).unwrap(), serde_json::json!({"station_name": "New York City, Central Park"}));
         assert!(Labels::default().is_empty() && !station.is_empty());

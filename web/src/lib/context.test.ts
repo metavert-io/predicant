@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contextLine, contextSentence, localWhen, ruleContext } from "./context";
-import { espnTemplate, noaaTemplate, treasuryTemplate, webRuleView } from "./webproof";
+import { espnMlbSideSource, espnTemplate, mlbTemplate, noaaTemplate, treasuryTemplate, webRuleView } from "./webproof";
 import { pythRuleView } from "./price";
 import { FEEDS } from "./constants";
 import type { MarketView, SportsContext, WeatherContext } from "./types";
@@ -142,6 +142,16 @@ describe("the line under a market's question", () => {
       context: { kind: "price", feed: "BTC/USD", symbol: "BTC", name: "Bitcoin", quote: "USD", test: { type: "move", bps: -300 }, open_price: "59379.36538639", close_ts: 1_796_590_800 },
     };
     expect(contextLine(gg12, UTC)).toBe("3% below the $59,379.37 price when trading opened (15:08 UTC, Wed 2 Dec).");
+  });
+
+  it("says where a game is read when it has more than one source", () => {
+    const mlb = webMarket(mlbTemplate({ gamePk: "778412", side: "home" }), NHL.start_ts!);
+    const two = webMarket({ ...mlbTemplate({ gamePk: "778412", side: "home" }), sources: [...mlbTemplate({ gamePk: "778412", side: "home" }).sources, espnMlbSideSource({ event: "401816943", side: "home" })], sourcesNeeded: 2 }, NHL.start_ts!);
+    const game: SportsContext = { ...NHL, source: "mlb", sport: "baseball", league: "MLB", venue: null, home: { ...NHL.home, name: "New York Yankees", short_name: "Yankees", record: null }, away: { ...NHL.away, name: "Boston Red Sox", record: null } };
+    expect(contextLine({ ...mlb, context: game }, UTC)).toBe("New York Yankees host the Boston Red Sox. MLB regular season, 18:00 UTC, Sat 5 Dec. YES if the Yankees win.");
+    expect(contextLine({ ...two, context: game }, UTC)).toBe(
+      "New York Yankees host the Boston Red Sox. MLB regular season, 18:00 UTC, Sat 5 Dec. YES if the Yankees win. Read from MLB Stats API and ESPN; both must agree.",
+    );
   });
 
   it("says only where other web markets read, and nothing for a game without its source's answer", () => {

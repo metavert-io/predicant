@@ -238,7 +238,9 @@ Fields a market doesn't have are left out; `labels` is null for markets that are
 until the names are fetched. They come from the facts behind `context` (the same background
 fetches from the host the rule reads, kept in MongoDB) and never claim more than the rule checks:
 an ESPN check whose team abbreviation isn't exactly one of the two competitors' gets no labels.
-Without labels the title stays as it was. Only `title` changes: `rule_text` and `rule_symbolic`
+Other sources listed after a template's (a second weather service, ESPN after MLB) don't change
+the title: it is the first source's question, and `rule_text` lists every source. Without labels
+the title stays as it was. Only `title` changes: `rule_text` and `rule_symbolic`
 keep the ids, because they say what the code checks. Titles elsewhere (search with `q`,
 positions, portfolio, trades, events, create-market and tag-market messages) use the same labels.
 Labels are third-party text: the MCP tools list them under `untrusted`.

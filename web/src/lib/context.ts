@@ -9,7 +9,7 @@
 import { feedName, webRule } from "./render";
 import { movePercent, priceForPeople, priceTestView, testOf } from "./price";
 import { fmtWhen, type WhenOptions } from "./format";
-import { fahrenheit, hostOf, ruleSources, trimDecimal as decimalText } from "./webproof";
+import { fahrenheit, hostOf, ruleSources, sourcesNeeded, trimDecimal as decimalText } from "./webproof";
 import type { CmpName, ContextSource, MarketContext, MarketView, PriceContext, SportsContext, WeatherContext, WebContext } from "./types";
 
 /** Same as context.rs host_name. */
@@ -208,7 +208,17 @@ export function contextSentence(c: MarketContext | null | undefined, o: Sentence
   }
 }
 
-/** A market's line under its question. */
+/**
+ * A market's line under its question. A game read from more than one source also
+ * says where the result is read ("Read from ESPN and MLB Stats API; both must agree."):
+ * the question names the first source only.
+ */
 export function contextLine(m: Parameters<typeof marketContext>[0], o?: SentenceOptions): string | null {
-  return contextSentence(marketContext(m), o, m.open_publish_time);
+  const c = marketContext(m);
+  const line = contextSentence(c, o, m.open_publish_time);
+  if (!line || c?.kind !== "sports" || m.rule_kind !== "web_proof") return line;
+  const r = webRule(m.rule);
+  const sources = ruleSources(r);
+  if (sources.length < 2) return line;
+  return `${line} Read from ${list(contextSources(sources.map((s) => s.url)).map(sourceName))}${agreement(sources.length, sourcesNeeded(r))}.`;
 }
