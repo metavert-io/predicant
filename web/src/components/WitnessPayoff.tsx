@@ -15,6 +15,8 @@ import type { MarketView, WitnessBoardView, WitnessView } from "../lib/types";
 import { solPriceFrom } from "../lib/warnings";
 import { CopyButton } from "./CodeBlock";
 import { ExplorerLink, Hint } from "./bits";
+import { fmtDate, UTC } from "../lib/time";
+import { useTimeZone } from "../lib/timezone";
 
 /** Dollars, rounded to what matters: "$0.75", "$12.50", "$1,880". */
 export function dollars(n: number): string {
@@ -34,8 +36,9 @@ export function percent(r: number): string {
   return `${p.toLocaleString("en-US", { maximumFractionDigits: p < 10 ? 1 : 0 })}%`;
 }
 
-function shortDay(ts: number): string {
-  return new Date(ts * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+/** The day in the viewer's zone, with its year: "Dec 9 2026". */
+function shortDay(ts: number, zone: string): string {
+  return fmtDate(ts, zone, { year: "always" });
 }
 
 // ------------------------------------------------------------------ market page
@@ -133,7 +136,7 @@ export interface PayoffCells {
   lockedSub: string | null;
 }
 
-export function payoffCells(s: PayoffSummary): PayoffCells {
+export function payoffCells(s: PayoffSummary, zone: string = UTC): PayoffCells {
   const unknownEarnings = s.earnedUsd == null;
   const earned = unknownEarnings ? NEEDS_GATEWAY : dollars(s.earnedUsd!);
   const readings = s.paidReadings;
@@ -155,7 +158,7 @@ export function payoffCells(s: PayoffSummary): PayoffCells {
   let locked = "–";
   let lockedSub: string | null = null;
   if (s.lockedUntil != null) {
-    locked = shortDay(s.lockedUntil);
+    locked = shortDay(s.lockedUntil, zone);
     lockedSub = s.state === "unbonding" ? "Unlocks then" : "Earliest, if it unbonds today";
   } else if (s.state === "slashed") {
     lockedSub = "Stake taken";
@@ -205,15 +208,16 @@ export interface BoardCtx {
   nowSecs: number;
 }
 
-function rows(board: WitnessBoardView, ctx: BoardCtx) {
+function rows(board: WitnessBoardView, ctx: BoardCtx, zone: string) {
   return board.witnesses.map((w) => {
     const s = summarise(w, { slot: ctx.slot || board.slot, nowSecs: ctx.nowSecs, solUsd: board.sol_usd });
-    return { w, s, c: payoffCells(s) };
+    return { w, s, c: payoffCells(s, zone) };
   });
 }
 
 /** Wide screens: one row per witness. */
 export function PayoffTable({ board, ctx }: { board: WitnessBoardView; ctx: BoardCtx }) {
+  const { zone } = useTimeZone();
   return (
     <table className="w-full text-left text-[15px]">
       <thead>
@@ -243,7 +247,7 @@ export function PayoffTable({ board, ctx }: { board: WitnessBoardView; ctx: Boar
         </tr>
       </thead>
       <tbody>
-        {rows(board, ctx).map(({ w, s, c }) => (
+        {rows(board, ctx, zone).map(({ w, s, c }) => (
           <tr key={w.address} className="border-t border-line align-top" data-testid="witness-row">
             <td className="px-3 py-3">
               <Identity w={w} />
@@ -286,9 +290,10 @@ function CardFact({ k, main, sub, muted }: { k: string; main: string; sub: strin
 
 /** Phones: one card per witness. */
 export function PayoffCards({ board, ctx }: { board: WitnessBoardView; ctx: BoardCtx }) {
+  const { zone } = useTimeZone();
   return (
     <ul className="grid list-none gap-3 p-0">
-      {rows(board, ctx).map(({ w, s, c }) => (
+      {rows(board, ctx, zone).map(({ w, s, c }) => (
         <li key={w.address} className="card p-4" data-testid="witness-card">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">

@@ -73,10 +73,10 @@ const webMarket = (draft: ReturnType<typeof noaaTemplate>, closeTs: number) => (
 describe("the line under a market's question", () => {
   it("spells out a game: teams, records, venue, league, start and the side YES backs", () => {
     expect(contextSentence(NHL, NY)).toBe(
-      "Boston Bruins (16-10-1) host the Detroit Red Wings (10-15-3) at TD Garden, Boston. NHL regular season, Sat Dec 5, 1:00 PM. YES if the Bruins win.",
+      "Boston Bruins (16-10-1) host the Detroit Red Wings (10-15-3) at TD Garden, Boston. NHL regular season, Sat Dec 5, 1:00 PM EST. YES if the Bruins win.",
     );
     // In the viewer's own time zone.
-    expect(contextSentence(NHL, { ...NY, timeZone: "America/Los_Angeles" })).toContain("Sat Dec 5, 10:00 AM.");
+    expect(contextSentence(NHL, { ...NY, timeZone: "America/Los_Angeles" })).toContain("Sat Dec 5, 10:00 AM PST.");
   });
 
   it("leaves out what the source didn't say", () => {
@@ -102,10 +102,10 @@ describe("the line under a market's question", () => {
 
   it("names the weather station and both units", () => {
     expect(contextSentence(KMIA, NY)).toBe(
-      "Will it reach 30 °C (86 °F) at Miami International Airport by Sat Dec 5, 7:00 PM? Read from the National Weather Service station and Open-Meteo; both must agree.",
+      "Will it reach 30 °C (86 °F) at Miami International Airport by Sat Dec 5, 7:00 PM EST? Read from the National Weather Service station and Open-Meteo; both must agree.",
     );
     expect(contextSentence({ ...KMIA, place: "Logan International Airport", city: "Boston", cmp: "lte", threshold: "-5", threshold_f: "23", sources: KMIA.sources.slice(0, 1), sources_needed: 1 }, NY)).toBe(
-      "Will it drop to -5 °C (23 °F) at Logan International Airport, Boston by Sat Dec 5, 7:00 PM? Read from the National Weather Service station.",
+      "Will it drop to -5 °C (23 °F) at Logan International Airport, Boston by Sat Dec 5, 7:00 PM EST? Read from the National Weather Service station.",
     );
   });
 
@@ -113,18 +113,18 @@ describe("the line under a market's question", () => {
     const m = webMarket(noaaTemplate({ station: "kmia", cmp: "gte", celsius: "30" }), KMIA.deadline_ts);
     const c = ruleContext(m) as WeatherContext;
     expect(c).toMatchObject({ kind: "weather", station: "KMIA", station_name: null, threshold: "30", threshold_f: "86", sources_needed: 1 });
-    expect(contextSentence(c, NY)).toBe("Will it reach 30 °C (86 °F) at weather station KMIA by Sat Dec 5, 7:00 PM? Read from the National Weather Service station.");
+    expect(contextSentence(c, NY)).toBe("Will it reach 30 °C (86 °F) at weather station KMIA by Sat Dec 5, 7:00 PM EST? Read from the National Weather Service station.");
     // A gateway's context wins over the rule's.
     expect(contextLine({ ...m, context: KMIA }, NY)).toContain("Miami International Airport");
   });
 
   it("says a price market's token, test, opening price and close", () => {
     const move = priceMarket({ type: "move", bps: 200 }, { open_price_display: "70.82", open_publish_time: 1 });
-    expect(contextLine(move, NY)).toBe("Will Solana be up at least 2% from its opening price of $70.82 on Fri Dec 4, 5:00 PM?");
-    expect(contextLine({ ...move, open_publish_time: 0, open_price_display: null }, NY)).toBe("Will Solana be up at least 2% from its opening price on Fri Dec 4, 5:00 PM?");
-    expect(contextLine(priceMarket({ type: "move", bps: -350 }), NY)).toBe("Will Solana be down at least 3.5% from its opening price on Fri Dec 4, 5:00 PM?");
-    expect(contextLine(priceMarket({ type: "level", cmp: "gte", level: "6000000000000" }), NY)).toBe("Will Solana be at or above $60,000 on Fri Dec 4, 5:00 PM?");
-    expect(contextLine(priceMarket({ type: "range", low: "7000000000", high: "7550000000" }), NY)).toBe("Will Solana be at least $70 and below $75.50 on Fri Dec 4, 5:00 PM?");
+    expect(contextLine(move, NY)).toBe("Will Solana be up at least 2% from its opening price of $70.82 on Fri Dec 4, 5:00 PM EST?");
+    expect(contextLine({ ...move, open_publish_time: 0, open_price_display: null }, NY)).toBe("Will Solana be up at least 2% from its opening price on Fri Dec 4, 5:00 PM EST?");
+    expect(contextLine(priceMarket({ type: "move", bps: -350 }), NY)).toBe("Will Solana be down at least 3.5% from its opening price on Fri Dec 4, 5:00 PM EST?");
+    expect(contextLine(priceMarket({ type: "level", cmp: "gte", level: "6000000000000" }), NY)).toBe("Will Solana be at or above $60,000 on Fri Dec 4, 5:00 PM EST?");
+    expect(contextLine(priceMarket({ type: "range", low: "7000000000", high: "7550000000" }), NY)).toBe("Will Solana be at least $70 and below $75.50 on Fri Dec 4, 5:00 PM EST?");
   });
 
   it("says only where other web markets read, and nothing for a game without its source's answer", () => {
@@ -138,7 +138,7 @@ describe("the line under a market's question", () => {
   });
 
   it("dates in the viewer's zone, with the year only when it isn't this one", () => {
-    expect(localWhen(at("2026-12-05T18:00:00Z"), NY)).toBe("Sat Dec 5, 1:00 PM");
-    expect(localWhen(at("2027-01-02T01:30:00Z"), NY)).toBe("Fri Jan 1 2027, 8:30 PM");
+    expect(localWhen(at("2026-12-05T18:00:00Z"), NY)).toBe("Sat Dec 5, 1:00 PM EST");
+    expect(localWhen(at("2027-01-02T01:30:00Z"), NY)).toBe("Fri Jan 1 2027, 8:30 PM EST");
   });
 });

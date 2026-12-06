@@ -7,7 +7,9 @@ import { normalizeTag } from "../lib/tags";
 import { ClosesLine, ErrorNote, PriceChart, Skeleton, StatusBadge, YesNoBar } from "../components/bits";
 import { SeriousBadge, useWarningInputs } from "../components/Warnings";
 import { useData, useLoad } from "../lib/data";
-import { cents, relative, usdCompact, utcDate } from "../lib/format";
+import { cents, relative, usdCompact } from "../lib/format";
+import { UTC } from "../lib/time";
+import { useTimes } from "../lib/timezone";
 import { DEFAULT_SORT, marketSections, outcomeLabel, parseSort, SortKey, SORTS } from "../lib/marketlist";
 import { headline, KIND_LABEL, sourcesLabel, sourcesOf } from "../lib/render";
 import { ContextLine } from "../components/ContextLine";
@@ -46,6 +48,7 @@ function Seg<T extends string>({ value, options, onChange, label }: { value: T; 
 export { Seg };
 
 function MarketCard({ m, warnings, tag, mine }: { m: MarketView; warnings: WarningView[]; tag: string | null; mine?: MyPosition }) {
+  const times = useTimes();
   const settled = m.status === "settled";
   // The title is the card's link, stretched over the card, so the tag chips can be links of their own.
   return (
@@ -62,8 +65,8 @@ function MarketCard({ m, warnings, tag, mine }: { m: MarketView; warnings: Warni
       {/* The question and the line under it share one height across cards, so the tags line up. */}
       <div className="mt-3 min-h-[8.75rem]">
         <h3 className="line-clamp-3 text-[20px] leading-[1.3]" style={{ letterSpacing: "-0.01em" }}>
-          <Link to={`/m/${m.address}`} className="card__link text-inherit no-underline">
-            {headline(m)}
+          <Link to={`/m/${m.address}`} className="card__link text-inherit no-underline" title={times.zone === UTC ? undefined : headline(m, UTC)}>
+            {headline(m, times.zone)}
           </Link>
         </h3>
         <ContextLine m={m} className="mt-2 line-clamp-3 text-[14px] leading-snug text-soft" />
@@ -130,6 +133,7 @@ const OUTCOME_COLOR = { YES: "var(--yes)", NO: "var(--no)", INVALID: "var(--p-ac
 
 /** A settled market as one row: its question, the outcome, when it closed and what traded. */
 function SettledRow({ m, first, mine }: { m: MarketView; first: boolean; mine?: MyPosition }) {
+  const times = useTimes();
   const o = outcomeLabel(m);
   return (
     <li className={`relative flex flex-wrap items-center gap-x-5 gap-y-1.5 px-5 py-4 transition-colors hover:bg-white/[.03] sm:flex-nowrap sm:px-6${first ? "" : " border-t border-line"}`}>
@@ -138,10 +142,10 @@ function SettledRow({ m, first, mine }: { m: MarketView; first: boolean; mine?: 
         {o}
       </span>
       <Link to={`/m/${m.address}`} className="card__link min-w-0 flex-1 text-[16px] leading-snug text-inherit no-underline max-sm:basis-full max-sm:order-first">
-        <span className="line-clamp-2">{headline(m)}</span>
+        <span className="line-clamp-2">{headline(m, times.zone)}</span>
       </Link>
       {mine && isMine(mine) && <SettledMine p={mine} />}
-      <span className="shrink-0 whitespace-nowrap text-[13px] text-muted" title={utcDate(m.close_ts)}>
+      <span className="shrink-0 whitespace-nowrap text-[13px] text-muted" title={times.abs(m.close_ts)}>
         Closed {relative(m.close_ts)}
       </span>
       <span className="num shrink-0 whitespace-nowrap text-[13px] text-muted sm:min-w-[150px] sm:text-right">
@@ -152,6 +156,7 @@ function SettledRow({ m, first, mine }: { m: MarketView; first: boolean; mine?: 
 }
 
 function Featured({ m }: { m: MarketView }) {
+  const times = useTimes();
   const { data: history } = useLoad((s) => s.history(m.address), [m.address], { market: m.address });
   return (
     <Link to={`/m/${m.address}`} className="card block p-5 sm:p-6">
@@ -159,7 +164,7 @@ function Featured({ m }: { m: MarketView }) {
         <span className="label">{KIND_LABEL[m.rule_kind]} market</span>
         <StatusBadge m={m} />
       </div>
-      <p className="mt-2 text-[18px] leading-snug">{headline(m)}</p>
+      <p className="mt-2 text-[18px] leading-snug">{headline(m, times.zone)}</p>
       <ContextLine m={m} className="mt-1.5 line-clamp-2 text-[14px] leading-snug text-soft" />
       <div className="mt-4 flex items-baseline gap-3">
         <span className="num text-[44px] leading-none">{cents(m.price_yes)}</span>

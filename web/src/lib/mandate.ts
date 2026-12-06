@@ -35,6 +35,7 @@ import {
 } from "@swig-wallet/classic";
 import { ATA_PROGRAM, PROGRAM_ID, SYSTEM_PROGRAM, TOKEN_PROGRAM } from "./constants";
 import { ata } from "./pda";
+import { dayKey, fromZonedInput, nextDays } from "./time";
 
 export const SWIG_PROGRAM_ID = new PublicKey("swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB");
 
@@ -362,8 +363,19 @@ export function slotsFor(seconds: number, secondsPerSlot: number): bigint {
   return BigInt(Math.max(1, Math.ceil(seconds / Math.max(0.05, secondsPerSlot))));
 }
 
-/** The coming Friday at 17:00 local time (next week's when it is already past Friday 17:00). */
-export function nextFriday(now = new Date()): Date {
+/**
+ * The coming Friday at 17:00 (next week's when it is already past Friday 17:00),
+ * in `zone` (an IANA name), or in the browser's own zone when none is given.
+ */
+export function nextFriday(now = new Date(), zone?: string): Date {
+  if (zone) {
+    const today = dayKey(now.getTime() / 1000, zone);
+    const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+    let add = (5 - weekday + 7) % 7;
+    const at = (days: number) => fromZonedInput(`${nextDays(today, days + 1)[days]}T17:00`, zone);
+    if (add === 0 && now.getTime() / 1000 >= at(0)) add = 7;
+    return new Date(at(add) * 1000);
+  }
   const d = new Date(now);
   d.setHours(17, 0, 0, 0);
   let add = (5 - d.getDay() + 7) % 7;

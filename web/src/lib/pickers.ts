@@ -26,18 +26,6 @@ export function getJson<T = unknown>(url: string): Promise<T> {
   return data as Promise<T>;
 }
 
-// ---------------------------------------------------------------- dates
-
-/** A local calendar day as YYYY-MM-DD. */
-export function dayKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-/** The next `n` local days from `from`, as YYYY-MM-DD. */
-export function nextDays(from: Date, n: number): string[] {
-  return Array.from({ length: n }, (_, i) => dayKey(new Date(from.getFullYear(), from.getMonth(), from.getDate() + i)));
-}
-
 // ---------------------------------------------------------------- games
 
 export type GameState = "pre" | "in" | "post";

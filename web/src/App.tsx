@@ -5,6 +5,7 @@ import { Layout } from "./components/Layout";
 import { BalancesProvider } from "./lib/balances";
 import { DataProvider } from "./lib/data";
 import { isStaleBuildError, reloadForNewBuild } from "./lib/stale";
+import { TimeZoneProvider } from "./lib/timezone";
 import { BadgesProvider } from "./lib/useBadges";
 import { WalletProviders } from "./lib/wallet";
 import { AgentsPage } from "./pages/Agents";
@@ -91,18 +92,20 @@ const router = createHashRouter([
 
 export function App() {
   return (
-    <WalletProviders>
-      <DialogProvider>
-        <DataProvider>
-          <BalancesProvider>
-            <BadgesProvider>
-              <MyPositionsProvider>
-                <RouterProvider router={router} />
-              </MyPositionsProvider>
-            </BadgesProvider>
-          </BalancesProvider>
-        </DataProvider>
-      </DialogProvider>
-    </WalletProviders>
+    <TimeZoneProvider>
+      <WalletProviders>
+        <DialogProvider>
+          <DataProvider>
+            <BalancesProvider>
+              <BadgesProvider>
+                <MyPositionsProvider>
+                  <RouterProvider router={router} />
+                </MyPositionsProvider>
+              </BadgesProvider>
+            </BalancesProvider>
+          </DataProvider>
+        </DialogProvider>
+      </WalletProviders>
+    </TimeZoneProvider>
   );
 }

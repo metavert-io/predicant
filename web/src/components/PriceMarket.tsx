@@ -2,7 +2,8 @@ import { CheckCircle, CircleNotch, Coins } from "@phosphor-icons/react";
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { Action } from "../lib/actions";
 import { useData } from "../lib/data";
-import { relative, shortAddr, utcDate } from "../lib/format";
+import { relative, shortAddr } from "../lib/format";
+import { When } from "../lib/timezone";
 import { marketDataUrl, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, PRICE_SOURCES, pythRule, usdWhole, VOLUME_MAX_AGE_SECS } from "../lib/price";
 import type { MarketView } from "../lib/types";
 import { ExplorerLink } from "./bits";
@@ -40,7 +41,7 @@ export function PriceFacts({ m }: { m: MarketView }) {
         <Fact k="Volume check">
           {checked > 0 ? (
             <>
-              Passed {utcDate(checked)} ({relative(checked)}): {r.threshold} of {n} witnesses read at least {usdWhole(MIN_DAILY_VOLUME_USD)} of trading in the previous day.
+              Passed <When ts={checked} /> ({relative(checked)}): {r.threshold} of {n} witnesses read at least {usdWhole(MIN_DAILY_VOLUME_USD)} of trading in the previous day.
             </>
           ) : (
             <>Not done yet. {r.threshold} of {n} witnesses must read at least {usdWhole(MIN_DAILY_VOLUME_USD)} of trading in the previous day before the market opens.</>
@@ -61,7 +62,7 @@ export function PriceFacts({ m }: { m: MarketView }) {
         <Fact k="Opening price">
           {opened > 0 ? (
             <>
-              <span className="num">${m.open_price_display ?? m.open_price}</span>, Pyth's verified price published {utcDate(opened)}. Witnesses' prices agreed with it to within{" "}
+              <span className="num">${m.open_price_display ?? m.open_price}</span>, Pyth's verified price published <When ts={opened} />. Witnesses' prices agreed with it to within{" "}
               {MAX_PRICE_GAP_BPS / 100}%.
             </>
           ) : (
@@ -180,7 +181,7 @@ export function PriceOpening({ address, autoStart = false, onOpened }: { address
             <span>
               <span className="block text-[15px]">{title}</span>
               <span className="block text-[13px] text-muted">
-                {id === "check_volume" && done[id] && m.volume_checked_ts ? `Passed ${utcDate(m.volume_checked_ts)}.` : id === "open_price" && done[id] && m.open_publish_time ? `$${m.open_price_display ?? m.open_price}, published ${utcDate(m.open_publish_time)}.` : hint}
+                {id === "check_volume" && done[id] && m.volume_checked_ts ? <>Passed <When ts={m.volume_checked_ts} />.</> : id === "open_price" && done[id] && m.open_publish_time ? <>${m.open_price_display ?? m.open_price}, published <When ts={m.open_publish_time} />.</> : hint}
                 {failed === id && " Didn't go through; you can try again."}
               </span>
             </span>
@@ -188,7 +189,7 @@ export function PriceOpening({ address, autoStart = false, onOpened }: { address
         ))}
       </ol>
       {!m.opened && Number.isFinite(deadline) && deadline > now && (
-        <p className="text-[13px] text-muted">The checks stay valid until {utcDate(deadline)}: open it before then, or run them again.</p>
+        <p className="text-[13px] text-muted">The checks stay valid until <When ts={deadline} />: open it before then, or run them again.</p>
       )}
       {!m.opened && !isCreator && done.check_volume && done.open_price && (
         <p className="text-[14px] text-soft">The checks are in. The market's creator ({shortAddr(m.creator)}) opens it.</p>

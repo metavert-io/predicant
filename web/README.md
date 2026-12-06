@@ -171,6 +171,11 @@ handing surplus SOL back, and one turn of the loop.
 - `src/lib/lmsr.ts`, `src/lib/clearing.ts` LMSR, the Shapley batch split, clearing, quotes,
   shares for a budget (floats and BigInt; for display and limits, the program enforces the real numbers)
 - `src/lib/render.ts` the rule in plain words, generated from the rule, never typed by a creator
+- `src/lib/time.ts`, `src/lib/timezone.tsx` every time on screen: UTC by default ("21:00 UTC"), or the zone picked
+  under "Times" in the header ("4:00 PM EST", "GMT+5:30" where a zone has no short name), kept in the
+  `predicant_tz` cookie (an IANA name, checked on read; anything else means UTC). Hovering a time shown in
+  another zone gives it in UTC, and relative times ("in 3 h") give the absolute time. Text stored on-chain or
+  written by the gateway (rule text, titles) stays in UTC
 - `src/lib/send.ts` sign, send and time transactions (processed, confirmed, finalized); `src/lib/relay.ts` the gateway's send relay
 - `src/lib/marketlist.ts` the Markets page's sort and sections; `src/lib/faucet.ts` the faucet's pUSDC + one-time SOL wording
 - `src/lib/mandate.ts` agent mandates on Swig: permissions, owner actions, reading budgets, wrapping orders

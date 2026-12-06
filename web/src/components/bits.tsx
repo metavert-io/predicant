@@ -4,6 +4,7 @@ import { explorerUrl } from "../lib/config";
 import { marketTradingEnd } from "../lib/constants";
 import { useSlot } from "../lib/data";
 import { countdown, duration, relative, shortAddr, slotsToSeconds } from "../lib/format";
+import { useTimes } from "../lib/timezone";
 import type { HistoryPoint, MarketView } from "../lib/types";
 
 export function StatusBadge({ m }: { m: MarketView }) {
@@ -110,6 +111,7 @@ export function closesLine(m: Pick<MarketView, "trading_end_ts" | "close_ts">, n
 /** closesLine, ticking each second during the last hour (and quiet otherwise). */
 export function ClosesLine({ m }: { m: Pick<MarketView, "trading_end_ts" | "close_ts"> }) {
   const [now, setNow] = useState(() => Date.now() / 1000);
+  const times = useTimes();
   const { at } = closesAt(m, now);
   const left = at - now;
   const ticking = left > 0 && left <= COUNTDOWN_SECS;
@@ -119,7 +121,11 @@ export function ClosesLine({ m }: { m: Pick<MarketView, "trading_end_ts" | "clos
     const t = setTimeout(() => setNow(Date.now() / 1000), ms);
     return () => clearTimeout(t);
   }, [now, ticking, left]);
-  return <span style={ticking ? { fontVariantNumeric: "tabular-nums" } : undefined}>{closesLine(m, now)}</span>;
+  return (
+    <span style={ticking ? { fontVariantNumeric: "tabular-nums" } : undefined} title={times.abs(at)}>
+      {closesLine(m, now)}
+    </span>
+  );
 }
 
 /**
@@ -171,6 +177,9 @@ export function PriceChart({ points, current, height = 220 }: { points: HistoryP
   const first = series[0] ?? current;
   const at = hover ?? n - 1;
   const gid = useId().replace(/:/g, "");
+  const times = useTimes();
+  // Hovering a cleared batch names its time (the last point may be the live price, which has none).
+  const hoverTs = hover !== null && hover < points.length ? points[hover].ts : null;
 
   return (
     <figure className="m-0 w-full min-w-0" ref={ref}>
@@ -214,7 +223,7 @@ export function PriceChart({ points, current, height = 220 }: { points: HistoryP
           </>
         )}
         <text x={padL} y={H - 4} fontSize="12" fill="var(--p-muted)">
-          {n > 1 ? `${n - 1} batches ago` : ""}
+          {hoverTs ? `Batch cleared ${times.dateTime(hoverTs)}` : n > 1 ? `${n - 1} batches ago` : ""}
         </text>
         <text x={W - padR} y={H - 4} fontSize="12" fill="var(--p-muted)" textAnchor="end">
           now

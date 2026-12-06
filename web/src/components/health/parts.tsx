@@ -3,15 +3,26 @@ import { CheckCircle, Info, Warning, WarningOctagon } from "@phosphor-icons/reac
 import { ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { ago, Level } from "../../lib/health";
+import { dayKey, fmtDate, fmtDateTime, fmtTime } from "../../lib/time";
+import { Rel } from "../../lib/timezone";
 
-export const clock = (ts: number) => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-export const dayClock = (ts: number) => new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-export const day = (ts: number) => new Date(ts * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+/** Times in the viewer's zone (lib/time.ts): "21:00 UTC", "Dec 5, 21:00 UTC", "Dec 5". */
+export const clock = (ts: number, zone: string) => fmtTime(ts, zone);
+export const dayClock = (ts: number, zone: string) => fmtDateTime(ts, zone);
+export const day = (ts: number, zone: string) => fmtDate(ts, zone);
+/** The clock time on the same day as `now`, else the day and time. */
+export const when = (ts: number, now: number, zone: string) => (dayKey(ts, zone) === dayKey(now, zone) ? clock(ts, zone) : dayClock(ts, zone));
 export const n = (v: number) => v.toLocaleString("en-US");
 
 /** "3 min ago", or "never" for no time at all. */
 export function since(now: number, ts: number | null | undefined, never = "never"): string {
   return ts ? `${ago(now - ts)} ago` : never;
+}
+
+/** since() with the absolute time (and UTC) as its hover title. */
+export function Since({ now, ts, never = "never" }: { now: number; ts: number | null | undefined; never?: string }) {
+  if (!ts) return <>{never}</>;
+  return <Rel ts={ts}>{since(now, ts, never)}</Rel>;
 }
 
 /** One card in a section: a heading, an optional plain line under it, then its content. */

@@ -14,12 +14,13 @@ import type { HistoryFill, HistoryMarket, WalletHistoryView } from "../lib/types
 import { Seg } from "../pages/Markets";
 import { Skeleton, Stat } from "./bits";
 import { pollVisible } from "../lib/visible";
+import { fmtDate, fmtDateTime, UTC } from "../lib/time";
+import { useTimeZone, When } from "../lib/timezone";
 
 export const pnlColor = (n: number) => (n > 0 ? "var(--yes)" : n < 0 ? "var(--no)" : "var(--soft)");
 
-const dayFmt = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
-const dateFmt = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-const timeFmt = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+/** The chart's days are the gateway's UTC days, so they're named in UTC whatever the viewer's zone. */
+const dayFmt = (ts: number) => fmtDate(ts, UTC);
 
 /**
  * The wallet's history, reloaded every `refreshMs` (a minute by default) and when
@@ -189,7 +190,7 @@ export function GainChart({ h }: { h: WalletHistoryView }) {
             {cur ? signedUsd(cur.cumulative) : "–"}
           </p>
           <p className="mt-0.5 text-[13px] text-muted">
-            {cur && hover !== null ? `${dayFmt(cur.day)}${cur.pnl ? ` · ${signedUsd(cur.pnl)} that day` : ""}` : "Counted on the day each market settled"}
+            {cur && hover !== null ? `${dayFmt(cur.day)} (UTC day)${cur.pnl ? ` · ${signedUsd(cur.pnl)} that day` : ""}` : "Counted on the day (UTC) each market settled"}
           </p>
         </div>
         <Seg<ChartRange>
@@ -215,7 +216,7 @@ export function GainChart({ h }: { h: WalletHistoryView }) {
             className="block w-full"
             style={{ height: "auto", aspectRatio: `${W} / ${H}` }}
             role="img"
-            aria-label={`Realized gain or loss from ${dayFmt(t0)} to ${dayFmt(t1)}: ${signedUsd(last)}`}
+            aria-label={`Realized gain or loss from ${dayFmt(t0)} to ${dayFmt(t1)} (UTC days): ${signedUsd(last)}`}
             onMouseLeave={() => setHover(null)}
             onMouseMove={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
@@ -312,7 +313,7 @@ function Fills({ r }: { r: HistoryMarket }) {
       <ol className="grid gap-2">
         {r.fills.map((f, i) => (
           <li key={`${f.signature}-${i}`} className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-0.5 text-[14px] sm:grid-cols-[150px_1fr_auto_auto]">
-            <span className="num col-span-2 text-[13px] text-muted sm:col-span-1">{f.ts ? timeFmt(f.ts) : `slot ${f.slot}`}</span>
+            <span className="num col-span-2 text-[13px] text-muted sm:col-span-1">{f.ts ? <When ts={f.ts} /> : `slot ${f.slot}`}</span>
             <span>{fillWords(f)}</span>
             <span className="num text-right text-soft">{fillMoney(f)}</span>
             {f.signature && !f.signature.startsWith("demo") ? (
@@ -361,13 +362,14 @@ function sideText(r: HistoryMarket): ReactNode {
   return <span className="text-muted">Sets only</span>;
 }
 
-function whenText(r: HistoryMarket): string {
-  if (r.status === "settled") return `Settled ${r.outcome === "invalid" ? "INVALID" : (r.outcome ?? "").toUpperCase()}${r.settled_ts ? ` · ${dateFmt(r.settled_ts)}` : ""}`;
-  return `${r.close_ts > Date.now() / 1000 ? "Closes" : "Closed"} ${dateFmt(r.close_ts)}`;
+function whenText(r: HistoryMarket, zone: string): string {
+  if (r.status === "settled") return `Settled ${r.outcome === "invalid" ? "INVALID" : (r.outcome ?? "").toUpperCase()}${r.settled_ts ? ` · ${fmtDateTime(r.settled_ts, zone)}` : ""}`;
+  return `${r.close_ts > Date.now() / 1000 ? "Closes" : "Closed"} ${fmtDateTime(r.close_ts, zone)}`;
 }
 
 export function HistorySection({ h }: { h: WalletHistoryView }) {
   const fresh = useContext(FreshContext);
+  const { zone } = useTimeZone();
   const [filter, setFilter] = useState<HistoryFilter>("all");
   const [sort, setSort] = useState<Sort<HistKey>>({ key: "when", dir: "desc" });
   const [open, setOpen] = useState<string | null>(null);
@@ -471,7 +473,7 @@ export function HistorySection({ h }: { h: WalletHistoryView }) {
                   {r.pnl_pct !== null && <span className="block text-[12px]">{signedPct(r.pnl_pct)}</span>}
                 </span>
               </div>
-              <p className="mt-2 text-[13px] text-soft">{whenText(r)}</p>
+              <p className="mt-2 text-[13px] text-soft">{whenText(r, zone)}</p>
               <div className="mt-2 flex items-center justify-between gap-3">
                 <p className="num text-[13px]">
                   {sideText(r)}
@@ -552,7 +554,7 @@ export function HistorySection({ h }: { h: WalletHistoryView }) {
                     </td>
                     <td className="px-3 py-3.5 text-[14px] text-soft">
                       {r.result === "open" ? <span className="text-muted">Open · </span> : null}
-                      {whenText(r)}
+                      {whenText(r, zone)}
                     </td>
                     <td className="px-3 py-3.5 text-right">
                       <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:text-ink" aria-expanded={isOpen} aria-controls={id} aria-label={`${isOpen ? "Hide" : "Show"} trades in ${r.title}`} onClick={() => setOpen(isOpen ? null : r.market)}>

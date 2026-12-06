@@ -9,8 +9,9 @@ import { Seg } from "../../pages/Markets";
 import { ExplorerLink, Skeleton, Stat } from "../bits";
 import { FaucetLog, FaucetTotals, normalizeFaucetLog, OursFilter, REASON_WORDS, REASONS } from "../../lib/faucetlog";
 import { HealthDetail, short } from "../../lib/health";
-import { clock, CountBars, dayClock, LevelIcon, n, NotReported, Ok, Panel, Stats, Table, td } from "./parts";
+import { CountBars, dayClock, LevelIcon, n, NotReported, Ok, Panel, Stats, Table, td, when } from "./parts";
 import { runwayWords, sol } from "./Wallets";
+import { useTimeZone } from "../../lib/timezone";
 
 type Range = "24h" | "7d";
 const RANGES: Array<[Range, string]> = [
@@ -30,7 +31,6 @@ const EMPTY: Record<OursFilter, string> = {
 
 const usdc = (base: number) => (base / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 });
 const solOf = (lamports: number) => (lamports / 1e9).toLocaleString("en-US", { maximumFractionDigits: 3 });
-const when = (ts: number, now: number) => (new Date(ts * 1000).toDateString() === new Date(now * 1000).toDateString() ? clock(ts) : dayClock(ts));
 const plural = (k: number, one: string, many = `${one}s`) => `${n(k)} ${k === 1 ? one : many}`;
 /** Rows shown before "Show all". */
 const FIRST_ROWS = 25;
@@ -98,6 +98,7 @@ function Totals({ log }: { log: FaucetLog }) {
 }
 
 function Claims({ log, ours, setOurs }: { log: FaucetLog | null; ours: OursFilter; setOurs: (o: OursFilter) => void }) {
+  const { zone } = useTimeZone();
   const [all, setAll] = useState(false);
   const refused = log?.refusals ?? [];
   const refusedTotal = refused.reduce((a, r) => a + r.count, 0);
@@ -107,7 +108,7 @@ function Claims({ log, ours, setOurs }: { log: FaucetLog | null; ours: OursFilte
       title="Claims"
       note={
         log && !log.stored
-          ? `Newest first, since this gateway started (${dayClock(log.covers_from)}): it keeps no database to read older claims from. Times are in your time zone.`
+          ? `Newest first, since this gateway started (${dayClock(log.covers_from, zone)}): it keeps no database to read older claims from.`
           : "Newest first, from the last 30 days. Times are in your time zone."
       }
       aside={<Seg value={ours} options={WHOSE} onChange={setOurs} label="Whose wallets" />}
@@ -123,7 +124,7 @@ function Claims({ log, ours, setOurs }: { log: FaucetLog | null; ours: OursFilte
               const sig = c.signatures[0];
               return (
                 <tr key={`${c.ts}:${c.wallet}:${i}`} className="border-t border-line">
-                  <td className="num whitespace-nowrap py-2.5 pr-4 text-left align-top text-soft">{when(c.ts, log.now)}</td>
+                  <td className="num whitespace-nowrap py-2.5 pr-4 text-left align-top text-soft">{when(c.ts, log.now, zone)}</td>
                   <th scope="row" className="py-2.5 pr-4 text-left align-top font-normal">
                     <span className="inline-flex flex-wrap items-center gap-2">
                       <ExplorerLink id={c.wallet}>
@@ -168,7 +169,7 @@ function Claims({ log, ours, setOurs }: { log: FaucetLog | null; ours: OursFilte
           <ul className="mt-2 grid text-[14px]" aria-label="Refused claims, newest first">
             {refused.map((r) => (
               <li key={`${r.ts}:${r.reason}`} className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 border-t border-line py-2 first:border-t-0">
-                <span className="num text-muted">{when(r.ts, log.now)}</span>
+                <span className="num text-muted">{when(r.ts, log.now, zone)}</span>
                 <span className={r.reason === "faucet_empty" ? "text-no" : "text-soft"}>{REASON_WORDS[r.reason]}</span>
                 <span className="num">{n(r.count)}</span>
               </li>

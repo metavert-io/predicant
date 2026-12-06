@@ -8,6 +8,7 @@
  */
 import { feedName, webRule } from "./render";
 import { priceTestView, testOf } from "./price";
+import { fmtDateTime, UTC } from "./time";
 import { fahrenheit, hostOf, ruleSources, trimDecimal as decimalText, trimZeros } from "./webproof";
 import type { CmpName, ContextSource, MarketContext, MarketView, PriceContext, SportsContext, WeatherContext, WebContext } from "./types";
 
@@ -117,20 +118,15 @@ export function marketContext(m: Pick<MarketView, "rule_kind" | "rule" | "close_
 // ---------------------------------------------------------------- the sentence
 
 export interface SentenceOptions {
-  /** IANA time zone; default: the viewer's. */
+  /** IANA time zone; default: UTC. */
   timeZone?: string;
   /** Unix seconds, for leaving out this year. */
   now?: number;
 }
 
-/** "Sat Dec 5, 1:00 PM" in the viewer's time zone (the year too when it isn't this year's). */
+/** "Sat Dec 5, 21:00 UTC" or "Sat Dec 5, 4:00 PM EST" (the year too when it isn't this year's). */
 export function localWhen(ts: number, o: SentenceOptions = {}): string {
-  const fmt = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: o.timeZone });
-  const part = (parts: Intl.DateTimeFormatPart[], t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? "";
-  const p = fmt.formatToParts(new Date(ts * 1000));
-  const nowYear = part(fmt.formatToParts(new Date((o.now ?? Date.now() / 1000) * 1000)), "year");
-  const year = part(p, "year");
-  return `${part(p, "weekday")} ${part(p, "month")} ${part(p, "day")}${year !== nowYear ? ` ${year}` : ""}, ${part(p, "hour")}:${part(p, "minute")} ${part(p, "dayPeriod")}`;
+  return fmtDateTime(ts, o.timeZone ?? UTC, { now: o.now, weekday: true });
 }
 
 /** "A and B", "A, B and C". */

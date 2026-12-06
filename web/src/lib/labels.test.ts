@@ -1,9 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { headline, title } from "./render";
 import { espnMlbSideSource, espnTemplate, mlbTemplate, noaaTemplate, shortDate, temperatureWords, treasuryTemplate, webRuleView, type WebDraft } from "./webproof";
 import type { MarketLabels, MarketView } from "./types";
 
 const CLOSE = 1_796_533_200; // 2026-12-06 05:00 UTC
+
+// Headlines leave out the year when it is this one: pin "now" to the same year.
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-04T00:00:00Z"));
+});
+afterAll(() => vi.useRealTimers());
 
 const webMarket = (draft: WebDraft, labels?: MarketLabels | null) => ({
   rule_kind: "web_proof" as const,
@@ -55,11 +62,11 @@ describe("headline with the gateway's labels", () => {
   it("names a weather station and gives the threshold in both units", () => {
     const knyc = noaaTemplate({ station: "KNYC", cmp: "gte", celsius: "30" });
     expect(headline(webMarket(knyc, { station_name: "New York City, Central Park" }))).toBe(
-      "Will New York City, Central Park (KNYC) report 30 °C (86 °F) or more before 6 Dec 2026, 05:00 UTC?",
+      "Will New York City, Central Park (KNYC) report 30 °C (86 °F) or more before Dec 6, 05:00 UTC?",
     );
-    expect(headline(webMarket(knyc))).toBe("Will weather station KNYC report a temperature at or above 30.0 °C before 6 Dec 2026, 05:00 UTC?");
+    expect(headline(webMarket(knyc))).toBe("Will weather station KNYC report a temperature at or above 30.0 °C before Dec 6, 05:00 UTC?");
     // Team labels on a weather market change nothing.
-    expect(headline(webMarket(knyc, teams("A", "B")))).toBe("Will weather station KNYC report a temperature at or above 30.0 °C before 6 Dec 2026, 05:00 UTC?");
+    expect(headline(webMarket(knyc, teams("A", "B")))).toBe("Will weather station KNYC report a temperature at or above 30.0 °C before Dec 6, 05:00 UTC?");
   });
 
   it("leaves the Treasury template and the rule-only title alone", () => {

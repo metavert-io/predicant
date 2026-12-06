@@ -25,6 +25,7 @@ import { OursFilter } from "../lib/faucetlog";
 import { ago, count, HealthDetail, Issue, normalize, sortIssues, Tab, tabOf } from "../lib/health";
 import { mockSource } from "../lib/mock";
 import { pollVisible } from "../lib/visible";
+import { useTimeZone } from "../lib/timezone";
 
 const TABS: Array<{ id: Tab; label: string; title: string }> = [
   { id: "markets", label: "Markets", title: "Markets and settlement" },
@@ -105,6 +106,7 @@ function IssueRow({ issue, onShow }: { issue: Issue; onShow: (t: Tab) => void })
 }
 
 function Summary({ h, onShow }: { h: HealthDetail; onShow: (t: Tab) => void }) {
+  const { zone } = useTimeZone();
   const issues = sortIssues(h.issues);
   const critical = issues.filter((i) => i.level === "critical").length;
   const warnings = issues.filter((i) => i.level === "warning").length;
@@ -164,7 +166,7 @@ function Summary({ h, onShow }: { h: HealthDetail; onShow: (t: Tab) => void }) {
           }
           sub={d?.version ? `gateway ${d.version}` : commit ? undefined : "not reported by this gateway"}
         />
-        <Stat label="Up for" value={uptime != null ? ago(uptime) : "–"} sub={d?.started_ts ? `since ${dayClock(d.started_ts)}` : undefined} />
+        <Stat label="Up for" value={uptime != null ? ago(uptime) : "–"} sub={d?.started_ts ? `since ${dayClock(d.started_ts, zone)}` : undefined} />
         <Stat
           label="RPC budget"
           value={share != null ? <span className={share > 1 ? "text-no" : share > 0.7 ? "text-accent" : ""}>{Math.round(share * 100)}%</span> : count(h.rpc.projected_month_credits)}
@@ -179,7 +181,7 @@ function Summary({ h, onShow }: { h: HealthDetail; onShow: (t: Tab) => void }) {
             </>
           }
         />
-        <Stat label="Checked" value={clock(h.now)} sub="refreshes every 30 seconds" />
+        <Stat label="Checked" value={clock(h.now, zone)} sub="refreshes every 30 seconds" />
       </div>
     </section>
   );
@@ -239,6 +241,7 @@ function Tabs({ tab, onPick, h }: { tab: Tab; onPick: (t: Tab, focus?: boolean) 
 }
 
 export function HealthPage() {
+  const { zone } = useTimeZone();
   const { gateway } = useData();
   const api = useMemo(healthApi, []);
   const [h, setH] = useState<HealthDetail | null>(null);
@@ -335,7 +338,7 @@ export function HealthPage() {
             {tab === "events" && <EventsSection h={h} loadEvents={loadEvents} />}
           </div>
           <p className="mt-6 text-[13px] text-muted">
-            Checked at {clock(h.now)}. Refreshes every 30 seconds.{error ? ` The last refresh failed: ${error}` : ""}
+            Checked at {clock(h.now, zone)}. Refreshes every 30 seconds.{error ? ` The last refresh failed: ${error}` : ""}
           </p>
         </>
       )}

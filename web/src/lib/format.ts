@@ -33,28 +33,6 @@ export function shortAddr(a: string): string {
   return a.length > 10 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a;
 }
 
-export function utcDate(ts: number): string {
-  const d = new Date(ts * 1000);
-  return d.toLocaleString("en-GB", {
-    timeZone: "UTC",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }) + " UTC";
-}
-
-export function localDate(ts: number): string {
-  return new Date(ts * 1000).toLocaleString(undefined, {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 /** Under an hour: "12 min 05 s", "45 s" (whole seconds, rounded up so it never reads 0 early). */
 export function countdown(secs: number): string {
   const t = Math.max(0, Math.ceil(secs));

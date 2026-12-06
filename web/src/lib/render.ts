@@ -6,6 +6,7 @@
 import { config } from "./config";
 import { feedById } from "./constants";
 import { fmtScaled, shortAddr } from "./format";
+import { fmtDateTime, UTC } from "./time";
 import type { CmpName, MarketLabels, MarketView, RuleKind, RuleView, SourceView, StakeCapView, WebRuleView } from "./types";
 import { STAKE_CAP_MULTIPLE } from "./constants";
 import { bpsPercent, durationWords, INVALID_GRACE_SECS, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceTestSymbol, priceTestWords, PRICE_SPACING_SECS, pythRule, testOf } from "./price";
@@ -19,11 +20,8 @@ export function webRule(rule: RuleView): WebRuleView {
   return rule as unknown as WebRuleView;
 }
 
-function shortWhen(ts: number): string {
-  const d = new Date(ts * 1000);
-  const day = d.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
-  const time = d.toLocaleTimeString("en-GB", { timeZone: "UTC", hour: "2-digit", minute: "2-digit" });
-  return `${day}, ${time} UTC`;
+function shortWhen(ts: number, zone: string): string {
+  return fmtDateTime(ts, zone);
 }
 
 export function feedName(rule: RuleView): string {
@@ -137,14 +135,14 @@ export function ruleSymbolic(kind: RuleKind, rule: RuleView, closeTs: number, cr
 }
 
 /**
- * The market as a plain question, for headings: "Will SOL/USD be at or above $80.00 on 5 Dec 2026, 21:00 UTC?".
+ * The market as a plain question, for headings: "Will SOL/USD be at or above $80.00 on Dec 5, 21:00 UTC?" (times in `zone`).
  * A template market with the gateway's `labels` is named by teams or station
  * ("Will the Boston Celtics beat the New York Knicks (Dec 7)?"); without them (no gateway) by its ids.
  */
-export function headline(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts"> & { labels?: MarketLabels | null }): string {
+export function headline(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts"> & { labels?: MarketLabels | null }, zone: string = UTC): string {
   const r = m.rule;
   const cmp = (r.cmp ?? "gte") as CmpName;
-  const when = shortWhen(m.close_ts);
+  const when = shortWhen(m.close_ts, zone);
   switch (m.rule_kind) {
     case "pyth_price": {
       const name = feedName(r);

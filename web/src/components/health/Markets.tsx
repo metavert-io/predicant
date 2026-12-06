@@ -1,7 +1,8 @@
 /** Markets and settlement: the deadline watchdog's findings by rule, price readings still missing, and the money checks. */
 import { Finding, HealthDetail, ago } from "../../lib/health";
-import { clock, LevelIcon, MarketLink, n, NotReported, Ok, Panel, since, Stats } from "./parts";
+import { clock, LevelIcon, MarketLink, n, NotReported, Ok, Panel, Stats, Since } from "./parts";
 import { Stat } from "../bits";
+import { useTimeZone } from "../../lib/timezone";
 
 const READING = ["at close", "at close + 30 s", "at close + 60 s"];
 
@@ -30,6 +31,7 @@ function FindingRow({ f }: { f: Finding }) {
 }
 
 function Deadlines({ h }: { h: HealthDetail }) {
+  const { zone } = useTimeZone();
   const d = h.deadlines;
   if (!d) {
     // An older gateway: only the closed-but-unsettled list.
@@ -63,7 +65,7 @@ function Deadlines({ h }: { h: HealthDetail }) {
       id="h-deadlines"
       title="Deadlines"
       note="After a market closes it needs its readings or evidence, its batches cleared, its orders delivered and a settlement. Each rule below says whether any market is running late."
-      aside={<span className="text-[13px] text-muted">Checked at {clock(d.checked_ts)}</span>}
+      aside={<span className="text-[13px] text-muted">Checked at {clock(d.checked_ts, zone)}</span>}
     >
       {late === 0 && (
         <div className="mb-4">
@@ -97,6 +99,7 @@ function Deadlines({ h }: { h: HealthDetail }) {
 }
 
 function MissingReadings({ h }: { h: HealthDetail }) {
+  const { zone } = useTimeZone();
   const list = h.markets.missing_readings;
   return (
     <Panel
@@ -125,7 +128,7 @@ function MissingReadings({ h }: { h: HealthDetail }) {
                       ? "It can still be posted."
                       : past
                         ? "The grace period is over: anyone can settle it INVALID."
-                        : `The keeper can still post ${m.missing.length === 1 ? "it" : "them"} for ${ago(m.invalid_from - h.now)} (until ${clock(m.invalid_from)}).`}
+                        : `The keeper can still post ${m.missing.length === 1 ? "it" : "them"} for ${ago(m.invalid_from - h.now)} (until ${clock(m.invalid_from, zone)}).`}
                   </span>
                 </span>
               </li>
@@ -144,7 +147,7 @@ function MoneyChecks({ h }: { h: HealthDetail }) {
       id="h-money"
       title="Money checks"
       note="On live chain data, every market's vault must hold at least what it owes, and before settlement its balance must match the market's own books. A check has to fail twice in a row before it shows here."
-      aside={m?.checked_ts ? <span className="text-[13px] text-muted">Checked {since(h.now, m.checked_ts)}</span> : undefined}
+      aside={m?.checked_ts ? <span className="text-[13px] text-muted">Checked <Since now={h.now} ts={m.checked_ts} /></span> : undefined}
     >
       {!m ? (
         <NotReported>This gateway doesn&apos;t run money checks yet.</NotReported>

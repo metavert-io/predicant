@@ -1,7 +1,8 @@
 /** Chain and feed: how far the index is behind the chain, the live transaction feed, and this gateway's own start and records. */
 import { Stat } from "../bits";
 import { ago, HealthDetail, processName } from "../../lib/health";
-import { dayClock, n, NotReported, Ok, Panel, since, Stats, Table, td, tdLast } from "./parts";
+import { dayClock, n, NotReported, Ok, Panel, Stats, Table, td, tdLast, Since } from "./parts";
+import { useTimeZone } from "../../lib/timezone";
 
 const HISTORY: Record<string, string> = {
   mongodb: "replayed the kept transactions from its database",
@@ -19,7 +20,7 @@ function Index({ h }: { h: HealthDetail }) {
   return (
     <Panel id="h-index" title="Index" note="The gateway keeps a copy of the chain's markets and trades so pages load fast. The chain stays the source of truth; the copy can always be rebuilt from it.">
       <Stats>
-        <Stat label="Chain slot" value={c.slot ? n(c.slot) : "–"} sub={c.chain_ts ? `chain time ${since(h.now, c.chain_ts)}` : undefined} />
+        <Stat label="Chain slot" value={c.slot ? n(c.slot) : "–"} sub={c.chain_ts ? <>chain time <Since now={h.now} ts={c.chain_ts} /></> : undefined} />
         <Stat label="Trade history at" value={c.indexed_slot ? n(c.indexed_slot) : "–"} />
         <Stat label="Behind" value={<span className={c.lag_slots > 300 ? "text-accent" : ""}>{n(c.lag_slots)} slots</span>} sub={`about ${ago(behind)}`} />
       </Stats>
@@ -67,6 +68,7 @@ function FeedPanel({ h }: { h: HealthDetail }) {
 }
 
 function Gateway({ h }: { h: HealthDetail }) {
+  const { zone } = useTimeZone();
   const d = h.deploy;
   const ev = h.events;
   const logs = h.logs;
@@ -79,7 +81,7 @@ function Gateway({ h }: { h: HealthDetail }) {
       ) : (
         <div className="grid gap-6 [&>*]:min-w-0">
           <Stats>
-            <Stat label="Started" value={d?.started_ts ? dayClock(d.started_ts) : "–"} sub={d?.uptime_secs != null ? `up ${ago(d.uptime_secs)}` : undefined} />
+            <Stat label="Started" value={d?.started_ts ? dayClock(d.started_ts, zone) : "–"} sub={d?.uptime_secs != null ? `up ${ago(d.uptime_secs)}` : undefined} />
             <Stat
               label="Start-up"
               value={d?.startup_secs != null ? `${d.startup_secs.toFixed(1)} s` : "–"}

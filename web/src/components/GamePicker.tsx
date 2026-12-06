@@ -7,7 +7,6 @@
 import { MagnifyingGlass } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 import {
-  dayKey,
   espnPickable,
   espnScoreboardUrl,
   Game,
@@ -16,11 +15,12 @@ import {
   LEAGUES,
   mlbDatesUrl,
   mlbScheduleUrl,
-  nextDays,
   parseEspnScoreboard,
   parseMlbFirstDate,
   parseMlbSchedule,
 } from "../lib/pickers";
+import { dayChip, dayKey, dayLong, nextDays } from "../lib/time";
+import { useTimes, When } from "../lib/timezone";
 import { useJson } from "../lib/usejson";
 
 /** A game must start at least this far ahead: trading closes at the start, and has to run a little first. */
@@ -32,14 +32,7 @@ export interface PickedGame {
   league: League;
 }
 
-const dayLabel = (day: string, today: string) => {
-  const d = new Date(`${day}T12:00:00`);
-  if (day === today) return "Today";
-  return `${d.toLocaleDateString(undefined, { weekday: "short" })} ${d.getDate()}`;
-};
-
-export const gameTime = (ts: number) =>
-  new Date(ts * 1000).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const dayLabel = (day: string, today: string) => (day === today ? "Today" : dayChip(day));
 
 export function GamePicker({
   source,
@@ -56,8 +49,10 @@ export function GamePicker({
   onPick: (p: PickedGame) => void;
 }) {
   const now = Date.now() / 1000;
-  const today = dayKey(new Date());
-  const days = useMemo(() => nextDays(new Date(), 7), [today]);
+  const times = useTimes();
+  // Days run in the viewer's zone: "Today" turns over at their midnight.
+  const today = dayKey(now, times.zone);
+  const days = useMemo(() => nextDays(today, 7), [today]);
   const [day, setDay] = useState(today);
   const [query, setQuery] = useState("");
 
@@ -151,7 +146,7 @@ export function GamePicker({
                 {" "}
                 The next are on{" "}
                 <button type="button" className="link" onClick={() => setDay(next.data!)}>
-                  {new Date(`${next.data}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}
+                  {dayLong(next.data)}
                 </button>
                 .
               </>
@@ -169,7 +164,7 @@ export function GamePicker({
               return (
                 <li key={g.id} className="min-w-0 rounded-md border border-line p-2.5" style={{ opacity: closed ? 0.55 : 1 }}>
                   <p className="flex flex-wrap items-baseline justify-between gap-x-3 px-1 text-[13px] text-muted">
-                    <span className="num">{gameTime(g.startTs)}</span>
+                    <When ts={g.startTs} weekday className="num" />
                     <span>{note ?? g.kind ?? ""}</span>
                   </p>
                   <div className="mt-2 grid grid-cols-2 gap-2">
@@ -183,7 +178,7 @@ export function GamePicker({
                           aria-pressed={on}
                           disabled={!ok}
                           onClick={() => onPick({ game: g, team: t, league })}
-                          aria-label={`YES if the ${t.name} win: ${away.name} at ${home.name}, ${gameTime(g.startTs)}`}
+                          aria-label={`YES if the ${t.name} win: ${away.name} at ${home.name}, ${times.dateTime(g.startTs, { weekday: true })}`}
                           className="flex min-w-0 items-center gap-2.5 rounded-sm border px-2.5 py-2 text-left transition-colors enabled:hover:border-[var(--line-strong)] disabled:cursor-not-allowed"
                           style={{
                             borderColor: on ? "var(--p-accent)" : "var(--line)",

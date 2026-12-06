@@ -6,7 +6,9 @@
 import { KeyboardEvent, ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { marketTradingEnd } from "../lib/constants";
-import { cents, shares, signedUsd, usd, utcDate } from "../lib/format";
+import { cents, shares, signedUsd, usd } from "../lib/format";
+import { UTC } from "../lib/time";
+import { timesFor, useTimes } from "../lib/timezone";
 import { Sort, SortDir, sortRows } from "../lib/history";
 import type { OpenRow, PastKind, PastRow, PositionGroups } from "../lib/positiongroups";
 import type { PnlView } from "../lib/types";
@@ -66,16 +68,17 @@ export function orderGroup(rows: OpenRow[], sort: Sort<PosKey>, pnlOf: (market: 
 
 const outcomeWord = (o: string | null | undefined) => (o === "invalid" ? "INVALID" : (o ?? "").toUpperCase());
 
-/** When an open row settles, in words (UTC with its label, as every date in the app). */
-export function settlesText(r: OpenRow, now: number): { main: string; sub?: string } {
+/** When an open row settles, in words (in the viewer's zone, with its label, as every time in the app). */
+export function settlesText(r: OpenRow, now: number, zone: string = UTC): { main: string; sub?: string } {
+  const times = timesFor(zone);
   const p = r.position;
   const m = r.market;
-  if (r.group === "redeem") return { main: `Settled ${outcomeWord(p.outcome)}`, sub: r.at !== null ? utcDate(r.at) : undefined };
+  if (r.group === "redeem") return { main: `Settled ${outcomeWord(p.outcome)}`, sub: r.at !== null ? times.dateTime(r.at) : undefined };
   if (!m || r.at === null) return { main: "–" };
-  if (r.group === "trading") return { main: utcDate(r.at) };
+  if (r.group === "trading") return { main: times.dateTime(r.at) };
   if (m.status !== "trading") return { main: "Result posted, settling soon" };
-  if (r.at > now) return { main: `Trading over, result due ${utcDate(r.at)}` };
-  return { main: `Closed ${utcDate(m.close_ts)}, awaiting result` };
+  if (r.at > now) return { main: `Trading over, result due ${times.dateTime(r.at)}` };
+  return { main: `Closed ${times.dateTime(m.close_ts)}, awaiting result` };
 }
 
 const PAST_PAGE = 20;
@@ -177,6 +180,7 @@ function EmptyNote({ title, children }: { title: string; children?: ReactNode })
 }
 
 function OpenTable({ groups, sort, onSort, pnl, fresh, action }: { groups: PositionGroups; sort: Sort<PosKey>; onSort: (s: Sort<PosKey>) => void; pnl: PnlView | null | undefined; fresh: ReadonlySet<string>; action: (r: OpenRow) => ReactNode }) {
+  const times = useTimes();
   if (groups.redeem.length + groups.open.length === 0)
     return (
       <EmptyNote title="No open positions.">
@@ -208,7 +212,7 @@ function OpenTable({ groups, sort, onSort, pnl, fresh, action }: { groups: Posit
         orderGroup(rows, sort, pnlOf).map((r) => {
           const p = r.position;
           const m = r.market;
-          const s = settlesText(r, now);
+          const s = settlesText(r, now, times.zone);
           return (
             <tr key={p.market} className="border-t border-line" data-group={r.group}>
               <td className="max-w-[420px] px-5 py-3.5">
@@ -287,6 +291,7 @@ const KIND: Record<PastKind, { label: string; color: string }> = {
 const money = (n: number | null) => (n === null ? "–" : usd(n));
 
 function PastTable({ rows, fresh, hasHistory }: { rows: PastRow[]; fresh: ReadonlySet<string>; hasHistory: boolean }) {
+  const times = useTimes();
   const [all, setAll] = useState(false);
   const note = !hasHistory && <p className="mt-1 text-soft">Redeemed markets and money figures come from the gateway's records, and this app is reading Solana directly right now.</p>;
   if (rows.length === 0)
@@ -340,7 +345,7 @@ function PastTable({ rows, fresh, hasHistory }: { rows: PastRow[]; fresh: Readon
                   <td className="num px-3 py-3.5 text-right" style={{ color: r.pnl === null ? undefined : pnlColor(r.pnl) }}>
                     {r.pnl === null ? "–" : signedUsd(r.pnl)}
                   </td>
-                  <td className="whitespace-nowrap px-5 py-3.5 text-[14px] text-soft">{r.settled_ts ? utcDate(r.settled_ts) : r.close_ts ? `Closed ${utcDate(r.close_ts)}` : "–"}</td>
+                  <td className="whitespace-nowrap px-5 py-3.5 text-[14px] text-soft">{r.settled_ts ? times.dateTime(r.settled_ts) : r.close_ts ? `Closed ${times.dateTime(r.close_ts)}` : "–"}</td>
                 </tr>
               );
             })}

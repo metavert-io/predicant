@@ -21,7 +21,9 @@ import {
   uniqueTags,
 } from "../lib/pickers";
 import { useJson } from "../lib/usejson";
-import { GamePicker, gameTime, PickedGame } from "./GamePicker";
+import { GamePicker, PickedGame } from "./GamePicker";
+import { dayLong, toZonedInput } from "../lib/time";
+import { useTimes, When, ZonedInput } from "../lib/timezone";
 import { StationPicker } from "./StationPicker";
 import type { CmpName, WitnessView } from "../lib/types";
 import {
@@ -79,14 +81,14 @@ type Extra = { id: number; kind: "espn_mlb"; event: string } | { id: number; kin
 /** Typical length of a game, for the default "earliest final" time (start + this). */
 const GAME_SECS: Record<string, number> = { basketball: 9_000, football: 12_600, hockey: 9_000, baseball: 10_800, soccer: 7_200 };
 
-/** datetime-local value (UTC) ↔ unix seconds. */
-const toInput = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 16);
-const fromInput = (v: string) => Math.floor(new Date(`${v}:00Z`).getTime() / 1000);
+/** A read-only time field's text in the viewer's zone: "2026-12-08 00:00". */
+const shown = (ts: number, zone: string) => toZonedInput(ts, zone).replace("T", " ");
 
-function nextStart(): string {
+/** Two days out at 00:30 UTC, as unix seconds. */
+function nextStart(): number {
   const d = new Date(Date.now() + 2 * 86_400_000);
   d.setUTCHours(0, 30, 0, 0);
-  return d.toISOString().slice(0, 16);
+  return d.getTime() / 1000;
 }
 
 const TEMPLATES: Array<[TemplateId, string, string, ReactNode]> = [
@@ -171,7 +173,8 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   const [raw, setRaw] = useState<string | null>(null);
   const [start, setStart] = useState(nextStart);
   // The earliest time a final result can exist; null follows the start (start + a typical game).
-  const [finalAt, setFinalAt] = useState<string | null>(null);
+  const [finalAt, setFinalAt] = useState<number | null>(null);
+  const times = useTimes();
   const [picked, setPicked] = useState<string[] | null>(null);
   const [threshold, setThreshold] = useState<number | null>(null);
   // Sources after the first, and how many must agree (null: every one).
@@ -201,12 +204,12 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
 
   // Event templates: trading closes at the scheduled start, and readings count from the earliest final time.
   const isGame = raw === null && (tpl === "espn" || tpl === "mlb");
-  const startTs = fromInput(start);
+  const startTs = Math.floor(start);
   const gameSecs = tpl === "mlb" ? GAME_SECS.baseball : (GAME_SECS[sport] ?? 10_800);
   const recordDay = Math.floor(Date.parse(`${date}T00:00:00Z`) / 1000);
   const templateClose = raw !== null ? null : isGame ? startTs : tpl === "treasury" ? recordDay + 20 * 3600 : null;
   const defaultFinal = isGame ? startTs + gameSecs : tpl === "treasury" ? recordDay + 86_400 : 0;
-  const finalTs = raw !== null || tpl === "noaa" ? null : finalAt !== null ? fromInput(finalAt) : defaultFinal;
+  const finalTs = raw !== null || tpl === "noaa" ? null : finalAt !== null ? Math.floor(finalAt) : defaultFinal;
 
   // The temperature the rule uses, in °C to a tenth (typed in °F: converted to the nearest tenth).
   const celsiusText = unit === "F" ? (fahrenheitToCelsiusText(fahrenheit) ?? "") : celsius;
@@ -413,7 +416,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                 setLeague(p.league.league);
                 setEvent(p.game.id);
                 setTeam(p.team.abbr);
-                setStart(toInput(p.game.startTs));
+                setStart(p.game.startTs);
                 setFinalAt(null);
               }}
             />
@@ -466,7 +469,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                 setPickedGame(p);
                 setGamePk(p.game.id);
                 setSide(p.team.side);
-                setStart(toInput(p.game.startTs));
+                setStart(p.game.startTs);
                 setFinalAt(null);
               }}
             />
@@ -560,7 +563,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                 <>
                   <p className="num mt-1 text-[15px]">
                     ${debt.data.dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    <span className="ml-2 text-[13px] text-muted">for {new Date(`${debt.data.date}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}</span>
+                    <span className="ml-2 text-[13px] text-muted">for {dayLong(debt.data.date)}</span>
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Amounts near the latest figure">
                     {debtSteps(debt.data.dollars).map((v) => {
@@ -612,26 +615,20 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
         {((isGame && (game || event.trim() || gamePk.trim())) || tpl === "treasury") && (
           <div className="grid gap-4 sm:grid-cols-2">
             {isGame ? (
-              <Field id="close-at" label="Trading closes (UTC)" hint="At the scheduled start, before anyone can know the result.">
-                <input id="close-at" className="input input--num" value={Number.isFinite(startTs) ? toInput(startTs).replace("T", " ") : ""} readOnly />
+              <Field id="close-at" label={`Trading closes (${times.label})`} hint="At the scheduled start, before anyone can know the result.">
+                <input id="close-at" className="input input--num" value={Number.isFinite(startTs) ? shown(startTs, times.zone) : ""} title={Number.isFinite(startTs) ? times.title(startTs) : undefined} readOnly />
               </Field>
             ) : (
-              <Field id="tclose" label="Trading closes (UTC)" hint="The end of the record date, before the figure is published.">
-                <input id="tclose" className="input input--num" value={templateClose ? toInput(templateClose).replace("T", " ") : ""} readOnly />
+              <Field id="tclose" label={`Trading closes (${times.label})`} hint="The end of the record date, before the figure is published.">
+                <input id="tclose" className="input input--num" value={templateClose ? shown(templateClose, times.zone) : ""} title={templateClose ? times.title(templateClose) : undefined} readOnly />
               </Field>
             )}
             <Field
               id="final"
-              label="Earliest final result (UTC)"
+              label={`Earliest final result (${times.label})`}
               hint={isGame ? "Start plus a typical game. Readings fetched before this never count, so a page can't settle early." : "Readings fetched before this never count."}
             >
-              <input
-                id="final"
-                type="datetime-local"
-                className="input input--num"
-                value={finalAt ?? (Number.isFinite(defaultFinal) ? toInput(defaultFinal) : "")}
-                onChange={(e) => setFinalAt(e.target.value || null)}
-              />
+              <ZonedInput id="final" ts={finalAt ?? defaultFinal} onChange={(ts) => setFinalAt(Number.isFinite(ts) ? ts : null)} />
             </Field>
           </div>
         )}
@@ -758,10 +755,11 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
 }
 
 /** The scheduled start, for ids typed by hand (the finder fills it in). */
-function StartField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function StartField({ value, onChange }: { value: number; onChange: (ts: number) => void }) {
+  const times = useTimes();
   return (
-    <Field id="start" label="Scheduled start (UTC)" hint="Trading closes here, before anyone can know the result.">
-      <input id="start" type="datetime-local" className="input input--num" value={value} onChange={(e) => onChange(e.target.value)} />
+    <Field id="start" label={`Scheduled start (${times.label})`} hint="Trading closes here, before anyone can know the result.">
+      <ZonedInput id="start" ts={value} onChange={onChange} />
     </Field>
   );
 }
@@ -776,7 +774,7 @@ function GameSummary({ p }: { p: PickedGame }) {
         YES if the <span style={{ color: "var(--p-accent)" }}>{p.team.name}</span> win
       </p>
       <p className="mt-1 text-[14px] text-soft">
-        {away.name} at {home.name} · <span className="num">{gameTime(p.game.startTs)}</span>
+        {away.name} at {home.name} · <When ts={p.game.startTs} weekday className="num" />
         {p.game.kind ? ` · ${p.game.kind}` : ""}
       </p>
       <p className="mt-1 text-[13px] text-muted">Trading closes when the game starts.{tie}</p>
