@@ -31,7 +31,7 @@ import { CASH } from "../lib/cash";
 type CreateKind = Extract<RuleKind, "pyth_price" | "web_proof">;
 
 const KINDS: Array<[CreateKind, string, string, ReactNode]> = [
-  ["pyth_price", "Price", "SOL or BTC at a set time, from Pyth: above or below a price, a move from the opening price, or a range.", <ChartLineUp size={22} key="p" />],
+  ["pyth_price", "Price", "SOL or BTC at a set time, from Pyth: above or below a price, within a range, or a move from the price when trading opens.", <ChartLineUp size={22} key="p" />],
   ["web_proof", "Web proof", "A game result, a weather reading or a public figure, read from the web by registered witnesses.", <Globe size={22} key="g" />],
 ];
 
@@ -445,7 +445,7 @@ export function CreatePage() {
             <h2 id="preview" className="text-[22px]">
               Your market
             </h2>
-            <p className="mt-4 text-[22px] leading-snug">{preview ? headline(preview, times.zone) : <span className="text-muted">Fill in the rule to see it.</span>}</p>
+            <p className="mt-4 text-[22px] leading-snug">{preview ? headline(preview, { timeZone: times.zone }) : <span className="text-muted">Fill in the rule to see it.</span>}</p>
             {preview && <ContextLine m={preview} className="mt-2 text-[15px] leading-relaxed text-soft" />}
             {tagsOk && tags.length > 0 && (
               <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Tags">

@@ -212,7 +212,7 @@ export function MarketPage() {
   // Pending and undelivered orders from every view the page has, less the ones followed step by step above them.
   const followed = new Set(progress.filter((p) => p.order).map((p) => `${p.t.batchId}:${p.order!.index}`));
   const mine = actor.address
-    ? myOrders({ owner: actor.address, market: m.address, title: headline(m, times.zone), batches, portfolio: portfolio.data, placed: [], now: Date.now() })
+    ? myOrders({ owner: actor.address, market: m.address, title: headline(m, { timeZone: times.zone }), batches, portfolio: portfolio.data, placed: [], now: Date.now() })
     : null;
   const pendingOthers = (mine?.pending ?? []).filter((p) => !followed.has(`${p.batch_id}:${p.order.index}`));
   const unclaimedOthers = mine ? mine.unclaimed.filter((u) => !followed.has(`${u.batch_id}:${u.order?.index ?? u.index}`)) : null;
@@ -250,8 +250,8 @@ export function MarketPage() {
           </span>
         </div>
         {m.schedule_text && <p className="mt-2 max-w-[70ch] text-[13px] text-muted">{m.schedule_text}</p>}
-        <h1 className="mt-3 text-[30px] leading-[1.12] sm:text-[44px]" title={times.zone === UTC ? undefined : headline(m, UTC)}>
-          {headline(m, times.zone)}
+        <h1 className="mt-3 text-[30px] leading-[1.12] sm:text-[44px]" title={times.zone === UTC ? undefined : headline(m)}>
+          {headline(m, { timeZone: times.zone })}
         </h1>
         <ContextLine m={m} className="mt-3 max-w-[64ch] text-[17px] leading-relaxed text-soft sm:text-[19px]" />
         <TagChips tags={m.tags} className="mt-4" />
@@ -299,7 +299,7 @@ export function MarketPage() {
             </div>
           </section>
           {!wide && trade}
-          <RecentTrades market={m.address} title={headline(m, times.zone)} />
+          <RecentTrades market={m.address} title={headline(m, { timeZone: times.zone })} />
           <OpenBatch m={m} batches={batches} />
           {m.rule_kind === "pyth_price" && m.opened === false && (
             <section className="card p-5 sm:p-6" aria-labelledby="opening">

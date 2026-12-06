@@ -125,5 +125,5 @@ export function shortList<T>(rows: T[], n = SHORT_TRADES, older = false): { show
  */
 export function tradeTitle(t: Pick<TradeView, "market" | "title">, markets?: ReadonlyMap<string, MarketView>, zone?: string): string | null {
   const m = markets?.get(t.market);
-  return m ? headline(m, zone) : t.title;
+  return m ? headline(m, { timeZone: zone }) : t.title;
 }

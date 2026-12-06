@@ -314,6 +314,25 @@ export function parseDebt(json: unknown): { date: string; dollars: number } | nu
 }
 
 /** Round thresholds near the latest figure: the tenth of a trillion below it and the next three above. */
+/**
+ * Price levels to offer around a token's live price: six round numbers, three at
+ * or below it and three above, a step apart of about 2% of the price, rounded to
+ * 1, 2 or 5 times a power of ten ($70.82 → 68…73; $59,379 → 57,000…62,000). As
+ * decimal text, so they go into the form as typed. Empty without a positive price.
+ */
+export function priceSteps(price: number): string[] {
+  if (!Number.isFinite(price) || price <= 0) return [];
+  const target = price * 0.02;
+  const pow = 10 ** Math.floor(Math.log10(target));
+  const step = [5, 2, 1].map((x) => x * pow).find((x) => x <= target) ?? pow;
+  const digits = Math.max(0, -Math.floor(Math.log10(step)));
+  const base = Math.floor(price / step);
+  return [-2, -1, 0, 1, 2, 3]
+    .map((i) => (base + i) * step)
+    .filter((v) => v > 0)
+    .map((v) => v.toFixed(digits));
+}
+
 export function debtSteps(dollars: number): number[] {
   const step = 1e11;
   const base = Math.floor(dollars / step);

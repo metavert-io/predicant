@@ -61,7 +61,7 @@ import { fmtScaled } from "./format";
 import { ordersInBatches } from "./portfolio";
 import { priceYes } from "./lmsr";
 import * as pda from "./pda";
-import { headline, ruleSymbolic, ruleText, title } from "./render";
+import { headline, marketTitle, ruleSymbolic, ruleText } from "./render";
 import { decodeMarketTags, marketTagsPda, tagsSupported } from "./tags";
 import { applyFilter, BuiltTx, DataSource } from "./source";
 import type {
@@ -396,7 +396,7 @@ export class ChainSource implements DataSource {
       address: address.toBase58(),
       event_id: bytesToHex(Uint8Array.from(m.eventId)),
       creator: m.creator.toBase58(),
-      title: title(kind, rule, closeTs),
+      title: marketTitle(kind, rule, closeTs, kind === "pyth_price" ? { open_price: s(m.openPrice), open_publish_time: n(m.openPublishTime) } : {}),
       rule_kind: kind,
       rule,
       rule_text: ruleText(kind, rule, closeTs, n(m.priceAvgTs ?? 0) === 0 || kind === "question"),

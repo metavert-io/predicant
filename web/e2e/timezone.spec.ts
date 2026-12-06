@@ -12,10 +12,10 @@ test.describe("times", () => {
   test("are in UTC by default", async ({ page }) => {
     await open(page, "/");
     await expect(tzSwitch(page)).toHaveText(/UTC/);
-    await expect(solCard(page).getByRole("heading")).toHaveText(/\d{2}:\d{2} UTC\?$/);
+    await expect(solCard(page).getByRole("heading")).toHaveText(/ at \d{2}:\d{2} UTC, \w{3} \d{1,2} \w{3}\?$/);
     await open(page, `/m/${SOL_MARKET}`);
     const close = page.locator("main header time").first();
-    await expect(close).toHaveText(/^\w{3} \d{1,2}, \d{2}:\d{2} UTC$/);
+    await expect(close).toHaveText(/^\d{2}:\d{2} UTC, \d{1,2} \w{3}$/);
     await expect(close).not.toHaveAttribute("title");
   });
 
@@ -28,35 +28,35 @@ test.describe("times", () => {
     await expect(tzSwitch(page)).toHaveText(/GMT\+5:30/);
     // The same close, five and a half hours later on the clock.
     const heading = solCard(page).getByRole("heading");
-    await expect(heading).toHaveText(/\d{1,2}:\d{2} (AM|PM) GMT\+5:30\?$/);
+    await expect(heading).toHaveText(/ at \d{1,2}:\d{2} (AM|PM) GMT\+5:30, \w{3} \d{1,2} \w{3}\?$/);
     expect(await heading.textContent()).not.toBe(before);
-    await expect(heading.getByRole("link")).toHaveAttribute("title", /UTC\?$/);
+    await expect(heading.getByRole("link")).toHaveAttribute("title", / at \d{2}:\d{2} UTC, .+\?$/);
 
     await open(page, `/m/${SOL_MARKET}`);
     const close = page.locator("main header time").first();
-    await expect(close).toHaveText(/GMT\+5:30$/);
+    await expect(close).toHaveText(/^\d{1,2}:\d{2} (AM|PM) GMT\+5:30, \d{1,2} \w{3}$/);
     // Hovering it gives the time in UTC.
-    await expect(close).toHaveAttribute("title", /^\w{3} \w{3} \d{1,2} \d{4}, \d{2}:\d{2} UTC$/);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/GMT\+5:30\?$/);
+    await expect(close).toHaveAttribute("title", /^\d{2}:\d{2} UTC, \w{3} \d{1,2} \w{3} \d{4}$/);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("GMT+5:30, ");
 
     await page.reload();
     await page.clock.runFor(500);
     await expect(tzSwitch(page)).toHaveText(/GMT\+5:30/);
-    await expect(page.locator("main header time").first()).toHaveText(/GMT\+5:30$/);
+    await expect(page.locator("main header time").first()).toContainText("GMT+5:30, ");
     const cookies = await page.context().cookies();
     expect(cookies.find((c) => c.name === "predicant_tz")?.value).toBe("Asia%2FKolkata");
 
     // And back to UTC.
     await tzSwitch(page).click();
     await page.getByRole("radio", { name: /^UTC/ }).click();
-    await expect(page.locator("main header time").first()).toHaveText(/UTC$/);
+    await expect(page.locator("main header time").first()).toContainText(" UTC, ");
   });
 
   test("fall back to UTC when the saved zone isn't one", async ({ page, baseURL }) => {
     await page.context().addCookies([{ name: "predicant_tz", value: "Mars%2FOlympus_Mons", url: baseURL! }]);
     await open(page, `/m/${SOL_MARKET}`);
     await expect(tzSwitch(page)).toHaveText(/UTC/);
-    await expect(page.locator("main header time").first()).toHaveText(/UTC$/);
+    await expect(page.locator("main header time").first()).toContainText(" UTC, ");
   });
 
   test("on the create form are read in the chosen zone", async ({ page }) => {

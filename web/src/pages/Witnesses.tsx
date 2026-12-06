@@ -267,7 +267,7 @@ function MarketList({ label, markets }: { label: string; markets: MarketView[] }
         {shown.map((m) => (
           <li key={m.address} className="truncate">
             <Link className="link" to={`/m/${m.address}`}>
-              {headline(m, zone)}
+              {headline(m, { timeZone: zone })}
             </Link>
           </li>
         ))}

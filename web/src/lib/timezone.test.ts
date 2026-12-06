@@ -38,7 +38,7 @@ afterEach(() => {
 describe("the time-zone setting", () => {
   it("shows UTC by default, with no hover title", async () => {
     await render();
-    expect(times().map((t) => t.textContent)).toEqual(["Dec 5, 21:00 UTC", "22:00 UTC"]);
+    expect(times().map((t) => t.textContent)).toEqual(["21:00 UTC, 5 Dec", "22:00 UTC"]);
     expect(times()[0].getAttribute("title")).toBeNull();
     expect(times()[0].getAttribute("datetime")).toBe("2026-12-05T21:00:00.000Z");
   });
@@ -46,8 +46,8 @@ describe("the time-zone setting", () => {
   it("redraws every time at once when the zone changes, and saves it", async () => {
     await render();
     await act(async () => setZone("America/New_York"));
-    expect(times().map((t) => t.textContent)).toEqual(["Dec 5, 4:00 PM EST", "5:00 PM EST"]);
-    expect(times()[0].getAttribute("title")).toBe("Sat Dec 5 2026, 21:00 UTC");
+    expect(times().map((t) => t.textContent)).toEqual(["4:00 PM EST, 5 Dec", "5:00 PM EST"]);
+    expect(times()[0].getAttribute("title")).toBe("21:00 UTC, Sat 5 Dec 2026");
     expect(document.cookie).toContain("predicant_tz=America%2FNew_York");
   });
 

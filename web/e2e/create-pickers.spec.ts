@@ -35,7 +35,7 @@ test("pick an MLB game in the off-season and add ESPN as a second source", async
   await open(page, "/create");
   await page.getByRole("button", { name: /MLB game winner/ }).click();
   await expect(page.getByText("No MLB games on this day.")).toBeVisible();
-  await page.getByRole("button", { name: /Feb 26, 2027/ }).click();
+  await page.getByRole("button", { name: /26 Feb 2027/ }).click();
   await page.getByRole("list", { name: "MLB games" }).getByRole("button", { name: /^YES if the Boston Red Sox win/ }).click();
   await expect(page.getByText("YES if the Boston Red Sox win")).toBeVisible();
   await expect(page.getByText("Spring training").first()).toBeVisible();
@@ -82,4 +82,29 @@ test("the finders fit a phone screen", async ({ page }) => {
   expect(await overflowX(page)).toBeLessThanOrEqual(0);
   await page.getByRole("button", { name: /Temperature reading/ }).click();
   expect(await overflowX(page)).toBeLessThanOrEqual(0);
+});
+
+test("a price market starts as a dollar level, with round levels near the live price to pick", async ({ page }) => {
+  await open(page, "/create");
+  await page.getByRole("button", { name: /^Price/ }).click();
+  const kinds = page.getByRole("radiogroup", { name: "What the market asks" });
+  await expect(kinds.getByRole("radio", { name: /Above or below a price/ })).toHaveAttribute("aria-checked", "true");
+  // The demo's SOL/USD is near $141.86: levels $2 apart around it, the first one above it filled in.
+  const steps = page.getByRole("group", { name: "Prices near the current price" });
+  await expect(steps.getByRole("button")).toHaveText(["$136", "$138", "$140", "$142", "$144", "$146"]);
+  await expect(page.locator("#price")).toHaveValue("142");
+  await expect(preview(page)).toContainText(/^Will SOL\/USD be \$142 or higher at \d\d:\d\d UTC, \w{3} \d+ \w{3}\?$/);
+  await steps.getByRole("button", { name: "$138" }).click();
+  await expect(steps.getByRole("button", { name: "$138" })).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#cmp").selectOption("lt");
+  await expect(preview(page)).toContainText("Will SOL/USD be below $138 at");
+  // A move from the opening price is still there, as a second choice.
+  await kinds.getByRole("radio", { name: /move from the price when trading opens/ }).click();
+  await expect(preview(page)).toContainText("Will SOL/USD be at least 5% above its price when trading opens, at");
+  expect(await overflowX(page)).toBe(0);
+  // On a phone the choices and the levels wrap within the page.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await kinds.getByRole("radio", { name: /Above or below a price/ }).click();
+  await expect(steps).toBeVisible();
+  expect(await overflowX(page)).toBe(0);
 });

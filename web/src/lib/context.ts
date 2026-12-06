@@ -7,9 +7,9 @@
  * rule: the question and the full rule text stay as they are.
  */
 import { feedName, webRule } from "./render";
-import { priceTestView, testOf } from "./price";
-import { fmtDateTime, UTC } from "./time";
-import { fahrenheit, hostOf, ruleSources, trimDecimal as decimalText, trimZeros } from "./webproof";
+import { movePercent, priceForPeople, priceTestView, testOf } from "./price";
+import { fmtWhen, type WhenOptions } from "./format";
+import { fahrenheit, hostOf, ruleSources, sourcesNeeded, trimDecimal as decimalText } from "./webproof";
 import type { CmpName, ContextSource, MarketContext, MarketView, PriceContext, SportsContext, WeatherContext, WebContext } from "./types";
 
 /** Same as context.rs host_name. */
@@ -111,22 +111,17 @@ export function ruleContext(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts
 }
 
 /** The gateway's context, else what the rule alone says. */
-export function marketContext(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts"> & Partial<Pick<MarketView, "context" | "open_price_display" | "open_publish_time">>): MarketContext | null {
+export function marketContext(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts"> & Partial<Pick<MarketView, "context" | "open_price" | "open_price_display" | "open_publish_time">>): MarketContext | null {
   return m.context ?? ruleContext(m);
 }
 
 // ---------------------------------------------------------------- the sentence
 
-export interface SentenceOptions {
-  /** IANA time zone; default: UTC. */
-  timeZone?: string;
-  /** Unix seconds, for leaving out this year. */
-  now?: number;
-}
+export type SentenceOptions = WhenOptions;
 
-/** "Sat Dec 5, 21:00 UTC" or "Sat Dec 5, 4:00 PM EST" (the year too when it isn't this year's). */
+/** "21:00 UTC, Sat 5 Dec": every time in these lines goes through format.ts fmtWhen (UTC unless a zone is given). */
 export function localWhen(ts: number, o: SentenceOptions = {}): string {
-  return fmtDateTime(ts, o.timeZone ?? UTC, { now: o.now, weekday: true });
+  return fmtWhen(ts, o);
 }
 
 /** "A and B", "A, B and C". */
@@ -171,33 +166,23 @@ function weatherSentence(c: WeatherContext, o: SentenceOptions): string {
   return `${reading} ${read}`;
 }
 
-/** A price in the quote currency: "$60,000", "$70.82", "0.05 ETH". */
-function money(text: string, quote: string | null): string {
-  const t = /\.0+$/.test(text) ? text.replace(/\.0+$/, "") : text;
-  const [whole, frac] = t.split(".");
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  const n = frac ? `${grouped}.${frac}` : grouped;
-  if (quote === "USD") return `$${n}`;
-  return quote ? `${n} ${quote}` : n;
-}
-
-const LEVEL_WORDS: Record<CmpName, string> = { gte: "at or above", gt: "above", lte: "at or below", lt: "below", eq: "exactly", ne: "anything but" };
-
-function priceSentence(c: PriceContext, o: SentenceOptions): string {
-  const name = c.name ?? c.symbol ?? c.feed ?? "the price";
-  const on = `on ${localWhen(c.close_ts, o)}`;
+/**
+ * What a price market's question leaves out. A move once trading has opened: what
+ * the level in the question is ("3% below the $59,379.37 price when trading opened
+ * (15:08 UTC, Wed 2 Dec)."); before that, what it will be measured from. Levels and
+ * ranges: where the closing price comes from. `openedTs` is open_publish_time.
+ */
+function priceSentence(c: PriceContext, o: SentenceOptions, openedTs?: number | null): string {
+  const name = c.name ?? c.symbol ?? c.feed ?? "the token";
   const t = c.test;
-  switch (t.type) {
-    case "level":
-      return `Will ${name} be ${LEVEL_WORDS[t.cmp]} ${money(t.level_display ?? t.level, c.quote)} ${on}?`;
-    case "move": {
-      const pct = trimZeros((Math.abs(t.bps) / 100).toFixed(2));
-      const open = c.open_price ? ` of ${money(c.open_price, c.quote)}` : "";
-      return `Will ${name} be ${t.bps > 0 ? "up" : "down"} at least ${pct}% from its opening price${open} ${on}?`;
-    }
-    case "range":
-      return `Will ${name} be at least ${money(t.low_display ?? t.low, c.quote)} and below ${money(t.high_display ?? t.high, c.quote)} ${on}?`;
+  if (t.type === "move") {
+    const pct = movePercent(t.bps);
+    const dir = t.bps > 0 ? "above" : "below";
+    if (!c.open_price) return `${pct}% ${dir} Pyth's ${name} price at the moment trading opens, which sets the level.`;
+    const when = openedTs && openedTs > 0 ? ` (${localWhen(openedTs, o)})` : "";
+    return `${pct}% ${dir} the ${priceForPeople(c.open_price, c.quote)} price when trading opened${when}.`;
   }
+  return `Decided by Pyth's ${name} price at ${localWhen(c.close_ts, o)}.`;
 }
 
 function webSentence(c: WebContext, o: SentenceOptions): string {
@@ -207,7 +192,7 @@ function webSentence(c: WebContext, o: SentenceOptions): string {
 }
 
 /** The context as one plain sentence (or a few short ones), or null when there's nothing to say. */
-export function contextSentence(c: MarketContext | null | undefined, o: SentenceOptions = {}): string | null {
+export function contextSentence(c: MarketContext | null | undefined, o: SentenceOptions = {}, openedTs?: number | null): string | null {
   if (!c) return null;
   switch (c.kind) {
     case "sports":
@@ -215,7 +200,7 @@ export function contextSentence(c: MarketContext | null | undefined, o: Sentence
     case "weather":
       return weatherSentence(c, o);
     case "price":
-      return priceSentence(c, o);
+      return priceSentence(c, o, openedTs);
     case "web":
       return webSentence(c, o);
     default:
@@ -223,7 +208,17 @@ export function contextSentence(c: MarketContext | null | undefined, o: Sentence
   }
 }
 
-/** A market's line under its question. */
+/**
+ * A market's line under its question. A game read from more than one source also
+ * says where the result is read ("Read from ESPN and MLB Stats API; both must agree."):
+ * the question names the first source only.
+ */
 export function contextLine(m: Parameters<typeof marketContext>[0], o?: SentenceOptions): string | null {
-  return contextSentence(marketContext(m), o);
+  const c = marketContext(m);
+  const line = contextSentence(c, o, m.open_publish_time);
+  if (!line || c?.kind !== "sports" || m.rule_kind !== "web_proof") return line;
+  const r = webRule(m.rule);
+  const sources = ruleSources(r);
+  if (sources.length < 2) return line;
+  return `${line} Read from ${list(contextSources(sources.map((s) => s.url)).map(sourceName))}${agreement(sources.length, sourcesNeeded(r))}.`;
 }

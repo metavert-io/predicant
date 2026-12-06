@@ -143,7 +143,7 @@ export interface TimeOptions {
   now?: number;
   /** "auto" (default): the year only when it isn't this year's; "always". */
   year?: "auto" | "always";
-  /** Lead with the weekday ("Sat Dec 5"). */
+  /** Lead with the weekday ("Sat 5 Dec"). */
   weekday?: boolean;
   /** Seconds too ("21:00:05 UTC"). */
   seconds?: boolean;
@@ -161,18 +161,18 @@ export function fmtTime(ts: number, zone: string, o: TimeOptions = {}): string {
   return `${h12}:${mm}${ss} ${p.hour < 12 ? "AM" : "PM"} ${zoneName(ts, zone)}`;
 }
 
-/** The calendar day in the zone: "Dec 5", "Sat Dec 5", "Jan 1 2027" (no zone: a day, not a time). */
+/** The calendar day in the zone: "5 Dec", "Sat 5 Dec", "1 Jan 2027" (no zone: a day, not a time). */
 export function fmtDate(ts: number, zone: string, o: TimeOptions = {}): string {
   const p = parts(ts, zone);
   const thisYear = parts(o.now ?? nowSecs(), zone).year;
   const year = o.year === "always" || p.year !== thisYear ? ` ${p.year}` : "";
   const wd = o.weekday ? `${WEEKDAY[new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay()]} ` : "";
-  return `${wd}${MONTH[p.month - 1]} ${p.day}${year}`;
+  return `${wd}${p.day} ${MONTH[p.month - 1]}${year}`;
 }
 
-/** Day and time with the zone: "Dec 5, 21:00 UTC", "Sat Dec 5, 4:00 PM EST", "Jan 1 2027, 8:30 PM EST". */
+/** Time with its zone, then the day: "21:00 UTC, 5 Dec", "4:00 PM EST, Sat 5 Dec", "8:30 PM EST, 1 Jan 2027". */
 export function fmtDateTime(ts: number, zone: string, o: TimeOptions = {}): string {
-  return `${fmtDate(ts, zone, o)}, ${fmtTime(ts, zone, o)}`;
+  return `${fmtTime(ts, zone, o)}, ${fmtDate(ts, zone, o)}`;
 }
 
 /** The same moment in UTC, for a hover title on a time shown in another zone (undefined in UTC). */
@@ -205,10 +205,10 @@ export function dayChip(day: string): string {
   return `${WEEKDAY[d.getUTCDay()]} ${d.getUTCDate()}`;
 }
 
-/** A YYYY-MM-DD day as "Fri Feb 26, 2027" (a calendar day: no zone). */
+/** A YYYY-MM-DD day as "Fri 26 Feb 2027" (a calendar day: no zone). */
 export function dayLong(day: string): string {
   const d = new Date(`${day}T12:00:00Z`);
-  return `${WEEKDAY[d.getUTCDay()]} ${MONTH[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+  return `${WEEKDAY[d.getUTCDay()]} ${d.getUTCDate()} ${MONTH[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
 /** A moment as a datetime-local input value ("2026-12-05T16:00") in the zone. */

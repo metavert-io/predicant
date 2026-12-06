@@ -93,6 +93,50 @@ pub fn price_test_symbol(test: &crate::PriceTest, expo: i32) -> String {
     }
 }
 
+/// How many decimals a price shows: cents from 1 up; below 1, four significant
+/// digits. Never more than `max` (the feed's own precision, where every price is
+/// exact). `v` is the price in units of 10^-scale. Same as the web app's
+/// price.ts displayDecimals.
+pub fn display_decimals(v: i128, scale: u32, max: u32) -> u32 {
+    let a = v.unsigned_abs();
+    let one = 10u128.pow(scale);
+    let mut d = 2;
+    if a > 0 && a < one {
+        let mut zeros = 0;
+        let mut x = a * 10;
+        while x < one {
+            x *= 10;
+            zeros += 1;
+        }
+        d = (zeros + 4).max(2);
+    }
+    d.min(max)
+}
+
+/// The closing price a move market compares with, as the program does (YES iff
+/// price·10⁴ ≥ open·(10⁴ + bps) for a rise, ≤ for a fall; state.rs
+/// PriceTest::Move), shown to cents (four significant digits below 1) and
+/// rounded the safe way: up for a rise ("or higher"), down for a fall ("or
+/// lower"), so any price at the precision shown is on the side the figure says.
+/// `open` is in the feed's units (10^expo): (5937936538639, -8, -300) →
+/// "57597.98". The web app's price.ts moveLevel is the same.
+pub fn move_level(open: i64, expo: i32, bps: i32) -> String {
+    let v = open as i128 * (10_000 + bps as i128);
+    let feed = (-expo).clamp(0, 30) as u32;
+    let scale = feed + 4;
+    let d = display_decimals(v, scale, feed);
+    let div = 10i128.pow(scale - d);
+    let (q, r) = (v.div_euclid(div), v.rem_euclid(div));
+    let units = if bps > 0 && r != 0 { q + 1 } else { q };
+    let sign = if units < 0 { "-" } else { "" };
+    let a = units.unsigned_abs();
+    if d == 0 {
+        return format!("{sign}{a}");
+    }
+    let base = 10u128.pow(d);
+    format!("{sign}{}.{:0width$}", a / base, a % base, width = d as usize)
+}
+
 /// One-line title, e.g. "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC".
 pub fn title(rule: &Rule, close_ts: i64, collateral_decimals: u8) -> String {
     title_with(rule, close_ts, collateral_decimals, None)
@@ -123,7 +167,9 @@ pub fn title_with(rule: &Rule, close_ts: i64, collateral_decimals: u8, labels: O
             text.clone()
         }
         Rule::WebProof { sources, mode, .. } => match sources.first() {
-            Some(s) if sources.len() == 1 && template_of(s, *mode).is_some() => template_of(s, *mode).map(|t| template_headline(&t, &when, labels)).unwrap_or_default(),
+            // A first source built exactly from a template names the question, however many
+            // sources back it up (rule_text lists every one).
+            Some(s) if template_of(s, *mode).is_some() => template_of(s, *mode).map(|t| template_headline(&t, &when, labels)).unwrap_or_default(),
             Some(s) if sources.len() > 1 => {
                 format!("{} — {} by {} (and {} more source{})", host_of(&s.url), check_short(&s.check), when, sources.len() - 1, if sources.len() > 2 { "s" } else { "" })
             }
@@ -627,11 +673,25 @@ pub fn invalid_text(m: &Market) -> String {
 }
 
 pub fn market_title(m: &Market) -> String {
-    title(&m.rule, m.close_ts, m.collateral_decimals)
+    market_title_with(m, None)
 }
 
-/// `market_title` with display names for a template market (see `Labels`).
+/// `market_title` with display names for a template market (see `Labels`). A
+/// price market that moves from its opening price also names the level once
+/// trading has opened: "BTC/USD ≤ 57597.98 (open − 3.00%) at 2026-12-06 21:00:00 UTC".
 pub fn market_title_with(m: &Market, labels: Option<&Labels>) -> String {
+    if let Rule::PythPrice { feed_id, test: crate::PriceTest::Move { bps }, expo, .. } = &m.rule {
+        if m.open_publish_time > 0 && m.open_price > 0 {
+            return format!(
+                "{} {} {} ({}) at {}",
+                feed_name(feed_id),
+                if *bps > 0 { "≥" } else { "≤" },
+                move_level(m.open_price, *expo, *bps),
+                price_test_symbol(&crate::PriceTest::Move { bps: *bps }, *expo).trim_start_matches(['≥', '≤', ' ']),
+                fmt_time(m.close_ts)
+            );
+        }
+    }
     title_with(&m.rule, m.close_ts, m.collateral_decimals, labels)
 }
 
@@ -772,16 +832,59 @@ mod tests {
             Some("Will weather station KNYC report a temperature at or above 30.0 °C before 2026-12-06 05:00:00 UTC?")
         );
 
-        // A market title uses labels only where the template headline is the title (one source).
+        // A market title is the template headline when its first source is a template, whatever follows it.
         let rule = |sources: Vec<crate::SourceSpec>| Rule::WebProof { sources, sources_needed: 1, witnesses: vec![[1; 20]; 4], threshold: 3, max_age_secs: 300, grace_secs: 172_800, mode: WebMode::FinalResult, observe_after: 0 };
         let one = rule(vec![espn_nba.clone()]);
         assert_eq!(title_with(&one, 1_796_533_200, 6, Some(&l)), "Will the Boston Celtics beat the New York Knicks (Dec 7)?");
         assert_eq!(title_with(&one, 1_796_533_200, 6, None), title(&one, 1_796_533_200, 6));
-        let two = rule(vec![espn_nba.clone(), espn_nba]);
-        assert_eq!(title_with(&two, 1_796_533_200, 6, Some(&l)), title(&two, 1_796_533_200, 6));
+        let two = rule(vec![espn_nba.clone(), mlb.clone()]);
+        assert_eq!(title_with(&two, 1_796_533_200, 6, Some(&l)), "Will the Boston Celtics beat the New York Knicks (Dec 7)?");
+        assert_eq!(title(&two, 1_796_533_200, 6), "Will BOS win ESPN NBA game 401705123?");
+        // A template second behind a source that isn't one keeps the generic title.
+        let behind = rule(vec![near.clone(), espn_nba]);
+        assert!(title_with(&behind, 1_796_533_200, 6, Some(&l)).starts_with("site.api.espn.com — "), "{}", title_with(&behind, 1_796_533_200, 6, Some(&l)));
+
+        // Two weather sources as the create page makes them (NWS, then Open-Meteo), as on devnet:
+        // the station's name, not the JSON pointer.
+        let meteo = crate::SourceSpec {
+            url: "https://api.open-meteo.com/v1/forecast?latitude=25.7959&longitude=-80.287&current=temperature_2m".into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/current/temperature_2m".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 300, decimals: 1, allow_string: false } },
+        };
+        let kmia = crate::SourceSpec { url: "https://api.weather.gov/stations/KMIA/observations/latest".into(), ..noaa(Cmp::Gte, 300) };
+        let weather = Rule::WebProof { sources: vec![kmia, meteo], sources_needed: 2, witnesses: vec![[1; 20]; 4], threshold: 3, max_age_secs: 300, grace_secs: 21_600, mode: WebMode::BeforeDeadline, observe_after: 0 };
+        let miami = Labels { station_name: Some("Miami, Miami International Airport".into()), ..Default::default() };
+        assert_eq!(title_with(&weather, 1_796_446_800, 6, Some(&miami)), "Will Miami, Miami International Airport (KMIA) report 30 °C (86 °F) or more before 2026-12-05 05:00:00 UTC?");
+        assert_eq!(title(&weather, 1_796_446_800, 6), "Will weather station KMIA report a temperature at or above 30.0 °C before 2026-12-05 05:00:00 UTC?");
         // Labels serialize without the fields they lack.
         assert_eq!(serde_json::to_value(&station).unwrap(), serde_json::json!({"station_name": "New York City, Central Park"}));
         assert!(Labels::default().is_empty() && !station.is_empty());
+    }
+
+    #[test]
+    fn move_levels_round_the_safe_way() {
+        // Devnet's BTC move markets (GG12fDDh…, 78KmYsnn…): open 59,379.36538639 and 58,619.90259999.
+        assert_eq!(move_level(5_937_936_538_639, -8, -300), "57597.98"); // 57,597.98442…: down for "or lower"
+        assert_eq!(move_level(5_861_990_259_999, -8, 200), "59792.31"); // 59,792.30065…: up for "or higher"
+        // Exactly on a cent: no rounding either way.
+        assert_eq!(move_level(10_000_000_000, -8, 500), "105.00");
+        assert_eq!(move_level(10_000_000_000, -8, -500), "95.00");
+        // Below $1: four significant digits, never more than the feed keeps.
+        assert_eq!(move_level(12_345_678, -8, 100), "0.1247"); // 0.12469134…
+        assert_eq!(move_level(12_345, -8, -100), "0.0001222"); // 0.000122215…
+        assert_eq!(move_level(3, -8, 100), "0.00000004"); // 0.0000000303 → the feed's last digit, up
+        // The program's test agrees with the level at the precision shown.
+        for (open, bps) in [(5_937_936_538_639i64, -300i32), (5_861_990_259_999, 200), (7_239_434_039, 500), (7_047_281_457, 200), (12_345_678, -9_999)] {
+            let level = move_level(open, -8, bps);
+            let cents = |s: &str| -> i128 {
+                let (w, f) = s.split_once('.').unwrap();
+                format!("{w}{f:0<8}").parse().unwrap()
+            };
+            let at = cents(&level);
+            let yes = |price: i128| if bps > 0 { price * 10_000 >= open as i128 * (10_000 + bps as i128) } else { price * 10_000 <= open as i128 * (10_000 + bps as i128) };
+            let step = 10i128.pow(8 - level.split_once('.').unwrap().1.len() as u32);
+            assert!(yes(at), "{open} {bps} {level}");
+            assert!(!yes(if bps > 0 { at - step } else { at + step }), "{open} {bps} {level}");
+        }
     }
 
     #[test]

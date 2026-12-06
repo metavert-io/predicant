@@ -66,7 +66,7 @@ export function PortfolioPage() {
         now: Date.now() / 1000,
         titleOf: (k, t) => {
           const m = byAddr.get(k);
-          return m ? headline(m, zone) : t;
+          return m ? headline(m, { timeZone: zone }) : t;
         },
       }),
     [data, byAddr, history.data, pnl, zone],
@@ -165,7 +165,7 @@ export function PortfolioPage() {
                     <div key={`${u.market}-${u.batch_id}-${o?.index ?? u.index ?? "?"}`} className="card flex flex-wrap items-center justify-between gap-4 p-5">
                       <div className="min-w-0">
                         <Link className="link text-[17px]" to={`/m/${u.market}`}>
-                          {m ? headline(m, zone) : u.title}
+                          {m ? headline(m, { timeZone: zone }) : u.title}
                         </Link>
                         <p className="mt-1 text-[14px] text-soft">
                           {!o
@@ -278,7 +278,7 @@ function PendingOrders({ pending, byAddr }: { pending: Array<{ market: string; t
             <div key={`${u.market}-${u.batch_id}-${o.action}-${o.side}-${o.shares}`} className="card flex flex-wrap items-center justify-between gap-4 p-5">
               <div className="min-w-0">
                 <Link className="link text-[17px]" to={`/m/${u.market}`}>
-                  {m ? headline(m, zone) : u.title}
+                  {m ? headline(m, { timeZone: zone }) : u.title}
                 </Link>
                 <p className="mt-1 text-[14px] text-soft">
                   {o.action === "buy" ? "Buying" : "Selling"} {shares(o.shares)} {o.side.toUpperCase()} in batch #{u.batch_id}: waiting for it to clear.

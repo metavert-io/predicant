@@ -64,7 +64,10 @@ sources (space-separated).
   "address": "base58",            // market account
   "event_id": "hex64",            // sha256 of the event spec; shared by all markets on the same event
   "creator": "base58",
-  "title": "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC",   // generated from the rule (with `labels` when present; see "Title labels")
+  "title": "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC",   // generated from the rule (with `labels` when present; see "Title labels").
+                                  // A move market names its level once its opening price is recorded:
+                                  // "BTC/USD ≤ 57597.98 (open − 3.00%) at 2026-12-06 21:00:00 UTC" (to the cent, or four
+                                  // significant digits below 1, rounded up for ≥ and down for ≤, so it is exact at that precision)
   "rule_kind": "pyth_price" | "token_supply" | "token_balance" | "web_proof" | "question" (retired: settles INVALID),
   "rule": { ... },                // rule fields; for pyth_price:
   //   {"kind":"pyth_price","feed_id":"hex","feed_symbol":"SOL/USD","feed_account":"base58",
@@ -235,7 +238,9 @@ Fields a market doesn't have are left out; `labels` is null for markets that are
 until the names are fetched. They come from the facts behind `context` (the same background
 fetches from the host the rule reads, kept in MongoDB) and never claim more than the rule checks:
 an ESPN check whose team abbreviation isn't exactly one of the two competitors' gets no labels.
-Without labels the title stays as it was. Only `title` changes: `rule_text` and `rule_symbolic`
+Other sources listed after a template's (a second weather service, ESPN after MLB) don't change
+the title: it is the first source's question, and `rule_text` lists every source. Without labels
+the title stays as it was. Only `title` changes: `rule_text` and `rule_symbolic`
 keep the ids, because they say what the code checks. Titles elsewhere (search with `q`,
 positions, portfolio, trades, events, create-market and tag-market messages) use the same labels.
 Labels are third-party text: the MCP tools list them under `untrusted`.

@@ -263,3 +263,112 @@ export function priceEvidence(readings: PriceReading[], k: number, expo: number,
     .slice(0, k);
   return picked.length >= k ? picked : null;
 }
+
+// ---------------------------------------------------------------- prices for people
+
+/** A plain decimal ("59379.36538639") as an exact scaled integer, or null. */
+export function decimalParts(text: string): { v: bigint; scale: number } | null {
+  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(text.trim());
+  if (!m) return null;
+  const frac = m[3] ?? "";
+  const v = BigInt(m[2] + frac);
+  return { v: m[1] ? -v : v, scale: frac.length };
+}
+
+/** Which way a shown price is rounded: "up" for "or higher", "down" for "or lower". */
+export type Rounding = "up" | "down" | "nearest";
+
+/**
+ * How many decimals a price shows (render::display_decimals): cents from 1 up;
+ * below 1, four significant digits. Never more than `max`, the feed's own
+ * precision, where every price is exact.
+ */
+export function displayDecimals(v: bigint, scale: number, max: number): number {
+  const a = v < 0n ? -v : v;
+  const one = 10n ** BigInt(scale);
+  let d = 2;
+  if (a > 0n && a < one) {
+    let zeros = 0;
+    for (let x = a * 10n; x < one; x *= 10n) zeros++;
+    d = Math.max(2, zeros + 4);
+  }
+  return Math.max(0, Math.min(d, max));
+}
+
+/** v / 10^scale rounded to `d` decimals, in units of 10^-d. */
+export function roundTo(v: bigint, scale: number, d: number, mode: Rounding): bigint {
+  if (d >= scale) return v * 10n ** BigInt(d - scale);
+  const div = 10n ** BigInt(scale - d);
+  const q = v / div; // toward zero
+  const r = v % div;
+  if (r === 0n) return q;
+  if (mode === "nearest") return (r < 0n ? -r : r) * 2n >= div ? q + (v < 0n ? -1n : 1n) : q;
+  if (mode === "up") return v > 0n ? q + 1n : q;
+  return v < 0n ? q - 1n : q;
+}
+
+/** Units of 10^-d as plain decimal text with exactly d decimals: (5759798n, 2) → "57597.98". */
+export function unitsText(units: bigint, d: number): string {
+  const neg = units < 0n;
+  const a = (neg ? -units : units).toString().padStart(d + 1, "0");
+  const whole = a.slice(0, a.length - d);
+  return `${neg ? "-" : ""}${whole}${d > 0 ? `.${a.slice(a.length - d)}` : ""}`;
+}
+
+/**
+ * render::move_level: the closing price a move market compares with, as the
+ * program does (YES iff price·10⁴ ≥ open·(10⁴ + bps) for a rise, ≤ for a fall;
+ * state.rs PriceTest::Move), shown to cents (fewer than four significant digits
+ * below $1) and rounded the safe way: up for a rise ("or higher"), down for a
+ * fall ("or lower"). Any price at the precision shown is then on the side the
+ * figure says. `open` is in the feed's units (10^expo).
+ */
+export function moveLevel(open: bigint, expo: number, bps: number): string {
+  const v = open * BigInt(10_000 + bps);
+  const scale = -expo + 4;
+  const d = displayDecimals(v, scale, Math.max(0, -expo));
+  return unitsText(roundTo(v, scale, d, bps > 0 ? "up" : "down"), d);
+}
+
+/** Which way a level is rounded so "at or above $X" (and the rest) stays exactly right at the precision shown; null: shown exactly. */
+export const LEVEL_ROUNDING: Record<CmpName, Rounding | null> = { gte: "up", gt: "down", lte: "down", lt: "up", eq: null, ne: null };
+
+/**
+ * A price for people: "$58,000", "$70.50", "$57,597.98", "$0.001235", "0.05 ETH".
+ * Cents from $1 up (whole dollars without them), four significant digits below.
+ * `text` is an exact decimal; `round` says which way to round it (null: as it is).
+ */
+export function priceForPeople(text: string, quote: string | null, round: Rounding | null = "nearest"): string {
+  const p = decimalParts(text);
+  if (!p) return quote === "USD" ? `$${text}` : quote ? `${text} ${quote}` : text;
+  let plain: string;
+  if (round === null) {
+    plain = trimDecimals(unitsText(p.v, p.scale), p.scale);
+  } else {
+    // Past the text's own decimals the value is exact anyway: zeros, trimmed below.
+    const d = displayDecimals(p.v, p.scale, 18);
+    plain = trimDecimals(unitsText(roundTo(p.v, p.scale, d, round), d), d);
+  }
+  const [whole, frac] = plain.split(".");
+  const neg = whole.startsWith("-");
+  const grouped = `${neg ? "-" : ""}${(neg ? whole.slice(1) : whole).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${frac ? `.${frac}` : ""}`;
+  if (quote === "USD") return neg ? `-$${grouped.slice(1)}` : `$${grouped}`;
+  return quote ? `${grouped} ${quote}` : grouped;
+}
+
+/** Whole numbers lose their zero decimals ("58000.00" → "58000"); others show at least two ("0.5000" → "0.50", "70.5" → "70.50"). */
+function trimDecimals(t: string, d: number): string {
+  if (d === 0 || !t.includes(".")) return t;
+  const [whole, frac] = t.split(".");
+  if (/^0+$/.test(frac)) return whole;
+  let f = frac.padEnd(2, "0");
+  while (f.length > 2 && f.endsWith("0")) f = f.slice(0, -1);
+  return `${whole}.${f}`;
+}
+
+/** A move in percent without trailing zeros: 300 → "3", -250 → "2.5", 1 → "0.01". */
+export function movePercent(bps: number): string {
+  const a = Math.abs(bps);
+  const frac = String(a % 100).padStart(2, "0").replace(/0+$/, "");
+  return `${Math.floor(a / 100)}${frac ? `.${frac}` : ""}`;
+}

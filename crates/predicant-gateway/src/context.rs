@@ -1021,6 +1021,43 @@ mod tests {
     }
 
     #[test]
+    fn move_market_titles_name_the_level_once_trading_opens() {
+        // Devnet's GG12fDDhrNgFjXNUscgR276WjPSue1hYciDsmoedCogj: BTC/USD at least 3% down from its opening price.
+        let btc = feeds::by_symbol("BTC/USD").unwrap();
+        let mut m = blank_market();
+        m.rule = Rule::PythPrice { feed_id: btc.id(), expo: -8, mint: btc.mint(), test: PriceTest::Move { bps: -300 }, max_conf_bps: 100, max_delay_secs: 120, witnesses: vec![], threshold: 3 };
+        m.close_ts = 1_796_590_800;
+        assert_eq!(render::market_title_with(&m, None), "BTC/USD ≤ open − 3.00% at 2026-12-06 21:00:00 UTC");
+        m.open_price = 5_937_936_538_639;
+        m.open_publish_time = 1_796_224_123;
+        assert_eq!(render::market_title_with(&m, None), "BTC/USD ≤ 57597.98 (open − 3.00%) at 2026-12-06 21:00:00 UTC");
+        assert_eq!(build(&m, &Facts::default())["open_price"], "59379.36538639");
+        // 78KmYsnnMNy6TNERoWpBNa1JBtr7h2Q4W6dKwvBqsoKa: at least 2% up, rounded up.
+        m.rule = Rule::PythPrice { feed_id: btc.id(), expo: -8, mint: btc.mint(), test: PriceTest::Move { bps: 200 }, max_conf_bps: 100, max_delay_secs: 120, witnesses: vec![], threshold: 3 };
+        m.open_price = 5_861_990_259_999;
+        m.close_ts = 1_796_562_000;
+        assert_eq!(render::market_title_with(&m, None), "BTC/USD ≥ 59792.31 (open + 2.00%) at 2026-12-06 13:00:00 UTC");
+    }
+
+    #[test]
+    fn two_source_weather_markets_take_the_first_sources_title() {
+        // Devnet's B5k4ANQH…: NWS at KMIA, then Open-Meteo at the same spot; both must agree.
+        let nws = SourceSpec {
+            url: "https://api.weather.gov/stations/KMIA/observations/latest".into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/properties/temperature/value".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 300, decimals: 1, allow_string: false } },
+        };
+        let meteo = SourceSpec {
+            url: "https://api.open-meteo.com/v1/forecast?latitude=25.7959&longitude=-80.287&current=temperature_2m".into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/current/temperature_2m".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 300, decimals: 1, allow_string: false } },
+        };
+        let m = web_market(vec![nws, meteo], 2, WebMode::BeforeDeadline, 1_796_446_800);
+        let l = labels(&m.rule, &facts_with(&needs(&m)[0], KMIA)).unwrap();
+        assert_eq!(l.station_name.as_deref(), Some("Miami, Miami International Airport"));
+        assert_eq!(render::market_title_with(&m, Some(&l)), "Will Miami, Miami International Airport (KMIA) report 30 °C (86 °F) or more before 2026-12-05 05:00:00 UTC?");
+        assert_eq!(render::market_title_with(&m, None), "Will weather station KMIA report a temperature at or above 30.0 °C before 2026-12-05 05:00:00 UTC?");
+    }
+
+    #[test]
     fn other_web_markets_say_only_where_they_read() {
         let src = SourceSpec {
             url: "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?filter=record_date:eq:2026-12-01".into(),

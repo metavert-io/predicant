@@ -19,6 +19,7 @@ import { batchPda, hostHash, marketPda, sourcePda, webProofPda, witnessPda, yesM
 import { ruleSymbolic, ruleText, title } from "./render";
 import {
   decimalInExpo,
+  moveLevel,
   marketDataUrl,
   MAX_PRICE_GAP_BPS,
   MIN_DAILY_VOLUME_USD,
@@ -480,6 +481,12 @@ describe("price markets (instructions/price.rs)", () => {
       p.max_price_gap_bps,
       p.open_price_max_age_secs,
     ]);
+  });
+
+  it("a move market's level once open is render::move_level's, figure for figure", () => {
+    const levels = (p as unknown as { move_levels: Array<{ open: string; expo: number; bps: number; level: string }> }).move_levels;
+    expect(levels.length).toBeGreaterThan(10);
+    for (const l of levels) expect(moveLevel(BigInt(l.open), l.expo, l.bps), `${l.open} ${l.expo} ${l.bps}`).toBe(l.level);
   });
 
   it("decimal_in_expo reads witnessed prices exactly as the program does", () => {
