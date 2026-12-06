@@ -172,7 +172,9 @@ export class GatewaySource implements DataSource {
   }
 
   async feeds(): Promise<FeedView[]> {
-    return (await this.get<{ feeds: FeedView[] }>("/v1/feeds")).feeds;
+    // The gateway sends the price as decimal text ("62.09932342"); the app works with numbers.
+    const raw = (await this.get<{ feeds: Array<Omit<FeedView, "price"> & { price: number | string }> }>("/v1/feeds")).feeds;
+    return raw.map((f) => ({ ...f, price: Number(f.price) }));
   }
 
   async slot(): Promise<number> {
