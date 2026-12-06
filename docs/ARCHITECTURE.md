@@ -815,3 +815,5 @@ of proof and what each trusts.
 - **Upgrade authority.** The devnet deployment keeps it during the hackathon.
   The plan is to remove it (`solana program set-upgrade-authority --final`)
   once the code is reviewed, after which nobody can change the program.
+  Meanwhile both devnet programs are reproducible builds of this repository,
+  checked daily by the `Deployed program matches source` workflow (SECURITY.md).
