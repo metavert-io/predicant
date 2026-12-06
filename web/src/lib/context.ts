@@ -34,7 +34,7 @@ function sourceKind(url: string): { kind: Kind; station?: string } {
     return { kind: null };
   }
   if (u.protocol !== "https:") return { kind: null };
-  if (u.host === "site.api.espn.com" && /^\/apis\/site\/v2\/sports\/[a-z0-9.-]{1,32}\/[a-z0-9.-]{1,32}\/summary$/.test(u.pathname) && /^\d{1,20}$/.test(u.searchParams.get("event") ?? "")) {
+  if (u.host === "site.api.espn.com" && /^\/apis\/site\/v2\/sports\/[a-z0-9._-]{1,32}\/[a-z0-9._-]{1,32}\/summary$/.test(u.pathname) && /^\d{1,20}$/.test(u.searchParams.get("event") ?? "")) {
     return { kind: "game" };
   }
   if (u.host === "statsapi.mlb.com" && u.pathname === "/api/v1/schedule" && /^\d{1,20}$/.test(u.searchParams.get("gamePk") ?? "")) return { kind: "game" };
@@ -147,17 +147,21 @@ function agreement(count: number, needed: number): string {
 }
 
 function sportsSentence(c: SportsContext, o: SentenceOptions): string {
-  // "the Detroit Red Wings", but "Arsenal": soccer clubs go without the article.
-  const the = c.sport === "soccer" ? "" : "the ";
+  // "the Detroit Red Wings", but "Arsenal" and "India": soccer clubs and cricket sides go without the article.
+  const world = c.sport === "soccer" || c.sport === "cricket";
+  const the = world ? "" : "the ";
   const team = (t: SportsContext["home"]) => `${t.name}${t.record ? ` (${t.record})` : ""}`;
   const v = c.venue;
   const where = v ? ` at ${v.name}${v.city && !v.name.includes(v.city) ? `, ${v.city}` : ""}` : "";
   const out = [c.neutral_site ? `${team(c.home)} and ${the}${team(c.away)} meet${where}.` : `${team(c.home)} host ${the}${team(c.away)}${where}.`];
-  const what = [c.league, c.season_type].filter(Boolean).join(" ");
+  // Cricket: the competition's own name and the match's class ("Sri Lanka tour of India 2026/27, ODI").
+  const what = c.sport === "cricket" ? [c.league_name ?? c.league, c.match_class].filter(Boolean).join(", ") : [c.league, c.season_type].filter(Boolean).join(" ");
   const when = c.start_ts ? localWhen(c.start_ts, o) : "";
   if (what || when) out.push(`${[what, when].filter(Boolean).join(", ")}.`);
   const yes = c.yes === "home" ? c.home : c.yes === "away" ? c.away : null;
   if (yes) out.push(`YES if ${the}${yes.short_name ?? yes.name} win.`);
+  if (c.sport === "soccer") out.push("A draw counts as NO.");
+  if (c.sport === "cricket") out.push("A tie, draw or no result counts as NO.");
   return out.join(" ");
 }
 

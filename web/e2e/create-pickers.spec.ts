@@ -31,6 +31,58 @@ test("pick an NBA game and the team YES backs", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Remove tag pacers" })).toBeVisible();
 });
 
+test("pick a Ligue 1 game: clubs go without 'the', and a draw counts as NO", async ({ page }) => {
+  await open(page, "/create");
+  await page.locator("#game-league").selectOption("ligue1");
+  await page.locator("#game-day").fill("2026-12-12");
+  const games = page.getByRole("list", { name: "Ligue 1 games" });
+  await expect(games.getByRole("listitem")).toHaveCount(5);
+  await games.getByRole("button", { name: /^YES if Paris Saint-Germain win/ }).click();
+
+  await expect(page.getByText("YES if Paris Saint-Germain win")).toBeVisible();
+  await expect(page.getByText("A draw counts as NO.", { exact: false }).first()).toBeVisible();
+  await expect(page.getByText("GET https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/summary?event=401876370").first()).toBeVisible();
+  await expect(preview(page)).toHaveText("Will PSG win ESPN FRA.1 game 401876370?");
+  await expect(page.locator("aside")).toContainText("A draw counts as NO: ESPN marks neither side the winner.");
+  await expect(page.locator("#close-at")).toHaveValue("2026-12-12 16:15");
+  await expect(page.getByRole("group", { name: "Suggested tags" })).toContainText("ligue-1");
+});
+
+test("pick a cricket match from the day's competitions; a tie or no result counts as NO", async ({ page }) => {
+  await open(page, "/create");
+  await page.locator("#game-league").selectOption("cricket");
+  await page.getByRole("button", { name: "Wed 9" }).click();
+  const matches = page.getByRole("list", { name: "Cricket matches" });
+  // Pinned competitions and senior internationals first; youth and minor matches behind "Show all".
+  await expect(matches.getByRole("listitem")).toHaveCount(5);
+  await expect(matches.getByRole("listitem").first()).toContainText("International League T20");
+  await page.getByRole("button", { name: /^Show all \(2 more/ }).click();
+  await expect(matches.getByRole("listitem")).toHaveCount(7);
+  await expect(matches).toContainText("Pakistan Under-19s");
+
+  await matches.getByRole("button", { name: /^YES if Australia win/ }).click();
+  await expect(page.getByText("YES if Australia win")).toBeVisible();
+  await expect(page.getByText(/A tie, draw or no result counts as NO, and so does a postponed or abandoned match\. The witnesses have 7 days/)).toBeVisible();
+  await expect(page.getByText("GET https://site.api.espn.com/apis/site/v2/sports/cricket/24270/summary?event=1528711").first()).toBeVisible();
+  await expect(preview(page)).toHaveText("Will AUS win ESPN cricket match 1528711?");
+  await expect(page.locator("aside")).toContainText("A tie, draw or no result counts as NO, and so does a postponed or abandoned match");
+  // Trading closes at the scheduled start, and readings count from then.
+  await expect(page.locator("#close-at")).toHaveValue("2026-12-09 02:20");
+  await expect(page.locator("#final")).toHaveValue("2026-12-09T02:20");
+  await page.getByText("Enter the ids by hand").click();
+  await expect(page.locator("#league")).toHaveValue("24270");
+  await expect(page.locator("#team")).toHaveValue("AUS");
+  await expect(page.locator("#match-length")).toHaveValue("multi");
+  const suggested = page.getByRole("group", { name: "Suggested tags" });
+  await expect(suggested).toContainText("cricket");
+  await expect(suggested).toContainText("australia");
+
+  // One pinned competition at a time.
+  await page.locator("#game-league").selectOption("ilt20");
+  await expect(matches.getByRole("listitem")).toHaveCount(1);
+  await expect(matches).toContainText("Sharjah Warriorz");
+});
+
 test("pick an MLB game in the off-season and add ESPN as a second source", async ({ page }) => {
   await open(page, "/create");
   await page.getByRole("button", { name: /MLB game winner/ }).click();
@@ -79,6 +131,12 @@ test("the finders fit a phone screen", async ({ page }) => {
   await open(page, "/create");
   await page.getByRole("button", { name: "Mon 7" }).click();
   await page.getByRole("list", { name: "NBA games" }).getByRole("button", { name: /^YES if the Miami Heat win/ }).click();
+  expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  await page.locator("#game-league").selectOption("cricket");
+  await page.getByRole("button", { name: "Wed 9" }).click();
+  await page.getByRole("button", { name: /^Show all/ }).click();
+  await page.getByRole("list", { name: "Cricket matches" }).getByRole("button", { name: /^YES if South Africa Women win/ }).click();
+  await expect(page.getByText("YES if South Africa Women win")).toBeVisible();
   expect(await overflowX(page)).toBeLessThanOrEqual(0);
   await page.getByRole("button", { name: /Temperature reading/ }).click();
   expect(await overflowX(page)).toBeLessThanOrEqual(0);

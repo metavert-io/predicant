@@ -48,6 +48,7 @@ import {
   recoverAddress,
   ruleSources,
   settleExamples,
+  cricketTemplate,
   urlHost,
   validThresholds,
   verifySightings,
@@ -218,6 +219,31 @@ const specs: Record<string, EventSpec> = {
       graceSecs: 3600,
       mode: "final_result",
       observeAfter: 0,
+    },
+  },
+  // The ESPN template on a soccer game (its rule text says a draw is NO).
+  web_soccer: {
+    version: 1,
+    closeTs: 1_797_092_100,
+    rule: {
+      ...(espnTemplate({ sport: "soccer", league: "fra.1", event: "401876370", team: "PSG" }) as unknown as WebRuleSpec),
+      kind: "web_proof",
+      witnesses: FOUR,
+      threshold: 3,
+      graceSecs: 172_800,
+      observeAfter: 1_797_092_100,
+    },
+  },
+  // The cricket template for a Test, exactly as it builds it (grace included).
+  web_cricket: {
+    version: 1,
+    closeTs: 1_796_782_800,
+    rule: {
+      ...(cricketTemplate({ league: "24270", event: "1528711", team: "AUS", multiDay: true }) as unknown as WebRuleSpec),
+      kind: "web_proof",
+      witnesses: FOUR,
+      threshold: 3,
+      observeAfter: 1_796_782_800,
     },
   },
 };

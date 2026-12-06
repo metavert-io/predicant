@@ -177,9 +177,11 @@ Every value comes from the market's own rule and fields or from the sources its 
 is AI-written and none of it decides anything: the question and the rule stay as they are.
 
 ```jsonc
-// A game (ESPN's game summary, or MLB's schedule), once the gateway has fetched it; null until then
+// A game (ESPN's game summary, or MLB's schedule), once the gateway has fetched it; null until then.
+// Soccer and cricket come from ESPN's summary too; a cricket match adds its class and has no records.
 { "kind": "sports", "source": "espn" | "mlb", "sport": "hockey", "league": "NHL", "league_name": "National Hockey League",
   "event_id": "401892859", "season_type": "regular season" | "preseason" | "postseason" | null,
+  "match_class": null | "Test" | "ODI" | "T20I" | "Twenty20" | "First-class",   // cricket only, as ESPN prints it
   "start_ts": 1796493600, "neutral_site": false,
   "venue": null | { "name": "TD Garden", "city": "Boston", "state": "MA" },
   "home": { "name": "Boston Bruins", "short_name": "Bruins", "abbreviation": "BOS", "record": "16-10-1" },
@@ -205,7 +207,9 @@ The gateway fetches in the background, never while answering a request, and keep
 in MongoDB (`market_context`): at most one outside request every 3 s, 10 s timeouts, 4 MB answers.
 A station's name is fetched once. A game is fetched once, then every 6 hours until it starts (start
 times and match-ups move); its teams' records are replaced at most once a day, and nothing is
-fetched after the game starts. A failed fetch waits an hour (a day for "not found"). Hosts that
+fetched after the game starts, except once when the gateway's parsers change (every kept game
+carries the parser version that read it, so markets that already exist get the newer facts, such as
+a cricket match's class, after an upgrade). A failed fetch waits an hour (a day for "not found"). Hosts that
 refuse the gateway's address are reached through `PREDICANT_CONTEXT_PROXY` (a `socks5://` URL; in
 the container, the witnesses' WARP tunnel). `PREDICANT_CONTEXT_FETCH=off` turns fetching off. Names
 from sources (teams, venues, stations) are third-party text: the MCP tools list them under
@@ -221,15 +225,29 @@ names for those ids, so the title can read as a plain question:
 | Template | Title without labels (as before) | With labels |
 |---|---|---|
 | ESPN game summary | Will BOS win ESPN NBA game 401705123? | Will the Boston Celtics beat the New York Knicks (Dec 7)? |
+| ESPN game summary, soccer | Will ARS win ESPN ENG.1 game 740001? | Will Arsenal beat Chelsea (Dec 13)? |
+| ESPN cricket summary | Will IND win ESPN cricket match 1529235? | Will India beat Sri Lanka? (ODI, 13 Dec) |
 | MLB Stats API schedule | Will the home team win MLB game 778412? | Will the New York Yankees beat the Boston Red Sox (Apr 3)? |
 | NWS latest observation | Will weather station KNYC report a temperature at or above 30.0 °C before …? | Will New York City, Central Park (KNYC) report 30 °C (86 °F) or more before …? |
 
 ```jsonc
 { "yes_team": "Boston Celtics",       // the team YES backs: the one the rule's check names
   "other_team": "New York Knicks",    // its opponent in the same game
-  "event_date": "2026-12-07",         // scheduled date: MLB's official date; ESPN's start in US Eastern time
+  "event_date": "2026-12-07",         // scheduled date: MLB's official date; ESPN's start in US Eastern time for
+                                      // North American leagues (MLS, Liga MX, Libertadores too), in UTC for soccer
+                                      // elsewhere and for cricket (where the match is played, it's that date)
+  "match_class": "ODI",               // cricket only: the match's class as ESPN prints it
   "station_name": "New York City, Central Park" }   // NWS's name for the station the rule reads
 ```
+
+The cricket template reads `https://site.api.espn.com/apis/site/v2/sports/cricket/{competition}/summary?event={id}`
+(`competition` is ESPN's number for it, such as 8044 for the Big Bash League) with the guard
+`/header/competitions/0/status/type/state` equal to `"post"` and the test `"true"` as a JSON
+string: cricket summaries have no `completed` field, and ESPN writes a cricket winner as the
+string `"true"` (other sports use the boolean). A tie, draw, no result, an abandoned or a
+postponed match marks no winner and settles NO; soccer's draw does the same. `rule_text` says so
+for these templates ("A draw counts as NO: …", "A tie, draw or no result counts as NO, and so
+does a postponed or abandoned match: …").
 
 Fields a market doesn't have are left out; `labels` is null for markets that aren't templates and
 until the names are fetched. They come from the facts behind `context` (the same background

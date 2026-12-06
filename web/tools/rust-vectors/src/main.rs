@@ -278,6 +278,30 @@ fn vectors() -> Value {
             witnesses: four.clone(),
             threshold: 3, max_age_secs: 600, grace_secs: 3600, mode: WebMode::FinalResult, observe_after: 0,
         }, close_ts: 1_799_500_000 }),
+        // The ESPN template on a soccer game: its rule text says a draw is NO.
+        ("web_soccer", EventSpec { version: 1, rule: Rule::WebProof {
+            sources: vec![SourceSpec { url: "https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/summary?event=401876370".into(),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/header/competitions/0/status/type/completed".into() }, value: "true".into() }),
+                select: JsonSelect::Find { array: "/header/competitions/0/competitors".into(), key: "/team/abbreviation".into(), key_value: "\"PSG\"".into(), field: "/winner".into() },
+                test: JsonTest::Equals { value: "true".into() },
+            } }],
+            sources_needed: 1,
+            witnesses: four.clone(),
+            threshold: 3, max_age_secs: 300, grace_secs: 172_800, mode: WebMode::FinalResult, observe_after: 1_797_092_100,
+        }, close_ts: 1_797_092_100 }),
+        // The cricket template (a Test: the longest grace): "post" guard, the string "true".
+        ("web_cricket", EventSpec { version: 1, rule: Rule::WebProof {
+            sources: vec![SourceSpec { url: "https://site.api.espn.com/apis/site/v2/sports/cricket/24270/summary?event=1528711".into(),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/header/competitions/0/status/type/state".into() }, value: "\"post\"".into() }),
+                select: JsonSelect::Find { array: "/header/competitions/0/competitors".into(), key: "/team/abbreviation".into(), key_value: "\"AUS\"".into(), field: "/winner".into() },
+                test: JsonTest::Equals { value: "\"true\"".into() },
+            } }],
+            sources_needed: 1,
+            witnesses: four.clone(),
+            threshold: 3, max_age_secs: 300, grace_secs: 604_800, mode: WebMode::FinalResult, observe_after: 1_796_782_800,
+        }, close_ts: 1_796_782_800 }),
     ];
     let mut ev = serde_json::Map::new();
     for (name, s) in &specs {

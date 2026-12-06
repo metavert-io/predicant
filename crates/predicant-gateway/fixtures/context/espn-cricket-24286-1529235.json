@@ -1,0 +1,88 @@
+{
+ "header": {
+  "id": "1529235",
+  "season": {
+   "year": 2026,
+   "current": true,
+   "type": 24286
+  },
+  "league": {
+   "id": "24286",
+   "name": "Sri Lanka tour of India 2026/27",
+   "abbreviation": "Sri Lanka in India 2026-27",
+   "slug": "24286",
+   "isTournament": false
+  },
+  "competitions": [
+   {
+    "id": "1529235",
+    "date": "2026-12-13T08:30Z",
+    "neutralSite": true,
+    "limitedOvers": true,
+    "class": {
+     "internationalClassId": "2",
+     "generalClassId": "5",
+     "generalClassCard": "ODI",
+     "name": "One-Day Internationals",
+     "eventType": "ODI"
+    },
+    "status": {
+     "displayClock": "0'",
+     "presentLocalTime": "19:10",
+     "period": 0,
+     "summary": "Starts at 14:00 local time",
+     "type": {
+      "id": "0",
+      "description": "Scheduled",
+      "detail": "Scheduled",
+      "shortDetail": "Scheduled",
+      "state": "pre"
+     },
+     "displayPeriod": "0th"
+    },
+    "competitors": [
+     {
+      "id": "6",
+      "homeAway": "home",
+      "winner": false,
+      "record": [],
+      "team": {
+       "id": "6",
+       "abbreviation": "IND",
+       "displayName": "India",
+       "name": "India",
+       "location": "India",
+       "color": "#050ceb"
+      }
+     },
+     {
+      "id": "8",
+      "homeAway": "away",
+      "winner": false,
+      "record": [],
+      "team": {
+       "id": "8",
+       "abbreviation": "SL",
+       "displayName": "Sri Lanka",
+       "name": "Sri Lanka",
+       "location": "Sri Lanka",
+       "color": "#203d89"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "gameInfo": {
+  "venue": {
+   "id": "58547",
+   "fullName": "Dr. Y.S. Rajasekhara Reddy ACA-VDCA Cricket Stadium, Visakhapatnam",
+   "address": {
+    "city": "Visakhapatnam",
+    "zipCode": "",
+    "country": "India",
+    "summary": ""
+   }
+  }
+ }
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { headline, title } from "./render";
-import { espnMlbSideSource, espnTemplate, mlbTemplate, noaaTemplate, shortDate, temperatureWords, treasuryTemplate, webRuleView, type WebDraft } from "./webproof";
+import { headline, ruleText, title } from "./render";
+import { CRICKET_NO_NOTE, cricketTemplate, dayMonth, espnMlbSideSource, espnTemplate, mlbTemplate, recognize, settleExamples, SOCCER_NO_NOTE, noaaTemplate, shortDate, temperatureWords, treasuryTemplate, webRuleView, type WebDraft } from "./webproof";
 import type { MarketLabels, MarketView } from "./types";
 
 const CLOSE = 1_796_533_200; // 2026-12-06 05:00 UTC
@@ -74,5 +74,79 @@ describe("headline with the gateway's labels", () => {
     expect(temperatureWords("lt", -45n)).toBe("less than -4.5 °C (23.9 °F)");
     expect(temperatureWords("lte", 155n)).toBe("15.5 °C (59.9 °F) or less");
     expect(temperatureWords("gt", 0n)).toBe("more than 0 °C (32 °F)");
+  });
+});
+
+describe("world football and cricket", () => {
+  const nba = espnTemplate({ sport: "basketball", league: "nba", event: "401705123", team: "BOS" });
+  const ind = cricketTemplate({ league: "24286", event: "1529235", team: "IND", multiDay: false });
+  const odi = (labels?: MarketLabels | null) => webMarket(ind, labels);
+
+  it("builds the cricket rule exactly as the CLI's live markets: the post guard and the string true", () => {
+    expect(ind.sources[0]).toEqual({
+      url: "https://site.api.espn.com/apis/site/v2/sports/cricket/24286/summary?event=1529235",
+      check: {
+        type: "json",
+        guard: { select: { type: "pointer", pointer: "/header/competitions/0/status/type/state" }, equals: '"post"' },
+        select: { type: "find", array: "/header/competitions/0/competitors", key: "/team/abbreviation", key_value: '"IND"', field: "/winner" },
+        test: { type: "equals", value: '"true"' },
+      },
+    });
+    expect([ind.mode, ind.maxAgeSecs, ind.graceSecs]).toEqual(["final_result", 300, 172_800]);
+    expect(cricketTemplate({ league: "24270", event: "1528711", team: "AUS", multiDay: true }).graceSecs).toBe(604_800);
+    // ESPN's own case is kept (the template matches it exactly).
+    const mali = cricketTemplate({ league: "24889", event: "1563763", team: "Mali", multiDay: false }).sources[0].check;
+    expect(mali.type === "json" && mali.select.type === "find" && mali.select.key_value).toBe('"Mali"');
+  });
+
+  it("titles a cricket match with its class and date, day first", () => {
+    expect(headline(odi({ yes_team: "India", other_team: "Sri Lanka", event_date: "2026-12-13", match_class: "ODI" }))).toBe("Will India beat Sri Lanka? (ODI, 13 Dec)");
+    expect(headline(odi({ yes_team: "India", other_team: "Sri Lanka", event_date: "2026-12-13" }))).toBe("Will India beat Sri Lanka? (13 Dec)");
+    expect(headline(odi({ yes_team: "India", other_team: "Sri Lanka" }))).toBe("Will India beat Sri Lanka?");
+    expect(headline(odi())).toBe("Will IND win ESPN cricket match 1529235?");
+    expect(headline(odi({ yes_team: "India" }))).toBe("Will IND win ESPN cricket match 1529235?");
+    expect([dayMonth("2026-12-13"), dayMonth("2027-01-05"), dayMonth("13 Dec")]).toEqual(["13 Dec", "5 Jan", null]);
+  });
+
+  it("recognizes only the exact cricket rule", () => {
+    const r = (draft: WebDraft) => recognize({ url: draft.sources[0].url, check: draft.sources[0].check, mode: draft.mode });
+    expect(r(ind)?.id).toBe("cricket");
+    expect(r({ ...ind, graceSecs: 604_800 })?.id).toBe("cricket");
+    const tweak = (f: (c: Record<string, unknown>) => void): WebDraft => {
+      const c = JSON.parse(JSON.stringify(ind.sources[0].check));
+      f(c);
+      return { ...ind, sources: [{ ...ind.sources[0], check: c }] };
+    };
+    // The boolean true (ESPN never writes it for a cricket winner), the completed guard, another guard value: not the template.
+    expect(r(tweak((c) => ((c.test as { value: string }).value = "true")))).toBeNull();
+    expect(r(tweak((c) => ((c.guard as { select: { pointer: string } }).select.pointer = "/header/competitions/0/status/type/completed")))).toBeNull();
+    expect(r(tweak((c) => ((c.guard as { equals: string }).equals = '"in"')))).toBeNull();
+    expect(r({ ...ind, mode: "before_deadline" })).toBeNull();
+    expect(r({ ...ind, sources: [{ ...ind.sources[0], url: ind.sources[0].url.replace("/24286/", "/bbl/") }] })).toBeNull();
+    // The basketball-style ESPN rule on a cricket URL isn't recognized either (cricket has no completed field).
+    const espnShape = espnTemplate({ sport: "cricket", league: "24286", event: "1529235", team: "IND" });
+    expect(r(espnShape)).toBeNull();
+  });
+
+  it("titles soccer without 'the', on the new leagues too", () => {
+    const ligue1 = espnTemplate({ sport: "soccer", league: "fra.1", event: "401876370", team: "PSG" });
+    expect(headline(webMarket(ligue1, teams("Paris Saint-Germain", "Paris FC", "2026-12-12")))).toBe("Will Paris Saint-Germain beat Paris FC (Dec 12)?");
+    expect(headline(webMarket(ligue1))).toBe("Will PSG win ESPN FRA.1 game 401876370?");
+    const ucl = espnTemplate({ sport: "soccer", league: "uefa.champions", event: "401915285", team: "BAR" });
+    expect(headline(webMarket(ucl, teams("Barcelona", "Manchester City", "2026-12-08")))).toBe("Will Barcelona beat Manchester City (Dec 8)?");
+  });
+
+  it("says plainly what counts as NO: in the rule text and the settle examples", () => {
+    const ligue1 = webMarket(espnTemplate({ sport: "soccer", league: "fra.1", event: "401876370", team: "PSG" }));
+    expect(ruleText("web_proof", ligue1.rule, CLOSE)).toContain(SOCCER_NO_NOTE);
+    expect(ruleText("web_proof", odi().rule, CLOSE)).toContain(CRICKET_NO_NOTE);
+    expect(CRICKET_NO_NOTE).toContain("A tie, draw or no result counts as NO");
+    expect(CRICKET_NO_NOTE).toContain("postponed or abandoned match");
+    expect(ruleText("web_proof", webMarket(nba).rule, CLOSE)).not.toContain("counts as NO");
+    const [yes, no] = settleExamples(odi().rule as never, CLOSE);
+    expect(yes.body).toContain("ESPN marks the match finished with IND as the winner");
+    expect(no.body).toContain("a tie, a draw, no result, or a postponed or abandoned match");
+    const [, soccerNo] = settleExamples(ligue1.rule as never, CLOSE);
+    expect(soccerNo.body).toContain("(a draw included)");
   });
 });

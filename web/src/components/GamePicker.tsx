@@ -1,12 +1,17 @@
 /**
  * Find a game and pick the team YES backs: a league, a day, then a team on
- * one of that day's games, from ESPN's scoreboard or MLB's schedule. Picking
- * fills in the template's ids and the scheduled start; nobody needs to know
- * an event id or a team abbreviation.
+ * one of that day's games, from ESPN's scoreboard or MLB's schedule (cricket:
+ * the day's matches from ESPN's score panel, well-known competitions first).
+ * Picking fills in the template's ids and the scheduled start; nobody needs
+ * to know an event id or a team abbreviation.
  */
 import { MagnifyingGlass } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
 import {
+  cricketLeagueOf,
+  cricketPickable,
+  cricketScorepanelUrl,
+  cricketShownByDefault,
   dayKey,
   espnPickable,
   espnScoreboardUrl,
@@ -19,7 +24,11 @@ import {
   nextDays,
   parseEspnScoreboard,
   parseMlbFirstDate,
+  parseCricketScorepanel,
   parseMlbSchedule,
+  REGIONS,
+  sortCricket,
+  theFor,
 } from "../lib/pickers";
 import { useJson } from "../lib/usejson";
 
@@ -61,15 +70,24 @@ export function GamePicker({
   const [day, setDay] = useState(today);
   const [query, setQuery] = useState("");
 
-  const url = source === "mlb" ? mlbScheduleUrl(day) : espnScoreboardUrl(league, day);
-  const games = useJson(url, source === "mlb" ? parseMlbSchedule : parseEspnScoreboard);
+  const [showAll, setShowAll] = useState(false);
+  const cricket = source === "espn" && league.sport === "cricket";
+  const url = source === "mlb" ? mlbScheduleUrl(day) : cricket ? cricketScorepanelUrl(day) : espnScoreboardUrl(league, day);
+  const games = useJson(url, source === "mlb" ? parseMlbSchedule : cricket ? parseCricketScorepanel : parseEspnScoreboard);
   // MLB off-season: find the next day with games.
   const empty = games.data !== null && games.data.length === 0;
   const next = useJson(source === "mlb" && empty ? mlbDatesUrl(day) : null, parseMlbFirstDate);
 
   const q = query.trim().toLowerCase();
-  const shown = (games.data ?? []).filter((g) => !q || g.teams.some((t) => `${t.name} ${t.short} ${t.abbr}`.toLowerCase().includes(q)));
-  const leagueName = source === "mlb" ? "MLB" : league.name;
+  // Cricket: one competition, or every match of the day with the well-known ones first
+  // (youth and minor fixtures only after "Show all").
+  const dayGames = cricket ? sortCricket((games.data ?? []).filter((g) => !league.league || g.cricket?.leagueId === league.league)) : (games.data ?? []);
+  const listed = cricket && !league.league && !showAll && !q ? dayGames.filter(cricketShownByDefault) : dayGames;
+  const hidden = dayGames.length - listed.length;
+  const shown = listed.filter((g) => !q || g.teams.some((t) => `${t.name} ${t.short} ${t.abbr} ${g.cricket?.leagueName ?? ""}`.toLowerCase().includes(q)));
+  const leagueName = source === "mlb" ? "MLB" : cricket && !league.league ? "cricket" : league.name;
+  const the = theFor(league.sport);
+  const pickable = (g: Game, t: GameTeam) => (source === "mlb" ? true : cricket ? cricketPickable(g, t) : espnPickable(g, t));
 
   return (
     <div className="grid min-w-0 gap-3">
@@ -77,11 +95,23 @@ export function GamePicker({
         {source === "espn" && onLeague && (
           <div className="field">
             <label htmlFor="game-league">League</label>
-            <select id="game-league" className="input" value={league.id} onChange={(e) => onLeague(LEAGUES.find((l) => l.id === e.target.value) ?? league)}>
-              {LEAGUES.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
+            <select
+              id="game-league"
+              className="input"
+              value={league.id}
+              onChange={(e) => {
+                setShowAll(false);
+                onLeague(LEAGUES.find((l) => l.id === e.target.value) ?? league);
+              }}
+            >
+              {REGIONS.map((r) => (
+                <optgroup key={r} label={r}>
+                  {LEAGUES.filter((l) => l.region === r).map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </div>
@@ -94,7 +124,7 @@ export function GamePicker({
               id="game-search"
               className="input"
               style={{ paddingLeft: 34 }}
-              placeholder="Filter by team name"
+              placeholder={cricket ? "Filter by team or competition" : "Filter by team name"}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               autoComplete="off"
@@ -138,14 +168,16 @@ export function GamePicker({
 
       <div aria-live="polite" className="min-w-0">
         {games.loading ? (
-          <p className="text-[14px] text-muted">Loading {leagueName} games…</p>
+          <p className="text-[14px] text-muted">
+            Loading {leagueName} {cricket ? "matches" : "games"}…
+          </p>
         ) : games.error ? (
           <p className="text-[14px]" style={{ color: "var(--no)" }}>
             Couldn't load the {leagueName} schedule ({games.error}). Try again, or enter the ids by hand below.
           </p>
-        ) : empty ? (
+        ) : empty || (cricket && dayGames.length === 0) ? (
           <div className="text-[14px] text-muted">
-            No {leagueName} games on this day.
+            No {leagueName} {cricket ? "matches" : "games"} on this day.
             {next.data && next.data !== day && (
               <>
                 {" "}
@@ -157,56 +189,71 @@ export function GamePicker({
               </>
             )}
           </div>
-        ) : shown.length === 0 ? (
+        ) : shown.length === 0 && q ? (
           <p className="text-[14px] text-muted">No game on this day matches "{query}".</p>
         ) : (
-          <ul className="grid max-h-[460px] list-none grid-cols-1 gap-2 overflow-y-auto p-0 pr-1" aria-label={`${leagueName} games`}>
-            {shown.map((g) => {
-              const tooSoon = g.state === "pre" && g.startTs < now + MIN_LEAD_SECS;
-              const closed = g.state !== "pre" || tooSoon;
-              const note = g.state === "post" ? "Final" : g.state === "in" ? "In progress" : tooSoon ? "Starts too soon" : null;
-              const [away, home] = g.teams;
-              return (
-                <li key={g.id} className="min-w-0 rounded-md border border-line p-2.5" style={{ opacity: closed ? 0.55 : 1 }}>
-                  <p className="flex flex-wrap items-baseline justify-between gap-x-3 px-1 text-[13px] text-muted">
-                    <span className="num">{gameTime(g.startTs)}</span>
-                    <span>{note ?? g.kind ?? ""}</span>
-                  </p>
-                  <div className="mt-2 grid grid-cols-2 gap-2">
-                    {[away, home].map((t) => {
-                      const on = picked?.id === g.id && picked.side === t.side;
-                      const ok = !closed && (source === "mlb" || espnPickable(g, t));
-                      return (
-                        <button
-                          key={t.side}
-                          type="button"
-                          aria-pressed={on}
-                          disabled={!ok}
-                          onClick={() => onPick({ game: g, team: t, league })}
-                          aria-label={`YES if the ${t.name} win: ${away.name} at ${home.name}, ${gameTime(g.startTs)}`}
-                          className="flex min-w-0 items-center gap-2.5 rounded-sm border px-2.5 py-2 text-left transition-colors enabled:hover:border-[var(--line-strong)] disabled:cursor-not-allowed"
-                          style={{
-                            borderColor: on ? "var(--p-accent)" : "var(--line)",
-                            background: on ? "color-mix(in oklab, var(--p-accent) 10%, transparent)" : "transparent",
-                          }}
-                        >
-                          <TeamLogo t={t} />
-                          <span className="min-w-0">
-                            <span className="block truncate text-[15px]" style={{ color: on ? "var(--p-accent)" : undefined }}>
-                              {t.short}
+          <>
+            {shown.length === 0 && <p className="text-[14px] text-muted">No well-known competition plays on this day.</p>}
+            <ul className="grid max-h-[460px] list-none grid-cols-1 gap-2 overflow-y-auto p-0 pr-1" aria-label={`${cricket ? "Cricket matches" : `${leagueName} games`}`}>
+              {shown.map((g) => {
+                const tooSoon = g.state === "pre" && g.startTs < now + MIN_LEAD_SECS;
+                const closed = g.state !== "pre" || tooSoon;
+                const note = g.state === "post" ? (cricket ? g.status || "Finished" : "Final") : g.state === "in" ? "In progress" : tooSoon ? "Starts too soon" : null;
+                const [away, home] = g.teams;
+                const c = g.cricket;
+                return (
+                  <li key={g.id} className="min-w-0 rounded-md border border-line p-2.5" style={{ opacity: closed ? 0.55 : 1 }}>
+                    <p className="flex flex-wrap items-baseline justify-between gap-x-3 px-1 text-[13px] text-muted">
+                      <span className="num">{gameTime(g.startTs)}</span>
+                      <span>{note ?? g.kind ?? c?.classCard ?? ""}</span>
+                    </p>
+                    {c && (
+                      <p className="mt-0.5 truncate px-1 text-[13px] text-soft">
+                        {c.leagueName}
+                        {note && c.classCard ? ` · ${c.classCard}` : ""}
+                      </p>
+                    )}
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      {[away, home].map((t) => {
+                        const on = picked?.id === g.id && picked.side === t.side;
+                        const ok = !closed && pickable(g, t);
+                        return (
+                          <button
+                            key={t.side}
+                            type="button"
+                            aria-pressed={on}
+                            disabled={!ok}
+                            onClick={() => onPick({ game: g, team: t, league: cricket ? cricketLeagueOf(g) : league })}
+                            aria-label={`YES if ${the}${t.name} win: ${away.name} ${cricket ? "v" : "at"} ${home.name}, ${gameTime(g.startTs)}`}
+                            className="flex min-w-0 items-center gap-2.5 rounded-sm border px-2.5 py-2 text-left transition-colors enabled:hover:border-[var(--line-strong)] disabled:cursor-not-allowed"
+                            style={{
+                              borderColor: on ? "var(--p-accent)" : "var(--line)",
+                              background: on ? "color-mix(in oklab, var(--p-accent) 10%, transparent)" : "transparent",
+                            }}
+                          >
+                            <TeamLogo t={t} />
+                            <span className="min-w-0">
+                              <span className="block truncate text-[15px]" style={{ color: on ? "var(--p-accent)" : undefined }}>
+                                {t.short}
+                              </span>
+                              <span className="num block truncate text-[12px] text-muted">
+                                {t.side === "home" ? "Home" : "Away"} · {t.abbr}
+                              </span>
                             </span>
-                            <span className="num block truncate text-[12px] text-muted">
-                              {t.side === "home" ? "Home" : "Away"} · {t.abbr}
-                            </span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            {cricket && !league.league && !q && (hidden > 0 || showAll) && (
+              <button type="button" className="link mt-2 text-[14px]" aria-pressed={showAll} onClick={() => setShowAll((v) => !v)}>
+                {showAll ? "Show only well-known competitions" : `Show all (${hidden} more: youth, domestic and minor matches)`}
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>

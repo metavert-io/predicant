@@ -1,0 +1,515 @@
+{
+ "scores": [
+  {
+   "leagues": [
+    {
+     "id": "8828",
+     "name": "Plunket Shield",
+     "abbreviation": "Plunket Shield",
+     "slug": "8828"
+    }
+   ],
+   "events": [
+    {
+     "id": "1552539",
+     "date": "2026-12-06T21:30Z",
+     "name": "Auckland v Wellington",
+     "shortName": "AUCK v WELL",
+     "status": {
+      "type": {
+       "id": "0",
+       "state": "pre",
+       "description": "Scheduled",
+       "detail": "Scheduled",
+       "shortDetail": "Scheduled"
+      }
+     },
+     "competitions": [
+      {
+       "id": "1552539",
+       "date": "2026-12-06T21:30Z",
+       "neutralSite": true,
+       "class": {
+        "internationalClassId": "0",
+        "generalClassId": "4",
+        "generalClassCard": "First-class",
+        "name": "First-class matches",
+        "eventType": "Test"
+       },
+       "competitors": [
+        {
+         "id": "2459",
+         "homeAway": "home",
+         "winner": "false",
+         "team": {
+          "id": "2459",
+          "abbreviation": "AUCK",
+          "displayName": "Auckland",
+          "shortDisplayName": "AUCK",
+          "name": "Auckland",
+          "location": "New Zealand",
+          "color": "#11088c",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/2459.png"
+         }
+        },
+        {
+         "id": "2600",
+         "homeAway": "away",
+         "winner": "false",
+         "team": {
+          "id": "2600",
+          "abbreviation": "WELL",
+          "displayName": "Wellington",
+          "shortDisplayName": "WELL",
+          "name": "Wellington",
+          "location": "New Zealand",
+          "color": "#f0a505",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/2600.png"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "leagues": [
+    {
+     "id": "24270",
+     "name": "New Zealand tour of Australia 2026/27",
+     "abbreviation": "New Zealand in Australia 2026-27",
+     "slug": "24270"
+    }
+   ],
+   "events": [
+    {
+     "id": "1528711",
+     "date": "2026-12-09T02:20Z",
+     "name": "Australia v New Zealand",
+     "shortName": "AUS v NZ",
+     "status": {
+      "type": {
+       "id": "0",
+       "state": "pre",
+       "description": "Scheduled",
+       "detail": "Scheduled",
+       "shortDetail": "Scheduled"
+      }
+     },
+     "competitions": [
+      {
+       "id": "1528711",
+       "date": "2026-12-09T02:20Z",
+       "neutralSite": true,
+       "class": {
+        "internationalClassId": "1",
+        "generalClassId": "4",
+        "generalClassCard": "Test",
+        "name": "Test matches",
+        "eventType": "Test"
+       },
+       "competitors": [
+        {
+         "id": "2",
+         "homeAway": "home",
+         "winner": "false",
+         "team": {
+          "id": "2",
+          "abbreviation": "AUS",
+          "displayName": "Australia",
+          "shortDisplayName": "AUS",
+          "name": "Australia",
+          "location": "Australia",
+          "color": "#f3f702",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/2.png"
+         }
+        },
+        {
+         "id": "5",
+         "homeAway": "away",
+         "winner": "false",
+         "team": {
+          "id": "5",
+          "abbreviation": "NZ",
+          "displayName": "New Zealand",
+          "shortDisplayName": "NZ",
+          "name": "New Zealand",
+          "location": "New Zealand",
+          "color": "#b7c0c8",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/5.png"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "leagues": [
+    {
+     "id": "21320",
+     "name": "ICC Cricket World Cup Qualifier Play-off",
+     "abbreviation": "CWC Qualifier Play-off",
+     "slug": "21320"
+    }
+   ],
+   "events": [
+    {
+     "id": "1561108",
+     "date": "2026-12-09T03:15Z",
+     "name": "Canada v Italy",
+     "shortName": "CAN v ITA",
+     "status": {
+      "type": {
+       "id": "0",
+       "state": "pre",
+       "description": "Scheduled",
+       "detail": "Scheduled",
+       "shortDetail": "Scheduled"
+      }
+     },
+     "competitions": [
+      {
+       "id": "1561108",
+       "date": "2026-12-09T03:15Z",
+       "neutralSite": true,
+       "class": {
+        "internationalClassId": "2",
+        "generalClassId": "5",
+        "generalClassCard": "ODI",
+        "name": "One-Day Internationals",
+        "eventType": "ODI"
+       },
+       "competitors": [
+        {
+         "id": "17",
+         "homeAway": "home",
+         "winner": "false",
+         "team": {
+          "id": "17",
+          "abbreviation": "CAN",
+          "displayName": "Canada",
+          "shortDisplayName": "CAN",
+          "name": "Canada",
+          "location": "Canada",
+          "color": "#d70909",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/17.png"
+         }
+        },
+        {
+         "id": "31",
+         "homeAway": "away",
+         "winner": "false",
+         "team": {
+          "id": "31",
+          "abbreviation": "ITA",
+          "displayName": "Italy",
+          "shortDisplayName": "ITA",
+          "name": "Italy",
+          "location": "Italy",
+          "color": "",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/31.png"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "leagues": [
+    {
+     "id": "24895",
+     "name": "England Under-19s tour of Pakistan 2026/27",
+     "abbreviation": "England Under-19s in Pakistan 2026-27",
+     "slug": "24895"
+    }
+   ],
+   "events": [
+    {
+     "id": "1564326",
+     "date": "2026-12-09T04:30Z",
+     "name": "Pakistan Under-19s v England Under-19s",
+     "shortName": "PAK19 v ENG19",
+     "status": {
+      "type": {
+       "id": "0",
+       "state": "pre",
+       "description": "Scheduled",
+       "detail": "Scheduled",
+       "shortDetail": "Scheduled"
+      }
+     },
+     "competitions": [
+      {
+       "id": "1564326",
+       "date": "2026-12-09T04:30Z",
+       "neutralSite": true,
+       "class": {
+        "internationalClassId": "15",
+        "generalClassId": "12",
+        "generalClassCard": "Youth ODI",
+        "name": "Youth One-Day Internationals",
+        "eventType": "ODI"
+       },
+       "competitors": [
+        {
+         "id": "2964",
+         "homeAway": "home",
+         "winner": "false",
+         "team": {
+          "id": "2964",
+          "abbreviation": "PAK19",
+          "displayName": "Pakistan Under-19s",
+          "shortDisplayName": "PAK19",
+          "name": "Pakistan Under-19s",
+          "location": "Pakistan",
+          "color": "",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/2964.png"
+         }
+        },
+        {
+         "id": "971",
+         "homeAway": "away",
+         "winner": "false",
+         "team": {
+          "id": "971",
+          "abbreviation": "ENG19",
+          "displayName": "England Under-19s",
+          "shortDisplayName": "ENG19",
+          "name": "England Under-19s",
+          "location": "England",
+          "color": "",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/971.png"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "leagues": [
+    {
+     "id": "24198",
+     "name": "England tour of South Africa 2026/27",
+     "abbreviation": "England in South Africa 2026-27",
+     "slug": "24198"
+    }
+   ],
+   "events": [
+    {
+     "id": "1525670",
+     "date": "2026-12-09T07:30Z",
+     "name": "Cricket South Africa Invitation XI v England",
+     "shortName": "SA-XI v ENG",
+     "status": {
+      "type": {
+       "id": "0",
+       "state": "pre",
+       "description": "Scheduled",
+       "detail": "Scheduled",
+       "shortDetail": "Scheduled"
+      }
+     },
+     "competitions": [
+      {
+       "id": "1525670",
+       "date": "2026-12-09T07:30Z",
+       "neutralSite": true,
+       "class": {
+        "internationalClassId": "0",
+        "generalClassId": "11",
+        "generalClassCard": "Other match",
+        "name": "Other matches",
+        "eventType": "Test"
+       },
+       "competitors": [
+        {
+         "id": "1075499",
+         "homeAway": "home",
+         "winner": "false",
+         "team": {
+          "id": "1075499",
+          "abbreviation": "SA-XI",
+          "displayName": "Cricket South Africa Invitation XI",
+          "shortDisplayName": "SA-XI",
+          "name": "Cricket South Africa Invitation XI",
+          "location": "South Africa",
+          "color": "",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/1075499.png"
+         }
+        },
+        {
+         "id": "1",
+         "homeAway": "away",
+         "winner": "false",
+         "team": {
+          "id": "1",
+          "abbreviation": "ENG",
+          "displayName": "England",
+          "shortDisplayName": "ENG",
+          "name": "England",
+          "location": "England",
+          "color": "#0673c1",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/1.png"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "leagues": [
+    {
+     "id": "24559",
+     "name": "India Women tour of South Africa 2026/27",
+     "abbreviation": "India Women in South Africa 2026-27",
+     "slug": "24559"
+    }
+   ],
+   "events": [
+    {
+     "id": "1543896",
+     "date": "2026-12-09T08:00Z",
+     "name": "South Africa Women v India Women",
+     "shortName": "SA-W v IND-W",
+     "status": {
+      "type": {
+       "id": "0",
+       "state": "pre",
+       "description": "Scheduled",
+       "detail": "Scheduled",
+       "shortDetail": "Scheduled"
+      }
+     },
+     "competitions": [
+      {
+       "id": "1543896",
+       "date": "2026-12-09T08:00Z",
+       "neutralSite": true,
+       "class": {
+        "internationalClassId": "8",
+        "generalClassId": "11",
+        "generalClassCard": "Women's Test",
+        "name": "Women's Test matches",
+        "eventType": "Test"
+       },
+       "competitors": [
+        {
+         "id": "3328",
+         "homeAway": "home",
+         "winner": "false",
+         "team": {
+          "id": "3328",
+          "abbreviation": "SA-W",
+          "displayName": "South Africa Women",
+          "shortDisplayName": "SA-W",
+          "name": "South Africa Women",
+          "location": "South Africa",
+          "color": "#1c9b36",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/3328.png"
+         }
+        },
+        {
+         "id": "1812",
+         "homeAway": "away",
+         "winner": "false",
+         "team": {
+          "id": "1812",
+          "abbreviation": "IND-W",
+          "displayName": "India Women",
+          "shortDisplayName": "IND-W",
+          "name": "India Women",
+          "location": "India",
+          "color": "#050ceb",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/1812.png"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "leagues": [
+    {
+     "id": "20921",
+     "name": "International League T20",
+     "abbreviation": "ILT20",
+     "slug": "20921"
+    }
+   ],
+   "events": [
+    {
+     "id": "1557466",
+     "date": "2026-12-09T14:30Z",
+     "name": "Sharjah Warriorz v Abu Dhabi Knight Riders",
+     "shortName": "SW v ADKR",
+     "status": {
+      "type": {
+       "id": "0",
+       "state": "pre",
+       "description": "Scheduled",
+       "detail": "Scheduled",
+       "shortDetail": "Scheduled"
+      }
+     },
+     "competitions": [
+      {
+       "id": "1557466",
+       "date": "2026-12-09T14:30Z",
+       "neutralSite": true,
+       "class": {
+        "internationalClassId": "0",
+        "generalClassId": "6",
+        "generalClassCard": "Twenty20",
+        "name": "Twenty20 matches",
+        "eventType": "T20"
+       },
+       "competitors": [
+        {
+         "id": "1133698",
+         "homeAway": "home",
+         "winner": "false",
+         "team": {
+          "id": "1133698",
+          "abbreviation": "SW",
+          "displayName": "Sharjah Warriorz",
+          "shortDisplayName": "SW",
+          "name": "Sharjah Warriorz",
+          "location": "United Arab Emirates",
+          "color": "",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/1133698.png"
+         }
+        },
+        {
+         "id": "1346027",
+         "homeAway": "away",
+         "winner": "false",
+         "team": {
+          "id": "1346027",
+          "abbreviation": "ADKR",
+          "displayName": "Abu Dhabi Knight Riders",
+          "shortDisplayName": "ADKR",
+          "name": "Abu Dhabi Knight Riders",
+          "location": "United Arab Emirates",
+          "color": "",
+          "logo": "https://a.espncdn.com/i/teamlogos/cricket/500/1346027.png"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

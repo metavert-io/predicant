@@ -161,9 +161,11 @@ handing surplus SOL back, and one turn of the loop.
 
 - `src/lib/eventspec.ts` borsh encoding of `EventSpec` and the event id (sha256), and of witness statements and their digest
 - `src/lib/webproof.ts` web-proof rules in words and as code (same text as the SDK's `render.rs` and `view.rs`),
-  signature recovery, the create page's templates (ESPN, MLB, NOAA, US Treasury) and rule validation
+  signature recovery, the create page's templates (ESPN, ESPN cricket, MLB, NOAA, US Treasury) and rule validation
 - `src/lib/pickers.ts`, `src/components/GamePicker.tsx`, `src/components/StationPicker.tsx` the create page's
-  finders: games from ESPN's scoreboard and MLB's schedule, weather stations (`src/lib/stations.ts`, checked
+  finders: games from ESPN's scoreboard (North American leagues and world football, grouped by region),
+  cricket matches from ESPN's day-by-day score panel (well-known competitions pinned first, youth and minor
+  fixtures behind "Show all") and MLB's schedule, weather stations (`src/lib/stations.ts`, checked
   against the Weather Service) with their latest reading and forecast, and the Treasury's latest debt figure.
   The browser asks those sites directly; the finders only fill in the template's fields. Tests answer from
   trimmed real responses in `src/lib/fixtures-api` (`e2e/apis.ts` serves them to every e2e test)
