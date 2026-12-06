@@ -61,7 +61,7 @@ COPY scripts/container-start.sh /app/start.sh
 # One user per part. start.sh runs as root only to hand each part its own keys, then runs
 # every part as its own user with no capabilities, so none can read another's keys.
 RUN chmod +x /app/start.sh \
- && for u in gateway witness keeper mm swarm; do useradd --create-home --shell /usr/sbin/nologin "$u"; done
+ && for u in gateway witness keeper mm swarm seeder; do useradd --create-home --shell /usr/sbin/nologin "$u"; done
 ENV PREDICANT_BIND=0.0.0.0:8080 PREDICANT_WEB_DIR=/app/web
 EXPOSE 8080
 CMD ["/app/start.sh"]

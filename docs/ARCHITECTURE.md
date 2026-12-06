@@ -434,6 +434,61 @@ trades only where that can't drain it:
 - at most 50 held in one market, valued at the market's price
   (`--max-exposure`).
 
+### The price-market seeder
+
+Price markets go stale: a level set near last week's price ends up at 1% or 99%, and nobody
+trades it. `predicant seed-prices` keeps a few open near the live price. The hosted devnet
+deployment runs it once an hour (`--loop`, started by the container only with
+`PREDICANT_SEEDER=1`). Each pass:
+
+- reads SOL/USD and BTC/USD from Pyth's sponsored accounts (the only devnet feeds kept fresh;
+  a price more than 120 s old isn't used);
+- aims levels about 3% and 7% above and below the price (`--level-pct`), "above" markets on
+  the levels over it and "below" markets on the ones under it, rounded to a round step that
+  grows with the distance (BTC near $46,000: $500 at 3%, $1,000 at 7%; SOL near $62: $1
+  and $2.50), so a 3% level lands between 2% and 4%;
+- closes them at 21:00 UTC tomorrow (daily), on the first Friday after that (weekly) and on
+  the month's last day (monthly, moved to the next month's when it would fall on or before the
+  daily close or on the weekly one). A close that leaves less than six hours of trading
+  (`--min-trading-hours`) moves a day on. Trading stops an hour before close
+  (`--stop-before`), as `create --trading-end -1h`;
+- tags them `crypto`, `bitcoin` or `solana`, and `daily`, `weekly` or `monthly`;
+- lists the server's own registered witnesses (those `PREDICANT_WITNESS_URLS` points at, or
+  `--witness`), with the threshold `create price` picks (3 of 4);
+- leaves out any market that is already there: the same feed, comparison, level and close
+  from anyone (opened, or this creator's own unopened), or a level within 2% of the price of
+  one (`--min-gap-pct`), so a price that drifts doesn't add a market a step away every hour.
+  It also leaves out a level the price is already past by more than 1% (`--max-past-pct`);
+- makes the nearest levels first, then the farther ones, each through the same code as
+  `predicant create price`: create (with the tags and the end of trading), the witnesses'
+  volume check, the opening price, open. A market it created but couldn't open (a witness
+  didn't answer) is finished on a later pass while it has trading time left.
+
+Its limits: at most one pass an hour (a restart doesn't make an early one: it skips creating
+when its newest market is less than an hour old), at most eight markets in any 24 hours
+(`--max-per-day`), none once the wallet's SOL would fall below 0.5 (`--min-sol`) or its
+collateral below one market's cost plus `--collateral-reserve`. A market costs its
+collateral subsidy (69.31 pUSDC at liquidity 100), the 1 pUSDC keeper bounty and the 1 pUSDC
+clearing reserve, and about 0.017 SOL of rent and fees on devnet, measured from the newest price
+market's accounts. The program closes no market accounts, so that rent isn't returned. Once
+its markets settle it withdraws from them (`creator_withdraw`: fees, the vault's surplus
+over what winners can claim, the unused clearing reserve).
+
+The container gives it `SEEDER_KEYPAIR`, or else a copy of the keeper's key in its own
+folder: the keeper always works its own markets (posts their readings and settles them
+whatever they pay) and holds the SOL and pUSDC they need. At start the container adds the
+seeder's address to the market maker's creators, the keeper's sponsors and the gateway's
+known keys, so the market maker quotes its markets and `/v1/stats` counts them as ours.
+Settings come from `PREDICANT_SEEDER_*` variables (`MAX_PER_DAY`, `MIN_SOL`,
+`COLLATERAL_RESERVE`, `LIQUIDITY`, `FEEDS`, `LEVELS`, `HORIZONS`, `STOP_BEFORE`,
+`WITNESSES`, `INTERVAL_SECS`). It reports like the other bots (docs/OPS.md).
+
+```sh
+predicant seed-prices --dry-run                     # the plan for your wallet; sends nothing
+predicant seed-prices --dry-run --creator <address> --witness 0x… --witness 0x… --json
+predicant seed-prices                               # one pass
+```
+
 ## The gateway is optional
 
 `predicant-gateway`:

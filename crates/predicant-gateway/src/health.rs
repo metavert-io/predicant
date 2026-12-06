@@ -314,11 +314,13 @@ pub async fn compute(st: &Shared) -> Value {
         })
         .collect();
     // How long each part may go without finishing a pass before it's a problem.
-    let limits: [(&str, &str, i64, &'static str); 4] = [
+    let limits: [(&str, &str, i64, &'static str); 5] = [
         ("gateway", "the index of the chain", 90, "critical"),
         ("keeper", "the keeper (clears batches, posts readings, settles)", 120, "critical"),
         ("market-maker", "the market maker", 600, "warning"),
         ("swarm", "the agent swarm", 1800, "warning"),
+        // One pass an hour: three missed is a problem.
+        ("seeder", "the price-market seeder", 3 * 3_600 + 600, "warning"),
     ];
     for (name, what, max_secs, level) in limits {
         let Some(r) = all.iter().find(|r| r.name == name) else {

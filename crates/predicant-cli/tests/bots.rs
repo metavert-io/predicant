@@ -818,3 +818,166 @@ fn market_maker_trades_only_listed_creators_within_its_spend_and_exposure() {
     assert_eq!(mm_orders(next_after - 1).len(), 1);
     assert_eq!(rig.failed(), 0);
 }
+
+// ---------------------------------------------------------------- price-market seeder
+
+/// A witness that signs what a price market's opening needs: the token's daily
+/// volume (well over the minimum) and its price, the harness's SOL $150, as
+/// fetched a few seconds ago by the chain's clock. It is the test witness the
+/// harness registers (`price_witness_key`).
+async fn price_witness(State(chain): State<Shared>, Json(req): Json<Value>) -> Json<Value> {
+    use predicant::instructions::price as p;
+    let check = predicant_sdk::view::check_from_json(&req["check"]).unwrap();
+    let mint = predicant_sdk::feeds::by_symbol("SOL/USD").unwrap().mint();
+    let volume = (0..p::PRICE_SOURCES).any(|s| p::volume_check(&mint, s) == check);
+    let now = lock(&chain).h.now();
+    let st = predicant_sdk::WebStatement {
+        version: 2,
+        url: req["url"].as_str().unwrap().to_string(),
+        check,
+        fetched_at: now - 5,
+        http_status: 200,
+        content_sha256: [9; 32],
+        extracted: if volume { "294010286.63858014".into() } else { price_text(SOL_USD_E8) },
+        result: predicant_sdk::web_result::HOLDS,
+    };
+    let sig = predicant_sdk::witness::sign_statement(&price_witness_key(), &st);
+    Json(json!({
+        "statement": {"version": 2, "fetched_at": st.fetched_at, "http_status": 200, "content_sha256": hex::encode(st.content_sha256), "extracted": st.extracted, "result": st.result},
+        "signature": format!("0x{}", hex::encode(sig)),
+    }))
+}
+
+impl Rig {
+    /// The harness's price witness, answering at a local address: `0x…=http://…` for --witness-url.
+    fn signing_witness(&self) -> String {
+        self.with(|h| h.ensure_price_witness());
+        let listener = self.rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new().route("/attest", post(price_witness)).with_state(self.chain.clone());
+        self.rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("{}={url}", predicant_sdk::witness::address_hex(&price_witness_addr()))
+    }
+
+    /// `seed-prices --json` with these flags: its report.
+    fn seed(&self, signer: &Keypair, flags: &[&str]) -> Value {
+        let mut args = vec!["--json", "seed-prices"];
+        args.extend_from_slice(flags);
+        let out = self.command(signer, &args).output().unwrap();
+        assert!(out.status.success(), "seed-prices {flags:?} failed:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)))
+    }
+}
+
+fn seeded_by(h: &H, creator: &Pubkey) -> Vec<(Pubkey, predicant_sdk::Market)> {
+    let mut v: Vec<(Pubkey, predicant_sdk::Market)> = h
+        .svm
+        .accounts_db()
+        .inner
+        .iter()
+        .filter(|(_, a)| *a.owner() == predicant_sdk::PROGRAM_ID && a.lamports() > 0)
+        .filter_map(|(k, a)| predicant_sdk::decode_market(a.data()).map(|m| (*k, m)))
+        .filter(|(_, m)| m.creator == *creator)
+        .collect();
+    v.sort_by_key(|(_, m)| m.close_ts);
+    v
+}
+
+#[test]
+fn seeder_opens_markets_near_the_price_once_and_skips_what_exists() {
+    let rig = Rig::new();
+    let seeder = rig.with(|h| h.user(1_000 * USDC));
+    let witness = rig.signing_witness();
+    let addr = predicant_sdk::witness::address_hex(&price_witness_addr());
+    let flags = ["--feed", "SOL/USD", "--horizon", "daily", "--level-pct", "3", "--witness", addr.as_str(), "--threshold", "1", "--witness-url", witness.as_str()];
+    let statuses = |r: &Value| r["create"].as_array().unwrap().iter().map(|c| format!("{} {} {}", c["status"].as_str().unwrap(), c["side"].as_str().unwrap(), c["level"].as_str().unwrap())).collect::<Vec<_>>();
+
+    // The plan: SOL at $150, 3% either side rounded to $2.50, closing 21:00 UTC tomorrow.
+    let mut dry = flags.to_vec();
+    dry.push("--dry-run");
+    let plan = rig.seed(&seeder, &dry);
+    assert_eq!(statuses(&plan), ["would_create above 155", "would_create below 145"]);
+    assert!(rig.with(|h| seeded_by(h, &seeder.pubkey())).is_empty(), "a dry run sends nothing");
+    assert_eq!(plan["create"][0]["tags"], json!(["crypto", "solana", "daily"]));
+    assert!(plan["create"][0]["command"].as_str().unwrap().starts_with("predicant create price --feed SOL/USD --above 155 "));
+
+    // One pass: both made, as `create price` makes them, and open.
+    let usdc_before = rig.with(|h| h.usdc_of(&seeder.pubkey()));
+    let r = rig.seed(&seeder, &flags);
+    assert_eq!(statuses(&r), ["created above 155", "created below 145"], "{r}");
+    let made = rig.with(|h| seeded_by(h, &seeder.pubkey()));
+    assert_eq!(made.len(), 2);
+    let now = rig.with(|h| h.now());
+    let close = plan["create"][0]["close_ts"].as_i64().unwrap();
+    assert_eq!(close % 86_400, 21 * 3_600, "21:00 UTC");
+    assert!(close - now > 86_400 - 21 * 3_600 && close - now <= 2 * 86_400);
+    for (k, m) in &made {
+        assert!(m.opened && m.volume_checked_ts > 0 && m.open_publish_time > 0, "opened through all four steps");
+        assert_eq!((m.close_ts, m.trading_end_ts), (close, close - 3_600), "trading stops an hour before close");
+        let tags = rig.with(|h| h.svm.get_account(&pda::market_tags(k)).and_then(|a| predicant_sdk::decode_market_tags(&a.data))).unwrap();
+        assert_eq!(tags.tag_strings(), ["crypto", "solana", "daily"]);
+    }
+    let spent = usdc_before - rig.with(|h| h.usdc_of(&seeder.pubkey()));
+    let per = r["budget"]["collateral_per_market"].as_f64().unwrap();
+    assert!((spent as f64 / USDC as f64 - 2.0 * per).abs() < 0.01, "spent {spent}, {per} each");
+
+    // Run again straight away: nothing new (they exist, and the last were made under an hour ago).
+    let again = rig.seed(&seeder, &flags);
+    assert!(again["create"].as_array().unwrap().is_empty(), "{again}");
+    assert_eq!(again["budget"]["limit"], "recent_pass");
+    let reasons: Vec<&str> = again["skipped"].as_array().unwrap().iter().map(|s| s["reason"].as_str().unwrap()).collect();
+    assert_eq!(reasons, ["exists", "exists"]);
+
+    // Two hours on, with 7% levels too and three a day: one more, then the daily limit.
+    rig.with(|h| h.set_time(now + 2 * 3_600));
+    let mut capped = flags.to_vec();
+    capped.extend(["--level-pct", "3,7", "--max-per-day", "3"]);
+    let r = rig.seed(&seeder, &capped);
+    assert_eq!(statuses(&r), ["created above 160"], "{r}");
+    assert!(r["skipped"].as_array().unwrap().iter().any(|s| s["reason"] == "daily_limit"));
+    assert_eq!(rig.with(|h| seeded_by(h, &seeder.pubkey()).len()), 3);
+    assert_eq!(rig.failed(), 0, "no transaction failed");
+}
+
+#[test]
+fn seeder_withdraws_from_its_settled_markets_and_keeps_its_floors() {
+    let rig = Rig::new();
+    let seeder = rig.with(|h| h.user(1_000 * USDC));
+    let witness = rig.signing_witness();
+    let addr = predicant_sdk::witness::address_hex(&price_witness_addr());
+    let close = T0 + 3_600;
+    // A market of its own that settles (its own keeper pass posts the readings and settles it).
+    let k = rig.with(|h| price_market(h, &seeder, close));
+    for at in [close, close + 30, close + 60, close + 61] {
+        rig.with(|h| h.set_time(at));
+        rig.keeper(&seeder, &[]);
+    }
+    assert_eq!(rig.with(|h| h.market(&k.market).status), status::SETTLED);
+    let subsidy = rig.with(|h| h.market(&k.market).subsidy);
+    let flags = ["--feed", "SOL/USD", "--horizon", "daily", "--level-pct", "3", "--witness", addr.as_str(), "--threshold", "1", "--witness-url", witness.as_str()];
+
+    // Its wallet at the SOL floor: it creates nothing, says why, and still withdraws.
+    let mut floor = flags.to_vec();
+    floor.extend(["--min-sol", "100"]);
+    let mut dry = floor.clone();
+    dry.push("--dry-run");
+    let plan = rig.seed(&seeder, &dry);
+    assert_eq!(plan["withdraw"][0]["status"], "would_withdraw");
+    let before = rig.with(|h| h.usdc_of(&seeder.pubkey()));
+    let r = rig.seed(&seeder, &floor);
+    assert!(r["create"].as_array().unwrap().is_empty());
+    assert_eq!(r["budget"]["limit"], "low_sol");
+    assert_eq!(r["withdraw"][0]["status"], "withdrawn", "{r}");
+    assert_eq!(rig.with(|h| h.usdc_of(&seeder.pubkey())) - before, subsidy, "nobody traded: the whole subsidy comes back");
+    // Nothing left to take: the next pass leaves it alone.
+    let r = rig.seed(&seeder, &floor);
+    assert!(r["withdraw"].as_array().unwrap().is_empty(), "{r}");
+
+    // Collateral kept back beyond what it holds: nothing created either.
+    let mut keep = flags.to_vec();
+    keep.extend(["--collateral-reserve", "100000"]);
+    let r = rig.seed(&seeder, &keep);
+    assert!(r["create"].as_array().unwrap().is_empty());
+    assert_eq!(r["budget"]["limit"], "low_collateral");
+    assert_eq!(rig.failed(), 0);
+}
