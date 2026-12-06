@@ -26,8 +26,10 @@ ATTESTER_JSON="${PREDICANT_BADGE_ATTESTER_KEYPAIR:-}"
 PYTH_KEY="${PYTH_API_KEY:-}"
 # CoinGecko's (free Demo) API key: only the witnesses use it, sent to api.coingecko.com alone.
 CG_KEY="${PREDICANT_WITNESS_COINGECKO_KEY:-}"
+# A paid CoinGecko key (wins over the Demo key): the witnesses send api.coingecko.com requests to pro-api.coingecko.com with it.
+CG_PRO_KEY="${PREDICANT_WITNESS_COINGECKO_PRO_KEY:-}"
 unset PREDICANT_WITNESS_KEYS PREDICANT_WITNESS_KEY SWARM_SEED KEEPER_KEYPAIR MM_KEYPAIR SEEDER_KEYPAIR FAUCET_KEYPAIR \
-  PREDICANT_BADGE_ATTESTER_KEYPAIR PYTH_API_KEY PREDICANT_WITNESS_COINGECKO_KEY
+  PREDICANT_BADGE_ATTESTER_KEYPAIR PYTH_API_KEY PREDICANT_WITNESS_COINGECKO_KEY PREDICANT_WITNESS_COINGECKO_PRO_KEY
 
 # A private folder per user, readable by that user only.
 home_of() { # home_of <user>: a fresh private folder owned by <user>
@@ -180,8 +182,9 @@ if [ -n "$WK" ]; then
   PREDICANT_WITNESS_BIND=127.0.0.1:8790
   PREDICANT_WITNESS_STATE_DIR="$WD"
   PREDICANT_WITNESS_COINGECKO_KEY="$CG_KEY"
+  PREDICANT_WITNESS_COINGECKO_PRO_KEY="$CG_PRO_KEY"
   forever as witness PREDICANT_WITNESS_KEYS PREDICANT_WITNESS_BIND PREDICANT_WITNESS_STATE_DIR PREDICANT_WITNESS_NAME \
-    PREDICANT_WITNESS_FALLBACK_PROXY PREDICANT_WITNESS_COINGECKO_KEY PREDICANT_WITNESS_HOST_GAPS PREDICANT_HEALTH_DIR -- predicant-witness 2>&1 | logpipe witness &
+    PREDICANT_WITNESS_FALLBACK_PROXY PREDICANT_WITNESS_COINGECKO_KEY PREDICANT_WITNESS_COINGECKO_PRO_KEY PREDICANT_WITNESS_HOST_GAPS PREDICANT_HEALTH_DIR -- predicant-witness 2>&1 | logpipe witness &
   # The keeper asks these witnesses here directly. The witness counts that as this
   # machine's own traffic and keeps slots for it, so strangers filling the public share
   # can't hold up settlement. Only the keeper gets this.

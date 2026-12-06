@@ -63,6 +63,11 @@ struct Cli {
     /// in a header: it raises the rate limit without changing the signed URL.
     #[arg(long, env = "PREDICANT_WITNESS_COINGECKO_KEY", hide_env_values = true)]
     coingecko_key: Option<String>,
+    /// A paid CoinGecko API key. When set (it wins over the Demo key), requests
+    /// for api.coingecko.com go to pro-api.coingecko.com with it: same answers,
+    /// a higher rate limit, and the signed URL is still the rule's.
+    #[arg(long, env = "PREDICANT_WITNESS_COINGECKO_PRO_KEY", hide_env_values = true)]
+    coingecko_pro_key: Option<String>,
     /// Hosts that need more than a second between fetches, as host=milliseconds
     /// pairs separated by commas.
     #[arg(long, env = "PREDICANT_WITNESS_HOST_GAPS", default_value = "api.coingecko.com=2000")]
@@ -265,14 +270,20 @@ impl Drop for Waiting<'_> {
 /// Fetch a URL, directly or through a proxy.
 type Fetcher = Arc<dyn Fn(String, Option<String>) -> BoxFuture<'static, Result<fetch::Fetched, fetch::FetchError>> + Send + Sync>;
 
-fn real_fetcher(coingecko_key: Option<String>) -> Fetcher {
+fn real_fetcher(coingecko_key: Option<fetch::CoinGeckoKey>) -> Fetcher {
     Arc::new(move |url, proxy| {
-        let headers = match fetch::check_url(&url) {
-            Ok((_, host)) => fetch::source_headers(&host, coingecko_key.as_deref()),
-            Err(_) => vec![], // fetch refuses it with the reason
+        let (target, headers) = match fetch::check_url(&url) {
+            Ok((u, host)) => (fetch::request_url(&u, coingecko_key.as_ref()), fetch::source_headers(&host, coingecko_key.as_ref())),
+            Err(_) => (url.clone(), vec![]), // fetch refuses it with the reason
         };
-        async move { fetch::fetch(&url, MAX_BODY_BYTES, Duration::from_secs(15), proxy.as_deref(), &headers).await }.boxed()
+        async move { fetch::fetch(&target, MAX_BODY_BYTES, Duration::from_secs(15), proxy.as_deref(), &headers).await }.boxed()
     })
+}
+
+/// The CoinGecko key to use: a paid one if set, else a Demo one, else none.
+fn coingecko_key_of(pro: Option<String>, demo: Option<String>) -> Option<fetch::CoinGeckoKey> {
+    let set = |k: Option<String>| k.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+    set(pro).map(fetch::CoinGeckoKey::Pro).or_else(|| set(demo).map(fetch::CoinGeckoKey::Demo))
 }
 
 /// `host=milliseconds,...` (bad entries are skipped with a warning).
@@ -795,6 +806,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     // The CoinGecko key is in `cli` now; nothing this process starts needs it.
     std::env::remove_var("PREDICANT_WITNESS_COINGECKO_KEY");
+    std::env::remove_var("PREDICANT_WITNESS_COINGECKO_PRO_KEY");
     // One key (PREDICANT_WITNESS_KEY) or several (PREDICANT_WITNESS_KEYS, comma-separated).
     let raw = std::env::var("PREDICANT_WITNESS_KEYS")
         .or_else(|_| std::env::var("PREDICANT_WITNESS_KEY"))
@@ -840,7 +852,7 @@ async fn main() -> Result<()> {
         slots: Semaphore::new(limits.active),
         public_slots: Semaphore::new(limits.public_active),
         admission: Default::default(),
-        fetcher: real_fetcher(cli.coingecko_key.filter(|k| !k.trim().is_empty()).map(|k| k.trim().to_string())),
+        fetcher: real_fetcher(coingecko_key_of(cli.coingecko_pro_key, cli.coingecko_key)),
         stats,
     });
     {
