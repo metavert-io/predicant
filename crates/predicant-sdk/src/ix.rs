@@ -398,7 +398,12 @@ pub fn create_ata_idempotent(payer: &Pubkey, owner: &Pubkey, mint: &Pubkey, toke
 /// (tests/lifecycle.rs orders_fit_the_gateways_compute_limit). Wallets such as
 /// Phantom set their priority fee in proportion to the limit, so asking for
 /// 1,000,000 made an order cost many times the base fee.
-pub const ORDER_COMPUTE_UNITS: u32 = 200_000;
+///
+/// The cost depends on the wallet's keys (finding each account's address takes
+/// more tries for some keys than others): over 25 runs with random keys the
+/// costliest order used 82,898 to 103,898 units. 250,000 covers orders up to
+/// about 133,000 units with that room; 200,000 left the worst of them short.
+pub const ORDER_COMPUTE_UNITS: u32 = 250_000;
 
 /// Request a compute-unit limit (ComputeBudget SetComputeUnitLimit).
 pub fn compute_limit(units: u32) -> Instruction {
