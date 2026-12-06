@@ -1,5 +1,5 @@
 /**
- * The create form's pickers ask ESPN, MLB, the Weather Service and the
+ * The create form's pickers ask ESPN (its scoreboards and cricket score panel), MLB, the Weather Service and the
  * Treasury directly. The e2e suite runs without network, so these answer
  * from trimmed copies of real responses (src/lib/fixtures-api) and every
  * other request to those hosts gets an empty answer.
@@ -23,7 +23,14 @@ export async function routePickerApis(page: Page): Promise<void> {
     const day = u.searchParams.get("dates");
     if (u.pathname.endsWith("/basketball/nba/scoreboard") && day === "20261207") return json(route, fixture("espn-nba-20261207.json"));
     if (u.pathname.endsWith("/baseball/mlb/scoreboard") && day === "20270226") return json(route, fixture("espn-mlb-20270226.json"));
+    if (u.pathname.endsWith("/soccer/fra.1/scoreboard") && day === "20261212") return json(route, fixture("espn-fra1-20261212.json"));
     return json(route, { events: [] });
+  });
+  // Cricket: the day's matches from ESPN's score panel.
+  await page.route("https://site.web.api.espn.com/**", (route) => {
+    const u = new URL(route.request().url());
+    if (u.pathname.endsWith("/cricket/scorepanel") && u.searchParams.get("dates") === "20261209") return json(route, fixture("espn-cricket-scorepanel-20261209.json"));
+    return json(route, { scores: [] });
   });
   await page.route("https://statsapi.mlb.com/**", (route) => {
     const u = new URL(route.request().url());

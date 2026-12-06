@@ -275,8 +275,11 @@ export function webRuleText(r: WebRuleFields, closeTs: number, half = false): st
         "until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited."
       : "A YES claim can't be challenged: its readings already show the check held at that moment, and a later or different reading can't undo that. " +
         `Against a NO claim, ${challenge} listed witnesses who saw the check hold on any listed source before ${when} settle the market INVALID during the challenge window; nothing is forfeited.`;
+  // render::rule_text_with: what a game template's NO covers that a reader might not expect.
+  const first = sources[0];
+  const note = first ? recognize({ url: first.url, check: first.check, mode: r.mode })?.noNote : undefined;
   return (
-    `${evidence} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} ${challengeRule} ` +
+    `${evidence}${note ? ` ${note}` : ""} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} ${challengeRule} ` +
     `If no readable evidence arrives in time (for example the site was down), the market ` +
     `settles INVALID too: ${invalidPayout(half)}. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: ${list}.`
   );
@@ -483,13 +486,22 @@ export interface WebDraft {
 /** A JSON literal for a string ("BOS" → "\"BOS\""). */
 const lit = (s: string) => JSON.stringify(s);
 
-export type TemplateId = "espn" | "mlb" | "noaa" | "treasury";
+export type TemplateId = "espn" | "cricket" | "mlb" | "noaa" | "treasury";
 
 export interface EspnParams {
   sport: string;
   league: string;
   event: string;
   team: string;
+}
+export interface CricketParams {
+  /** ESPN's numeric competition id (8044 is the Big Bash League). */
+  league: string;
+  event: string;
+  /** ESPN's abbreviation for the team YES backs, exactly as ESPN writes it (IND). */
+  team: string;
+  /** A Test or other multi-day match: a longer grace period for the result to be read. */
+  multiDay: boolean;
 }
 export interface MlbParams {
   gamePk: string;
@@ -541,6 +553,36 @@ export function espnTemplate(p: EspnParams): WebDraft {
     observeAfter: 0,
   };
 }
+
+/** Grace for a cricket result: two days after a one-day or T20 match starts, the program's maximum (seven days) after a Test's. */
+export const CRICKET_GRACE_SECS = { short: 2 * 86_400, multiDay: 7 * 86_400 } as const;
+
+/**
+ * ESPN cricket match summary: YES if `team` is marked the winner once ESPN's
+ * state for the match is "post". Cricket summaries have no `completed` field,
+ * and ESPN writes a cricket winner as the string "true" (other sports use the
+ * boolean), so the test compares with "\"true\"". A tie, draw, no result, an
+ * abandoned or a postponed match marks no winner and settles NO.
+ */
+export function cricketTemplate(p: CricketParams): WebDraft {
+  const comps = "/header/competitions/0";
+  return {
+    ...one(`https://site.api.espn.com/apis/site/v2/sports/cricket/${p.league.trim()}/summary?event=${p.event.trim()}`, {
+      type: "json",
+      guard: { select: { type: "pointer", pointer: `${comps}/status/type/state` }, equals: lit("post") },
+      select: { type: "find", array: `${comps}/competitors`, key: "/team/abbreviation", key_value: lit(p.team.trim()), field: "/winner" },
+      test: { type: "equals", value: lit("true") },
+    }),
+    mode: "final_result",
+    maxAgeSecs: 300,
+    graceSecs: p.multiDay ? CRICKET_GRACE_SECS.multiDay : CRICKET_GRACE_SECS.short,
+    observeAfter: 0,
+  };
+}
+
+/** What a soccer or cricket market's NO covers, in the same words as render.rs SOCCER_NO_NOTE / CRICKET_NO_NOTE. */
+export const SOCCER_NO_NOTE = "A draw counts as NO: ESPN marks neither side the winner.";
+export const CRICKET_NO_NOTE = "A tie, draw or no result counts as NO, and so does a postponed or abandoned match: ESPN marks neither side the winner.";
 
 /** MLB Stats API schedule for one game: YES if the home (or away) team won, once the game is Final. */
 export function mlbTemplate(p: MlbParams): WebDraft {
@@ -643,6 +685,8 @@ export interface Recognized {
    * station; without them, or with names that don't fit the template, it uses the ids.
    */
   headline: (when: string, labels?: MarketLabels | null) => string;
+  /** What NO covers that a reader might not expect (a draw, a tie, no result), for soccer and cricket. */
+  noNote?: string;
 }
 
 /** Fixed point as a decimal without trailing zeros: (300n, 1) → "30" (render::trim_decimal). */
@@ -690,6 +734,19 @@ export function shortDate(date: string | undefined | null): string | null {
   return `${MONTHS[month - 1]} ${day}`;
 }
 
+/** "2026-12-13" → "13 Dec" (render::day_month, for cricket titles); null for anything else. */
+export function dayMonth(date: string | undefined | null): string | null {
+  const d = shortDate(date);
+  return d ? d.split(" ").reverse().join(" ") : null;
+}
+
+/** "Will India beat Sri Lanka? (ODI, 13 Dec)" from labels, or null without both teams. */
+function cricketHeadline(labels: MarketLabels | null | undefined): string | null {
+  if (!labels?.yes_team || !labels.other_team) return null;
+  const parts = [labels.match_class, dayMonth(labels.event_date)].filter(Boolean);
+  return `Will ${labels.yes_team} beat ${labels.other_team}?${parts.length ? ` (${parts.join(", ")})` : ""}`;
+}
+
 /** "Will the Boston Celtics beat the New York Knicks (Dec 7)?" from labels, or null without both teams. */
 function gameHeadline(labels: MarketLabels | null | undefined, article: string): string | null {
   if (!labels?.yes_team || !labels.other_team) return null;
@@ -723,11 +780,18 @@ export function recognize(r: Pick<WebRuleView, "url" | "check" | "mode">): Recog
     } catch {
       return null;
     }
+    if (m && m[1] === "cricket") {
+      // render::template_of: a numeric competition, a numeric event, the "post" guard and the string "true".
+      if (event && /^\d+$/.test(m[2]) && /^\d+$/.test(event) && typeof team === "string" && team && team.length <= 16 && !/\s/.test(team) && sameDraft(r, cricketTemplate({ league: m[2], event, team, multiDay: false })))
+        return { id: "cricket", noNote: CRICKET_NO_NOTE, headline: (_when, labels) => cricketHeadline(labels) ?? `Will ${team} win ESPN cricket match ${event}?` };
+      return null;
+    }
     if (m && event && typeof team === "string") {
       const p = { sport: m[1], league: m[2], event, team };
       if (sameDraft(r, espnTemplate(p)) && team === team.toUpperCase())
         return {
           id: "espn",
+          noNote: p.sport === "soccer" ? SOCCER_NO_NOTE : undefined,
           // Soccer clubs go without "the" ("Will Arsenal beat Chelsea?").
           headline: (_when, labels) => gameHeadline(labels, p.sport === "soccer" ? "" : "the ") ?? `Will ${team} win ESPN ${p.league.toUpperCase()} game ${event}?`,
         };
@@ -978,7 +1042,11 @@ export function settleExamples(r: WebRuleView, closeTs: number): SettleExample[]
   if (known?.id === "espn" && c0.type === "json" && c0.select.type === "find") {
     const team = JSON.parse(c0.select.key_value) as string;
     yesCase = `ESPN marks the game completed with ${team} as the winner`;
-    noCase = `ESPN marks the game completed and ${team} is not the winner`;
+    noCase = `ESPN marks the game completed and ${team} is not the winner${known.noNote ? " (a draw included)" : ""}`;
+  } else if (known?.id === "cricket" && c0.type === "json" && c0.select.type === "find") {
+    const team = JSON.parse(c0.select.key_value) as string;
+    yesCase = `ESPN marks the match finished with ${team} as the winner`;
+    noCase = `ESPN marks the match finished and ${team} is not the winner: a loss, a tie, a draw, no result, or a postponed or abandoned match`;
   } else if (known?.id === "mlb" && c0.type === "json" && c0.select.type === "find") {
     const side = c0.select.field.includes("/away/") ? "away" : "home";
     yesCase = `MLB lists the game as Final with the ${side} team as the winner`;

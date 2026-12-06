@@ -184,6 +184,10 @@ pub fn title_with(rule: &Rule, close_ts: i64, collateral_decimals: u8, labels: O
 pub enum Template {
     /// ESPN game summary: YES if the competitor whose team abbreviation is `team` is the winner.
     Espn { sport: String, league: String, event: String, team: String },
+    /// ESPN cricket match summary: YES if the competitor whose team abbreviation is
+    /// `team` is marked the winner (the JSON string "true") once the match's state is
+    /// "post". `league` is ESPN's numeric competition id.
+    Cricket { league: String, event: String, team: String },
     /// MLB Stats API schedule: YES if the `side` ("home" or "away") team is the winner.
     Mlb { pk: String, side: &'static str },
     /// NWS station's latest observation: YES if the temperature (tenths of a °C) passes `cmp value` before close.
@@ -196,12 +200,28 @@ impl Template {
     pub fn id(&self) -> &'static str {
         match self {
             Template::Espn { .. } => "espn",
+            Template::Cricket { .. } => "cricket",
             Template::Mlb { .. } => "mlb",
             Template::Noaa { .. } => "noaa",
             Template::Treasury { .. } => "treasury",
         }
     }
+
+    /// What NO covers that a reader might not expect, in one sentence (rule text, market page).
+    pub fn no_note(&self) -> Option<&'static str> {
+        match self {
+            Template::Espn { sport, .. } if sport == "soccer" => Some(SOCCER_NO_NOTE),
+            Template::Cricket { .. } => Some(CRICKET_NO_NOTE),
+            _ => None,
+        }
+    }
 }
+
+/// A soccer market's NO, in words (the web app says the same: webproof.ts).
+pub const SOCCER_NO_NOTE: &str = "A draw counts as NO: ESPN marks neither side the winner.";
+/// A cricket market's NO, in words (the web app says the same: webproof.ts).
+pub const CRICKET_NO_NOTE: &str =
+    "A tie, draw or no result counts as NO, and so does a postponed or abandoned match: ESPN marks neither side the winner.";
 
 /// Display names for a template market's title, looked up by the gateway from
 /// the host the rule reads (ESPN's summary, MLB's schedule, NWS's station
@@ -217,9 +237,13 @@ pub struct Labels {
     /// Its opponent ("New York Knicks").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other_team: Option<String>,
-    /// The scheduled date, YYYY-MM-DD (MLB's official date; ESPN's start in US Eastern time).
+    /// The scheduled date, YYYY-MM-DD (MLB's official date; ESPN's start in US
+    /// Eastern time for North American leagues, in UTC for the rest of the world).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_date: Option<String>,
+    /// A cricket match's class as ESPN prints it ("ODI", "Test", "T20I", "Twenty20").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_class: Option<String>,
     /// NWS's name for the station ("New York City, Central Park").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub station_name: Option<String>,
@@ -248,6 +272,11 @@ pub fn recognized_headline_with(src: &crate::SourceSpec, mode: crate::WebMode, w
 /// "2026-12-07" → "Dec 7".
 pub fn short_date(date: &str) -> Option<String> {
     chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok().map(|d| d.format("%b %-d").to_string())
+}
+
+/// "2026-12-13" → "13 Dec" (cricket titles, written the way most cricket countries write dates).
+pub fn day_month(date: &str) -> Option<String> {
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok().map(|d| d.format("%-d %b").to_string())
 }
 
 /// Fixed point as a decimal without trailing zeros: (300, 1) → "30", (-45, 1) → "-4.5".
@@ -297,6 +326,15 @@ pub fn template_headline(t: &Template, when: &str, labels: Option<&Labels>) -> S
             }
             _ => format!("Will {team} win ESPN {} game {event}?", league.to_uppercase()),
         },
+        Template::Cricket { event, team, .. } => match (&l.yes_team, &l.other_team) {
+            // "Will India beat Sri Lanka? (ODI, 13 Dec)"
+            (Some(yes), Some(other)) => {
+                let parts: Vec<String> = [l.match_class.clone(), l.event_date.as_deref().and_then(day_month)].into_iter().flatten().collect();
+                let tail = if parts.is_empty() { String::new() } else { format!(" ({})", parts.join(", ")) };
+                format!("Will {yes} beat {other}?{tail}")
+            }
+            _ => format!("Will {team} win ESPN cricket match {event}?"),
+        },
         Template::Mlb { pk, side } => match (&l.yes_team, &l.other_team) {
             (Some(yes), Some(other)) => format!("Will the {yes} beat the {other}{date}?"),
             _ => format!("Will the {side} team win MLB game {pk}?"),
@@ -330,6 +368,19 @@ pub fn template_of(src: &crate::SourceSpec, mode: crate::WebMode) -> Option<Temp
         let event = query.strip_prefix("event=")?;
         let comps = "/header/competitions/0";
         let team: String = serde_json::from_str(&find(&format!("{comps}/competitors"), "/team/abbreviation", "/winner")?).ok()?;
+        // Cricket: ESPN's summary has no `completed`; a finished match's state is "post",
+        // and its winner is marked with the string "true".
+        if parts.first() == Some(&"cricket") {
+            let guard_ok = guard.as_ref() == Some(&JsonGuard { select: JsonSelect::Pointer { pointer: format!("{comps}/status/type/state") }, value: "\"post\"".into() });
+            let string_true = matches!(test, JsonTest::Equals { value } if value == "\"true\"");
+            let league_ok = parts.len() == 3 && parts[2] == "summary" && !parts[1].is_empty() && parts[1].bytes().all(|b| b.is_ascii_digit());
+            let event_ok = !event.is_empty() && event.bytes().all(|b| b.is_ascii_digit());
+            let team_ok = !team.is_empty() && team.len() <= 16 && !team.contains(char::is_whitespace);
+            if league_ok && event_ok && guard_ok && string_true && mode == WebMode::FinalResult && team_ok {
+                return Some(Template::Cricket { league: parts[1].to_string(), event: event.to_string(), team });
+            }
+            return None;
+        }
         let guard_ok = guard.as_ref() == Some(&JsonGuard { select: JsonSelect::Pointer { pointer: format!("{comps}/status/type/completed") }, value: "true".into() });
         let shape_ok = parts.len() == 3 && parts[2] == "summary" && !event.is_empty() && !event.contains('&');
         if shape_ok && guard_ok && equals_true && mode == WebMode::FinalResult && !team.is_empty() && team == team.to_uppercase() {
@@ -592,8 +643,10 @@ pub fn rule_text_with(rule: &Rule, close_ts: i64, invalid_half: bool) -> String 
                      any listed source before {when} settle the market INVALID during the challenge window; nothing is forfeited."
                 ),
             };
+            // What a game template's NO covers that a reader might not expect (a draw, a tie, no result).
+            let no_note = sources.first().and_then(|s| template_of(s, *mode)).and_then(|t| t.no_note()).map(|t| format!(" {t}")).unwrap_or_default();
             format!(
-                "{when_evidence} Readings must be posted within {max_age_secs} seconds of being fetched. {tolerance} \
+                "{when_evidence}{no_note} Readings must be posted within {max_age_secs} seconds of being fetched. {tolerance} \
                  {challenge_rule} If no readable evidence arrives in time (for example the site was down), the market settles \
                  INVALID too: {payout}. No one adjudicates: the outcome follows from the listed \
                  witnesses' signatures. Witnesses: {list}."
@@ -780,6 +833,7 @@ mod tests {
             other_team: Some(other.into()),
             event_date: date.map(String::from),
             station_name: None,
+            match_class: None,
         };
 
         // ESPN: the YES team is the one the check names; the date is the scheduled one.
@@ -858,6 +912,62 @@ mod tests {
         // Labels serialize without the fields they lack.
         assert_eq!(serde_json::to_value(&station).unwrap(), serde_json::json!({"station_name": "New York City, Central Park"}));
         assert!(Labels::default().is_empty() && !station.is_empty());
+    }
+
+    fn cricket(league: &str, event: &str, team: &str, guard_value: &str, test_value: &str) -> crate::SourceSpec {
+        use crate::{JsonGuard, JsonSelect, JsonTest, WebCheck};
+        crate::SourceSpec {
+            url: format!("https://site.api.espn.com/apis/site/v2/sports/cricket/{league}/summary?event={event}"),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/header/competitions/0/status/type/state".into() }, value: guard_value.into() }),
+                select: JsonSelect::Find {
+                    array: "/header/competitions/0/competitors".into(),
+                    key: "/team/abbreviation".into(),
+                    key_value: format!("\"{team}\""),
+                    field: "/winner".into(),
+                },
+                test: JsonTest::Equals { value: test_value.into() },
+            },
+        }
+    }
+
+    #[test]
+    fn cricket_matches_get_plain_titles_and_say_what_counts_as_no() {
+        use crate::WebMode;
+        let when = "2026-12-13 08:30:00 UTC";
+        let ok = cricket("24286", "1529235", "IND", "\"post\"", "\"true\"");
+        assert_eq!(template_of(&ok, WebMode::FinalResult), Some(Template::Cricket { league: "24286".into(), event: "1529235".into(), team: "IND".into() }));
+        assert_eq!(recognized_headline(&ok, WebMode::FinalResult, when).as_deref(), Some("Will IND win ESPN cricket match 1529235?"));
+        let l = Labels {
+            yes_team: Some("India".into()),
+            other_team: Some("Sri Lanka".into()),
+            event_date: Some("2026-12-13".into()),
+            match_class: Some("ODI".into()),
+            station_name: None,
+        };
+        assert_eq!(recognized_headline_with(&ok, WebMode::FinalResult, when, Some(&l)).as_deref(), Some("Will India beat Sri Lanka? (ODI, 13 Dec)"));
+        let no_class = Labels { match_class: None, ..l.clone() };
+        assert_eq!(recognized_headline_with(&ok, WebMode::FinalResult, when, Some(&no_class)).as_deref(), Some("Will India beat Sri Lanka? (13 Dec)"));
+        let bare = Labels { match_class: None, event_date: None, ..l.clone() };
+        assert_eq!(recognized_headline_with(&ok, WebMode::FinalResult, when, Some(&bare)).as_deref(), Some("Will India beat Sri Lanka?"));
+        // Mixed-case abbreviations are ESPN's own and are matched exactly.
+        assert!(template_of(&cricket("8044", "1", "Mali", "\"post\"", "\"true\""), WebMode::FinalResult).is_some());
+        // Near misses: the boolean true (ESPN writes the string "true" for cricket, so it would never hold),
+        // a completed guard (cricket summaries have none), a non-numeric league, the wrong mode.
+        assert_eq!(template_of(&cricket("24286", "1529235", "IND", "\"post\"", "true"), WebMode::FinalResult), None);
+        assert_eq!(template_of(&cricket("24286", "1529235", "IND", "true", "\"true\""), WebMode::FinalResult), None);
+        assert_eq!(template_of(&cricket("bbl", "1529235", "IND", "\"post\"", "\"true\""), WebMode::FinalResult), None);
+        assert_eq!(template_of(&ok, WebMode::BeforeDeadline), None);
+
+        // The rule text says what NO covers, for cricket and soccer only.
+        let rule = |s: crate::SourceSpec| Rule::WebProof { sources: vec![s], sources_needed: 1, witnesses: vec![[1; 20]; 4], threshold: 3, max_age_secs: 300, grace_secs: 172_800, mode: WebMode::FinalResult, observe_after: 1_797_150_600 };
+        assert!(rule_text(&rule(ok.clone()), 1_797_150_600).contains(CRICKET_NO_NOTE));
+        assert!(rule_text(&rule(ok), 1_797_150_600).contains("postponed or abandoned match"));
+        let epl = crate::SourceSpec { url: "https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/summary?event=401860001".into(), ..espn("PSG", "/header/competitions/0/status/type/completed") };
+        assert!(rule_text(&rule(epl), 1_797_150_600).contains("A draw counts as NO"));
+        let nba = espn("LAR", "/header/competitions/0/status/type/completed");
+        let text = rule_text(&rule(nba), 1_797_150_600);
+        assert!(!text.contains("counts as NO"), "{text}");
     }
 
     #[test]

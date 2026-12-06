@@ -99,7 +99,26 @@ describe("the line under a market's question", () => {
     expect(contextSentence({ ...bare, yes: null, league: null, venue: null }, NY)).toBe("Los Angeles Angels host the Houston Astros (87-75).");
     expect(contextSentence({ ...NHL, neutral_site: true, venue: { name: "Avicii Arena", city: "Stockholm", state: null } }, NY)).toMatch(/^Boston Bruins \(16-10-1\) and the Detroit Red Wings \(10-15-3\) meet at Avicii Arena, Stockholm\./);
     expect(contextSentence({ ...NHL, sport: "soccer", home: { ...NHL.home, name: "Arsenal", short_name: "Arsenal" }, away: { ...NHL.away, name: "Chelsea" } }, NY)).toMatch(
-      /^Arsenal \(16-10-1\) host Chelsea .* YES if Arsenal win\.$/,
+      /^Arsenal \(16-10-1\) host Chelsea .* YES if Arsenal win\. A draw counts as NO\.$/,
+    );
+  });
+
+  it("names a cricket match's competition and class, and says what counts as NO", () => {
+    const odi: SportsContext = {
+      ...NHL,
+      sport: "cricket",
+      league: "Sri Lanka in India 2026-27",
+      league_name: "Sri Lanka tour of India 2026/27",
+      season_type: null,
+      match_class: "ODI",
+      start_ts: 1_797_150_600,
+      venue: { name: "Barabati Stadium, Cuttack", city: "Cuttack", state: null },
+      home: { name: "India", short_name: "India", abbreviation: "IND", record: null },
+      away: { name: "Sri Lanka", short_name: "Sri Lanka", abbreviation: "SL", record: null },
+      yes: "home",
+    };
+    expect(contextSentence(odi, { timeZone: "UTC", now: 1_796_400_000 })).toBe(
+      "India host Sri Lanka at Barabati Stadium, Cuttack. Sri Lanka tour of India 2026/27, ODI, 08:30 UTC, Sun 13 Dec. YES if India win. A tie, draw or no result counts as NO.",
     );
   });
 

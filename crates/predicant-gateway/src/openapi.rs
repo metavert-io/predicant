@@ -47,7 +47,7 @@ fn add_context(d: &mut Value) {
         "oneOf": [
             {"type": "object", "title": "sports", "properties": {
                 "kind": {"const": "sports"}, "source": {"type": "string", "enum": ["espn", "mlb"]}, "sport": ns, "league": ns, "league_name": ns, "event_id": s,
-                "season_type": ns, "start_ts": ni, "neutral_site": {"type": "boolean"},
+                "season_type": ns, "match_class": ns, "start_ts": ni, "neutral_site": {"type": "boolean"},
                 "venue": {"type": ["object", "null"], "properties": {"name": s, "city": ns, "state": ns}},
                 "home": team, "away": team,
                 "yes": {"type": ["string", "null"], "enum": ["home", "away", null], "description": "The team YES backs, from the rule's winner check"},
@@ -63,11 +63,12 @@ fn add_context(d: &mut Value) {
     });
     d["components"]["schemas"]["MarketLabels"] = json!({
         "type": ["object", "null"],
-        "description": "Display names the title uses for a market whose first source is exactly a create-page template (ESPN game summary, MLB schedule, NWS latest observation). null until fetched and for other markets; without labels the title is the rule-only one. Fields a market lacks are left out. Third-party text; never part of the rule.",
+        "description": "Display names the title uses for a market whose first source is exactly a create-page template (ESPN game summary, ESPN cricket summary, MLB schedule, NWS latest observation). null until fetched and for other markets; without labels the title is the rule-only one. Fields a market lacks are left out. Third-party text; never part of the rule.",
         "properties": {
             "yes_team": {"type": "string", "description": "The team YES backs: the one the rule's check names"},
             "other_team": {"type": "string", "description": "Its opponent in the same game"},
-            "event_date": {"type": "string", "format": "date", "description": "Scheduled date (MLB's official date; ESPN's start in US Eastern time)"},
+            "event_date": {"type": "string", "format": "date", "description": "Scheduled date (MLB's official date; ESPN's start in US Eastern time for North American leagues, in UTC for soccer elsewhere and cricket)"},
+            "match_class": {"type": "string", "description": "A cricket match's class as ESPN prints it (Test, ODI, T20I, Twenty20)"},
             "station_name": {"type": "string", "description": "NWS's name for the station the rule reads"}
         }
     });

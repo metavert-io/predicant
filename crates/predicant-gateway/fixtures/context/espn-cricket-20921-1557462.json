@@ -1,0 +1,152 @@
+{
+ "header": {
+  "id": "1557462",
+  "season": {
+   "year": 2026,
+   "slug": "international-league-t20",
+   "current": true,
+   "type": 20921
+  },
+  "league": {
+   "id": "20921",
+   "name": "International League T20",
+   "abbreviation": "ILT20",
+   "slug": "20921",
+   "isTournament": true
+  },
+  "competitions": [
+   {
+    "id": "1557462",
+    "date": "2026-12-06T10:00Z",
+    "neutralSite": true,
+    "limitedOvers": true,
+    "class": {
+     "internationalClassId": "0",
+     "generalClassId": "6",
+     "generalClassCard": "Twenty20",
+     "name": "Twenty20 matches",
+     "eventType": "T20"
+    },
+    "status": {
+     "displayClock": "0'",
+     "presentLocalTime": "",
+     "period": 2,
+     "featuredAthletes": [
+      {
+       "athlete": {
+        "id": "1241277",
+        "guid": "51496a1e-7d92-30e6-82cd-b5fde60cb81b",
+        "uid": "s:200~a:1241277",
+        "name": "Muhammad Waseem",
+        "shortName": "",
+        "fullName": "Muhammad Waseem",
+        "displayName": "Muhammad Waseem",
+        "headshot": {
+         "href": "https://a.espncdn.com/i/headshots/cricket/players/full/1241277.png",
+         "rel": [
+          "full",
+          "default"
+         ]
+        },
+        "links": [
+         {
+          "language": "en",
+          "rel": [
+           "playercard",
+           "desktop"
+          ],
+          "href": "https://www.cricinfo.com/ci/content/player/1241277.html",
+          "text": "Player Card",
+          "shortText": "Player Card"
+         }
+        ]
+       },
+       "displayName": "Player Of The Match",
+       "name": "playerOfTheMatch",
+       "playerId": 1241277,
+       "team": {
+        "id": "1328788",
+        "name": "MI Emirates",
+        "nickname": "MI Emirates",
+        "logos": [
+         {
+          "href": "https://a.espncdn.com/i/teamlogos/cricket/500/1328788.png",
+          "rel": [
+           "full",
+           "default"
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "summary": "MI Emirates won by 6 wkts (4b rem)",
+     "type": {
+      "id": "1",
+      "description": "Result",
+      "detail": "Final",
+      "shortDetail": "Final",
+      "state": "post"
+     },
+     "displayPeriod": "2nd"
+    },
+    "competitors": [
+     {
+      "id": "1328788",
+      "homeAway": "home",
+      "winner": "true",
+      "score": "169/4 (19.2/20 ov, target 169)",
+      "record": [
+       {
+        "type": "total",
+        "summary": "",
+        "displayValue": ""
+       }
+      ],
+      "team": {
+       "id": "1328788",
+       "abbreviation": "MIE",
+       "displayName": "MI Emirates",
+       "name": "MI Emirates",
+       "location": "United Arab Emirates",
+       "color": ""
+      }
+     },
+     {
+      "id": "1133698",
+      "homeAway": "away",
+      "winner": "false",
+      "score": "168/7",
+      "record": [
+       {
+        "type": "total",
+        "summary": "",
+        "displayValue": ""
+       }
+      ],
+      "team": {
+       "id": "1133698",
+       "abbreviation": "SW",
+       "displayName": "Sharjah Warriorz",
+       "name": "Sharjah Warriorz",
+       "location": "United Arab Emirates",
+       "color": ""
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "gameInfo": {
+  "venue": {
+   "id": "59396",
+   "fullName": "Zayed Cricket Stadium, Abu Dhabi",
+   "address": {
+    "city": "Abu Dhabi",
+    "zipCode": "",
+    "country": "United Arab Emirates",
+    "summary": ""
+   }
+  }
+ }
+}

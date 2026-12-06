@@ -425,6 +425,8 @@ export interface MarketLabels {
   other_team?: string;
   /** Scheduled date, YYYY-MM-DD. */
   event_date?: string;
+  /** A cricket match's class as ESPN prints it ("ODI", "Test", "T20I"). */
+  match_class?: string;
   /** NWS's name for the station ("New York City, Central Park"). */
   station_name?: string;
 }
@@ -457,6 +459,8 @@ export interface SportsContext {
   event_id: string;
   /** "regular season", "preseason" or "postseason". */
   season_type: string | null;
+  /** A cricket match's class ("ODI", "Test", "T20I"); absent or null for other sports. */
+  match_class?: string | null;
   /** Scheduled start, unix seconds. */
   start_ts: number | null;
   neutral_site: boolean;

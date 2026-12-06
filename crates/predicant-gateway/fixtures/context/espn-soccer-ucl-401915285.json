@@ -1,0 +1,100 @@
+{
+ "header": {
+  "id": "401915285",
+  "season": {
+   "year": 2026,
+   "current": true,
+   "type": 14534,
+   "name": "2026-27 UEFA Champions League, League Phase"
+  },
+  "league": {
+   "id": "775",
+   "name": "UEFA Champions League",
+   "abbreviation": "UEFA Champions League",
+   "slug": "uefa.champions",
+   "isTournament": true
+  },
+  "competitions": [
+   {
+    "id": "401915285",
+    "date": "2026-12-08T20:00Z",
+    "neutralSite": false,
+    "status": {
+     "type": {
+      "id": "1",
+      "name": "STATUS_SCHEDULED",
+      "state": "pre",
+      "completed": false,
+      "description": "Scheduled",
+      "detail": "Tue, December 8th at 3:00 PM EST",
+      "shortDetail": "12/8 - 3:00 PM EST"
+     }
+    },
+    "competitors": [
+     {
+      "id": "83",
+      "homeAway": "home",
+      "winner": false,
+      "record": [
+       {
+        "type": "total",
+        "summary": "4-0-1",
+        "displayValue": "4-0-1"
+       },
+       {
+        "type": "points",
+        "summary": "12",
+        "displayValue": "12"
+       }
+      ],
+      "team": {
+       "id": "83",
+       "abbreviation": "BAR",
+       "displayName": "Barcelona",
+       "shortDisplayName": "Barcelona",
+       "name": "Barcelona",
+       "location": "Barcelona",
+       "color": "990000"
+      }
+     },
+     {
+      "id": "382",
+      "homeAway": "away",
+      "winner": false,
+      "record": [
+       {
+        "type": "total",
+        "summary": "3-1-1",
+        "displayValue": "3-1-1"
+       },
+       {
+        "type": "points",
+        "summary": "10",
+        "displayValue": "10"
+       }
+      ],
+      "team": {
+       "id": "382",
+       "abbreviation": "MNC",
+       "displayName": "Manchester City",
+       "shortDisplayName": "Man City",
+       "name": "Manchester City",
+       "location": "Manchester City",
+       "color": "99c5ea"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "gameInfo": {
+  "venue": {
+   "id": "1625",
+   "fullName": "Spotify Camp Nou",
+   "address": {
+    "city": "Barcelona",
+    "country": "Spain"
+   }
+  }
+ }
+}

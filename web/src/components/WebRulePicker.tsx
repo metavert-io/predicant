@@ -3,6 +3,7 @@ import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useLoad } from "../lib/data";
 import {
+  ALL_CRICKET,
   cToF,
   CURATED_STATIONS,
   debtSteps,
@@ -17,6 +18,7 @@ import {
   parseEspnScoreboard,
   Station,
   tagOf,
+  theFor,
   TREASURY_LATEST_URL,
   uniqueTags,
 } from "../lib/pickers";
@@ -29,6 +31,8 @@ import type { CmpName, WitnessView } from "../lib/types";
 import {
   checkText,
   CMP_WORDS,
+  CRICKET_GRACE_SECS,
+  cricketTemplate,
   espnMlbSideSource,
   hostOf,
   MAX_SOURCES,
@@ -78,8 +82,12 @@ export interface WebPick {
  */
 type Extra = { id: number; kind: "espn_mlb"; event: string } | { id: number; kind: "json"; raw: string };
 
-/** Typical length of a game, for the default "earliest final" time (start + this). */
-const GAME_SECS: Record<string, number> = { basketball: 9_000, football: 12_600, hockey: 9_000, baseball: 10_800, soccer: 7_200 };
+/**
+ * Typical length of a game, for the default "earliest final" time (start + this).
+ * Cricket: from the start (a match can be decided early, or washed out), since
+ * ESPN only marks it "post" once it is over.
+ */
+const GAME_SECS: Record<string, number> = { basketball: 9_000, football: 12_600, hockey: 9_000, baseball: 10_800, soccer: 7_200, cricket: 0 };
 
 /** A read-only time field's text in the viewer's zone: "2026-12-08 00:00". */
 const shown = (ts: number, zone: string) => toZonedInput(ts, zone).replace("T", " ");
@@ -91,8 +99,11 @@ function nextStart(): number {
   return d.getTime() / 1000;
 }
 
-const TEMPLATES: Array<[TemplateId, string, string, ReactNode]> = [
-  ["espn", "Game winner (ESPN)", "Any league ESPN covers, once ESPN marks the game completed.", <Basketball size={20} key="e" />],
+/** The create page's template cards (cricket is a league of the game template, not a card of its own). */
+type PickerTemplate = Exclude<TemplateId, "cricket">;
+
+const TEMPLATES: Array<[PickerTemplate, string, string, ReactNode]> = [
+  ["espn", "Game winner (ESPN)", "Football, cricket, basketball and more: any league ESPN covers, once ESPN marks the game finished.", <Basketball size={20} key="e" />],
   ["mlb", "MLB game winner", "From MLB's own Stats API, once the game is Final.", <Baseball size={20} key="m" />],
   ["noaa", "Temperature reading", "A US weather station reaching a temperature before a deadline (NOAA).", <ThermometerHot size={20} key="n" />],
   ["treasury", "US debt on a date", "Total public debt outstanding for one record date (US Treasury).", <Bank size={20} key="t" />],
@@ -105,6 +116,7 @@ const SPORTS: Array<[string, string, string]> = [
   ["hockey", "nhl", "Hockey"],
   ["baseball", "mlb", "Baseball"],
   ["soccer", "eng.1", "Soccer"],
+  ["cricket", "8044", "Cricket"],
 ];
 
 /**
@@ -150,7 +162,7 @@ function CmpSelect({ id, value, onChange }: { id: string; value: CmpName; onChan
 }
 
 export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange: (p: WebPick | null) => void; closeTs: number; challengeSlots: number }) {
-  const [tpl, setTpl] = useState<TemplateId>("espn");
+  const [tpl, setTpl] = useState<PickerTemplate>("espn");
   const [sport, setSport] = useState("basketball");
   const [league, setLeague] = useState("nba");
   const [event, setEvent] = useState("");
@@ -159,6 +171,9 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   const [side, setSide] = useState<"home" | "away">("home");
   // The game and team picked in the finder (null: none, or the ids were typed by hand).
   const [pickedGame, setPickedGame] = useState<PickedGame | null>(null);
+  // The finder's cricket choice (every match, or one pinned competition), and whether the match runs over several days.
+  const [cricketChoice, setCricketChoice] = useState(ALL_CRICKET.id);
+  const [multiDay, setMultiDay] = useState(false);
   const [station, setStation] = useState("KNYC");
   const [pickedStation, setPickedStation] = useState<Station | null>(CURATED_STATIONS.find((s) => s.id === "KNYC") ?? null);
   const [tempCmp, setTempCmp] = useState<CmpName>("gte");
@@ -218,6 +233,20 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   const template = useMemo((): { draft: WebDraft; error: string | null } => {
     switch (tpl) {
       case "espn":
+        if (sport === "cricket")
+          return {
+            draft: cricketTemplate({ league, event, team, multiDay }),
+            error:
+              !event.trim() && !team.trim()
+                ? "Pick a match, then the team YES backs (or enter the ids by hand)."
+                : !/^\d+$/.test(league.trim())
+                  ? "The competition is ESPN's number for it, like 8044 for the Big Bash League."
+                  : !/^\d+$/.test(event.trim())
+                    ? "The ESPN match id is a number."
+                    : !/^[A-Za-z0-9&.'-]{1,16}$/.test(team.trim())
+                      ? "The team is its ESPN abbreviation, exactly as ESPN writes it, like IND."
+                      : null,
+          };
         return {
           draft: espnTemplate({ sport, league, event, team }),
           error:
@@ -227,7 +256,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                 ? "The ESPN event id is a number."
                 : !/^[A-Za-z0-9&.'-]{1,12}$/.test(team.trim())
                   ? "The team is its ESPN abbreviation, like BOS."
-                  : !/^[a-z0-9.-]+$/.test(league.trim())
+                  : !/^[a-z0-9._-]+$/.test(league.trim())
                     ? "The league is ESPN's code, like nba."
                     : null,
         };
@@ -259,16 +288,23 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                 : null,
         };
     }
-  }, [tpl, sport, league, event, team, gamePk, side, station, tempCmp, celsiusText, unit, date, debtCmp, dollars, noRecord]);
+  }, [tpl, sport, league, event, team, multiDay, gamePk, side, station, tempCmp, celsiusText, unit, date, debtCmp, dollars, noRecord]);
 
   // The finder's pick, while the ids it filled in are still the ones in the rule.
   const game =
     pickedGame &&
-    ((tpl === "espn" && pickedGame.league.id !== "mlb-stats" && pickedGame.game.id === event.trim() && pickedGame.team.abbr === team.trim().toUpperCase() && pickedGame.league.league === league.trim()) ||
+    ((tpl === "espn" &&
+      pickedGame.league.id !== "mlb-stats" &&
+      pickedGame.game.id === event.trim() &&
+      // Cricket abbreviations are matched exactly as ESPN writes them; the others in upper case.
+      pickedGame.team.abbr === (sport === "cricket" ? team.trim() : team.trim().toUpperCase()) &&
+      pickedGame.league.sport === sport &&
+      pickedGame.league.league === league.trim()) ||
       (tpl === "mlb" && pickedGame.league.id === "mlb-stats" && pickedGame.game.id === gamePk.trim() && pickedGame.team.side === side))
       ? pickedGame
       : null;
-  const espnLeague = leagueOf(sport, league.trim()) ?? LEAGUES[0];
+  // The finder's league: for cricket, the choice made there (the rule's own competition may not be pinned).
+  const espnLeague = sport === "cricket" ? (LEAGUES.find((l) => l.id === cricketChoice) ?? ALL_CRICKET) : (leagueOf(sport, league.trim()) ?? LEAGUES[0]);
 
   // ESPN's id for the MLB game picked, for the second source.
   const [espnDayA, espnDayB] = game && tpl === "mlb" ? espnDaysOf(game.game.startTs) : [null, null];
@@ -287,7 +323,11 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
       ? []
       : tpl === "espn" || tpl === "mlb"
         ? game
-          ? uniqueTags([tpl === "mlb" ? "mlb" : game.league.tag, tagOf(game.team.short), tagOf(game.game.teams.find((t) => t !== game.team)?.short ?? "")])
+          ? uniqueTags([
+              tpl === "mlb" ? "mlb" : game.league.sport === "cricket" ? "cricket" : game.league.tag,
+              tagOf(game.team.short),
+              tagOf(game.game.teams.find((t) => t !== game.team)?.short ?? ""),
+            ])
           : []
         : tpl === "noaa"
           ? uniqueTags(["weather", pickedStation?.id === station.trim().toUpperCase() && pickedStation.city ? tagOf(pickedStation.city.split(",")[0]) : null, "temperature"])
@@ -407,7 +447,12 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
               league={espnLeague}
               onLeague={(l) => {
                 setSport(l.sport);
-                setLeague(l.league);
+                if (l.sport === "cricket") {
+                  setCricketChoice(l.id);
+                  // "All cricket matches" has no competition of its own: keep the last one until a match is picked.
+                  if (l.league) setLeague(l.league);
+                  else if (!/^\d+$/.test(league.trim())) setLeague("");
+                } else setLeague(l.league);
               }}
               picked={game ? { id: game.game.id, side: game.team.side } : null}
               onPick={(p) => {
@@ -418,6 +463,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                 setTeam(p.team.abbr);
                 setStart(p.game.startTs);
                 setFinalAt(null);
+                if (p.game.cricket) setMultiDay(p.game.cricket.multiDay);
               }}
             />
             {game && <GameSummary p={game} />}
@@ -433,6 +479,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                       onChange={(e) => {
                         setSport(e.target.value);
                         setLeague(SPORTS.find(([s]) => s === e.target.value)?.[1] ?? league);
+                        if (e.target.value === "cricket") setCricketChoice(ALL_CRICKET.id);
                       }}
                     >
                       {SPORTS.map(([s, , l]) => (
@@ -442,18 +489,26 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                       ))}
                     </select>
                   </Field>
-                  <Field id="league" label="League code">
+                  <Field id="league" label={sport === "cricket" ? "Competition id" : "League code"} hint={sport === "cricket" ? "ESPN's number for the competition, like 8044 (Big Bash League)." : undefined}>
                     <input id="league" className="input input--num" value={league} onChange={(e) => setLeague(e.target.value)} spellCheck={false} />
                   </Field>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field id="event" label="ESPN event id" hint="The number in the game's ESPN link (…/gameId/401705123).">
+                  <Field id="event" label={sport === "cricket" ? "ESPN match id" : "ESPN event id"} hint="The number in the game's ESPN link (…/gameId/401705123).">
                     <input id="event" className="input input--num" inputMode="numeric" value={event} onChange={(e) => setEvent(e.target.value)} />
                   </Field>
-                  <Field id="team" label="YES if this team wins" hint="ESPN's abbreviation, like BOS or LAL.">
-                    <input id="team" className="input input--num" value={team} onChange={(e) => setTeam(e.target.value.toUpperCase())} spellCheck={false} />
+                  <Field id="team" label="YES if this team wins" hint={sport === "cricket" ? "ESPN's abbreviation exactly as ESPN writes it, like IND or SL." : "ESPN's abbreviation, like BOS or LAL."}>
+                    <input id="team" className="input input--num" value={team} onChange={(e) => setTeam(sport === "cricket" ? e.target.value : e.target.value.toUpperCase())} spellCheck={false} />
                   </Field>
                 </div>
+                {sport === "cricket" && (
+                  <Field id="match-length" label="Match length" hint="How long the witnesses have to read the result after the start.">
+                    <select id="match-length" className="input" value={multiDay ? "multi" : "one"} onChange={(e) => setMultiDay(e.target.value === "multi")}>
+                      <option value="one">One day or T20 ({CRICKET_GRACE_SECS.short / 86_400} days to read the result)</option>
+                      <option value="multi">Test or other multi-day match ({CRICKET_GRACE_SECS.multiDay / 86_400} days, the most allowed)</option>
+                    </select>
+                  </Field>
+                )}
                 <StartField value={start} onChange={setStart} />
               </div>
             </details>
@@ -626,7 +681,13 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
             <Field
               id="final"
               label={`Earliest final result (${times.label})`}
-              hint={isGame ? "Start plus a typical game. Readings fetched before this never count, so a page can't settle early." : "Readings fetched before this never count."}
+              hint={
+                isGame && tpl === "espn" && sport === "cricket"
+                  ? "The scheduled start. ESPN marks a match finished only once it is over, and readings fetched before this never count."
+                  : isGame
+                    ? "Start plus a typical game. Readings fetched before this never count, so a page can't settle early."
+                    : "Readings fetched before this never count."
+              }
             >
               <ZonedInput id="final" ts={finalAt ?? defaultFinal} onChange={(ts) => setFinalAt(Number.isFinite(ts) ? ts : null)} />
             </Field>
@@ -767,17 +828,26 @@ function StartField({ value, onChange }: { value: number; onChange: (ts: number)
 /** What the picked game and team mean for the market, in one card. */
 function GameSummary({ p }: { p: PickedGame }) {
   const [away, home] = p.game.teams;
-  const tie = p.league.sport === "soccer" ? " A draw counts as NO." : p.league.sport === "football" ? " A tie counts as NO." : "";
+  const sport = p.league.sport;
+  const c = p.game.cricket;
+  const tie =
+    sport === "soccer" ? " A draw counts as NO." : sport === "cricket" ? " A tie, draw or no result counts as NO, and so does a postponed or abandoned match." : sport === "football" ? " A tie counts as NO." : "";
+  const read = c ? ` The witnesses have ${c.multiDay ? CRICKET_GRACE_SECS.multiDay / 86_400 : CRICKET_GRACE_SECS.short / 86_400} days from the start to read the result.` : "";
   return (
     <div className="rounded-md border p-3" style={{ borderColor: "var(--p-accent)" }} aria-live="polite">
       <p className="text-[16px]">
-        YES if the <span style={{ color: "var(--p-accent)" }}>{p.team.name}</span> win
+        YES if {theFor(sport)}
+        <span style={{ color: "var(--p-accent)" }}>{p.team.name}</span> win
       </p>
       <p className="mt-1 text-[14px] text-soft">
-        {away.name} at {home.name} · <When ts={p.game.startTs} weekday className="num" />
+        {away.name} {c ? "v" : "at"} {home.name} · <When ts={p.game.startTs} weekday className="num" />
         {p.game.kind ? ` · ${p.game.kind}` : ""}
+        {c ? ` · ${[c.leagueName, c.classCard].filter(Boolean).join(", ")}` : ""}
       </p>
-      <p className="mt-1 text-[13px] text-muted">Trading closes when the game starts.{tie}</p>
+      <p className="mt-1 text-[13px] text-muted">
+        Trading closes when the {c ? "match" : "game"} starts.{tie}
+        {read}
+      </p>
     </div>
   );
 }
