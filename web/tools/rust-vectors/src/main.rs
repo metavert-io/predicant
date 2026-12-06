@@ -311,6 +311,26 @@ fn vectors() -> Value {
             witnesses: four.clone(),
             threshold: 3, max_age_secs: 300, grace_secs: 604_800, mode: WebMode::FinalResult, observe_after: 1_796_782_800,
         }, close_ts: 1_796_782_800 }),
+        // The create page's world-weather template: an airport's METAR report, whole °C.
+        ("web_metar", EventSpec { version: 1, rule: Rule::WebProof {
+            sources: vec![SourceSpec { url: "https://aviationweather.gov/api/data/metar?ids=EGLL&format=json".into(),
+                check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/0/temp".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 12, decimals: 0, allow_string: false } } }],
+            sources_needed: 1,
+            witnesses: four.clone(),
+            threshold: 3, max_age_secs: 300, grace_secs: 21_600, mode: WebMode::BeforeDeadline, observe_after: 0,
+        }, close_ts: 1_796_752_800 }),
+        // The create page's exchange-rate template: the ECB's euro reference rate on one day.
+        ("web_ecb", EventSpec { version: 1, rule: Rule::WebProof {
+            sources: vec![SourceSpec { url: "https://data-api.ecb.europa.eu/service/data/EXR/D.INR.EUR.SP00.A?startPeriod=2026-12-15&endPeriod=2026-12-15&format=jsondata".into(),
+                check: WebCheck::Json {
+                    guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/structure/dimensions/observation/0/values/0/id".into() }, value: "\"2026-12-15\"".into() }),
+                    select: JsonSelect::Pointer { pointer: "/dataSets/0/series/0:0:0:0:0/observations/0/0".into() },
+                    test: JsonTest::Number { cmp: Cmp::Gte, value: 1_010_000, decimals: 4, allow_string: false },
+                } }],
+            sources_needed: 1,
+            witnesses: four.clone(),
+            threshold: 3, max_age_secs: 300, grace_secs: 259_200, mode: WebMode::FinalResult, observe_after: 1_797_346_800,
+        }, close_ts: 1_797_346_800 }),
     ];
     let mut ev = serde_json::Map::new();
     for (name, s) in &specs {
@@ -631,6 +651,9 @@ fn vectors() -> Value {
         "exact": exact,
         "clearings": clearings,
         "price": price_vectors(&wsol),
+        // The METAR and ECB templates' shared tables (the app keeps copies: airports.ts, fx.ts).
+        "airports": predicant_sdk::airports::AIRPORTS.iter().map(|a| json!([a.0, a.1, a.2, a.3])).collect::<Vec<_>>(),
+        "ecb_currencies": predicant_sdk::render::ECB_CURRENCIES.iter().map(|c| json!([c.0, c.1, c.2, c.3])).collect::<Vec<_>>(),
         "wire": wire::wire(&specs),
     });
     out

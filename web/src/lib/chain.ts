@@ -72,6 +72,7 @@ import type {
   PriceReadingView,
   PriceReadingsView,
   ExplainerView,
+  MetarLookupView,
   FeedView,
   HistoryPoint,
   MarketDetail,
@@ -951,6 +952,11 @@ export class ChainSource implements DataSource {
       filters: [{ memcmp: { offset: 0, bytes: b64(DISCRIMINATORS.webSource), encoding: "base64" } }],
     });
     return accounts.map((a) => this.decodeSource(a.pubkey, a.account.data)).sort((a, b) => b.proofs - a.proofs || a.host.localeCompare(b.host));
+  }
+
+  /** aviationweather.gov can't be read from a browser; without a gateway there's no report to show. */
+  async metarReports(): Promise<MetarLookupView | null> {
+    return null;
   }
 
   /** Descriptions are written by a gateway; straight from Solana there is none. */

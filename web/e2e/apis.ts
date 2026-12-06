@@ -1,6 +1,6 @@
 /**
- * The create form's pickers ask ESPN (its scoreboards and cricket score panel), MLB, the Weather Service and the
- * Treasury directly. The e2e suite runs without network, so these answer
+ * The create form's pickers ask ESPN (its scoreboards and cricket score panel), MLB, the Weather Service, the
+ * Treasury and the European Central Bank directly. The e2e suite runs without network, so these answer
  * from trimmed copies of real responses (src/lib/fixtures-api) and every
  * other request to those hosts gets an empty answer.
  */
@@ -53,6 +53,16 @@ export async function routePickerApis(page: Page): Promise<void> {
     return json(route, {}, 404);
   });
   await page.route("https://api.fiscaldata.treasury.gov/**", (route) => json(route, fixture("treasury-latest.json")));
+  await page.route("https://data-api.ecb.europa.eu/**", (route) => {
+    const u = new URL(route.request().url());
+    const cur = /\/EXR\/D\.([A-Z]{3})\.EUR\.SP00\.A$/.exec(u.pathname)?.[1];
+    if (u.searchParams.get("lastNObservations") === "1" && (cur === "USD" || cur === "JPY" || cur === "INR")) return json(route, fixture(`ecb-latest-${cur}.json`));
+    // No observation: the ECB answers with an empty body.
+    return route.fulfill({ status: 200, contentType: "application/vnd.sdmx.data+json", headers: { "access-control-allow-origin": "*" }, body: "" });
+  });
+  // The airports' METAR reports come through a gateway (aviationweather.gov sends no CORS
+  // header); the demo answers from the same saved response, and nothing may reach the site.
+  await page.route("https://aviationweather.gov/**", (route) => route.abort());
   for (const host of ["https://a.espncdn.com/**", "https://www.mlbstatic.com/**"]) {
     await page.route(host, (route) => route.fulfill({ status: 200, contentType: "image/svg+xml", body: LOGO }));
   }

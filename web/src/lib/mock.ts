@@ -17,6 +17,8 @@ import { ordersInBatches } from "./portfolio";
 import { LmsrState, opening, priceYes } from "./lmsr";
 import { pythRuleView } from "./price";
 import { ruleContext } from "./context";
+import { awcLookup } from "./airports";
+import AWC_FIXTURE from "./fixtures-api/awc-metar.json";
 import * as pda from "./pda";
 import { headline, ruleSymbolic, ruleText, title } from "./render";
 import { applyFilter, BuiltTx, DataSource } from "./source";
@@ -32,6 +34,7 @@ import type {
   BatchView,
   EvidenceView,
   ExplainerView,
+  MetarLookupView,
   FeedView,
   HistoryPoint,
   MarketDetail,
@@ -695,6 +698,11 @@ export class MockSource implements DataSource {
 
   async sources(): Promise<WebSourceView[]> {
     return structuredClone(this.sourceList);
+  }
+
+  /** The demo's airport reports: a saved real answer from the Aviation Weather Center. */
+  async metarReports(ids: string[]): Promise<MetarLookupView | null> {
+    return awcLookup(AWC_FIXTURE, ids);
   }
 
   async explainer(address: string): Promise<ExplainerView | null> {

@@ -5,6 +5,7 @@
 //! address, build every instruction, decode every account, quote a batch with
 //! the same code the program runs, and render a market's rule in plain words.
 
+pub mod airports;
 pub mod attest;
 pub mod check;
 pub mod client;

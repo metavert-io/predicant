@@ -34,6 +34,8 @@ import {
 } from "./price";
 import { FEEDS } from "./constants";
 import v from "./rust-vectors.json";
+import { AIRPORTS } from "./airports";
+import { ECB_CURRENCIES } from "./fx";
 import type { CheckJson, RuleKind, RuleView } from "./types";
 import {
   agreementLine,
@@ -41,9 +43,11 @@ import {
   defaultThreshold,
   draftFromJson,
   draftToJson,
+  ecbTemplate,
   espnMlbSideSource,
   espnTemplate,
   faultTolerance,
+  metarTemplate,
   mlbTemplate,
   recognize,
   recoverAddress,
@@ -64,6 +68,14 @@ const CREATOR = new PublicKey("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM");
 const WSOL = "So11111111111111111111111111111111111111112";
 const CBBTC = "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij";
 const FOUR = ["11", "22", "33", "44"].map((x) => "0x" + x.repeat(20));
+
+/** A template's draft with its numeric test values as JSON numbers, as rule_json writes them. */
+function numericValues<D extends { sources: Array<{ url: string; check: CheckJson }> }>(d: D): D {
+  return {
+    ...d,
+    sources: d.sources.map((x) => (x.check.type === "json" && x.check.test.type === "number" ? { ...x, check: { ...x.check, test: { ...x.check.test, value: Number(x.check.test.value) } } } : x)),
+  };
+}
 /** A price rule as the tool's `price(...)` builds it. */
 const price = (feedId: string, expo: number, mint: string, test: PriceTestSpec, maxConfBps: number, maxDelaySecs: number, witnesses: string[], threshold: number): PythRuleSpec => ({
   kind: "pyth_price",
@@ -201,6 +213,18 @@ const specs: Record<string, EventSpec> = {
       mode: "before_deadline",
       observeAfter: 0,
     },
+  },
+  // The create page's world-weather template (METAR, whole °C).
+  web_metar: {
+    version: 1,
+    closeTs: 1_796_752_800,
+    rule: { kind: "web_proof", ...numericValues(metarTemplate({ icao: "EGLL", cmp: "gte", celsius: "12" })), witnesses: FOUR, threshold: 3 },
+  },
+  // The create page's exchange-rate template (the ECB's euro reference rate).
+  web_ecb: {
+    version: 1,
+    closeTs: 1_797_346_800,
+    rule: { kind: "web_proof", ...numericValues(ecbTemplate({ currency: "INR", date: "2026-12-15", cmp: "gte", rate: "101" })), witnesses: FOUR, threshold: 3 },
   },
   // Three sources, at least two must agree.
   web_three_two: {
@@ -359,6 +383,15 @@ function viewOf(spec: EventSpec): { kind: RuleKind; rule: RuleView } {
   if (r.kind === "token_supply") return { kind: r.kind, rule: { mint: r.mint, cmp: r.cmp, threshold: Number(r.threshold) } };
   return { kind: r.kind, rule: { account: r.account, cmp: r.cmp, threshold: Number(r.threshold) } };
 }
+
+describe("the METAR and ECB templates' tables (airports.rs, render.rs)", () => {
+  it("lists the same airports, with the same names, as the SDK", () => {
+    expect(AIRPORTS.map(([icao, city, country, name]) => [icao, name, city, country])).toEqual((v as unknown as { airports: string[][] }).airports);
+  });
+  it("names the same currencies the same way as the SDK", () => {
+    expect(ECB_CURRENCIES.map((c) => [...c])).toEqual((v as unknown as { ecb_currencies: string[][] }).ecb_currencies);
+  });
+});
 
 describe("rules in words and as code (render.rs, view.rs)", () => {
   const ev = v.events as unknown as Record<string, { title: string; rule_text: string; rule_symbolic: string; rule_json: Record<string, unknown> }>;

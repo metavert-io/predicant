@@ -9,8 +9,10 @@
 import { feedName, webRule } from "./render";
 import { movePercent, priceForPeople, priceTestView, testOf } from "./price";
 import { fmtWhen, type WhenOptions } from "./format";
-import { fahrenheit, hostOf, ruleSources, sourcesNeeded, trimDecimal as decimalText } from "./webproof";
-import type { CmpName, ContextSource, MarketContext, MarketView, PriceContext, SportsContext, WeatherContext, WebContext } from "./types";
+import { fahrenheit, fahrenheitWhole, hostOf, recognize, ruleSources, sourcesNeeded, trimDecimal as decimalText } from "./webproof";
+import { airportName, CURATED_AIRPORTS, ICAO } from "./airports";
+import { currencyOf, fxAmount } from "./fx";
+import type { CmpName, ContextSource, FxContext, MarketContext, MarketView, PriceContext, SportsContext, WeatherContext, WebContext } from "./types";
 
 /** Same as context.rs host_name. */
 const HOST_NAMES: Record<string, string> = {
@@ -19,12 +21,14 @@ const HOST_NAMES: Record<string, string> = {
   "site.api.espn.com": "ESPN",
   "statsapi.mlb.com": "MLB Stats API",
   "api.fiscaldata.treasury.gov": "US Treasury Fiscal Data",
+  "aviationweather.gov": "Aviation Weather Center",
+  "data-api.ecb.europa.eu": "European Central Bank",
 };
 
 /** Same as context.rs token_name. */
 const TOKEN_NAMES: Record<string, string> = { SOL: "Solana", BTC: "Bitcoin", ETH: "Ethereum" };
 
-type Kind = "game" | "station" | null;
+type Kind = "game" | "station" | "airport" | null;
 
 /** Which outside record a source points at (context.rs need_of), and the station's code. */
 function sourceKind(url: string): { kind: Kind; station?: string } {
@@ -41,6 +45,8 @@ function sourceKind(url: string): { kind: Kind; station?: string } {
   if (u.host === "statsapi.mlb.com" && u.pathname === "/api/v1/schedule" && /^\d{1,20}$/.test(u.searchParams.get("gamePk") ?? "")) return { kind: "game" };
   const st = u.host === "api.weather.gov" ? /^\/stations\/([A-Za-z0-9]{3,6})\/observations\/latest$/.exec(u.pathname) : null;
   if (st) return { kind: "station", station: st[1].toUpperCase() };
+  const ids = u.searchParams.get("ids") ?? "";
+  if (u.host === "aviationweather.gov" && u.pathname === "/api/data/metar" && u.searchParams.get("format") === "json" && ICAO.test(ids)) return { kind: "airport", station: ids };
   return { kind: null };
 }
 
@@ -106,6 +112,61 @@ export function ruleContext(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts
       }
     }
   }
+  if (r.mode === "before_deadline") {
+    for (let i = 0; i < sources.length; i++) {
+      const c = sources[i].check;
+      const icao = kinds[i].kind === "airport" ? kinds[i].station : undefined;
+      if (icao && c.type === "json" && c.select.type === "pointer" && c.select.pointer === "/0/temp" && c.test.type === "number" && Number(c.test.decimals) === 0) {
+        const v = BigInt(c.test.value);
+        const a = CURATED_AIRPORTS.find((x) => x.icao === icao);
+        const ctx: WeatherContext = {
+          kind: "weather",
+          network: "metar",
+          station: icao,
+          station_name: airportName(icao),
+          place: a?.name ?? null,
+          city: a?.city ?? null,
+          country: a?.country ?? null,
+          measure: "temperature",
+          unit: "celsius",
+          cmp: c.test.cmp,
+          threshold: v.toString(),
+          threshold_f: fahrenheitWhole(v),
+          mode: r.mode,
+          deadline_ts: m.close_ts,
+          sources: contextSources(sources.map((s) => s.url)),
+          sources_needed: needed,
+        };
+        return ctx;
+      }
+    }
+  }
+  // context.rs fx_context: a source built exactly as the ECB template.
+  for (const s of sources) {
+    const known = recognize({ url: s.url, check: s.check, mode: r.mode });
+    const c = s.check;
+    if (known?.id === "ecb" && c.type === "json" && c.test.type === "number") {
+      const u = new URL(s.url);
+      const currency = /EXR\/D\.([A-Z]{3})\./.exec(u.pathname)?.[1] ?? "";
+      const v = BigInt(c.test.value);
+      const ctx: FxContext = {
+        kind: "fx",
+        source: "ecb",
+        base: "EUR",
+        currency,
+        currency_name: currencyOf(currency)?.[3] ?? null,
+        date: u.searchParams.get("startPeriod") ?? "",
+        cmp: c.test.cmp,
+        rate: decimalText(v, 4),
+        rate_display: fxAmount(currency, v),
+        mode: r.mode,
+        deadline_ts: m.close_ts,
+        sources: contextSources(sources.map((x) => x.url)),
+        sources_needed: needed,
+      };
+      return ctx;
+    }
+  }
   const ctx: WebContext = { kind: "web", mode: r.mode ?? "final_result", deadline_ts: m.close_ts, sources: contextSources(sources.map((s) => s.url)), sources_needed: needed };
   return ctx;
 }
@@ -160,11 +221,17 @@ const WEATHER_VERB: Record<CmpName, string> = { gte: "reach", gt: "go above", lt
 
 function sourceName(s: ContextSource): string {
   if (s.host === "api.weather.gov") return "the National Weather Service station";
+  if (s.host === "aviationweather.gov") return "the airport's METAR reports (Aviation Weather Center, US National Weather Service)";
   return s.name ?? s.host;
 }
 
 function weatherSentence(c: WeatherContext, o: SentenceOptions): string {
-  const place = c.place ? `${c.place}${c.city && !c.place.includes(c.city) ? `, ${c.city}` : ""}` : `weather station ${c.station}`;
+  const place =
+    c.network === "metar"
+      ? `${c.station_name ?? `airport ${c.station}`}${c.country ? `, ${c.country}` : ""}`
+      : c.place
+        ? `${c.place}${c.city && !c.place.includes(c.city) ? `, ${c.city}` : ""}`
+        : `weather station ${c.station}`;
   const reading = `Will it ${WEATHER_VERB[c.cmp]} ${c.threshold} °C (${c.threshold_f} °F) at ${place} by ${localWhen(c.deadline_ts, o)}?`;
   const read = `Read from ${list(c.sources.map(sourceName))}${agreement(c.sources.length, c.sources_needed)}.`;
   return `${reading} ${read}`;
@@ -189,6 +256,14 @@ function priceSentence(c: PriceContext, o: SentenceOptions, openedTs?: number | 
   return `Decided by Pyth's ${name} price at ${localWhen(c.close_ts, o)}.`;
 }
 
+const FX_WORDS: Record<CmpName, string> = { gte: "at least", gt: "more than", lte: "at most", lt: "less than", eq: "exactly", ne: "anything but" };
+
+function fxSentence(c: FxContext, o: SentenceOptions): string {
+  const plural = currencyOf(c.currency)?.[2] ?? c.currency;
+  const others = c.sources.length > 1 ? ` Also read from ${list(c.sources.slice(1).map((s) => s.name ?? s.host))}${agreement(c.sources.length, c.sources_needed)}.` : "";
+  return `The European Central Bank's reference rate for ${c.date}: how many ${plural} one euro buys. YES if it is ${FX_WORDS[c.cmp]} ${c.rate_display}. Trading closes ${localWhen(c.deadline_ts, o)}, around when the ECB publishes it.${others}`;
+}
+
 function webSentence(c: WebContext, o: SentenceOptions): string {
   const where = list(c.sources.map((s) => s.name ?? s.host));
   const agree = agreement(c.sources.length, c.sources_needed);
@@ -207,6 +282,8 @@ export function contextSentence(c: MarketContext | null | undefined, o: Sentence
       return priceSentence(c, o, openedTs);
     case "web":
       return webSentence(c, o);
+    case "fx":
+      return fxSentence(c, o);
     default:
       return null;
   }

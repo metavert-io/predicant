@@ -3,7 +3,8 @@
 //! name and place; the token and test of a price market. Every value comes
 //! from the market's own rule and fields, or from the sources its rule reads
 //! (ESPN's game summary, MLB's schedule, the National Weather Service's
-//! station record). Nothing is written by a model and nothing decides
+//! station record, the Aviation Weather Center's METAR report for an airport
+//! the SDK's list doesn't name). An ECB exchange-rate market needs no fetch. Nothing is written by a model and nothing decides
 //! anything: the program never reads it.
 //!
 //! The web app turns `context` into one plain sentence under the question.
@@ -239,6 +240,17 @@ pub fn parse_mlb(v: &Value, pk: &str, now: i64) -> Option<Game> {
     })
 }
 
+/// An airport's name from its METAR report (`[0].name`, "London/Heathrow Intl, EN, GB").
+pub fn parse_metar_station(v: &Value, icao: &str, now: i64) -> Option<Station> {
+    let r = v.as_array()?.iter().find(|r| r.get("icaoId").and_then(Value::as_str) == Some(icao))?;
+    Some(Station { id: icao.to_string(), name: text(r, "/name")?, fetched_ts: now })
+}
+
+/// An airport's display name: the SDK's list first (the title's own name), else the fetched report's.
+fn airport_name(icao: &str, facts: &Facts) -> Option<String> {
+    predicant_sdk::airports::name(icao).map(String::from).or_else(|| facts.stations.get(&Need::Metar { icao: icao.to_string() }.key()).map(|s| s.name.clone()))
+}
+
 /// NWS's station record (`properties.name`).
 pub fn parse_station(v: &Value, id: &str, now: i64) -> Option<Station> {
     let p = v.get("properties")?;
@@ -276,6 +288,8 @@ pub enum Need {
     Espn { sport: String, league: String, event: String },
     Mlb { pk: String },
     Station { id: String },
+    /// An airport's METAR report, for its name (only airports the SDK's list doesn't have).
+    Metar { icao: String },
 }
 
 impl Need {
@@ -284,6 +298,7 @@ impl Need {
             Need::Espn { sport, league, event } => format!("espn:{sport}/{league}/{event}"),
             Need::Mlb { pk } => format!("mlb:{pk}"),
             Need::Station { id } => format!("nws:{id}"),
+            Need::Metar { icao } => format!("metar:{icao}"),
         }
     }
 
@@ -292,6 +307,7 @@ impl Need {
             Need::Espn { sport, league, event } => format!("https://site.api.espn.com/apis/site/v2/sports/{sport}/{league}/summary?event={event}"),
             Need::Mlb { pk } => format!("https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk={pk}&hydrate=venue(location)"),
             Need::Station { id } => format!("https://api.weather.gov/stations/{id}"),
+            Need::Metar { icao } => format!("https://aviationweather.gov/api/data/metar?ids={icao}&format=json"),
         }
     }
 }
@@ -329,6 +345,9 @@ pub fn need_of(url: &str) -> Option<Need> {
             }
             _ => None,
         },
+        "aviationweather.gov" if u.path() == "/api/data/metar" && param("format").as_deref() == Some("json") => {
+            param("ids").filter(|c| predicant_sdk::airports::icao_ok(c)).map(|icao| Need::Metar { icao })
+        }
         _ => None,
     }
 }
@@ -364,6 +383,8 @@ pub fn host_name(host: &str) -> Option<&'static str> {
         "site.api.espn.com" => Some("ESPN"),
         "statsapi.mlb.com" => Some("MLB Stats API"),
         "api.fiscaldata.treasury.gov" => Some("US Treasury Fiscal Data"),
+        "aviationweather.gov" => Some("Aviation Weather Center"),
+        "data-api.ecb.europa.eu" => Some("European Central Bank"),
         _ => None,
     }
 }
@@ -495,6 +516,65 @@ fn station_place(name: &str) -> (String, Option<String>) {
     }
 }
 
+/// A before-deadline temperature market on an airport's METAR report (the create page's world-weather template, with any second source).
+fn metar_context(m: &Market, facts: &Facts) -> Option<Value> {
+    let (sources, needed, mode) = web_sources(m)?;
+    if mode != WebMode::BeforeDeadline {
+        return None;
+    }
+    let (icao, cmp, value) = sources.iter().find_map(|s| {
+        let Some(Need::Metar { icao }) = need_of(&s.url) else { return None };
+        match &s.check {
+            WebCheck::Json { select: JsonSelect::Pointer { pointer }, test: JsonTest::Number { cmp, value, decimals: 0, .. }, .. } if pointer == "/0/temp" => Some((icao, *cmp, *value)),
+            _ => None,
+        }
+    })?;
+    let listed = predicant_sdk::airports::by_code(&icao);
+    Some(json!({
+        "kind": "weather",
+        "network": "metar",
+        "station": icao,
+        "station_name": airport_name(&icao, facts),
+        "place": listed.map(|a| a.0),
+        "city": listed.map(|a| a.1),
+        "country": listed.map(|a| a.2),
+        "measure": "temperature",
+        "unit": "celsius",
+        "cmp": cmp_name(cmp),
+        "threshold": value.to_string(),
+        "threshold_f": render::fahrenheit_whole(value),
+        "mode": view::mode_name(mode),
+        "deadline_ts": m.close_ts,
+        "sources": sources_json(sources),
+        "sources_needed": needed,
+    }))
+}
+
+/// A final-result market on the ECB's euro reference rate (the create page's exchange-rate template, with any second source).
+fn fx_context(m: &Market) -> Option<Value> {
+    let (sources, needed, mode) = web_sources(m)?;
+    let (currency, date, cmp, value) = sources.iter().find_map(|s| match render::template_of(s, mode)? {
+        render::Template::Ecb { currency, date, cmp, value } => Some((currency, date, cmp, value)),
+        _ => None,
+    })?;
+    let name = render::ECB_CURRENCIES.iter().find(|c| c.0 == currency).map(|c| c.3);
+    Some(json!({
+        "kind": "fx",
+        "source": "ecb",
+        "base": "EUR",
+        "currency": currency,
+        "currency_name": name,
+        "date": date,
+        "cmp": cmp_name(cmp),
+        "rate": decimal(value, 4),
+        "rate_display": render::fx_amount(&currency, value),
+        "mode": view::mode_name(mode),
+        "deadline_ts": m.close_ts,
+        "sources": sources_json(sources),
+        "sources_needed": needed,
+    }))
+}
+
 /// A before-deadline temperature market on an NWS station (the create page's template, with any second source).
 fn weather_context(m: &Market, facts: &Facts) -> Option<Value> {
     let (sources, needed, mode) = web_sources(m)?;
@@ -556,7 +636,7 @@ pub fn build(m: &Market, facts: &Facts) -> Value {
                 // Not fetched yet (or the source didn't answer): nothing rather than something vaguer.
                 return Value::Null;
             }
-            if let Some(w) = weather_context(m, facts) {
+            if let Some(w) = weather_context(m, facts).or_else(|| metar_context(m, facts)).or_else(|| fx_context(m)) {
                 return w;
             }
             json!({
@@ -664,6 +744,8 @@ pub fn labels(rule: &Rule, facts: &Facts) -> Option<render::Labels> {
             let s = facts.stations.get(&need.key()).filter(|s| s.id == *station)?;
             render::Labels { station_name: Some(s.name.clone()), ..Default::default() }
         }
+        // The SDK's list names its airports itself; others take the name in their report.
+        (render::Template::Metar { icao, .. }, Need::Metar { icao: i }) if icao == i => render::Labels { station_name: Some(airport_name(icao, facts)?), ..Default::default() },
         _ => return None,
     };
     // Two names for one team would read as a game against itself.
@@ -779,6 +861,7 @@ pub fn due(markets: &HashMap<Pubkey, Market>, facts: &Facts, retry_at: &HashMap<
             }
             let wanted = match &n {
                 Need::Station { .. } => !facts.stations.contains_key(&k),
+                Need::Metar { icao } => predicant_sdk::airports::name(icao).is_none() && !facts.stations.contains_key(&k),
                 Need::Espn { .. } | Need::Mlb { .. } => facts.games.get(&k).is_none_or(|g| game_due(g, now)),
             };
             if wanted {
@@ -843,6 +926,11 @@ async fn fetch_one(st: &Shared, f: &mut Fetcher, n: &Need, now: i64) -> Result<(
     let row = match n {
         Need::Station { id } => {
             let s = parse_station(&v, id, now).ok_or_else(unreadable)?;
+            st.cache.write().await.context.stations.insert(k.clone(), s.clone());
+            Stored { id: k, game: None, station: Some(s) }
+        }
+        Need::Metar { icao } => {
+            let s = parse_metar_station(&v, icao, now).ok_or(now + RETRY_AFTER_MISSING)?;
             st.cache.write().await.context.stations.insert(k.clone(), s.clone());
             Stored { id: k, game: None, station: Some(s) }
         }
@@ -986,6 +1074,9 @@ mod tests {
             }
             Need::Station { id } => {
                 f.stations.insert(n.key(), parse_station(&v, id, NOW).unwrap());
+            }
+            Need::Metar { icao } => {
+                f.stations.insert(n.key(), parse_metar_station(&v, icao, NOW).unwrap());
             }
         }
         f
@@ -1278,6 +1369,88 @@ mod tests {
             check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/data/0/tot_pub_debt_out_amt".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 1, decimals: 2, allow_string: true } },
         };
         assert_eq!(labels(&web_market(vec![src], 1, WebMode::FinalResult, 5).rule, &f), None);
+    }
+
+    fn metar_source(icao: &str, cmp: Cmp, celsius: i64) -> SourceSpec {
+        SourceSpec {
+            url: format!("https://aviationweather.gov/api/data/metar?ids={icao}&format=json"),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/0/temp".into() }, test: JsonTest::Number { cmp, value: celsius, decimals: 0, allow_string: false } },
+        }
+    }
+
+    fn ecb_source(cur: &str, date: &str, cmp: Cmp, rate: i64) -> SourceSpec {
+        SourceSpec {
+            url: format!("https://data-api.ecb.europa.eu/service/data/EXR/D.{cur}.EUR.SP00.A?startPeriod={date}&endPeriod={date}&format=jsondata"),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/structure/dimensions/observation/0/values/0/id".into() }, value: format!("\"{date}\"") }),
+                select: JsonSelect::Pointer { pointer: "/dataSets/0/series/0:0:0:0:0/observations/0/0".into() },
+                test: JsonTest::Number { cmp, value: rate, decimals: 4, allow_string: false },
+            },
+        }
+    }
+
+    #[test]
+    fn world_weather_markets_name_their_airport() {
+        // A listed airport: named from the SDK's list, nothing to fetch.
+        let m = web_market(vec![metar_source("EGLL", Cmp::Gte, 12)], 1, WebMode::BeforeDeadline, 1_796_752_800);
+        assert_eq!(needs(&m), vec![Need::Metar { icao: "EGLL".into() }]);
+        let mut markets = HashMap::new();
+        markets.insert(Pubkey::new_unique(), m.clone());
+        assert!(due(&markets, &Facts::default(), &HashMap::new(), NOW).is_empty(), "a listed airport is never fetched");
+        assert_eq!(
+            build(&m, &Facts::default()),
+            json!({
+                "kind": "weather", "network": "metar", "station": "EGLL", "station_name": "London Heathrow", "place": "London Heathrow", "city": "London", "country": "United Kingdom",
+                "measure": "temperature", "unit": "celsius", "cmp": "gte", "threshold": "12", "threshold_f": "54",
+                "mode": "before_deadline", "deadline_ts": 1_796_752_800, "sources": [{"host": "aviationweather.gov", "name": "Aviation Weather Center"}], "sources_needed": 1,
+            })
+        );
+        let l = labels(&m.rule, &Facts::default()).unwrap();
+        assert_eq!(l, render::Labels { station_name: Some("London Heathrow".into()), ..Default::default() });
+        assert_eq!(render::title_with(&m.rule, m.close_ts, 6, Some(&l)), "Will it reach 12 °C (54 °F) at London Heathrow by 2026-12-08 18:00:00 UTC?");
+
+        // An airport the list doesn't have: its report's name, once fetched.
+        let m = web_market(vec![metar_source("EGLL", Cmp::Lt, -2)], 1, WebMode::BeforeDeadline, 1_796_752_800);
+        let mut lfll = m.clone();
+        lfll.rule = web_market(vec![metar_source("LFLL", Cmp::Lt, -2)], 1, WebMode::BeforeDeadline, 1_796_752_800).rule;
+        let n = needs(&lfll);
+        assert_eq!(n[0].url(), "https://aviationweather.gov/api/data/metar?ids=LFLL&format=json");
+        markets.insert(Pubkey::new_unique(), lfll.clone());
+        assert_eq!(due(&markets, &Facts::default(), &HashMap::new(), NOW), n);
+        assert_eq!(labels(&lfll.rule, &Facts::default()), None);
+        assert_eq!(build(&lfll, &Facts::default())["station_name"], Value::Null);
+        let report = json!([{"icaoId": "LFLL", "temp": 3, "name": "Lyon/Saint-Exupery Arpt, AR, FR"}]);
+        let mut f = Facts::default();
+        f.stations.insert(n[0].key(), parse_metar_station(&report, "LFLL", NOW).unwrap());
+        assert!(due(&markets, &f, &HashMap::new(), NOW).is_empty());
+        assert_eq!(render::title_with(&lfll.rule, lfll.close_ts, 6, labels(&lfll.rule, &f).as_ref()), "Will it drop below -2 °C (28 °F) at Lyon/Saint-Exupery Arpt, AR, FR by 2026-12-08 18:00:00 UTC?");
+        assert_eq!(build(&lfll, &f)["station_name"], "Lyon/Saint-Exupery Arpt, AR, FR");
+        assert_eq!(parse_metar_station(&json!([]), "LFLL", NOW), None);
+        let _ = m;
+
+        // Not the METAR shape: no airport context.
+        for bad in ["https://aviationweather.gov/api/data/metar?ids=EGLL,LFPG&format=json", "https://aviationweather.gov/api/data/metar?ids=EGLL&format=xml", "http://aviationweather.gov/api/data/metar?ids=EGLL&format=json"] {
+            assert_eq!(need_of(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn euro_rate_markets_say_which_rate_and_day() {
+        let m = web_market(vec![ecb_source("USD", "2026-12-15", Cmp::Gte, 10_900)], 1, WebMode::FinalResult, 1_797_346_800);
+        assert!(needs(&m).is_empty());
+        assert_eq!(
+            build(&m, &Facts::default()),
+            json!({
+                "kind": "fx", "source": "ecb", "base": "EUR", "currency": "USD", "currency_name": "US dollar", "date": "2026-12-15",
+                "cmp": "gte", "rate": "1.09", "rate_display": "$1.0900", "mode": "final_result", "deadline_ts": 1_797_346_800,
+                "sources": [{"host": "data-api.ecb.europa.eu", "name": "European Central Bank"}], "sources_needed": 1,
+            })
+        );
+        assert_eq!(labels(&m.rule, &Facts::default()), None, "the title needs no names");
+        assert_eq!(render::title_with(&m.rule, m.close_ts, 6, None), "Will the euro be worth at least $1.0900 on Tue 15 Dec? (ECB reference rate)");
+        // Read before the deadline, it isn't the template: just where it reads.
+        let m = web_market(vec![ecb_source("USD", "2026-12-15", Cmp::Gte, 10_900)], 1, WebMode::BeforeDeadline, 1_797_346_800);
+        assert_eq!(build(&m, &Facts::default())["kind"], "web");
     }
 
     #[test]
