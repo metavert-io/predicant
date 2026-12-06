@@ -19,6 +19,7 @@ export interface LiveMarket {
   rule_kind: string;
   collateral_mint: string;
   retired?: boolean;
+  opened?: boolean;
   outcome?: string | null;
   tags?: string[];
   /** Marked as a test market (the gateway's POST /v1/ops/test-markets). */
@@ -47,6 +48,7 @@ export async function pickTradingMarket(exclude: string[] = []): Promise<LiveMar
   const open = (await markets()).filter(
     (m) =>
       m.status === "trading" &&
+      m.opened !== false &&
       !m.retired &&
       !exclude.includes(m.creator) &&
       (!health.collateral_mint || m.collateral_mint === health.collateral_mint) &&

@@ -155,6 +155,15 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
 
   // After close the settlement panel takes this place.
   if (closed) return null;
+  if (m.opened === false) {
+    // Created but not opened: the market maker isn't funded yet, so the program refuses orders.
+    return (
+      <div className="card p-5" id="trade">
+        <p className="text-[18px]">Not open yet</p>
+        <p className="mt-2 text-[15px] text-soft">Orders open once the market's opening checks are done and its creator opens it. Until then there's nothing to trade against.</p>
+      </div>
+    );
+  }
   if (halted) {
     return (
       <div className="card p-5" id="trade">
