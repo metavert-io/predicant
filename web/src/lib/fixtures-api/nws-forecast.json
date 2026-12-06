@@ -1,0 +1,38 @@
+{
+ "properties": {
+  "periods": [
+   {
+    "name": "Tonight",
+    "startTime": "2026-12-05T18:00:00-05:00",
+    "isDaytime": false,
+    "temperature": 44,
+    "temperatureUnit": "F",
+    "shortForecast": "Mostly Cloudy"
+   },
+   {
+    "name": "Sunday",
+    "startTime": "2026-12-06T06:00:00-05:00",
+    "isDaytime": true,
+    "temperature": 55,
+    "temperatureUnit": "F",
+    "shortForecast": "Mostly Cloudy"
+   },
+   {
+    "name": "Sunday Night",
+    "startTime": "2026-12-06T18:00:00-05:00",
+    "isDaytime": false,
+    "temperature": 52,
+    "temperatureUnit": "F",
+    "shortForecast": "Rain"
+   },
+   {
+    "name": "Monday",
+    "startTime": "2026-12-07T06:00:00-05:00",
+    "isDaytime": true,
+    "temperature": 66,
+    "temperatureUnit": "F",
+    "shortForecast": "Rain"
+   }
+  ]
+ }
+}

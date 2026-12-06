@@ -2,6 +2,27 @@ import { Baseball, Basketball, Bank, Check, Plus, ThermometerHot, X } from "@pho
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useLoad } from "../lib/data";
+import {
+  cToF,
+  CURATED_STATIONS,
+  debtSteps,
+  espnScoreboardUrl,
+  fahrenheitToCelsiusText,
+  LEAGUES,
+  leagueOf,
+  matchEspnMlb,
+  nextBusinessDay,
+  noRecordReason,
+  parseDebt,
+  parseEspnScoreboard,
+  Station,
+  tagOf,
+  TREASURY_LATEST_URL,
+  uniqueTags,
+} from "../lib/pickers";
+import { useJson } from "../lib/usejson";
+import { GamePicker, gameTime, PickedGame } from "./GamePicker";
+import { StationPicker } from "./StationPicker";
 import type { CmpName, WitnessView } from "../lib/types";
 import {
   checkText,
@@ -45,6 +66,8 @@ export interface WebPick {
    * until the registry loads, or when too few can attest).
    */
   quorumStake: number | null;
+  /** Tags the form suggests from what was picked (league, teams, city). */
+  tags: string[];
 }
 
 /**
@@ -82,8 +105,24 @@ const SPORTS: Array<[string, string, string]> = [
   ["soccer", "eng.1", "Soccer"],
 ];
 
-function yesterday(): string {
-  return new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+/**
+ * The first record date whose trading close (20:00 UTC that day) is at least
+ * an hour away and for which the Treasury publishes a figure (a business day).
+ */
+function defaultRecordDate(): string {
+  let d = nextBusinessDay(new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10));
+  while (Date.parse(`${d}T20:00:00Z`) < Date.now() + 3_600_000) d = nextBusinessDay(d);
+  return d;
+}
+
+const MLB_LEAGUE = LEAGUES.find((l) => l.id === "mlb")!;
+/** MLB picks from MLB's own schedule (the MLB template), told apart from ESPN's MLB scoreboard. */
+const MLB_STATS = { ...MLB_LEAGUE, id: "mlb-stats" };
+
+/** The UTC day of a timestamp and the day before, as YYYY-MM-DD: ESPN files a game under its US date. */
+function espnDaysOf(ts: number): [string, string] {
+  const d = new Date(ts * 1000);
+  return [new Date(d.getTime() - 86_400_000).toISOString().slice(0, 10), d.toISOString().slice(0, 10)];
 }
 
 function Field({ id, label, hint, children }: { id: string; label: string; hint?: ReactNode; children: ReactNode }) {
@@ -112,16 +151,23 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   const [tpl, setTpl] = useState<TemplateId>("espn");
   const [sport, setSport] = useState("basketball");
   const [league, setLeague] = useState("nba");
-  const [event, setEvent] = useState("401705123");
-  const [team, setTeam] = useState("BOS");
-  const [gamePk, setGamePk] = useState("778412");
+  const [event, setEvent] = useState("");
+  const [team, setTeam] = useState("");
+  const [gamePk, setGamePk] = useState("");
   const [side, setSide] = useState<"home" | "away">("home");
+  // The game and team picked in the finder (null: none, or the ids were typed by hand).
+  const [pickedGame, setPickedGame] = useState<PickedGame | null>(null);
   const [station, setStation] = useState("KNYC");
+  const [pickedStation, setPickedStation] = useState<Station | null>(CURATED_STATIONS.find((s) => s.id === "KNYC") ?? null);
   const [tempCmp, setTempCmp] = useState<CmpName>("gte");
+  const [unit, setUnit] = useState<"F" | "C">("F");
   const [celsius, setCelsius] = useState("30");
-  const [date, setDate] = useState(yesterday);
+  const [fahrenheit, setFahrenheit] = useState("86");
+  const [date, setDate] = useState(defaultRecordDate);
   const [debtCmp, setDebtCmp] = useState<CmpName>("gte");
   const [dollars, setDollars] = useState("38000000000000");
+  // Until the amount is typed or picked, it follows the latest published figure.
+  const [dollarsSet, setDollarsSet] = useState(false);
   const [raw, setRaw] = useState<string | null>(null);
   const [start, setStart] = useState(nextStart);
   // The earliest time a final result can exist; null follows the start (start + a typical game).
@@ -162,27 +208,87 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   const defaultFinal = isGame ? startTs + gameSecs : tpl === "treasury" ? recordDay + 86_400 : 0;
   const finalTs = raw !== null || tpl === "noaa" ? null : finalAt !== null ? fromInput(finalAt) : defaultFinal;
 
+  // The temperature the rule uses, in °C to a tenth (typed in °F: converted to the nearest tenth).
+  const celsiusText = unit === "F" ? (fahrenheitToCelsiusText(fahrenheit) ?? "") : celsius;
+  const noRecord = tpl === "treasury" ? noRecordReason(date) : null;
+
   const template = useMemo((): { draft: WebDraft; error: string | null } => {
     switch (tpl) {
       case "espn":
         return {
           draft: espnTemplate({ sport, league, event, team }),
-          error: !/^\d+$/.test(event.trim()) ? "The ESPN event id is a number." : !/^[A-Za-z0-9]{1,8}$/.test(team.trim()) ? "The team is its ESPN abbreviation, like BOS." : !/^[a-z0-9.-]+$/.test(league.trim()) ? "The league is ESPN's code, like nba." : null,
+          error:
+            !event.trim() && !team.trim()
+              ? "Pick a game, then the team YES backs (or enter the ids by hand)."
+              : !/^\d+$/.test(event.trim())
+                ? "The ESPN event id is a number."
+                : !/^[A-Za-z0-9&.'-]{1,12}$/.test(team.trim())
+                  ? "The team is its ESPN abbreviation, like BOS."
+                  : !/^[a-z0-9.-]+$/.test(league.trim())
+                    ? "The league is ESPN's code, like nba."
+                    : null,
         };
       case "mlb":
-        return { draft: mlbTemplate({ gamePk, side }), error: /^\d+$/.test(gamePk.trim()) ? null : "The gamePk is a number." };
+        return {
+          draft: mlbTemplate({ gamePk, side }),
+          error: !gamePk.trim() ? "Pick a game, then the team YES backs (or enter the gamePk by hand)." : /^\d+$/.test(gamePk.trim()) ? null : "The gamePk is a number.",
+        };
       case "noaa":
         return {
-          draft: noaaTemplate({ station, cmp: tempCmp, celsius }),
-          error: !/^[A-Za-z0-9]{3,5}$/.test(station.trim()) ? "The station is a 4-letter ICAO code, like KNYC." : fixedPoint(celsius, 1) === null ? "Write the temperature in °C, at most one decimal." : null,
+          draft: noaaTemplate({ station, cmp: tempCmp, celsius: celsiusText }),
+          error: !/^[A-Za-z0-9]{3,5}$/.test(station.trim())
+            ? "Pick a weather station."
+            : fixedPoint(celsiusText, 1) === null
+              ? unit === "F"
+                ? "Write the temperature in °F, like 86 or 86.5."
+                : "Write the temperature in °C, at most one decimal."
+              : null,
         };
       case "treasury":
         return {
           draft: treasuryTemplate({ date, cmp: debtCmp, dollars }),
-          error: !/^\d{4}-\d{2}-\d{2}$/.test(date) ? "Pick a record date." : fixedPoint(dollars, 2) === null ? "Write the amount in dollars, at most two decimals." : null,
+          error: !/^\d{4}-\d{2}-\d{2}$/.test(date)
+            ? "Pick a record date."
+            : noRecord
+              ? `The Treasury publishes no figure for ${date} (${noRecord}), so the market could only settle INVALID: pick a business day.`
+              : fixedPoint(dollars, 2) === null
+                ? "Write the amount in dollars, at most two decimals."
+                : null,
         };
     }
-  }, [tpl, sport, league, event, team, gamePk, side, station, tempCmp, celsius, date, debtCmp, dollars]);
+  }, [tpl, sport, league, event, team, gamePk, side, station, tempCmp, celsiusText, unit, date, debtCmp, dollars, noRecord]);
+
+  // The finder's pick, while the ids it filled in are still the ones in the rule.
+  const game =
+    pickedGame &&
+    ((tpl === "espn" && pickedGame.league.id !== "mlb-stats" && pickedGame.game.id === event.trim() && pickedGame.team.abbr === team.trim().toUpperCase() && pickedGame.league.league === league.trim()) ||
+      (tpl === "mlb" && pickedGame.league.id === "mlb-stats" && pickedGame.game.id === gamePk.trim() && pickedGame.team.side === side))
+      ? pickedGame
+      : null;
+  const espnLeague = leagueOf(sport, league.trim()) ?? LEAGUES[0];
+
+  // ESPN's id for the MLB game picked, for the second source.
+  const [espnDayA, espnDayB] = game && tpl === "mlb" ? espnDaysOf(game.game.startTs) : [null, null];
+  const espnA = useJson(espnDayA ? espnScoreboardUrl(MLB_LEAGUE, espnDayA) : null, parseEspnScoreboard);
+  const espnB = useJson(espnDayB ? espnScoreboardUrl(MLB_LEAGUE, espnDayB) : null, parseEspnScoreboard);
+  const espnMatch = game && tpl === "mlb" && espnA.data && espnB.data ? matchEspnMlb([...espnA.data, ...espnB.data], game.game) : null;
+
+  const debt = useJson(tpl === "treasury" ? TREASURY_LATEST_URL : null, parseDebt);
+  // Default amount: the first round tenth of a trillion above the latest figure.
+  useEffect(() => {
+    if (debt.data && !dollarsSet) setDollars(String(Math.round(debtSteps(debt.data.dollars)[1])));
+  }, [debt.data, dollarsSet]);
+
+  const tags =
+    raw !== null
+      ? []
+      : tpl === "espn" || tpl === "mlb"
+        ? game
+          ? uniqueTags([tpl === "mlb" ? "mlb" : game.league.tag, tagOf(game.team.short), tagOf(game.game.teams.find((t) => t !== game.team)?.short ?? "")])
+          : []
+        : tpl === "noaa"
+          ? uniqueTags(["weather", pickedStation?.id === station.trim().toUpperCase() && pickedStation.city ? tagOf(pickedStation.city.split(",")[0]) : null, "temperature"])
+          : uniqueTags(["us-debt", "treasury"]);
 
   const advanced = useMemo((): { draft: WebDraft | null; error: string | null } => {
     if (raw === null) return { draft: null, error: null };
@@ -244,9 +350,9 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
     : null;
 
   useEffect(() => {
-    onChange({ draft, witnesses: chosen, threshold: k, closeTs: templateClose, quorumStake, error: error ?? noWitness ?? (n === 0 ? "Pick at least one witness." : null) ?? horizonError });
+    onChange({ draft, witnesses: chosen, threshold: k, closeTs: templateClose, quorumStake, tags, error: error ?? noWitness ?? (n === 0 ? "Pick at least one witness." : null) ?? horizonError });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(draft), chosen.join(","), k, error, noWitness, horizonError, templateClose, quorumStake]);
+  }, [JSON.stringify(draft), chosen.join(","), k, error, noWitness, horizonError, templateClose, quorumStake, tags.join(",")]);
 
   const toggle = (w: WitnessView) => {
     const has = chosen.includes(w.address);
@@ -254,7 +360,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
     setPicked(has ? chosen.filter((a) => a !== w.address) : [...chosen, w.address]);
   };
 
-  const tempF = fixedPoint(celsius, 1);
+  const ruleC = fixedPoint(celsiusText, 1);
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-5">
@@ -293,82 +399,221 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
       <fieldset disabled={raw !== null} className="m-0 grid min-w-0 gap-4 border-0 p-0 disabled:opacity-50">
         {tpl === "espn" && (
           <>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="sport" label="Sport">
-                <select
-                  id="sport"
-                  className="input"
-                  value={sport}
-                  onChange={(e) => {
-                    setSport(e.target.value);
-                    setLeague(SPORTS.find(([s]) => s === e.target.value)?.[1] ?? league);
-                  }}
-                >
-                  {SPORTS.map(([s, , l]) => (
-                    <option key={s} value={s}>
-                      {l}
-                    </option>
+            <GamePicker
+              source="espn"
+              league={espnLeague}
+              onLeague={(l) => {
+                setSport(l.sport);
+                setLeague(l.league);
+              }}
+              picked={game ? { id: game.game.id, side: game.team.side } : null}
+              onPick={(p) => {
+                setPickedGame(p);
+                setSport(p.league.sport);
+                setLeague(p.league.league);
+                setEvent(p.game.id);
+                setTeam(p.team.abbr);
+                setStart(toInput(p.game.startTs));
+                setFinalAt(null);
+              }}
+            />
+            {game && <GameSummary p={game} />}
+            <details className="rounded-md border border-line px-4 py-3">
+              <summary className="cursor-pointer text-[14px] text-soft">Enter the ids by hand</summary>
+              <div className="mt-3 grid gap-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field id="sport" label="Sport">
+                    <select
+                      id="sport"
+                      className="input"
+                      value={sport}
+                      onChange={(e) => {
+                        setSport(e.target.value);
+                        setLeague(SPORTS.find(([s]) => s === e.target.value)?.[1] ?? league);
+                      }}
+                    >
+                      {SPORTS.map(([s, , l]) => (
+                        <option key={s} value={s}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field id="league" label="League code">
+                    <input id="league" className="input input--num" value={league} onChange={(e) => setLeague(e.target.value)} spellCheck={false} />
+                  </Field>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field id="event" label="ESPN event id" hint="The number in the game's ESPN link (…/gameId/401705123).">
+                    <input id="event" className="input input--num" inputMode="numeric" value={event} onChange={(e) => setEvent(e.target.value)} />
+                  </Field>
+                  <Field id="team" label="YES if this team wins" hint="ESPN's abbreviation, like BOS or LAL.">
+                    <input id="team" className="input input--num" value={team} onChange={(e) => setTeam(e.target.value.toUpperCase())} spellCheck={false} />
+                  </Field>
+                </div>
+                <StartField value={start} onChange={setStart} />
+              </div>
+            </details>
+          </>
+        )}
+        {tpl === "mlb" && (
+          <>
+            <GamePicker
+              source="mlb"
+              league={MLB_STATS}
+              picked={game ? { id: game.game.id, side: game.team.side } : null}
+              onPick={(p) => {
+                setPickedGame(p);
+                setGamePk(p.game.id);
+                setSide(p.team.side);
+                setStart(toInput(p.game.startTs));
+                setFinalAt(null);
+              }}
+            />
+            {game && <GameSummary p={game} />}
+            <details className="rounded-md border border-line px-4 py-3">
+              <summary className="cursor-pointer text-[14px] text-soft">Enter the gamePk by hand</summary>
+              <div className="mt-3 grid gap-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field id="gamepk" label="MLB gamePk" hint="The game's id in MLB's Stats API and on mlb.com/gameday.">
+                    <input id="gamepk" className="input input--num" inputMode="numeric" value={gamePk} onChange={(e) => setGamePk(e.target.value)} />
+                  </Field>
+                  <Field id="side" label="YES if this team wins">
+                    <select id="side" className="input" value={side} onChange={(e) => setSide(e.target.value as "home" | "away")}>
+                      <option value="home">The home team</option>
+                      <option value="away">The away team</option>
+                    </select>
+                  </Field>
+                </div>
+                <StartField value={start} onChange={setStart} />
+              </div>
+            </details>
+          </>
+        )}
+        {tpl === "noaa" && (
+          <>
+            <StationPicker
+              station={station}
+              onStation={(s) => {
+                setStation(s.id);
+                setPickedStation(s);
+              }}
+            />
+            <div className="grid items-start gap-4 sm:grid-cols-3">
+              <Field id="tcmp" label="YES if it reads">
+                <CmpSelect id="tcmp" value={tempCmp} onChange={setTempCmp} />
+              </Field>
+              <Field
+                id="temp"
+                label={`Temperature (°${unit})`}
+                hint={
+                  ruleC !== null
+                    ? unit === "F"
+                      ? `The rule uses ${(Number(ruleC) / 10).toFixed(1)} °C (${cToF(Number(ruleC) / 10).toFixed(2)} °F): the Weather Service reports °C to a tenth.`
+                      : `${cToF(Number(ruleC) / 10).toFixed(1)} °F`
+                    : undefined
+                }
+              >
+                {unit === "F" ? (
+                  <input id="temp" className="input input--num" inputMode="decimal" value={fahrenheit} onChange={(e) => setFahrenheit(e.target.value)} />
+                ) : (
+                  <input id="temp" className="input input--num" inputMode="decimal" value={celsius} onChange={(e) => setCelsius(e.target.value)} />
+                )}
+              </Field>
+              <div className="field">
+                <span className="field__label" id="unit-label">
+                  Unit
+                </span>
+                <div className="flex gap-1.5" role="group" aria-labelledby="unit-label">
+                  {(["F", "C"] as const).map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      aria-pressed={unit === u}
+                      onClick={() => {
+                        if (u === unit) return;
+                        // Carry the value across, so switching units keeps the same temperature.
+                        if (u === "C" && ruleC !== null) setCelsius((Number(ruleC) / 10).toFixed(1));
+                        if (u === "F" && ruleC !== null) setFahrenheit(String(Math.round(cToF(Number(ruleC) / 10) * 10) / 10));
+                        setUnit(u);
+                      }}
+                      className="num h-12 flex-1 rounded-md border text-[14px] transition-colors"
+                      style={{
+                        borderColor: unit === u ? "var(--p-accent)" : "var(--line)",
+                        color: unit === u ? "var(--p-accent)" : undefined,
+                        background: unit === u ? "color-mix(in oklab, var(--p-accent) 8%, transparent)" : "transparent",
+                      }}
+                    >
+                      °{u}
+                    </button>
                   ))}
-                </select>
-              </Field>
-              <Field id="league" label="League code">
-                <input id="league" className="input input--num" value={league} onChange={(e) => setLeague(e.target.value)} spellCheck={false} />
-              </Field>
+                </div>
+              </div>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="event" label="ESPN event id" hint="The number in the game's ESPN link (…/gameId/401705123).">
-                <input id="event" className="input input--num" inputMode="numeric" value={event} onChange={(e) => setEvent(e.target.value)} />
+          </>
+        )}
+        {tpl === "treasury" && (
+          <>
+            <div className="rounded-md border border-line p-3 text-[14px]" aria-live="polite">
+              <p className="label">Latest published figure</p>
+              {debt.data ? (
+                <>
+                  <p className="num mt-1 text-[15px]">
+                    ${debt.data.dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    <span className="ml-2 text-[13px] text-muted">for {new Date(`${debt.data.date}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}</span>
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Amounts near the latest figure">
+                    {debtSteps(debt.data.dollars).map((v) => {
+                      const on = fixedPoint(dollars, 2) === BigInt(Math.round(v)) * 100n;
+                      return (
+                        <button
+                          key={v}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() => {
+                            setDollars(String(Math.round(v)));
+                            setDollarsSet(true);
+                          }}
+                          className="num h-8 rounded-sm border px-2.5 text-[13px] transition-colors"
+                          style={{ borderColor: on ? "var(--p-accent)" : "var(--line)", color: on ? "var(--p-accent)" : undefined }}
+                        >
+                          ${(v / 1e12).toFixed(1)}T
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <p className="mt-1 text-muted">{debt.loading ? "Loading…" : `Unavailable${debt.error ? ` (${debt.error})` : ""}.`}</p>
+              )}
+            </div>
+            <div className="grid items-start gap-4 sm:grid-cols-3">
+              <Field id="rdate" label="Record date" hint={noRecord ? undefined : "A business day. Published on the next one."}>
+                <input id="rdate" type="date" className="input input--num" value={date} onChange={(e) => setDate(e.target.value)} aria-invalid={!!noRecord} />
               </Field>
-              <Field id="team" label="YES if this team wins" hint="ESPN's abbreviation, like BOS or LAL.">
-                <input id="team" className="input input--num" value={team} onChange={(e) => setTeam(e.target.value.toUpperCase())} spellCheck={false} />
+              <Field id="dcmp" label="YES if the debt is">
+                <CmpSelect id="dcmp" value={debtCmp} onChange={setDebtCmp} />
+              </Field>
+              <Field id="dollars" label="Amount (US dollars)" hint={fixedPoint(dollars, 2) !== null ? `$${Number(dollars.replace(/[,_\s]/g, "")).toLocaleString("en-US")}` : undefined}>
+                <input
+                  id="dollars"
+                  className="input input--num"
+                  inputMode="decimal"
+                  value={dollars}
+                  onChange={(e) => {
+                    setDollars(e.target.value);
+                    setDollarsSet(true);
+                  }}
+                />
               </Field>
             </div>
           </>
         )}
-        {tpl === "mlb" && (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="gamepk" label="MLB gamePk" hint="The game's id in MLB's Stats API and on mlb.com/gameday.">
-              <input id="gamepk" className="input input--num" inputMode="numeric" value={gamePk} onChange={(e) => setGamePk(e.target.value)} />
-            </Field>
-            <Field id="side" label="YES if this team wins">
-              <select id="side" className="input" value={side} onChange={(e) => setSide(e.target.value as "home" | "away")}>
-                <option value="home">The home team</option>
-                <option value="away">The away team</option>
-              </select>
-            </Field>
-          </div>
-        )}
-        {tpl === "noaa" && (
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Field id="station" label="Station" hint="ICAO code, like KNYC (Central Park).">
-              <input id="station" className="input input--num" value={station} onChange={(e) => setStation(e.target.value.toUpperCase())} spellCheck={false} />
-            </Field>
-            <Field id="tcmp" label="YES if it reads">
-              <CmpSelect id="tcmp" value={tempCmp} onChange={setTempCmp} />
-            </Field>
-            <Field id="celsius" label="Temperature (°C)" hint={tempF !== null ? `${((Number(tempF) / 10) * 1.8 + 32).toFixed(1)} °F` : undefined}>
-              <input id="celsius" className="input input--num" inputMode="decimal" value={celsius} onChange={(e) => setCelsius(e.target.value)} />
-            </Field>
-          </div>
-        )}
-        {tpl === "treasury" && (
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Field id="rdate" label="Record date" hint="Published on the next business day.">
-              <input id="rdate" type="date" className="input input--num" value={date} onChange={(e) => setDate(e.target.value)} />
-            </Field>
-            <Field id="dcmp" label="YES if the debt is">
-              <CmpSelect id="dcmp" value={debtCmp} onChange={setDebtCmp} />
-            </Field>
-            <Field id="dollars" label="Amount (US dollars)" hint={fixedPoint(dollars, 2) !== null ? `$${Number(dollars.replace(/[,_\s]/g, "")).toLocaleString("en-US")}` : undefined}>
-              <input id="dollars" className="input input--num" inputMode="decimal" value={dollars} onChange={(e) => setDollars(e.target.value)} />
-            </Field>
-          </div>
-        )}
-        {(isGame || tpl === "treasury") && (
+        {((isGame && (game || event.trim() || gamePk.trim())) || tpl === "treasury") && (
           <div className="grid gap-4 sm:grid-cols-2">
             {isGame ? (
-              <Field id="start" label="Scheduled start (UTC)" hint="Trading closes here, before anyone can know the result.">
-                <input id="start" type="datetime-local" className="input input--num" value={start} onChange={(e) => setStart(e.target.value)} />
+              <Field id="close-at" label="Trading closes (UTC)" hint="At the scheduled start, before anyone can know the result.">
+                <input id="close-at" className="input input--num" value={Number.isFinite(startTs) ? toInput(startTs).replace("T", " ") : ""} readOnly />
               </Field>
             ) : (
               <Field id="tclose" label="Trading closes (UTC)" hint="The end of the record date, before the figure is published.">
@@ -400,6 +645,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
         extras={extras}
         need={need}
         mlbSide={raw === null && tpl === "mlb" ? side : null}
+        espnMatch={espnMatch}
         onExtra={setExtra}
         onNeed={setNeedChoice}
         newId={() => {
@@ -511,6 +757,33 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   );
 }
 
+/** The scheduled start, for ids typed by hand (the finder fills it in). */
+function StartField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <Field id="start" label="Scheduled start (UTC)" hint="Trading closes here, before anyone can know the result.">
+      <input id="start" type="datetime-local" className="input input--num" value={value} onChange={(e) => onChange(e.target.value)} />
+    </Field>
+  );
+}
+
+/** What the picked game and team mean for the market, in one card. */
+function GameSummary({ p }: { p: PickedGame }) {
+  const [away, home] = p.game.teams;
+  const tie = p.league.sport === "soccer" ? " A draw counts as NO." : p.league.sport === "football" ? " A tie counts as NO." : "";
+  return (
+    <div className="rounded-md border p-3" style={{ borderColor: "var(--p-accent)" }} aria-live="polite">
+      <p className="text-[16px]">
+        YES if the <span style={{ color: "var(--p-accent)" }}>{p.team.name}</span> win
+      </p>
+      <p className="mt-1 text-[14px] text-soft">
+        {away.name} at {home.name} · <span className="num">{gameTime(p.game.startTs)}</span>
+        {p.game.kind ? ` · ${p.game.kind}` : ""}
+      </p>
+      <p className="mt-1 text-[13px] text-muted">Trading closes when the game starts.{tie}</p>
+    </div>
+  );
+}
+
 /** The ways a market with several sources can turn their readings into an outcome, in one plain sentence each. */
 function agreeChoices(count: number): Array<[number, string, string]> {
   const out: Array<[number, string, string]> = [
@@ -536,6 +809,7 @@ function SourcesEditor({
   extras,
   need,
   mlbSide,
+  espnMatch,
   onExtra,
   onNeed,
   newId,
@@ -546,6 +820,8 @@ function SourcesEditor({
   extras: Array<{ src: SourceFields | null; error: string | null }>;
   need: number;
   mlbSide: "home" | "away" | null;
+  /** ESPN's event id for the MLB game picked, when the finder found one. */
+  espnMatch: string | null;
   onExtra: (f: (xs: Extra[]) => Extra[]) => void;
   onNeed: (n: number | null) => void;
   newId: () => number;
@@ -652,9 +928,9 @@ function SourcesEditor({
           {mlbSide && !hasEspn && (
             <button type="button" className="btn btn--secondary btn--sm" onClick={() => {
                 const id = newId();
-                onExtra((xs) => [...xs, { id, kind: "espn_mlb", event: "" }]);
+                onExtra((xs) => [...xs, { id, kind: "espn_mlb", event: espnMatch ?? "" }]);
               }}>
-              <Plus size={15} aria-hidden /> Add ESPN for this game
+              <Plus size={15} aria-hidden /> {espnMatch ? `Add ESPN for this game (found ${espnMatch})` : "Add ESPN for this game"}
             </button>
           )}
           <button type="button" className="btn btn--secondary btn--sm" onClick={() => {

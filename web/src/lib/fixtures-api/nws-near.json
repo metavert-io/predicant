@@ -1,0 +1,88 @@
+{
+ "features": [
+  {
+   "properties": {
+    "stationIdentifier": "KNYC",
+    "name": "New York City, Central Park",
+    "timeZone": "America/New_York"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -73.96667,
+     40.78333
+    ]
+   }
+  },
+  {
+   "properties": {
+    "stationIdentifier": "KLGA",
+    "name": "New York, La Guardia Airport",
+    "timeZone": "America/New_York"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -73.88,
+     40.77917
+    ]
+   }
+  },
+  {
+   "properties": {
+    "stationIdentifier": "KTEB",
+    "name": "Teterboro, Teterboro Airport",
+    "timeZone": "America/New_York"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -74.05667,
+     40.85889
+    ]
+   }
+  },
+  {
+   "properties": {
+    "stationIdentifier": "KEWR",
+    "name": "Newark, Newark International Airport",
+    "timeZone": "America/New_York"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -74.16944,
+     40.6825
+    ]
+   }
+  },
+  {
+   "properties": {
+    "stationIdentifier": "KJFK",
+    "name": "New York, Kennedy International Airport",
+    "timeZone": "America/New_York"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -73.76393,
+     40.63915
+    ]
+   }
+  },
+  {
+   "properties": {
+    "stationIdentifier": "KCDW",
+    "name": "Caldwell, Essex County Airport",
+    "timeZone": "America/New_York"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -74.28306,
+     40.87639
+    ]
+   }
+  }
+ ]
+}

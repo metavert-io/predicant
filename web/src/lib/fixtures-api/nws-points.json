@@ -1,0 +1,7 @@
+{
+ "properties": {
+  "forecast": "https://api.weather.gov/gridpoints/OKX/34,45/forecast",
+  "observationStations": "https://api.weather.gov/gridpoints/OKX/34,45/stations",
+  "timeZone": "America/New_York"
+ }
+}

@@ -1,0 +1,196 @@
+{
+ "events": [
+  {
+   "id": "401937103",
+   "date": "2026-12-08T00:00Z",
+   "name": "Miami Heat at Indiana Pacers",
+   "shortName": "MIA @ IND",
+   "status": {
+    "type": {
+     "state": "pre",
+     "completed": false,
+     "shortDetail": "12/7 - 7:00 PM EST"
+    }
+   },
+   "competitions": [
+    {
+     "date": "2026-12-08T00:00Z",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "winner": null,
+       "team": {
+        "id": "11",
+        "abbreviation": "IND",
+        "displayName": "Indiana Pacers",
+        "shortDisplayName": "Pacers",
+        "name": "Pacers",
+        "location": "Indiana",
+        "color": "0c2340",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/ind.png"
+       }
+      },
+      {
+       "homeAway": "away",
+       "winner": null,
+       "team": {
+        "id": "14",
+        "abbreviation": "MIA",
+        "displayName": "Miami Heat",
+        "shortDisplayName": "Heat",
+        "name": "Heat",
+        "location": "Miami",
+        "color": "98002e",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/mia.png"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401937104",
+   "date": "2026-12-08T00:30Z",
+   "name": "Charlotte Hornets at Toronto Raptors",
+   "shortName": "CHA @ TOR",
+   "status": {
+    "type": {
+     "state": "pre",
+     "completed": false,
+     "shortDetail": "12/7 - 7:30 PM EST"
+    }
+   },
+   "competitions": [
+    {
+     "date": "2026-12-08T00:30Z",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "winner": null,
+       "team": {
+        "id": "28",
+        "abbreviation": "TOR",
+        "displayName": "Toronto Raptors",
+        "shortDisplayName": "Raptors",
+        "name": "Raptors",
+        "location": "Toronto",
+        "color": "d91244",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/tor.png"
+       }
+      },
+      {
+       "homeAway": "away",
+       "winner": null,
+       "team": {
+        "id": "30",
+        "abbreviation": "CHA",
+        "displayName": "Charlotte Hornets",
+        "shortDisplayName": "Hornets",
+        "name": "Hornets",
+        "location": "Charlotte",
+        "color": "008ca8",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/cha.png"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401937105",
+   "date": "2026-12-08T01:00Z",
+   "name": "Brooklyn Nets at Chicago Bulls",
+   "shortName": "BKN @ CHI",
+   "status": {
+    "type": {
+     "state": "pre",
+     "completed": false,
+     "shortDetail": "12/7 - 8:00 PM EST"
+    }
+   },
+   "competitions": [
+    {
+     "date": "2026-12-08T01:00Z",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "winner": null,
+       "team": {
+        "id": "4",
+        "abbreviation": "CHI",
+        "displayName": "Chicago Bulls",
+        "shortDisplayName": "Bulls",
+        "name": "Bulls",
+        "location": "Chicago",
+        "color": "ce1141",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/chi.png"
+       }
+      },
+      {
+       "homeAway": "away",
+       "winner": null,
+       "team": {
+        "id": "17",
+        "abbreviation": "BKN",
+        "displayName": "Brooklyn Nets",
+        "shortDisplayName": "Nets",
+        "name": "Nets",
+        "location": "Brooklyn",
+        "color": "000000",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/bkn.png"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401937106",
+   "date": "2026-12-08T01:00Z",
+   "name": "Golden State Warriors at New Orleans Pelicans",
+   "shortName": "GS @ NO",
+   "status": {
+    "type": {
+     "state": "pre",
+     "completed": false,
+     "shortDetail": "12/7 - 8:00 PM EST"
+    }
+   },
+   "competitions": [
+    {
+     "date": "2026-12-08T01:00Z",
+     "competitors": [
+      {
+       "homeAway": "home",
+       "winner": null,
+       "team": {
+        "id": "3",
+        "abbreviation": "NO",
+        "displayName": "New Orleans Pelicans",
+        "shortDisplayName": "Pelicans",
+        "name": "Pelicans",
+        "location": "New Orleans",
+        "color": "0a2240",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/no.png"
+       }
+      },
+      {
+       "homeAway": "away",
+       "winner": null,
+       "team": {
+        "id": "9",
+        "abbreviation": "GS",
+        "displayName": "Golden State Warriors",
+        "shortDisplayName": "Warriors",
+        "name": "Warriors",
+        "location": "Golden State",
+        "color": "fdb927",
+        "logo": "https://a.espncdn.com/i/teamlogos/nba/500/scoreboard/gs.png"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

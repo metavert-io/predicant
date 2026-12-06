@@ -5,6 +5,7 @@
  * page fails the test.
  */
 import { expect, test as base, type Page } from "@playwright/test";
+import { routePickerApis } from "./apis";
 
 /** 2026-12-04 00:00 UTC: on a half-hour, so the demo's NBA game tips off exactly two days later. */
 export const T0 = new Date("2026-12-04T00:00:00Z");
@@ -18,6 +19,8 @@ export const test = base.extend<{ pageErrors: string[] }>({
     async ({ page }, use) => {
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
+      // The create form's pickers answer from saved responses, never the network.
+      await routePickerApis(page);
       await page.clock.install({ time: T0 });
       await page.clock.pauseAt(T0);
       await use(errors);

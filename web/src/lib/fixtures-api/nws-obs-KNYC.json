@@ -1,0 +1,11 @@
+{
+ "properties": {
+  "station": "https://api.weather.gov/stations/KNYC",
+  "timestamp": "2026-12-05T22:51:00+00:00",
+  "temperature": {
+   "unitCode": "wmoUnit:degC",
+   "value": 17.8,
+   "qualityControl": "V"
+  }
+ }
+}
