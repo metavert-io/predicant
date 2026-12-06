@@ -58,9 +58,11 @@ RUN cd /app/web/cli && rm -f README.md && cp /usr/local/bin/predicant predicant 
 # Public keys of the live end-to-end tests' wallets: start.sh adds them to the gateway's known keys.
 COPY web/e2e-live/known-keys.txt /app/e2e-known-keys.txt
 COPY scripts/container-start.sh /app/start.sh
+# Keeps the WARP route working (started by start.sh when WARP_ENABLE=1).
+COPY scripts/warp-supervisor.sh /app/warp-supervisor.sh
 # One user per part. start.sh runs as root only to hand each part its own keys, then runs
 # every part as its own user with no capabilities, so none can read another's keys.
-RUN chmod +x /app/start.sh \
+RUN chmod +x /app/start.sh /app/warp-supervisor.sh \
  && for u in gateway witness keeper mm swarm; do useradd --create-home --shell /usr/sbin/nologin "$u"; done
 ENV PREDICANT_BIND=0.0.0.0:8080 PREDICANT_WEB_DIR=/app/web
 EXPOSE 8080

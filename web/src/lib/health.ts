@@ -629,6 +629,7 @@ export const PROCESS_NAMES: Record<string, string> = {
   "market-maker": "Market maker",
   witness: "Witness",
   swarm: "Agent swarm",
+  warp: "WARP route",
 };
 
 export const processName = (name: string): string => PROCESS_NAMES[name] ?? name.charAt(0).toUpperCase() + name.slice(1).replace(/[-_]/g, " ");

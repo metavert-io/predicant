@@ -10,8 +10,8 @@ what went wrong. Things worth a record also go, one JSON line each, into
 The gateway passes `ops` through unchanged as `processes[].ops` in `GET /v1/health/detail`.
 This page is the contract for the Health page.
 
-Process names: `keeper`, `market-maker`, `witness`, `swarm` (and `gateway`, which writes
-its own report).
+Process names: `keeper`, `market-maker`, `witness`, `swarm`, `warp` (and `gateway`, which
+writes its own report).
 
 ## Rules for everything below
 
@@ -220,3 +220,39 @@ market, data)` in Rust, `event(kind, level, msg, market, data)` in the swarm's h
 | `source_disagreement` | warn | witness | keys of this process read one page both ways (see `disagreements`) |
 | `check_failed` | error | witness | the check engine failed on a page |
 | `treasury_low` | warn | swarm | agent setup is waiting for SOL; `data`: `treasury`, `waiting` |
+| `warp_up` | info | warp | the WARP route passes traffic again (or for the first time); `msg` names the endpoint |
+| `warp_down` | warn | warp | the WARP route stopped passing traffic |
+| `warp_endpoint` | warn | warp | nothing passed through one endpoint for `WARP_FAIL_SECS`; trying the next |
+| `warp_register` | warn | warp | every endpoint failed: registering a new WARP device |
+| `warp_register_failed` | error | warp | registering a WARP device failed (Cloudflare's error line, keys masked) |
+
+## The WARP route: `warp`
+
+With `WARP_ENABLE=1` the witnesses and the gateway's context fetcher reach sites that refuse
+the server's address (ESPN) through a Cloudflare WARP tunnel: wireproxy, a SOCKS5 proxy on
+127.0.0.1:40000, run by `scripts/warp-supervisor.sh` as the witness user. The supervisor
+writes `warp.json` like the other reports (no RPC calls; `last_ok_ts` is the last check that
+passed) and logs every change as `warp: ...` lines under the `wireproxy` process
+(`/v1/ops/logs?process=wireproxy`).
+
+Every `WARP_CHECK_SECS` (60; `WARP_TRY_SECS`, 15, while failing) it opens a TCP connection
+through the proxy to `WARP_PROBE_TARGET` (1.1.1.1:443): the proxy answers only once the
+connection went through the tunnel. When nothing has passed for `WARP_FAIL_SECS` (180) it
+starts wireproxy with the next of `WARP_ENDPOINTS` (the profile's own, then 162.159.192.1:2408,
+162.159.193.1:2408, ports 500, 4500 and 1701, then IPv6). When all have failed it registers a
+new device, waiting `WARP_BACKOFF` seconds first (0, 300, 600, then 1800 each time; a working
+tunnel resets it) and keeping the current one running meanwhile in case it recovers.
+
+`ops`:
+
+```json
+{"state": "healthy", "endpoint": "162.159.192.1:500", "since_ts": 1796518000,
+ "last_handshake_ts": 1796571000, "endpoints_tried": 0, "endpoints": 7, "registrations": 1,
+ "next_registration_ts": null, "socks": "127.0.0.1:40000"}
+```
+
+`state` is `starting`, `healthy`, `failing` (trying endpoints), `waiting` (every endpoint
+failed; a new device is registered at `next_registration_ts`) or `unregistered` (no device
+yet). `since_ts` is when the tunnel last stopped working. `/v1/health/detail` raises
+`warp_down` (area `witnesses`): a warning after 5 minutes without traffic or when the report
+goes stale, critical after 30 minutes.
