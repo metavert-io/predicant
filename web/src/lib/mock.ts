@@ -201,6 +201,8 @@ export class MockSource implements DataSource {
       trades: opts.points * 3,
       collateral_mint: MOCK_USDC,
       collateral_decimals: 6,
+      // Predicant's devnet test dollar has no freeze authority.
+      collateral_freezable: false,
       yes_mint: key(`yes-${name}`),
       no_mint: key(`no-${name}`),
       vault_balance: o.subsidy + history.reduce((a, h) => a + h.volume, 0) / 2,

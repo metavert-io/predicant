@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import type { MarketView, SourceView, WitnessView } from "./types";
 import vectors from "./warning-vectors.json";
-import { endpointHost, listedByDefault, marketWarnings, worst } from "./warnings";
+import { endpointHost, FREEZABLE_TEXT, listedByDefault, marketWarnings, mintFreezeAuthority, worst } from "./warnings";
 
 describe("market warnings match the Rust SDK", () => {
   for (const v of vectors.vectors) {
@@ -81,6 +81,28 @@ describe("market warnings match the Rust SDK", () => {
       severity: "caution",
       text: "It is settled in a token this app doesn't know as a dollar stablecoin, so payouts can gain or lose value on their own.",
     });
+  });
+
+  it("collateral with a freeze authority is noted only when the mint was read and has one (warnings.rs collateral_with_a_freeze_authority_is_noted)", () => {
+    const base = vectors.vectors.find((v) => v.name === "plain price market")!.market as unknown as MarketView;
+    const find = (m: MarketView) => marketWarnings(m).find((w) => w.code === "collateral_freezable");
+    expect(find({ ...base, collateral_freezable: true })).toEqual({ code: "collateral_freezable", severity: "info", text: FREEZABLE_TEXT });
+    expect(find({ ...base, collateral_freezable: false })).toBeUndefined();
+    expect(find({ ...base, collateral_freezable: null })).toBeUndefined();
+    const { collateral_freezable: _, ...older } = base;
+    expect(find(older as MarketView)).toBeUndefined();
+  });
+
+  it("reads a mint's freeze authority from its COption tag", () => {
+    const mint = new Uint8Array(82);
+    expect(mintFreezeAuthority(mint)).toBe(false);
+    mint[46] = 1;
+    expect(mintFreezeAuthority(mint)).toBe(true);
+    const t22 = new Uint8Array(170);
+    t22.set(mint);
+    expect(mintFreezeAuthority(t22)).toBe(true);
+    expect(mintFreezeAuthority(mint.subarray(0, 81))).toBeNull();
+    expect(mintFreezeAuthority(null)).toBeNull();
   });
 
   it("applies the listing policy", () => {

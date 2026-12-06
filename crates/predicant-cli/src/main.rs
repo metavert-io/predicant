@@ -1394,8 +1394,16 @@ async fn main() -> Result<()> {
             let any_web = rows.iter().any(|(_, m)| matches!(m.rule, Rule::WebProof { .. }));
             let records = if any_web { Some(client::witnesses(&c.rpc).await?) } else { None };
             let price = if any_web { client::sol_price(&c.rpc).await } else { None };
-            let ctx = warnings::Context { witnesses: records.as_deref(), vault_balance: None, sol_price: price };
-            let ws: Vec<Vec<warnings::Warning>> = rows.iter().map(|(_, m)| warnings::market_warnings(m, &ctx)).collect();
+            let mints: Vec<Pubkey> = rows.iter().map(|(_, m)| m.collateral_mint).collect();
+            let freeze = client::mint_freeze_authorities(&c.rpc, &mints).await;
+            let ctx = warnings::Context { witnesses: records.as_deref(), vault_balance: None, sol_price: price, collateral_freeze_authority: None };
+            let ws: Vec<Vec<warnings::Warning>> = rows
+                .iter()
+                .map(|(_, m)| {
+                    let ctx = warnings::Context { collateral_freeze_authority: freeze.get(&m.collateral_mint).copied(), ..ctx };
+                    warnings::market_warnings(m, &ctx)
+                })
+                .collect();
             c.out(
                 || {
                     if rows.is_empty() {
@@ -2275,7 +2283,11 @@ async fn create_market(c: &Ctx, kind: CreateKind, p: CreateParams) -> Result<Cre
         let price = if web { client::sol_price(&c.rpc).await } else { None };
         let mut subject = warnings::Subject::of_new(kp.pubkey(), &spec.rule, &params, decimals).with_collateral(collateral);
         subject.subsidy = predicant_sdk::lmsr::opening(params.b, params.initial_price_bps).2;
-        warnings::warnings(&subject, &warnings::Context { witnesses: records.as_deref(), vault_balance: None, sol_price: price })
+        let freeze = client::mint_freeze_authorities(&c.rpc, &[collateral]).await.get(&collateral).copied();
+        warnings::warnings(
+            &subject,
+            &warnings::Context { witnesses: records.as_deref(), vault_balance: None, sol_price: price, collateral_freeze_authority: freeze },
+        )
     };
     if !c.json && !ws.is_empty() {
         eprintln!("Warnings for this market ({}):\n{}\nSee docs/MARKET-POLICY.md for what the reference app does with them.", warning_counts(&ws), warning_lines(&ws));

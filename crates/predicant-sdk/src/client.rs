@@ -550,14 +550,34 @@ pub async fn sol_price(rpc: &Rpc) -> Option<f64> {
     Some(r.price as f64 * 10f64.powi(r.expo))
 }
 
+/// Whether each of `mints` has a freeze authority (`warnings::mint_freeze_authority`);
+/// mints that can't be read are left out.
+pub async fn mint_freeze_authorities(rpc: &Rpc, mints: &[Pubkey]) -> std::collections::HashMap<Pubkey, bool> {
+    let mut want: Vec<Pubkey> = mints.to_vec();
+    want.sort();
+    want.dedup();
+    let mut out = std::collections::HashMap::new();
+    for chunk in want.chunks(100) {
+        let Ok(got) = rpc.multiple_accounts(chunk).await else { continue };
+        for (k, a) in chunk.iter().zip(got) {
+            if let Some(f) = a.and_then(|a| crate::warnings::mint_freeze_authority(&a.data)) {
+                out.insert(*k, f);
+            }
+        }
+    }
+    out
+}
+
 /// Everything `warnings::market_warnings` can use, read from RPC: the vault
-/// balance, and for web markets the witness registry and the SOL price.
+/// balance, the collateral's freeze authority, and for web markets the
+/// witness registry and the SOL price.
 pub async fn market_warnings(rpc: &Rpc, key: &Pubkey, m: &Market) -> Result<Vec<crate::warnings::Warning>, RpcError> {
     let vault = token_balance(rpc, &pda::vault(key)).await?;
     let web = matches!(m.rule, Rule::WebProof { .. });
     let records = if web { Some(witnesses(rpc).await?) } else { None };
     let price = if web { sol_price(rpc).await } else { None };
-    let ctx = crate::warnings::Context { witnesses: records.as_deref(), vault_balance: Some(vault), sol_price: price };
+    let freeze = mint_freeze_authorities(rpc, &[m.collateral_mint]).await.get(&m.collateral_mint).copied();
+    let ctx = crate::warnings::Context { witnesses: records.as_deref(), vault_balance: Some(vault), sol_price: price, collateral_freeze_authority: freeze };
     Ok(crate::warnings::market_warnings(m, &ctx))
 }
 

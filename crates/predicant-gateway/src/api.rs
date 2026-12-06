@@ -983,6 +983,7 @@ pub async fn build_create(st: &Shared, b: CreateBody) -> R {
             witnesses: c.registry_loaded.then_some(c.witnesses.as_slice()),
             vault_balance: None,
             sol_price: c.sol_price,
+            collateral_freeze_authority: predicant_sdk::warnings::mint_freeze_authority(&cmint.data),
         };
         predicant_sdk::warnings::warnings_json(&predicant_sdk::warnings::warnings(&subject, &ctx))
     };

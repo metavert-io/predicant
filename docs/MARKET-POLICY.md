@@ -52,6 +52,7 @@ Each warning has a stable code, a level and a sentence in plain words. The level
 | `price_single_moment` | info | Every price market: one reading at one moment. Heavy trading in the underlying asset around close can move it. |
 | `high_fee` | info | A trading fee rate of 5% (500 bps) or more. |
 | `collateral_not_stablecoin` | caution | Collateral that isn't a dollar stablecoin this app knows (USDC, USDT, Circle's devnet USDC, Predicant's devnet test dollar, pUSDC): payouts can gain or lose value on their own. |
+| `collateral_freezable` | info | The collateral's mint has a freeze authority: its issuer could freeze the market's accounts, and payouts would stop until it unfroze them. Normal for real USDC and USDT. Skipped when the mint wasn't read. (The program accepts only classic SPL Token collateral, so Token-2022 extensions such as permanent delegates or transfer fees can't apply.) |
 | `thin_liquidity` | info | Liquidity (LMSR b) under 10 units of collateral: small orders move the price a lot. |
 
 ## What the app lists
