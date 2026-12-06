@@ -68,6 +68,9 @@ test("sell the YES shares", async ({ page, wallet, watch }) => {
   expect(wallet.requests.length).toBeGreaterThan(before);
   // The shares leave with the order; the money arrives when the batch clears.
   await expectFilled(page);
-  await expect(position.or(page.getByText("No shares yet")).first()).not.toContainText(/\d[\d.,]*\s*YES/, { timeout: 60_000 });
+  // With nothing held and nothing on its way the page drops the position card altogether.
+  await expect
+    .poll(async () => (await position.count()) === 0 || !/\d[\d.,]*\s*YES/.test(await position.innerText()), { timeout: 60_000 })
+    .toBe(true);
   await expectClean(page, watch);
 });
