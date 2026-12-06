@@ -5,10 +5,10 @@
  */
 import { config } from "./config";
 import { feedById } from "./constants";
-import { fmtScaled, shortAddr } from "./format";
+import { fmtScaled, fmtWhen, shortAddr, type WhenOptions } from "./format";
 import type { CmpName, MarketLabels, MarketView, RuleKind, RuleView, SourceView, StakeCapView, WebRuleView } from "./types";
 import { STAKE_CAP_MULTIPLE } from "./constants";
-import { bpsPercent, durationWords, INVALID_GRACE_SECS, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceTestSymbol, priceTestWords, PRICE_SPACING_SECS, pythRule, testOf } from "./price";
+import { bpsPercent, durationWords, INVALID_GRACE_SECS, LEVEL_ROUNDING, type Rounding, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, moveLevel, movePercent, priceForPeople, priceTestSymbol, priceTestWords, PRICE_SPACING_SECS, pythRule, testOf } from "./price";
 import { CMP_SYMBOL, CMP_WORDS, checkShort, fmtTimeUtc, hostOf, invalidPayout, recognize, ruleSources, sourcesNeeded, webRuleSymbolic, webRuleText, webTitle } from "./webproof";
 
 export { CMP_SYMBOL, CMP_WORDS, fmtTimeUtc };
@@ -17,13 +17,6 @@ const CMP_HOLD: Record<CmpName, string> = { gte: "at least", gt: "more than", lt
 /** The web-proof fields of a rule view (the caller has checked rule_kind). */
 export function webRule(rule: RuleView): WebRuleView {
   return rule as unknown as WebRuleView;
-}
-
-function shortWhen(ts: number): string {
-  const d = new Date(ts * 1000);
-  const day = d.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
-  const time = d.toLocaleTimeString("en-GB", { timeZone: "UTC", hour: "2-digit", minute: "2-digit" });
-  return `${day}, ${time} UTC`;
 }
 
 export function feedName(rule: RuleView): string {
@@ -58,6 +51,18 @@ export function title(kind: RuleKind, rule: RuleView, closeTs: number): string {
     case "question":
       return String(rule.text ?? "");
   }
+}
+
+/**
+ * render::market_title: `title`, except that a price market moving from its opening
+ * price names the level once trading has opened ("BTC/USD ≤ 57597.98 (open − 3.00%) at …").
+ */
+export function marketTitle(kind: RuleKind, rule: RuleView, closeTs: number, open: Partial<Pick<MarketView, "open_price" | "open_publish_time">> = {}): string {
+  const t = kind === "pyth_price" ? testOf(rule) : null;
+  const price = openPriceOf(open);
+  if (t?.type !== "move" || price === null) return title(kind, rule, closeTs);
+  const sym = priceTestSymbol(t, expoOf(rule)).replace(/^[≥≤] /, "");
+  return `${feedName(rule)} ${t.bps > 0 ? "≥" : "≤"} ${moveLevel(price, expoOf(rule), t.bps)} (${sym}) at ${fmtTimeUtc(closeTs)}`;
 }
 
 /** The full rule in words (same text as render::rule_text). */
@@ -137,31 +142,62 @@ export function ruleSymbolic(kind: RuleKind, rule: RuleView, closeTs: number, cr
 }
 
 /**
- * The market as a plain question, for headings: "Will SOL/USD be at or above $80.00 on 5 Dec 2026, 21:00 UTC?".
- * A template market with the gateway's `labels` is named by teams or station
- * ("Will the Boston Celtics beat the New York Knicks (Dec 7)?"); without them (no gateway) by its ids.
+ * A price market's opening price in the feed's units, once it is recorded
+ * (open_publish_time set), else null.
  */
-export function headline(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts"> & { labels?: MarketLabels | null }): string {
+export function openPriceOf(m: Partial<Pick<MarketView, "open_price" | "open_publish_time">>): bigint | null {
+  if (!m.open_publish_time || m.open_publish_time <= 0 || !m.open_price || !/^\d+$/.test(m.open_price)) return null;
+  const p = BigInt(m.open_price);
+  return p > 0n ? p : null;
+}
+
+const LEVEL_PHRASE: Record<CmpName, (x: string) => string> = {
+  gte: (x) => `${x} or higher`,
+  gt: (x) => `above ${x}`,
+  lte: (x) => `${x} or lower`,
+  lt: (x) => `below ${x}`,
+  eq: (x) => `exactly ${x}`,
+  ne: (x) => `anything but ${x}`,
+};
+
+/**
+ * The market as a plain question, for headings: "Will SOL/USD be $80 or higher at 21:00 UTC, Sat 5 Dec?".
+ * A price market that moves from its opening price reads as the dollar level once
+ * trading has opened ("Will BTC/USD be $57,597.98 or lower at …?"), rounded the safe
+ * way (price.ts moveLevel). A template market with the gateway's `labels` is named
+ * by teams or station ("Will the Boston Celtics beat the New York Knicks (Dec 7)?");
+ * without them (no gateway) by its ids. Times go through fmtWhen.
+ */
+export function headline(
+  m: Pick<MarketView, "rule_kind" | "rule" | "close_ts"> & Partial<Pick<MarketView, "open_price" | "open_publish_time">> & { labels?: MarketLabels | null },
+  o: WhenOptions = {},
+): string {
   const r = m.rule;
   const cmp = (r.cmp ?? "gte") as CmpName;
-  const when = shortWhen(m.close_ts);
+  const when = fmtWhen(m.close_ts, o);
   switch (m.rule_kind) {
     case "pyth_price": {
       const name = feedName(r);
-      const usd = name.endsWith("/USD") ? "$" : "";
+      const quote = name.endsWith("/USD") ? "USD" : null;
       const t = testOf(r);
       const e = expoOf(r);
-      if (t.type === "level") return `Will ${name} be ${CMP_WORDS[t.cmp]} ${usd}${fmtScaled(BigInt(t.level), e)} on ${when}?`;
-      if (t.type === "move") return `Will ${name} be at least ${bpsPercent(t.bps)}% ${t.bps > 0 ? "above" : "below"} its opening price on ${when}?`;
-      return `Will ${name} be at least ${usd}${fmtScaled(BigInt(t.low), e)} and below ${usd}${fmtScaled(BigInt(t.high), e)} on ${when}?`;
+      const price = (units: string | number, round: Rounding | null) => priceForPeople(fmtScaled(BigInt(units), e), quote, round);
+      if (t.type === "level") return `Will ${name} be ${LEVEL_PHRASE[t.cmp](price(t.level, LEVEL_ROUNDING[t.cmp]))} at ${when}?`;
+      if (t.type === "move") {
+        const open = openPriceOf(m);
+        if (open === null) return `Will ${name} be at least ${movePercent(t.bps)}% ${t.bps > 0 ? "above" : "below"} its price when trading opens, at ${when}?`;
+        const level = priceForPeople(moveLevel(open, e, t.bps), quote, null);
+        return `Will ${name} be ${t.bps > 0 ? `${level} or higher` : `${level} or lower`} at ${when}?`;
+      }
+      return `Will ${name} be at least ${price(t.low, "up")} and below ${price(t.high, "up")} at ${when}?`;
     }
     case "token_balance": {
       const who = `token account ${shortAddr(String(r.account))}`;
-      return `Will ${who} hold ${CMP_HOLD[cmp]} ${tokenAmount(r, Number(r.threshold))} on ${when}?`;
+      return `Will ${who} hold ${CMP_HOLD[cmp]} ${tokenAmount(r, Number(r.threshold))} at ${when}?`;
     }
     case "token_supply": {
       const who = `token ${shortAddr(String(r.mint))}`;
-      return `Will the supply of ${who} be ${CMP_HOLD[cmp]} ${tokenAmount(r, Number(r.threshold))} on ${when}?`;
+      return `Will the supply of ${who} be ${CMP_HOLD[cmp]} ${tokenAmount(r, Number(r.threshold))} at ${when}?`;
     }
     case "web_proof": {
       // The headline names the first listed source; the market page lists every one.

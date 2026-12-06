@@ -45,6 +45,29 @@ export function utcDate(ts: number): string {
   }) + " UTC";
 }
 
+export interface WhenOptions {
+  /** IANA time zone. Default: UTC. */
+  timeZone?: string;
+  /** Unix seconds, for leaving out this year. Default: now. */
+  now?: number;
+}
+
+/**
+ * A market's moment with its zone written: "21:00 UTC, Sun 6 Dec" (the year too
+ * when it isn't this year's: "21:00 UTC, Wed 6 Jan 2027"). Market questions and the
+ * lines under them all take their times from here, so a site-wide time zone only
+ * has to change the default.
+ */
+export function fmtWhen(ts: number, o: WhenOptions = {}): string {
+  const timeZone = o.timeZone ?? "UTC";
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" });
+  const part = (parts: Intl.DateTimeFormatPart[], t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? "";
+  const p = fmt.formatToParts(new Date(ts * 1000));
+  const year = part(p, "year");
+  const nowYear = part(fmt.formatToParts(new Date((o.now ?? Date.now() / 1000) * 1000)), "year");
+  return `${part(p, "hour")}:${part(p, "minute")} ${part(p, "timeZoneName")}, ${part(p, "weekday")} ${part(p, "day")} ${part(p, "month")}${year !== nowYear ? ` ${year}` : ""}`;
+}
+
 export function localDate(ts: number): string {
   return new Date(ts * 1000).toLocaleString(undefined, {
     weekday: "short",

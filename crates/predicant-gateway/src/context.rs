@@ -1021,6 +1021,25 @@ mod tests {
     }
 
     #[test]
+    fn move_market_titles_name_the_level_once_trading_opens() {
+        // Devnet's GG12fDDhrNgFjXNUscgR276WjPSue1hYciDsmoedCogj: BTC/USD at least 3% down from its opening price.
+        let btc = feeds::by_symbol("BTC/USD").unwrap();
+        let mut m = blank_market();
+        m.rule = Rule::PythPrice { feed_id: btc.id(), expo: -8, mint: btc.mint(), test: PriceTest::Move { bps: -300 }, max_conf_bps: 100, max_delay_secs: 120, witnesses: vec![], threshold: 3 };
+        m.close_ts = 1_796_590_800;
+        assert_eq!(render::market_title_with(&m, None), "BTC/USD ≤ open − 3.00% at 2026-12-06 21:00:00 UTC");
+        m.open_price = 5_937_936_538_639;
+        m.open_publish_time = 1_796_224_123;
+        assert_eq!(render::market_title_with(&m, None), "BTC/USD ≤ 57597.98 (open − 3.00%) at 2026-12-06 21:00:00 UTC");
+        assert_eq!(build(&m, &Facts::default())["open_price"], "59379.36538639");
+        // 78KmYsnnMNy6TNERoWpBNa1JBtr7h2Q4W6dKwvBqsoKa: at least 2% up, rounded up.
+        m.rule = Rule::PythPrice { feed_id: btc.id(), expo: -8, mint: btc.mint(), test: PriceTest::Move { bps: 200 }, max_conf_bps: 100, max_delay_secs: 120, witnesses: vec![], threshold: 3 };
+        m.open_price = 5_861_990_259_999;
+        m.close_ts = 1_796_562_000;
+        assert_eq!(render::market_title_with(&m, None), "BTC/USD ≥ 59792.31 (open + 2.00%) at 2026-12-06 13:00:00 UTC");
+    }
+
+    #[test]
     fn other_web_markets_say_only_where_they_read() {
         let src = SourceSpec {
             url: "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?filter=record_date:eq:2026-12-01".into(),

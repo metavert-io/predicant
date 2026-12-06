@@ -102,7 +102,16 @@ fn price_vectors(mint: &Pubkey) -> Value {
     .iter()
     .map(|(t, e)| json!({"text": t, "expo": e, "value": p::decimal_in_expo(t, *e).map(|v| v.to_string())}))
     .collect();
+    // render::move_level: a move market's level once trading has opened, rounded the safe way.
+    let move_levels: Vec<Value> = [
+        (5_937_936_538_639i64, -8, -300), (5_861_990_259_999, -8, 200), (7_239_434_039, -8, 500), (7_047_281_457, -8, 200), (10_000_000_000, -8, 500),
+        (10_000_000_000, -8, -500), (12_345_678, -8, 100), (12_345, -8, -100), (3, -8, 100), (12_345_678, -8, -9_999), (14_637, -2, 1), (14_637, -2, -1), (7, 0, 100_000), (99_999_999, -8, 1),
+    ]
+    .iter()
+    .map(|(open, expo, bps)| json!({"open": open.to_string(), "expo": expo, "bps": bps, "level": predicant_sdk::render::move_level(*open, *expo, *bps)}))
+    .collect();
     json!({
+        "move_levels": move_levels,
         "mint": mint.to_string(),
         "price_sources": p::PRICE_SOURCES,
         "sources": (0..p::PRICE_SOURCES).map(|i| json!({

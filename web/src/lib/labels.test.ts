@@ -54,12 +54,13 @@ describe("headline with the gateway's labels", () => {
 
   it("names a weather station and gives the threshold in both units", () => {
     const knyc = noaaTemplate({ station: "KNYC", cmp: "gte", celsius: "30" });
-    expect(headline(webMarket(knyc, { station_name: "New York City, Central Park" }))).toBe(
-      "Will New York City, Central Park (KNYC) report 30 °C (86 °F) or more before 6 Dec 2026, 05:00 UTC?",
+    const o = { now: CLOSE };
+    expect(headline(webMarket(knyc, { station_name: "New York City, Central Park" }), o)).toBe(
+      "Will New York City, Central Park (KNYC) report 30 °C (86 °F) or more before 05:00 UTC, Sun 6 Dec?",
     );
-    expect(headline(webMarket(knyc))).toBe("Will weather station KNYC report a temperature at or above 30.0 °C before 6 Dec 2026, 05:00 UTC?");
+    expect(headline(webMarket(knyc), o)).toBe("Will weather station KNYC report a temperature at or above 30.0 °C before 05:00 UTC, Sun 6 Dec?");
     // Team labels on a weather market change nothing.
-    expect(headline(webMarket(knyc, teams("A", "B")))).toBe("Will weather station KNYC report a temperature at or above 30.0 °C before 6 Dec 2026, 05:00 UTC?");
+    expect(headline(webMarket(knyc, teams("A", "B")), o)).toBe("Will weather station KNYC report a temperature at or above 30.0 °C before 05:00 UTC, Sun 6 Dec?");
   });
 
   it("leaves the Treasury template and the rule-only title alone", () => {

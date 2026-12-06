@@ -93,6 +93,50 @@ pub fn price_test_symbol(test: &crate::PriceTest, expo: i32) -> String {
     }
 }
 
+/// How many decimals a price shows: cents from 1 up; below 1, four significant
+/// digits. Never more than `max` (the feed's own precision, where every price is
+/// exact). `v` is the price in units of 10^-scale. Same as the web app's
+/// price.ts displayDecimals.
+pub fn display_decimals(v: i128, scale: u32, max: u32) -> u32 {
+    let a = v.unsigned_abs();
+    let one = 10u128.pow(scale);
+    let mut d = 2;
+    if a > 0 && a < one {
+        let mut zeros = 0;
+        let mut x = a * 10;
+        while x < one {
+            x *= 10;
+            zeros += 1;
+        }
+        d = (zeros + 4).max(2);
+    }
+    d.min(max)
+}
+
+/// The closing price a move market compares with, as the program does (YES iff
+/// price·10⁴ ≥ open·(10⁴ + bps) for a rise, ≤ for a fall; state.rs
+/// PriceTest::Move), shown to cents (four significant digits below 1) and
+/// rounded the safe way: up for a rise ("or higher"), down for a fall ("or
+/// lower"), so any price at the precision shown is on the side the figure says.
+/// `open` is in the feed's units (10^expo): (5937936538639, -8, -300) →
+/// "57597.98". The web app's price.ts moveLevel is the same.
+pub fn move_level(open: i64, expo: i32, bps: i32) -> String {
+    let v = open as i128 * (10_000 + bps as i128);
+    let feed = (-expo).clamp(0, 30) as u32;
+    let scale = feed + 4;
+    let d = display_decimals(v, scale, feed);
+    let div = 10i128.pow(scale - d);
+    let (q, r) = (v.div_euclid(div), v.rem_euclid(div));
+    let units = if bps > 0 && r != 0 { q + 1 } else { q };
+    let sign = if units < 0 { "-" } else { "" };
+    let a = units.unsigned_abs();
+    if d == 0 {
+        return format!("{sign}{a}");
+    }
+    let base = 10u128.pow(d);
+    format!("{sign}{}.{:0width$}", a / base, a % base, width = d as usize)
+}
+
 /// One-line title, e.g. "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC".
 pub fn title(rule: &Rule, close_ts: i64, collateral_decimals: u8) -> String {
     title_with(rule, close_ts, collateral_decimals, None)
@@ -627,11 +671,25 @@ pub fn invalid_text(m: &Market) -> String {
 }
 
 pub fn market_title(m: &Market) -> String {
-    title(&m.rule, m.close_ts, m.collateral_decimals)
+    market_title_with(m, None)
 }
 
-/// `market_title` with display names for a template market (see `Labels`).
+/// `market_title` with display names for a template market (see `Labels`). A
+/// price market that moves from its opening price also names the level once
+/// trading has opened: "BTC/USD ≤ 57597.98 (open − 3.00%) at 2026-12-06 21:00:00 UTC".
 pub fn market_title_with(m: &Market, labels: Option<&Labels>) -> String {
+    if let Rule::PythPrice { feed_id, test: crate::PriceTest::Move { bps }, expo, .. } = &m.rule {
+        if m.open_publish_time > 0 && m.open_price > 0 {
+            return format!(
+                "{} {} {} ({}) at {}",
+                feed_name(feed_id),
+                if *bps > 0 { "≥" } else { "≤" },
+                move_level(m.open_price, *expo, *bps),
+                price_test_symbol(&crate::PriceTest::Move { bps: *bps }, *expo).trim_start_matches(['≥', '≤', ' ']),
+                fmt_time(m.close_ts)
+            );
+        }
+    }
     title_with(&m.rule, m.close_ts, m.collateral_decimals, labels)
 }
 
@@ -782,6 +840,33 @@ mod tests {
         // Labels serialize without the fields they lack.
         assert_eq!(serde_json::to_value(&station).unwrap(), serde_json::json!({"station_name": "New York City, Central Park"}));
         assert!(Labels::default().is_empty() && !station.is_empty());
+    }
+
+    #[test]
+    fn move_levels_round_the_safe_way() {
+        // Devnet's BTC move markets (GG12fDDh…, 78KmYsnn…): open 59,379.36538639 and 58,619.90259999.
+        assert_eq!(move_level(5_937_936_538_639, -8, -300), "57597.98"); // 57,597.98442…: down for "or lower"
+        assert_eq!(move_level(5_861_990_259_999, -8, 200), "59792.31"); // 59,792.30065…: up for "or higher"
+        // Exactly on a cent: no rounding either way.
+        assert_eq!(move_level(10_000_000_000, -8, 500), "105.00");
+        assert_eq!(move_level(10_000_000_000, -8, -500), "95.00");
+        // Below $1: four significant digits, never more than the feed keeps.
+        assert_eq!(move_level(12_345_678, -8, 100), "0.1247"); // 0.12469134…
+        assert_eq!(move_level(12_345, -8, -100), "0.0001222"); // 0.000122215…
+        assert_eq!(move_level(3, -8, 100), "0.00000004"); // 0.0000000303 → the feed's last digit, up
+        // The program's test agrees with the level at the precision shown.
+        for (open, bps) in [(5_937_936_538_639i64, -300i32), (5_861_990_259_999, 200), (7_239_434_039, 500), (7_047_281_457, 200), (12_345_678, -9_999)] {
+            let level = move_level(open, -8, bps);
+            let cents = |s: &str| -> i128 {
+                let (w, f) = s.split_once('.').unwrap();
+                format!("{w}{f:0<8}").parse().unwrap()
+            };
+            let at = cents(&level);
+            let yes = |price: i128| if bps > 0 { price * 10_000 >= open as i128 * (10_000 + bps as i128) } else { price * 10_000 <= open as i128 * (10_000 + bps as i128) };
+            let step = 10i128.pow(8 - level.split_once('.').unwrap().1.len() as u32);
+            assert!(yes(at), "{open} {bps} {level}");
+            assert!(!yes(if bps > 0 { at - step } else { at + step }), "{open} {bps} {level}");
+        }
     }
 
     #[test]

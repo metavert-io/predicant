@@ -30,7 +30,7 @@ import { CASH } from "../lib/cash";
 type CreateKind = Extract<RuleKind, "pyth_price" | "web_proof">;
 
 const KINDS: Array<[CreateKind, string, string, ReactNode]> = [
-  ["pyth_price", "Price", "SOL or BTC at a set time, from Pyth: above or below a price, a move from the opening price, or a range.", <ChartLineUp size={22} key="p" />],
+  ["pyth_price", "Price", "SOL or BTC at a set time, from Pyth: above or below a price, within a range, or a move from the price when trading opens.", <ChartLineUp size={22} key="p" />],
   ["web_proof", "Web proof", "A game result, a weather reading or a public figure, read from the web by registered witnesses.", <Globe size={22} key="g" />],
 ];
 
