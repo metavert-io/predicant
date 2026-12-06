@@ -31,7 +31,7 @@ fn tools() -> Value {
             "action": {"type": "string", "enum": ["buy", "sell"], "default": "buy"},
             "shares": {"type": "integer", "description": "Share units (6 decimals)"},
             "budget": {"type": "integer", "description": "Collateral units to spend in all (6 decimals), buys only; the market's placement fee (order_fee) comes out of it first"}}}},
-        {"name": "build_order", "description": "Unsigned transaction that places a buy or sell in the open batch. Sign it with the owner's key and send it to Solana. Every order also pays the market's non-refundable placement fee (order_fee) from the owner's collateral; a budget includes it.",
+        {"name": "build_order", "description": "Unsigned transaction that places a buy or sell in the open batch. Sign it with the owner's key and send it to Solana. Every order also pays the market's non-refundable placement fee (order_fee) from the owner's collateral; a budget includes it. A sell from an owner whose collateral is below order_fee is refused with the reason (claim test pUSDC from the faucet first).",
          "inputSchema": {"type": "object", "required": ["owner", "market", "side"], "properties": {
             "owner": {"type": "string"}, "market": {"type": "string"}, "side": {"type": "string", "enum": ["yes", "no"]},
             "action": {"type": "string", "enum": ["buy", "sell"], "default": "buy"},

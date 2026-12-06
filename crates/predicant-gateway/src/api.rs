@@ -1072,6 +1072,12 @@ pub async fn build_order(st: &Shared, b: OrderBody) -> R {
     let limit = b.limit.unwrap_or(q.suggested_limit);
     let batch_id = client::batch_for_new_order(&m, slot);
     let k = MarketKeys::from_market(mk, &m);
+    // A sell pays the placement fee from the collateral account too: a wallet without
+    // that much gets a clear refusal now, not a transaction the token program turns down.
+    if sell && m.order_fee > 0 {
+        let faucet = st.faucet.is_some() && st.cfg.collateral_mint == Some(k.collateral_mint);
+        sell_fee_check(st, &owner, &k.collateral_ata(&owner), m.order_fee, faucet).await?;
+    }
     let mut ixs = vec![];
     // Buys pay from the collateral account; sells do too when there is a placement fee.
     if !sell || m.order_fee > 0 {
@@ -1101,6 +1107,32 @@ pub async fn build_order(st: &Shared, b: OrderBody) -> R {
         ix::ORDER_COMPUTE_UNITS,
     )
     .await
+}
+
+/// Refuse a sell whose owner can't pay the placement fee. Reads the collateral account
+/// through the wallet cache, and refuses only after a fresh read (a cached one can be a
+/// few minutes old); when the balance can't be read, the transaction is built as before.
+async fn sell_fee_check(st: &Shared, owner: &Pubkey, ata: &Pubkey, fee: u64, faucet: bool) -> Result<(), ApiError> {
+    let read = || async { st.wallet_cache.accounts(&st.rpc, owner, &[*ata]).await.ok().map(|a| token_amount(a[0].as_ref())) };
+    match read().await {
+        Some(held) if held < fee => {}
+        _ => return Ok(()),
+    }
+    st.wallet_cache.touch(owner);
+    match read().await {
+        Some(held) => sell_fee_refusal(fee, held, faucet).map_or(Ok(()), |why| Err(bad(why))),
+        None => Ok(()),
+    }
+}
+
+/// The refusal's words when `held` (the owner's collateral, base units) is below `fee`.
+fn sell_fee_refusal(fee: u64, held: u64, faucet: bool) -> Option<String> {
+    (held < fee).then(|| {
+        format!(
+            "a sell pays the market's placement fee of {fee} collateral units from the owner's collateral account, which holds {held}: add collateral first{}",
+            if faucet { " (on devnet, POST /v1/faucet sends test pUSDC)" } else { "" }
+        )
+    })
 }
 
 pub async fn tx_order(State(st): State<Shared>, Body(b): Body<OrderBody>) -> R {
@@ -1641,6 +1673,39 @@ mod tests {
             cleared_by: Pubkey::default(), price_yes_e12: if status == 0 { 0 } else { 570_000_000_000 }, price_no_e12: 0,
             claimed: 0, orders, order_fees: 0, last_order_ts: 0,
         }
+    }
+
+    #[test]
+    fn a_sell_short_of_the_placement_fee_is_refused_in_words() {
+        assert_eq!(sell_fee_refusal(10_000, 10_000, true), None);
+        let why = sell_fee_refusal(10_000, 0, true).unwrap();
+        assert!(why.starts_with("a sell pays the market's placement fee of 10000 collateral units from the owner's collateral account, which holds 0"), "{why}");
+        assert!(why.contains("POST /v1/faucet"));
+        assert!(!sell_fee_refusal(10_000, 9_999, false).unwrap().contains("faucet"));
+    }
+
+    #[tokio::test]
+    async fn the_sell_fee_check_reads_the_collateral_account_and_never_blocks_on_a_failed_read() {
+        use base64::Engine;
+        let rpc = crate::test_support::MockRpc::start(&[]).await;
+        let st = faucet_state(&rpc, "devnet").await;
+        let (owner, ata) = (Pubkey::new_unique(), Pubkey::new_unique());
+        // No collateral account: refused, after a second (fresh) read.
+        let err = sell_fee_check(&st, &owner, &ata, 10_000, true).await.unwrap_err();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        assert!(err.1.contains("which holds 0"), "{}", err.1);
+        assert_eq!(rpc.count("getMultipleAccounts"), 2);
+        // Enough in it: built as usual.
+        let mut token = vec![0u8; 165];
+        token[64..72].copy_from_slice(&25_000u64.to_le_bytes());
+        let acct = json!({"lamports": 2_039_280, "owner": Pubkey::new_unique().to_string(), "data": [base64::engine::general_purpose::STANDARD.encode(&token), "base64"]});
+        rpc.set("getMultipleAccounts", json!({"context": {"slot": 1}, "value": [acct]}));
+        st.wallet_cache.touch(&owner);
+        assert!(sell_fee_check(&st, &owner, &ata, 10_000, true).await.is_ok());
+        // The RPC failing: not a reason to refuse.
+        rpc.set("getMultipleAccounts", json!({"__error": "down"}));
+        st.wallet_cache.touch(&owner);
+        assert!(sell_fee_check(&st, &owner, &ata, 10_000, true).await.is_ok());
     }
 
     #[test]

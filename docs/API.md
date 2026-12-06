@@ -433,7 +433,7 @@ same rules.
 | POST `/v1/tx/check-volume` | `{ submitter, market }` (an unopened price market; the creator signs) | `readings` (each witness's answer), `source` |
 | POST `/v1/tx/open-price` | `{ submitter, market, price_update? }` (the creator signs; default: the feed's sponsored Pyth account) | `readings, price_update, pyth_price, pyth_price_display, pyth_publish_time` |
 | POST `/v1/tx/open` | `{ submitter, market }` (the market's creator; any created market that isn't open). For a web market the transaction also passes Pyth's SOL/USD account and the listed witnesses, which the program uses to cap the market at 20× its cheapest quorum's stake (`stake_cap` in the market view); it fails if that price is more than 10 minutes old when it lands | `market` |
-| POST `/v1/tx/order` | `{ owner, market, side, action, shares? , budget?, limit?, slippage_bps? }`. Every order also pays the market's non-refundable `order_fee`; a `budget` includes it | `batch_id, quote, limit, order_fee, max_spend` |
+| POST `/v1/tx/order` | `{ owner, market, side, action, shares? , budget?, limit?, slippage_bps? }`. Every order also pays the market's non-refundable `order_fee`; a `budget` includes it. A sell whose owner's collateral account holds less than `order_fee` (or doesn't exist) is refused with 400 and says why | `batch_id, quote, limit, order_fee, max_spend` |
 | POST `/v1/tx/claim` | `{ payer, market, batch_id, index }` | |
 | POST `/v1/tx/sets` | `{ owner, market, amount, mint: bool }` | |
 | POST `/v1/tx/observe` | `{ observer, market, price_update? }` (Pyth markets: posts the update as every reading it can fill now, at close, +30 s and +60 s; 400 if it can fill none. Web-proof evidence is posted with the CLI or SDK) | |

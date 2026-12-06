@@ -10,6 +10,13 @@ import type { SendProgress, Signer } from "../lib/send";
 import { useActor } from "../lib/wallet";
 import { useDialog } from "./Dialog";
 
+export interface TxOpts {
+  /** Toast when it lands. */
+  success?: string;
+  /** A failure in the caller's own words (null: keep the message as it is). */
+  explain?: (message: string) => string | null;
+}
+
 /** Run an action: connect if needed, sign, send, and keep the measured progress. */
 export function useTx() {
   const { submit, sendBuilt } = useData();
@@ -19,7 +26,7 @@ export function useTx() {
   const [busy, setBusy] = useState(false);
 
   const go = useCallback(
-    async <R,>(send: (signer: Signer) => Promise<R>, opts: { success?: string }): Promise<R | null> => {
+    async <R,>(send: (signer: Signer) => Promise<R>, opts: TxOpts): Promise<R | null> => {
       if (!actor.signer || !actor.address) {
         actor.connect();
         return null;
@@ -31,7 +38,8 @@ export function useTx() {
         if (opts.success) toast({ title: opts.success, tone: "ok" });
         return r;
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
+        const raw = e instanceof Error ? e.message : String(e);
+        const msg = opts.explain?.(raw) ?? raw;
         toast({ title: "That did not go through", body: msg, tone: "error" });
         setProgress((p) => (p ? { ...p, phase: "error", error: msg } : null));
         return null;
@@ -43,11 +51,11 @@ export function useTx() {
   );
 
   /** A protocol action, built by the active source. */
-  const run = useCallback((action: Action, opts: { success?: string } = {}) => go((signer) => submit(action, signer, setProgress), opts), [go, submit]);
+  const run = useCallback((action: Action, opts: TxOpts = {}) => go((signer) => submit(action, signer, setProgress), opts), [go, submit]);
 
   /** Transactions built here (e.g. a plain SOL transfer), through the same signing path. */
   const send = useCallback(
-    (build: (chain: ChainSource) => Promise<Transaction[]>, opts: { success?: string } = {}) => go((signer) => sendBuilt(build, signer, setProgress), opts),
+    (build: (chain: ChainSource) => Promise<Transaction[]>, opts: TxOpts = {}) => go((signer) => sendBuilt(build, signer, setProgress), opts),
     [go, sendBuilt],
   );
 
