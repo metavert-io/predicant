@@ -66,7 +66,7 @@ Checked against public documentation and reporting as of December 2026.
 | [`programs/predicant`](programs/predicant) | The Anchor program: markets, LMSR, fair batches, settlement, the witness registry and web evidence. |
 | [`programs/predicant-badges`](programs/predicant-badges) | Badges: a separate program that mints non-transferable Token-2022 badges for things people did on Predicant, from Predicant's accounts or a gateway's signed voucher. The worked example in [Building on Predicant](docs/BUILDING-ON-PREDICANT.md). |
 | [`crates/predicant-sdk`](crates/predicant-sdk) | Rust SDK: addresses, instruction builders, decoding, quotes from the program's own clearing code, plain-language rules. Its tests run the compiled program in LiteSVM. |
-| [`crates/predicant-cli`](crates/predicant-cli) | The `predicant` CLI. Every action has a `--json` option. It also runs a keeper (clears batches, posts evidence, pays witnesses, settles) and a market-maker bot. |
+| [`crates/predicant-cli`](crates/predicant-cli) | The `predicant` CLI. Every action has a `--json` option. It also runs a keeper (clears batches, posts evidence, pays witnesses, settles), a market-maker bot and a price-market seeder. |
 | [`crates/predicant-witness`](crates/predicant-witness) | A witness service: fetches a public URL (https, public addresses only), applies the market's check and signs what it saw. Anyone can run one. |
 | [`crates/predicant-gateway`](crates/predicant-gateway) | An optional gateway: indexer, REST, WebSocket, unsigned transactions, an MCP server for AI agents and x402 paid data. |
 | [`web`](web) | React app. It reads through a gateway when one is up and directly from Solana when not. |
@@ -101,6 +101,7 @@ predicant create price --feed BTC/USD --move-up 5 --at +3d --liquidity 100 \
   --witness 0x… --witness 0x… --witness 0x… --witness 0x…   # volume check, opening price, open
 predicant buy <market> yes --budget 10
 predicant keeper              # clear batches, post readings, settle; earns fees
+predicant seed-prices --dry-run   # price markets near the live SOL and BTC prices that a pass would create
 predicant observe <market> --from-chain    # a reading the live Pyth account moved past, rebuilt from chain history
                                            # (--from-hermes takes it from Pyth's Hermes instead; needs PYTH_API_KEY)
 ```
@@ -184,7 +185,9 @@ markets, posting the three Pyth readings and settling, taking missed readings fr
 (local) Hermes when it was late, its SOL caps, and backing off witnesses that time out.
 With `PREDICANT_PYTH_PROGRAMS` naming a folder of Pyth's receiver and Wormhole programs
 dumped from devnet (see `load_pyth` there), the Hermes test posts through them end to end. The market-maker tests cover its creator list, its spend limit
-and its exposure cap. Run them with `anchor build && cargo test -p predicant-cli --test bots`.
+and its exposure cap. The seeder tests run `predicant seed-prices` against a local witness that signs
+the volume and price checks: it opens markets near the price through all four steps, skips what
+exists, stops at its daily limit and its SOL and collateral floors, and withdraws from a settled market. Run them with `anchor build && cargo test -p predicant-cli --test bots`.
 The Coverage workflow checks line coverage per Rust crate (`cargo llvm-cov`) and for
 `web/src` (vitest) against `coverage-floor.json`. `node scripts/coverage.mjs` fails if
 anything drops below its floor, and `--raise` moves the floors up as tests are added.

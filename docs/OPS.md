@@ -1,7 +1,7 @@
 # What the bots report: `ops` and events
 
-The long-running processes on the deployment (keeper, market maker, witness, swarm and
-gateway) each write a health report, `$PREDICANT_HEALTH_DIR/<name>.json`, every minute
+The long-running processes on the deployment (keeper, market maker, price-market seeder,
+witness, swarm and gateway) each write a health report, `$PREDICANT_HEALTH_DIR/<name>.json`, every minute
 (`crates/predicant-sdk/src/health.rs`; the swarm's is `web/tools/agent/swarm/health.ts`).
 Next to the RPC counts and last pass it carries an `ops` object: what the process did and
 what went wrong. Things worth a record also go, one JSON line each, into
@@ -10,7 +10,7 @@ what went wrong. Things worth a record also go, one JSON line each, into
 The gateway passes `ops` through unchanged as `processes[].ops` in `GET /v1/health/detail`.
 This page is the contract for the Health page.
 
-Process names: `keeper`, `market-maker`, `witness`, `swarm`, `warp` (and `gateway`, which
+Process names: `keeper`, `market-maker`, `seeder`, `witness`, `swarm`, `warp` (and `gateway`, which
 writes its own report).
 
 ## Rules for everything below
@@ -128,6 +128,27 @@ was passed over: `creator_not_listed`, `other_collateral`, `order_fee_too_high`,
 `price_uncertain` (the Pyth confidence band is too wide), `own_order_pending`, `no_edge`,
 `fees_eat_edge`, `exposure_cap`. No sections of its own.
 
+### seeder
+
+The price-market seeder (`predicant seed-prices --loop`, docs/ARCHITECTURE.md), one pass an
+hour. The gateway reports it stuck when no pass has finished in three hours and ten minutes.
+
+`hours` groups: `sent` and `failed` with `create_market` (the four steps of `create price`),
+`open_market` (finishing one of its markets a pass left unopened) and `withdraw` (from a settled
+market); `failed` also has `pass`. `skipped` with why a planned market wasn't made: `exists`
+(the same feed, comparison, level and close is on chain), `near_existing` (one within
+`--min-gap-pct` of the price), `lopsided` (the price is already past the level),
+`daily_limit`, `recent_pass` (markets made less than an hour ago, after a restart),
+`low_sol`, `low_collateral`, and `stale_price` (a feed's Pyth account more than 120 s old).
+
+Section:
+
+```json
+"seeder": {"last_pass_ts": 1765003000, "created_24h": 6, "max_per_day": 8, "limit": "daily_limit",
+           "sol": 1.41, "collateral": 99720.5,
+           "closes": {"daily": {"close_ts": 1765141200, "close": "2026-12-07 21:00:00 UTC"}, "weekly": {…}, "monthly": {…}}}
+```
+
 ### witness
 
 `hours` groups: `attested` by result (`holds`, `does_not_hold`, `malformed`,
@@ -196,11 +217,11 @@ market, data)` in Rust, `event(kind, level, msg, market, data)` in the swarm's h
 
 | kind | level | from | when |
 |---|---|---|---|
-| `send_failed` | warn | keeper, market maker, swarm | a send failed; `data`: `action`, `cause`, `streak` (swarm: `agent`) |
-| `stuck` | error | keeper, market maker | the same action on a market failed the same way three times in a row |
+| `send_failed` | warn | keeper, market maker, seeder, swarm | a send failed; `data`: `action`, `cause`, `streak` (swarm: `agent`) |
+| `stuck` | error | keeper, market maker, seeder | the same action on a market failed the same way three times in a row |
 | `agent_stuck` | error | swarm | an agent failed the same way three times in a row; `data`: `agent`, `cause`, `streak` |
 | `agent_recovered` | info | swarm | a stuck agent placed an order again |
-| `pass_failed` | warn, error from the third in a row | keeper, market maker | a whole pass failed (its first read, usually) |
+| `pass_failed` | warn, error from the third in a row | keeper, market maker, seeder | a whole pass failed (its first read, usually) |
 | `keeper_refused` | warn (sponsored market or over budget), else info | keeper | the keeper won't post a reading, settle or read an on-chain value; `data`: `action`, `reason` |
 | `over_budget` | warn | keeper | the SOL budget ran out in a pass |
 | `reading_posted` | info | keeper | a Pyth update was posted as a price market's reading |
@@ -219,6 +240,9 @@ market, data)` in Rust, `event(kind, level, msg, market, data)` in the swarm's h
 | `source_failed` | warn | witness | a source host started failing (the first error after a success); `data`: `host` |
 | `source_disagreement` | warn | witness | keys of this process read one page both ways (see `disagreements`) |
 | `check_failed` | error | witness | the check engine failed on a page |
+| `market_seeded` | info | seeder | it created a price market; `data`: `feed`, `side`, `level`, `close_ts`, `horizon`, `lamports` (SOL it cost) |
+| `seeder_paused` | warn | seeder | it stopped creating: the wallet is at its SOL floor or short of collateral; `data`: `reason` (`low_sol`, `low_collateral`), `lamports`, `collateral` |
+| `withdrawn` | info | seeder | it withdrew a settled market's leftover collateral; `data`: `amount` (base units) |
 | `treasury_low` | warn | swarm | agent setup is waiting for SOL; `data`: `treasury`, `waiting` |
 | `warp_up` | info | warp | the WARP route passes traffic again (or for the first time); `msg` names the endpoint |
 | `warp_down` | warn | warp | the WARP route stopped passing traffic |

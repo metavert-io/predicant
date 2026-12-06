@@ -1,7 +1,7 @@
 /**
- * Bots: whether each process is finishing its work, then what the keeper, market maker and
- * agent swarm did in the last day (docs/OPS.md): sends by action, refusals and skips by reason,
- * failures by cause, and anything stuck.
+ * Bots: whether each process is finishing its work, then what the keeper, market maker, agent
+ * swarm and (when it runs) the price-market seeder did in the last day (docs/OPS.md): sends by
+ * action, refusals and skips by reason, failures by cause, and anything stuck.
  */
 import type { ReactNode } from "react";
 import { Link } from "react-router";
@@ -208,6 +208,22 @@ function MarketMaker({ p, now }: { p: ProcessStatus; now: number }) {
   );
 }
 
+function Seeder({ p, now }: { p: ProcessStatus; now: number }) {
+  const skipped = sumGroup(p.ops, "skipped");
+  return (
+    <Panel id="h-seeder" title="Price-market seeder" note="Opens SOL and BTC price markets near the live price once an hour, within a daily limit, and withdraws from them once they settle.">
+      <div className="grid gap-6 [&>*]:min-w-0">
+        <Activity ops={p.ops} now={now} what="seeder" />
+        <div>
+          <h4 className="label mb-2">Markets left out, last 24 hours</h4>
+          <CountBars label="Why the seeder left planned markets out" rows={Object.entries(skipped).map(([k, v]) => [reasonName(k), v])} empty="It made every market it planned." />
+        </div>
+        <Failures ops={p.ops} now={now} />
+      </div>
+    </Panel>
+  );
+}
+
 function Swarm({ p, now }: { p: ProcessStatus; now: number }) {
   const agents = agentsOf(p.ops);
   const rescue = sumGroup(p.ops, "rescue");
@@ -280,6 +296,11 @@ export function BotsSection({ h }: { h: HealthDetail }) {
           </Panel>
         );
       })}
+      {/* Optional: shown only when one reports. */}
+      {(() => {
+        const p = h.processes.find((x) => x.name === "seeder");
+        return p?.ops ? <Seeder p={p} now={h.now} /> : null;
+      })()}
       <p className="text-[13px] text-muted">
         Witnesses have their own section. Bots run off the chain: if one stops, <Link className="link" to="/build">anyone can run a keeper</Link>.
       </p>

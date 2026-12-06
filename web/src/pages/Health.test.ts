@@ -138,6 +138,36 @@ describe("each section with an older gateway, or nothing at all", () => {
       expect(texts[6]).toMatch(/doesn't collect browser reports yet/);
       expect(texts[7]).toMatch(/doesn't keep a faucet log yet/);
       expect(texts[8]).toMatch(/No faucet claims in the last 30 days\./);
+      expect(texts[1]).not.toMatch(/Price-market seeder/);
     });
   }
+
+  it("shows the price-market seeder only when one reports, with what it made and left out", async () => {
+    const { normalize } = await import("../lib/health");
+    const { BotsSection } = await import("../components/health/Bots");
+    const now = OLDER_GATEWAY.now;
+    const seeder = {
+      name: "seeder",
+      pubkey: "FFAR7S8WVe4zYyMMVKutpecTcqVZ1FN1PqEErwdRh1X",
+      started_ts: now - 7_200,
+      updated_ts: now - 30,
+      reporting: true,
+      last_ok_ts: now - 600,
+      last_error_ts: null,
+      last_error: null,
+      ops: {
+        v: 1,
+        hours: [{ hour: now - 600, sent: { create_market: 6, withdraw: 2 }, failed: { create_market: 1 }, skipped: { exists: 4, daily_limit: 3, low_sol: 1 } }],
+        last_ok: { create_market: now - 600, withdraw: now - 590 },
+        failures: {},
+        stuck: [],
+      },
+    };
+    const t = await render(createElement(BotsSection, { h: normalize({ ...OLDER_GATEWAY, processes: [...OLDER_GATEWAY.processes, seeder] }) }));
+    expect(t).toMatch(/Price-market seeder/);
+    expect(t).toMatch(/Create markets/);
+    expect(t).toMatch(/Withdraw/);
+    expect(t).toMatch(/Already there[\s\S]*Daily limit reached|Daily limit reached[\s\S]*Already there/);
+    expect(t).toMatch(/At its SOL floor/);
+  });
 });
