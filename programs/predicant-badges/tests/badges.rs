@@ -459,3 +459,125 @@ fn the_voucher_check_must_be_the_instruction_just_before_the_claim() {
     ixs.insert(1, Instruction { program_id: anchor_lang::pubkey!("ComputeBudget111111111111111111111111111111"), accounts: vec![], data: d });
     b.h.fails_with(&ixs, &alice, &[], "MissingVoucherSignature");
 }
+
+// ------------------------------------------------- addresses funded beforehand
+
+/// What an attacker can do to any address: send it lamports. A transfer must
+/// leave a new account rent-exempt (at 0 bytes, ~0.00089 SOL), so smaller
+/// balances are put in place directly.
+fn send_lamports(b: &mut B, to: &Pubkey, lamports: u64) {
+    if lamports >= b.h.svm.minimum_balance_for_rent_exemption(0) {
+        let mallory = b.h.user(0);
+        let ix = anchor_lang::solana_program::system_instruction::transfer(&mallory.pubkey(), to, lamports);
+        b.h.ok(&[ix], &mallory, &[]);
+    } else {
+        b.h.svm.set_account(*to, Account { lamports, data: vec![], owner: anchor_lang::system_program::ID, executable: false, rent_epoch: 0 }).unwrap();
+    }
+    let acc = b.h.svm.get_account(to).unwrap();
+    assert_eq!((acc.lamports, acc.owner, acc.data.len()), (lamports, anchor_lang::system_program::ID, 0));
+}
+
+/// The badge's mint is a complete badge and rent-exempt at its final size.
+fn assert_badge_minted(b: &B, owner: &Pubkey, badge: u8, tier: u8) {
+    let mint_key = client::mint(badge, tier, owner);
+    let acc = b.h.svm.get_account(&mint_key).unwrap();
+    assert_eq!(acc.owner, spl_token_2022::ID);
+    assert!(acc.lamports >= b.h.svm.minimum_balance_for_rent_exemption(acc.data.len()), "mint is rent-exempt");
+    let mint = StateWithExtensions::<spl_token_2022::state::Mint>::unpack(&acc.data).unwrap();
+    assert_eq!((mint.base.decimals, mint.base.supply), (0, 1));
+    assert!(mint.base.mint_authority.is_none());
+    let exts = mint.get_extension_types().unwrap();
+    for e in [ExtensionType::NonTransferable, ExtensionType::MetadataPointer, ExtensionType::TokenMetadata] {
+        assert!(exts.contains(&e), "{e:?} missing: {exts:?}");
+    }
+    let meta = mint.get_variable_len_extension::<TokenMetadata>().unwrap();
+    assert_eq!(meta.mint, mint_key);
+    assert_eq!(meta.additional_metadata.len(), 3);
+    assert_eq!(b.token_amount(&client::token_account(badge, tier, owner)), Some(1));
+    assert!(b.h.svm.get_account(&client::receipt(badge, tier, owner)).is_some());
+}
+
+#[test]
+fn lamports_sent_to_the_badge_address_first_dont_block_the_claim() {
+    let mut b = setup();
+    let alice = b.h.user(0);
+
+    // One lamport: the claim pays the rest of the rent.
+    let dust_mint = client::mint(catalog::REGULAR, catalog::SILVER, &alice.pubkey());
+    send_lamports(&mut b, &dust_mint, 1);
+    b.mint_attested(&alice, catalog::REGULAR, catalog::SILVER);
+    assert_badge_minted(&b, &alice.pubkey(), catalog::REGULAR, catalog::SILVER);
+
+    // The least a transfer can send to a new address.
+    let min_mint = client::mint(catalog::REGULAR, catalog::GOLD, &alice.pubkey());
+    let least = b.h.svm.minimum_balance_for_rent_exemption(0);
+    send_lamports(&mut b, &min_mint, least);
+    b.mint_attested(&alice, catalog::REGULAR, catalog::GOLD);
+    assert_badge_minted(&b, &alice.pubkey(), catalog::REGULAR, catalog::GOLD);
+
+    // More than the rent: the claim pays none of the mint's rent, and keeps the gift.
+    let rich_mint = client::mint(catalog::HIGH_ROLLER, catalog::GOLD, &alice.pubkey());
+    let gift = b.h.svm.minimum_balance_for_rent_exemption(1_000);
+    send_lamports(&mut b, &rich_mint, gift);
+    let before = b.h.svm.get_balance(&alice.pubkey()).unwrap();
+    b.mint_attested(&alice, catalog::HIGH_ROLLER, catalog::GOLD);
+    assert_badge_minted(&b, &alice.pubkey(), catalog::HIGH_ROLLER, catalog::GOLD);
+    assert_eq!(b.h.svm.get_balance(&rich_mint).unwrap(), gift, "no top-up when already rent-exempt");
+    let spent = before - b.h.svm.get_balance(&alice.pubkey()).unwrap();
+    let other_rent: u64 = [client::token_account(catalog::HIGH_ROLLER, 3, &alice.pubkey()), client::receipt(catalog::HIGH_ROLLER, 3, &alice.pubkey())]
+        .iter()
+        .map(|k| b.h.svm.get_account(k).unwrap().lamports)
+        .sum();
+    assert!(spent - other_rent <= 20_000, "only the fee beyond the token account and receipt: {}", spent - other_rent);
+
+    // Claiming again still fails, as before.
+    let now = b.h.now();
+    let again = attested(&alice.pubkey(), catalog::REGULAR, catalog::SILVER, evidence(&alice.pubkey(), catalog::REGULAR, catalog::SILVER), now + 300, &b.attester);
+    b.h.fails_with(&again, &alice, &[], "already in use");
+}
+
+#[test]
+fn lamports_sent_to_every_claim_address_first_dont_block_an_onchain_claim() {
+    let mut b = setup();
+    let operator = b.h.user(0);
+    let key = k256::ecdsa::SigningKey::from_slice(&[78u8; 32]).unwrap();
+    let addr = predicant_sdk::witness::address_of(key.verifying_key());
+    let proof = predicant_sdk::witness::registration_proof(&key, &operator.pubkey());
+    b.h.ok(&[ix::register_witness(&operator.pubkey(), addr, proof, "Test witness", "https://w.example/attest", 500_000_000, 0)], &operator, &[]);
+    let w = pda::witness(&addr);
+    // The mint, the token account and the receipt: every address the claim creates.
+    for k in [
+        client::mint(catalog::WITNESS, 0, &operator.pubkey()),
+        client::token_account(catalog::WITNESS, 0, &operator.pubkey()),
+        client::receipt(catalog::WITNESS, 0, &operator.pubkey()),
+    ] {
+        let least = b.h.svm.minimum_balance_for_rent_exemption(0);
+        send_lamports(&mut b, &k, least);
+    }
+    b.h.ok(&[client::claim_onchain(&operator.pubkey(), catalog::WITNESS, &[w])], &operator, &[]);
+    assert_badge_minted(&b, &operator.pubkey(), catalog::WITNESS, 0);
+    for k in [client::token_account(catalog::WITNESS, 0, &operator.pubkey()), client::receipt(catalog::WITNESS, 0, &operator.pubkey())] {
+        let a = b.h.svm.get_account(&k).unwrap();
+        assert!(a.lamports >= b.h.svm.minimum_balance_for_rent_exemption(a.data.len()));
+    }
+    b.h.fails_with(&[client::claim_onchain(&operator.pubkey(), catalog::WITNESS, &[w])], &operator, &[], "already in use");
+}
+
+#[test]
+fn a_badge_address_already_in_use_still_fails_the_claim() {
+    // Only this program can sign for the address, so these can't happen on
+    // chain; the claim must still refuse rather than take such an account over.
+    let mut b = setup();
+    let alice = b.h.user(0);
+    let rent = b.h.svm.minimum_balance_for_rent_exemption(16);
+    let m = client::mint(catalog::REGULAR, catalog::BRONZE, &alice.pubkey());
+    b.h.svm.set_account(m, Account { lamports: rent, data: vec![0; 16], owner: anchor_lang::system_program::ID, executable: false, rent_epoch: 0 }).unwrap();
+    let now = b.h.now();
+    let ixs = attested(&alice.pubkey(), catalog::REGULAR, catalog::BRONZE, evidence(&alice.pubkey(), catalog::REGULAR, catalog::BRONZE), now + 300, &b.attester);
+    b.h.fails_with(&ixs, &alice, &[], "already in use");
+
+    let m = client::mint(catalog::REGULAR, catalog::GOLD, &alice.pubkey());
+    b.h.svm.set_account(m, Account { lamports: rent, data: vec![], owner: Pubkey::new_unique(), executable: false, rent_epoch: 0 }).unwrap();
+    let ixs = attested(&alice.pubkey(), catalog::REGULAR, catalog::GOLD, evidence(&alice.pubkey(), catalog::REGULAR, catalog::GOLD), now + 300, &b.attester);
+    b.h.fails_with(&ixs, &alice, &[], "already in use");
+}
