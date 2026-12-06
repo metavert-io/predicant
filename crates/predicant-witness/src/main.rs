@@ -585,8 +585,10 @@ async fn run(app: Arc<App>, job: Job, local: bool, _done: InFlight) -> (StatusCo
     // Politeness: at most one fetch per second per host. Take the next turn,
     // or say busy if it is too far off.
     let turn = {
+        // A host not fetched lately starts one gap in the past, so its first turn is now.
         let entry = app.host_last.lock().await.entry(host.clone()).or_insert_with(|| {
-            Arc::new(Mutex::new(tokio::time::Instant::now() - Duration::from_secs(1)))
+            let now = tokio::time::Instant::now();
+            Arc::new(Mutex::new(now.checked_sub(app.host_gap(&host)).unwrap_or(now)))
         }).clone();
         let mut next = entry.lock().await;
         let now = tokio::time::Instant::now();
@@ -1123,6 +1125,21 @@ mod tests {
         // One a second per host: turns at 0 and 1 s fit in 1.5 s, the rest are told to come back.
         assert_eq!(codes.iter().filter(|c| **c == StatusCode::OK).count(), 2, "{codes:?}");
         assert_eq!(codes.iter().filter(|c| **c == StatusCode::SERVICE_UNAVAILABLE).count(), 3, "{codes:?}");
+    }
+
+    #[tokio::test]
+    async fn a_slow_hosts_first_fetch_goes_at_once() {
+        // A host allowed one fetch per 15 s (more than the 10 s a caller may wait) is
+        // still fetched at once the first time; only the next request has to wait.
+        let mut app = app_limited(slow_page(Duration::ZERO, Arc::default()), Limits::for_signers(1));
+        app.host_gaps = parse_host_gaps("slow.example.org=15000");
+        let app = Arc::new(app);
+        let started = tokio::time::Instant::now();
+        let first = admit(app.clone(), remote("203.0.113.1"), 1, req("https://slow.example.org/a")).await.0;
+        assert_eq!(first, StatusCode::OK);
+        assert!(started.elapsed() < Duration::from_millis(500), "waited {:?}", started.elapsed());
+        let second = admit(app.clone(), remote("203.0.113.2"), 1, req("https://slow.example.org/b")).await.0;
+        assert_eq!(second, StatusCode::SERVICE_UNAVAILABLE, "15 s off is past the 10 s wait");
     }
 
     #[test]
