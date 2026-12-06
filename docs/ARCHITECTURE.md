@@ -260,6 +260,11 @@ There is no admin key, no oracle committee, no vote and no resolver role.
   plausibility check; move markets are measured from it. The feed itself is tied to
   the token by the program's `PRICE_FEEDS` table, checked at creation. `open_market`
   refuses until both are done (the volume reading at most 10 minutes old).
+  A witness operator with a CoinGecko key can set it: a free Demo key
+  (`PREDICANT_WITNESS_COINGECKO_KEY`) goes to `api.coingecko.com` in a header, and a
+  paid key (`PREDICANT_WITNESS_COINGECKO_PRO_KEY`) sends those requests to
+  `pro-api.coingecko.com`, which serves the same endpoints. Either way the statement
+  the witness signs names the rule's own URL; the key only lifts the rate limit.
 - **Web-proof markets.** The creator lists 1–5 registered witnesses and the
   claim threshold k = n − f, with n ≥ 3f + 1 (1–3 witnesses must all sign; 4
   or 5 tolerate one faulty witness).

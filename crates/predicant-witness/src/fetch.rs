@@ -50,12 +50,45 @@ pub fn looks_blocked(status: u16) -> bool {
 /// limit). The key travels in a header, so the URL the witness signs is unchanged.
 pub const COINGECKO_HOST: &str = "api.coingecko.com";
 
+/// CoinGecko's paid API: the same endpoints and answers as `COINGECKO_HOST`,
+/// at a different host and with a different key header.
+pub const COINGECKO_PRO_HOST: &str = "pro-api.coingecko.com";
+
+/// The witness operator's CoinGecko key, if any.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CoinGeckoKey {
+    /// A free Demo key: sent to `COINGECKO_HOST` in a header.
+    Demo(String),
+    /// A paid key: requests for `COINGECKO_HOST` go to `COINGECKO_PRO_HOST` with it.
+    Pro(String),
+}
+
 /// Extra request headers for `host`: CoinGecko's API key when one is set, and
 /// nothing for any other host (the key never goes anywhere else).
-pub fn source_headers(host: &str, coingecko_key: Option<&str>) -> Vec<(&'static str, String)> {
+pub fn source_headers(host: &str, coingecko_key: Option<&CoinGeckoKey>) -> Vec<(&'static str, String)> {
+    if !host.eq_ignore_ascii_case(COINGECKO_HOST) {
+        return vec![];
+    }
     match coingecko_key {
-        Some(k) if host.eq_ignore_ascii_case(COINGECKO_HOST) && !k.is_empty() => vec![("x-cg-demo-api-key", k.to_string())],
+        Some(CoinGeckoKey::Demo(k)) if !k.is_empty() => vec![("x-cg-demo-api-key", k.to_string())],
+        Some(CoinGeckoKey::Pro(k)) if !k.is_empty() => vec![("x-cg-pro-api-key", k.to_string())],
         _ => vec![],
+    }
+}
+
+/// The URL actually requested for a source URL. With a Pro key, a request for
+/// `COINGECKO_HOST` goes to `COINGECKO_PRO_HOST` (same path and query): a route,
+/// like the WARP fallback, so what the witness signs is still the rule's URL.
+pub fn request_url(url: &reqwest::Url, coingecko_key: Option<&CoinGeckoKey>) -> String {
+    match coingecko_key {
+        Some(CoinGeckoKey::Pro(k)) if !k.is_empty() && url.host_str().is_some_and(|h| h.eq_ignore_ascii_case(COINGECKO_HOST)) => {
+            let mut u = url.clone();
+            match u.set_host(Some(COINGECKO_PRO_HOST)) {
+                Ok(()) => u.to_string(),
+                Err(_) => url.to_string(),
+            }
+        }
+        _ => url.to_string(),
     }
 }
 
@@ -126,11 +159,34 @@ mod tests {
 
     #[test]
     fn the_coingecko_key_goes_to_coingecko_only() {
-        assert_eq!(source_headers("api.coingecko.com", Some("k")), vec![("x-cg-demo-api-key", "k".to_string())]);
-        assert!(source_headers("api.geckoterminal.com", Some("k")).is_empty());
-        assert!(source_headers("api.coingecko.com.evil.example", Some("k")).is_empty());
+        let demo = CoinGeckoKey::Demo("k".into());
+        let pro = CoinGeckoKey::Pro("p".into());
+        assert_eq!(source_headers("api.coingecko.com", Some(&demo)), vec![("x-cg-demo-api-key", "k".to_string())]);
+        assert_eq!(source_headers("API.coingecko.com", Some(&pro)), vec![("x-cg-pro-api-key", "p".to_string())]);
+        for key in [&demo, &pro] {
+            assert!(source_headers("api.geckoterminal.com", Some(key)).is_empty());
+            assert!(source_headers("api.coingecko.com.evil.example", Some(key)).is_empty());
+            assert!(source_headers("pro-api.coingecko.com", Some(key)).is_empty(), "only for the rule's own host");
+        }
         assert!(source_headers("api.coingecko.com", None).is_empty());
-        assert!(source_headers("api.coingecko.com", Some("")).is_empty());
+        assert!(source_headers("api.coingecko.com", Some(&CoinGeckoKey::Demo(String::new()))).is_empty());
+        assert!(source_headers("api.coingecko.com", Some(&CoinGeckoKey::Pro(String::new()))).is_empty());
+    }
+
+    #[test]
+    fn a_pro_key_routes_coingecko_to_its_paid_host_only() {
+        let u = |s: &str| reqwest::Url::parse(s).unwrap();
+        let src = "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true";
+        let pro = CoinGeckoKey::Pro("p".into());
+        assert_eq!(
+            request_url(&u(src), Some(&pro)),
+            "https://pro-api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true"
+        );
+        assert_eq!(request_url(&u(src), Some(&CoinGeckoKey::Demo("k".into()))), src);
+        assert_eq!(request_url(&u(src), None), src);
+        let other = "https://api.geckoterminal.com/api/v2/networks/solana/tokens/So11111111111111111111111111111111111111112";
+        assert_eq!(request_url(&u(other), Some(&pro)), other);
+        assert_eq!(request_url(&u(src), Some(&CoinGeckoKey::Pro(String::new()))), src);
     }
 
     #[test]
