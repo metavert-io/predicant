@@ -340,6 +340,12 @@ pub async fn compute(st: &Shared) -> Value {
         }
     }
 
+    // The keeper's slow lane (witnesses, readings from the past) runs beside its
+    // passes, which say nothing about it.
+    if let Some(text) = all.iter().find(|r| r.name == "keeper" && now - r.updated_ts <= REPORT_STALE_SECS).and_then(|r| slow_lane_issue(r, now)) {
+        issues.push(Issue::new("warning", "processes", "keeper_slow_lane", "keeper", text));
+    }
+
     // The witness serves requests rather than running passes: a problem when it
     // stops reporting (web markets can't get evidence), or when a source it reads
     // hasn't answered once in a while (direct fetches that its fallback rescues,
@@ -557,6 +563,26 @@ fn source_failing(host: &str, s: &Value, now: i64) -> Option<String> {
     Some(format!("{host} hasn't answered the witness successfully {since} ({asked} requests in the last hour). Markets reading it can't get evidence.{why}"))
 }
 
+/// The keeper's slow lane on one pass this long, or without a finished pass, is a
+/// problem: every market's work in it has a deadline of a minute at most.
+const SLOW_LANE_STUCK_SECS: i64 = 15 * 60;
+
+/// The keeper's slow lane (`ops.lanes.slow`, docs/OPS.md) stuck, as an issue's text.
+/// None for a keeper that doesn't report its lanes.
+fn slow_lane_issue(r: &health::Report, now: i64) -> Option<String> {
+    const WHAT: &str = "The keeper's slow lane (web evidence and challenges, paying witnesses, price readings from the past)";
+    let slow = r.ops.as_ref()?.get("lanes")?.get("slow")?;
+    match slow["running_since_ts"].as_i64() {
+        Some(t) if now - t > SLOW_LANE_STUCK_SECS => Some(format!("{WHAT} has been on one pass for {}. Clearing, readings and settling go on.", ago(now - t))),
+        Some(_) => None,
+        None => {
+            let last = slow["last_ts"].as_i64().unwrap_or(r.started_ts);
+            (now - last > SLOW_LANE_STUCK_SECS && now - r.started_ts > SLOW_LANE_STUCK_SECS)
+                .then(|| format!("{WHAT} hasn't finished a pass in {}. Clearing, readings and settling go on.", ago(now - last)))
+        }
+    }
+}
+
 /// The WARP route down this long is a warning...
 const WARP_WARN_SECS: i64 = 300;
 /// ...and this long, critical (sports markets read through it close unread).
@@ -657,6 +683,23 @@ mod tests {
         let (level, text) = warp_issue(&rep("healthy", now, now - 600), now).unwrap();
         assert_eq!(level, "warning");
         assert!(text.starts_with("The WARP route's supervisor stopped reporting 10 min ago"), "{text}");
+    }
+
+    #[test]
+    fn a_stuck_keeper_slow_lane_is_an_issue() {
+        let now = 1_800_000_000;
+        let rep = |slow: Value| health::Report { name: "keeper".into(), started_ts: now - 7200, updated_ts: now - 10, ops: Some(json!({"lanes": {"slow": slow}})), ..Default::default() };
+        assert_eq!(slow_lane_issue(&rep(json!({"last_ts": now - 30, "running_since_ts": now - 5})), now), None);
+        // One pass running for 20 minutes.
+        let text = slow_lane_issue(&rep(json!({"last_ts": now - 1300, "running_since_ts": now - 1200})), now).unwrap();
+        assert!(text.contains("has been on one pass for 20 min"), "{text}");
+        // None finished for 20 minutes, none running.
+        let text = slow_lane_issue(&rep(json!({"last_ts": now - 1200, "running_since_ts": null})), now).unwrap();
+        assert!(text.contains("hasn't finished a pass in 20 min"), "{text}");
+        // A keeper that doesn't report lanes, or one just started: nothing.
+        assert_eq!(slow_lane_issue(&health::Report { ops: Some(json!({"v": 1})), ..rep(json!({})) }, now), None);
+        let fresh = health::Report { started_ts: now - 60, ..rep(json!({"last_ts": null, "running_since_ts": null})) };
+        assert_eq!(slow_lane_issue(&fresh, now), None);
     }
 
     #[test]

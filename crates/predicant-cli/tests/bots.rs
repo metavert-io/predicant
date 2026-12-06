@@ -489,14 +489,16 @@ fn keeper_spending_stops_at_each_of_its_caps() {
         rig.keeper(&keeper, &f)
     };
 
-    // No allowance for other people's accounts: it clears (only the fee)...
-    sponsored(&["--max-rent-sol-per-hour", "0"]);
-    assert_eq!(rig.with(|h| h.batch(&k.market, 0).status), batch_status::CLEARED);
-    assert_eq!(count(&rig.with(|h| order_states(h, &k, 0)), order_state::FILLED), 5);
-    // ...and delivers only to the two whose accounts exist.
+    // No allowance for other people's accounts: it clears (only the fee) and, in the
+    // same pass, delivers only to the two whose accounts exist.
     let out = sponsored(&["--max-rent-sol-per-hour", "0"]);
+    assert_eq!(rig.with(|h| h.batch(&k.market, 0).status), batch_status::CLEARED);
+    assert_eq!(count(&rig.with(|h| order_states(h, &k, 0)), order_state::FILLED), 3);
     assert_eq!(claimed(), 2);
     assert!(out.contains("SOL budget used up"), "{out}");
+    // Another pass changes nothing.
+    sponsored(&["--max-rent-sol-per-hour", "0"]);
+    assert_eq!(claimed(), 2);
 
     // One delivery that creates an account costs the fee and ~0.002 SOL of rent:
     // 0.003 SOL a pass, or an hour, pays for one.
@@ -508,6 +510,35 @@ fn keeper_spending_stops_at_each_of_its_caps() {
     assert_eq!(claimed(), 5);
     assert_eq!(rig.sent_by(&keeper.pubkey()), 6, "one clear and five deliveries, nothing more");
     assert_eq!(rig.failed(), 0);
+}
+
+#[test]
+fn keeper_clears_a_markets_queued_batches_and_delivers_them_in_one_pass() {
+    let rig = Rig::new();
+    let (creator, keeper) = rig.with(|h| (h.user(1_000 * USDC), h.user(0)));
+    let traders: Vec<Keypair> = (0..3).map(|_| rig.with(|h| h.user(100 * USDC))).collect();
+    // Three batches closed one after another while no keeper ran.
+    let k = rig.with(|h| {
+        let k = price_market(h, &creator, T0 + 3_600);
+        for (id, t) in traders.iter().enumerate() {
+            buy(h, &k, t, id as u64, side::YES, 5 * USDC, 5 * USDC);
+            h.warp(6);
+        }
+        k
+    });
+    assert_eq!(rig.with(|h| h.market(&k.market).next_batch_id), 3);
+    // One pass clears them in order, delivers each one's order as it's cleared and
+    // closes the emptied batches.
+    let out = rig.keeper(&keeper, &["--sponsor", &creator.pubkey().to_string()]);
+    rig.with(|h| {
+        assert_eq!(h.market(&k.market).next_to_clear, 3, "{out}");
+        for (id, t) in traders.iter().enumerate() {
+            assert_eq!(h.token_balance(&pda::outcome_ata(&t.pubkey(), &k.yes_mint)), 5 * USDC, "batch {id}: {out}");
+            assert!(h.svm.get_account(&pda::batch(&k.market, id as u64)).is_none_or(|a| a.lamports == 0), "batch {id} closed: {out}");
+        }
+    });
+    assert_eq!(rig.sent_by(&keeper.pubkey()), 9, "three clears, three deliveries, three closes: {out}");
+    assert_eq!(rig.failed(), 0, "{out}");
 }
 
 /// A SOL/USD update in Hermes's format, rebuilt from a sponsored-feed update on
@@ -744,6 +775,179 @@ fn keeper_backs_off_slow_witnesses_without_holding_up_other_markets() {
         std::panic::resume_unwind(e);
     }
     assert_eq!(rig.failed(), 0);
+}
+
+/// Witnesses that take three seconds to answer each request and then refuse it,
+/// like busy real ones; every source URL asked is recorded.
+async fn slow_witness(State(asked): State<Arc<Mutex<Vec<String>>>>, Json(req): Json<Value>) -> (axum::http::StatusCode, &'static str) {
+    asked.lock().unwrap().push(req["url"].as_str().unwrap_or_default().to_string());
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    (axum::http::StatusCode::SERVICE_UNAVAILABLE, "busy")
+}
+
+impl Rig {
+    /// A local endpoint for slow, refusing witnesses, and the source URLs it was asked to read.
+    fn slow_witnesses(&self) -> (String, Arc<Mutex<Vec<String>>>) {
+        let asked: Arc<Mutex<Vec<String>>> = Default::default();
+        let listener = self.rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new().route("/attest", post(slow_witness)).with_state(asked.clone());
+        self.rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, asked)
+    }
+}
+
+/// Four registered witnesses (seeds 1–4), as a web market lists them.
+fn register_witnesses(h: &mut H) -> Vec<[u8; 20]> {
+    let mut addrs = vec![];
+    for seed in 1..=4u8 {
+        let key = SigningKey::from_slice(&[seed; 32]).unwrap();
+        let addr = address_of(key.verifying_key());
+        if h.svm.get_account(&pda::witness(&addr)).is_none() {
+            let operator = h.user(0);
+            let proof = registration_proof(&key, &operator.pubkey());
+            h.ok(&[ix::register_witness(&operator.pubkey(), addr, proof, &format!("Witness {seed}"), "https://w.example/attest", 500_000_000, 0)], &operator, &[]);
+        }
+        addrs.push(addr);
+    }
+    addrs
+}
+
+/// A web market reading `url`, closing at `close`, its readings counting from `observe_after`.
+fn web_market(h: &mut H, creator: &Keypair, witnesses: &[[u8; 20]], url: &str, mode: predicant_sdk::WebMode, observe_after: i64, close: i64) -> MarketKeys {
+    let spec = EventSpec {
+        version: 1,
+        rule: Rule::WebProof {
+            sources: vec![predicant_sdk::SourceSpec {
+                url: url.into(),
+                check: predicant_sdk::WebCheck::TextContains { text: "Final".into(), marker: "Score".into(), visible: true, case_insensitive: false },
+            }],
+            sources_needed: 1,
+            witnesses: witnesses.to_vec(),
+            threshold: 3,
+            max_age_secs: 300,
+            grace_secs: 3_600,
+            mode,
+            observe_after,
+        },
+        close_ts: close,
+    };
+    let p = MarketParams { b: 10 * USDC, fee_bps: 0, challenge_slots: 600, keeper_bounty: USDC, witness_fee: USDC / 2, ..price_params() };
+    let usdc = h.usdc;
+    let (m, ixs) = ix::create_and_open(&creator.pubkey(), &spec, &p, &usdc, &TOKEN_PROGRAM);
+    h.ok(&ixs, creator, &[]);
+    MarketKeys::from_market(m, &h.market(&m))
+}
+
+/// Every order of batch `id` delivered (the batch closed, or all its orders claimed).
+fn delivered(h: &H, k: &MarketKeys, id: u64) -> bool {
+    match h.svm.get_account(&pda::batch(&k.market, id)) {
+        Some(a) if a.lamports > 0 => predicant_sdk::decode_batch(&a.data).is_some_and(|b| b.orders.iter().all(|o| o.state == order_state::CLAIMED)),
+        _ => true,
+    }
+}
+
+#[test]
+fn keeper_clears_every_closed_batch_promptly_among_150_markets_and_asks_only_useful_witnesses() {
+    let rig = Rig::new();
+    let (creator, keeper) = rig.with(|h| (h.user(20_000 * USDC), h.user(0)));
+    let traders: Vec<Keypair> = (0..4).map(|_| rig.with(|h| h.user(2_000 * USDC))).collect();
+    let (witness_url, asked) = rig.slow_witnesses();
+    // 150 markets, as on the live deployment: 40 price markets, 100 web markets
+    // waiting for a result two days away (their witnesses can't give anything usable
+    // before then), and 10 web markets asking whether something happens before close.
+    let (traded, overrides) = rig.with(|h| {
+        let witnesses = register_witnesses(h);
+        let mut traded = vec![];
+        for i in 0..40 {
+            let k = h.open_market(&creator, &price_spec(T0 + 3_600, 50 + i), &price_params(), SOL_USD_E8);
+            if i < 30 {
+                traded.push(k);
+            }
+        }
+        for i in 0..100 {
+            let k = web_market(h, &creator, &witnesses, &format!("https://example.org/result/{i}"), predicant_sdk::WebMode::FinalResult, T0 + 2 * 86_400, T0 + 3 * 86_400);
+            if i < 10 {
+                traded.push(k);
+            }
+        }
+        for i in 0..10 {
+            web_market(h, &creator, &witnesses, &format!("https://example.org/live/{i}"), predicant_sdk::WebMode::BeforeDeadline, 0, T0 + 86_400);
+        }
+        let overrides: Vec<String> = witnesses.iter().map(|a| format!("{}={witness_url}", predicant_sdk::witness::address_hex(a))).collect();
+        (traded, overrides)
+    });
+    // One order in each of 40 markets (30 price, 10 web); their batches close.
+    let place = |rig: &Rig| -> Vec<(MarketKeys, u64)> {
+        rig.with(|h| {
+            let wave: Vec<(MarketKeys, u64)> = traded
+                .iter()
+                .enumerate()
+                .map(|(i, k)| {
+                    let id = predicant_sdk::client::batch_for_new_order(&h.market(&k.market), h.slot());
+                    buy(h, k, &traders[i % traders.len()], id, side::YES, 5 * USDC, 5 * USDC);
+                    (*k, id)
+                })
+                .collect();
+            h.warp(6);
+            wave
+        })
+    };
+    let all_delivered = |rig: &Rig, wave: &[(MarketKeys, u64)]| rig.with(|h| wave.iter().all(|(k, id)| delivered(h, k, *id)));
+    let wait_delivered = |rig: &Rig, wave: &[(MarketKeys, u64)], limit: Duration| -> Option<Duration> {
+        let start = Instant::now();
+        while start.elapsed() < limit {
+            if all_delivered(rig, wave) {
+                return Some(start.elapsed());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        None
+    };
+    let wave1 = place(&rig);
+    assert!(!all_delivered(&rig, &wave1));
+
+    let sponsor = creator.pubkey().to_string();
+    let mut args = vec!["keeper", "--interval-ms", "500", "--idle-ms", "0", "--sponsor", &sponsor, "--max-sol-per-pass", "1", "--max-rent-sol-per-hour", "5"];
+    for o in &overrides {
+        args.extend(["--witness-url", o.as_str()]);
+    }
+    let mut child = rig.command(&keeper, &args).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    let lines = stderr_lines(&mut child);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // The first wave: from the keeper's start (including the process starting up).
+        let first = wait_delivered(&rig, &wave1, Duration::from_secs(120)).expect("the first wave's orders delivered");
+        // The second: two minutes of chain time on, when every web market is due to be
+        // asked again, 40 more batches close at once while the keeper is running.
+        rig.with(|h| h.set_time(h.now() + 130));
+        let wave2 = place(&rig);
+        let second = wait_delivered(&rig, &wave2, Duration::from_secs(120)).expect("the second wave's orders delivered");
+        // `cargo test ... -- --nocapture` shows the times. A keeper that asked every web
+        // market's witnesses between passes took 51 s and 56 s here (on a laptop); this one
+        // takes a few seconds, bound by confirmations (16 transactions in flight).
+        eprintln!("150 markets, 40 closed batches: delivered {:.1} s after the keeper started, then {:.1} s after the next 40 closed", first.as_secs_f64(), second.as_secs_f64());
+        assert!(second < Duration::from_secs(30), "40 batches closing at once were cleared and delivered in {second:?}");
+        // The slow lane asked the before-deadline markets' witnesses...
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while asked.lock().unwrap().iter().filter(|u| u.contains("/live/")).collect::<std::collections::HashSet<_>>().len() < 10 {
+            assert!(Instant::now() < deadline, "the before-deadline markets' witnesses weren't asked");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // ...and never the result markets', whose readings can't count before their result time.
+        let wasted: Vec<String> = asked.lock().unwrap().iter().filter(|u| u.contains("/result/")).cloned().collect();
+        assert!(wasted.is_empty(), "asked {} times about markets that can't have evidence yet", wasted.len());
+    }));
+    let _ = child.kill();
+    let _ = child.wait();
+    let said: Vec<String> = lines.try_iter().collect();
+    if let Err(e) = result {
+        eprintln!("the keeper said:\n{}", said.join("\n"));
+        std::panic::resume_unwind(e);
+    }
+    assert!(!said.iter().any(|l| l.contains("took longer than")), "{}", said.join("\n"));
+    // Every send went through. (The endpoint refuses the blockhash the keeper reused
+    // after each warp here; it retries those at once with a fresh one.)
+    assert!(!said.iter().any(|l| l.contains(" failed: ")), "{}", said.join("\n"));
 }
 
 fn stderr_lines(child: &mut Child) -> mpsc::Receiver<String> {

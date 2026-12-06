@@ -1,14 +1,19 @@
 //! What the keeper and market-maker bots will and won't do, kept apart from
 //! the RPC calls so each rule can be tested on its own.
 //!
-//! - The keeper works on markets a few at a time, each with a deadline, so a
-//!   slow witness on one market can't hold up settlement on the others.
+//! - The keeper works in two lanes. The batch lane (clearing, delivering,
+//!   closing batches, posting live price readings, settling) runs every few
+//!   seconds, most urgent work first, a bounded number of transactions at a
+//!   time. The slow lane (asking witnesses, readings from the past) runs
+//!   beside it, so a slow witness can never hold up an order.
+//! - Each piece of work has a deadline, so one slow market can't hold up the
+//!   others, and markets that can't have evidence yet aren't asked about.
 //! - It spends its own SOL only when the program pays it back for the work,
 //!   unless the market is one it sponsors, and never past its budgets.
 //! - The market maker trades only markets from creators it trusts, counts
 //!   the fees in its edge, refuses stale prices and caps what it holds.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::time::Duration;
 
@@ -49,10 +54,10 @@ pub fn work_near(markets: &[MarketClock], now: i64) -> bool {
     })
 }
 
-/// Markets the keeper works on at once.
+/// Markets the slow lane works on at once.
 pub const KEEPER_CONCURRENCY: usize = 8;
-/// The most one market's on-chain work (clearing, delivering, readings,
-/// settling) may take in a pass.
+/// The most one job of the batch lane (a transaction, or a market's queued
+/// clears with their deliveries) may take in a pass.
 pub const CHAIN_DEADLINE: Duration = Duration::from_secs(20);
 /// The most one market's web evidence (asking its witnesses) may take.
 pub const WEB_DEADLINE: Duration = Duration::from_secs(45);
@@ -73,6 +78,210 @@ where
         .buffer_unordered(limit.max(1))
         .collect()
         .await
+}
+
+/// Transactions the batch lane has in flight at once, across all markets.
+/// (Each waits for its confirmation; independent ones don't wait on each
+/// other, so a batch's 32 deliveries take about as long as one.)
+pub const BATCH_CONCURRENCY: usize = 16;
+/// Jobs the batch lane has started at once; their transactions take turns
+/// within `BATCH_CONCURRENCY`, first come first served, so the most urgent
+/// jobs (started first) send first.
+pub const BATCH_JOBS: usize = 64;
+/// How long after a pass starts the batch lane still starts new work; what is
+/// left goes to the next pass, seconds later, most urgent first again.
+pub const BATCH_START_BUDGET: Duration = Duration::from_secs(15);
+/// The most clears of one market's queued batches in one pass (they go one
+/// after another, each waiting for the one before).
+pub const MAX_CLEARS_PER_PASS: usize = 8;
+/// How long the slow lane's reading of a price from the past may take.
+pub const HISTORY_DEADLINE: Duration = Duration::from_secs(60);
+/// A transaction the keeper sent and saw confirmed isn't sent again for this
+/// long, though a scan taken just before it landed still shows the work.
+pub const RESEND_AFTER: Duration = Duration::from_secs(20);
+
+/// How urgent a piece of on-chain work is, most urgent first. A price
+/// reading has a window of a minute or two; a closed batch holds people's
+/// orders; deliveries hand them their shares; the rest can wait a pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Urgency {
+    Reading,
+    Clear,
+    Deliver,
+    CloseBatch,
+    Settle,
+}
+
+impl Urgency {
+    /// From the health report's key for an action (`action_kind`).
+    pub fn of(kind: &str) -> Self {
+        match kind {
+            "reading" => Urgency::Reading,
+            "clear" => Urgency::Clear,
+            "deliver" => Urgency::Deliver,
+            "close_batch" => Urgency::CloseBatch,
+            _ => Urgency::Settle,
+        }
+    }
+}
+
+/// One job of the batch lane: steps sent one after another, each waiting for
+/// the one before (a market's queued clears, which the program takes only in
+/// order), or a single step.
+#[derive(Debug)]
+pub struct Job<A> {
+    pub market: Pubkey,
+    pub urgency: Urgency,
+    /// When the work became due (a batch's close slot; 0 for other work): older first.
+    pub since: u64,
+    pub steps: Vec<A>,
+}
+
+/// The batch lane's jobs from (market, action kind, since, step): a market's
+/// clears become one job in the order given, every other step a job of its
+/// own; most urgent first, then oldest, then by market.
+pub fn plan<A>(items: Vec<(Pubkey, &'static str, u64, A)>) -> Vec<Job<A>> {
+    let mut clears: BTreeMap<Pubkey, Job<A>> = BTreeMap::new();
+    let mut jobs = vec![];
+    for (market, kind, since, step) in items {
+        let urgency = Urgency::of(kind);
+        if urgency == Urgency::Clear {
+            let j = clears.entry(market).or_insert(Job { market, urgency, since, steps: vec![] });
+            j.since = j.since.min(since);
+            j.steps.push(step);
+        } else {
+            jobs.push(Job { market, urgency, since, steps: vec![step] });
+        }
+    }
+    jobs.extend(clears.into_values());
+    jobs.sort_by_key(|j| (j.urgency, j.since, j.market));
+    jobs
+}
+
+/// How a job of a lane went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ran {
+    Done,
+    /// It passed its deadline and was cut off.
+    TimedOut,
+    /// The pass ran out of time before it started: left for the next.
+    NotStarted,
+}
+
+/// `bounded`, except that items not started by `start_by` are left alone
+/// (`Ran::NotStarted`), so a pass ends soon after it, whatever is queued.
+pub async fn bounded_until<K, F, Fut>(items: Vec<K>, limit: usize, deadline: Duration, start_by: tokio::time::Instant, work: F) -> Vec<(K, Ran)>
+where
+    K: Clone,
+    F: Fn(K) -> Fut,
+    Fut: Future<Output = ()>,
+{
+    let work = &work;
+    futures::stream::iter(items)
+        .map(|k| async move {
+            if tokio::time::Instant::now() >= start_by {
+                return (k, Ran::NotStarted);
+            }
+            let fut = work(k.clone());
+            let ran = if tokio::time::timeout(deadline, fut).await.is_ok() { Ran::Done } else { Ran::TimedOut };
+            (k, ran)
+        })
+        .buffer_unordered(limit.max(1))
+        .collect()
+        .await
+}
+
+/// What decides whether, and how often, the keeper asks a web market's witnesses.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WebClock {
+    pub close_ts: i64,
+    pub grace_secs: i64,
+    /// Readings fetched before this can't be evidence, a challenge or paid for (0: none).
+    pub observe_after: i64,
+    /// A claim has been posted (OBSERVED, in its challenge window).
+    pub observed: bool,
+    pub has_observation: bool,
+}
+
+/// Whether to ask a web market's witnesses now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebAsk {
+    /// Not before `observe_after`: nothing they read could be used. Asked
+    /// again once it has passed.
+    Wait,
+    /// The grace period ended with no claim: nothing they read can be posted
+    /// or paid for; the market settles INVALID (the batch lane does it).
+    Over,
+    /// At most once every this many seconds.
+    Every(i64),
+}
+
+/// The program takes a reading as evidence (or a challenge, or pays for it)
+/// only if it was fetched at or after `observe_after` and, without a claim,
+/// by the end of the grace period. Asking outside that is wasted work, and
+/// with dozens of markets waiting for a result it was most of a pass.
+pub fn web_ask(w: &WebClock, now: i64) -> WebAsk {
+    if now < w.observe_after {
+        WebAsk::Wait
+    } else if !w.has_observation && now > w.close_ts + w.grace_secs {
+        WebAsk::Over
+    } else if w.observed {
+        WebAsk::Every(20)
+    } else {
+        WebAsk::Every(120)
+    }
+}
+
+/// How one lane's passes went, for the health report and the log.
+#[derive(Clone, Debug, Default)]
+pub struct LaneStats {
+    /// (finished at, milliseconds) of recent passes.
+    recent: VecDeque<(i64, u64)>,
+    pub last_ms: u64,
+    pub last_ts: Option<i64>,
+    /// When the pass under way started, if one is.
+    pub running_since: Option<i64>,
+    /// What the last pass counted (markets per kind of work, jobs...).
+    pub counts: BTreeMap<&'static str, usize>,
+}
+
+impl LaneStats {
+    /// Passes kept for the window figures.
+    const WINDOW_SECS: i64 = 600;
+
+    pub fn started(&mut self, now: i64) {
+        self.running_since = Some(now);
+    }
+
+    pub fn finished(&mut self, now: i64, ms: u64, counts: BTreeMap<&'static str, usize>) {
+        self.running_since = None;
+        self.last_ms = ms;
+        self.last_ts = Some(now);
+        self.counts = counts;
+        self.recent.push_back((now, ms));
+        while self.recent.front().is_some_and(|(t, _)| *t < now - Self::WINDOW_SECS) || self.recent.len() > 1_000 {
+            self.recent.pop_front();
+        }
+    }
+
+    /// The slowest pass and the number of passes in the last ten minutes.
+    pub fn window(&self, now: i64) -> (u64, usize) {
+        let v = self.recent.iter().filter(|(t, _)| *t >= now - Self::WINDOW_SECS);
+        v.fold((0, 0), |(max, n), (_, ms)| (max.max(*ms), n + 1))
+    }
+
+    /// `{"last_ms", "last_ts", "max_ms_10m", "passes_10m", "running_since_ts", ...counts}`.
+    pub fn json(&self, now: i64) -> serde_json::Value {
+        let (max, n) = self.window(now);
+        let mut v = serde_json::json!({
+            "last_ms": self.last_ms, "last_ts": self.last_ts, "max_ms_10m": max, "passes_10m": n,
+            "running_since_ts": self.running_since,
+        });
+        for (k, c) in &self.counts {
+            v[*k] = serde_json::json!(c);
+        }
+        v
+    }
 }
 
 /// Markets whose web work keeps running out of time wait longer before the
@@ -112,11 +321,6 @@ impl Backoff {
         let mut v: Vec<(Pubkey, u32, i64)> = self.slow.iter().map(|(k, (n, at))| (*k, *n, *at)).collect();
         v.sort_by_key(|(k, n, _)| (std::cmp::Reverse(*n), *k));
         v
-    }
-
-    /// Markets that have never run out of time first; the slowest last.
-    pub fn order(&self, keys: &mut [Pubkey]) {
-        keys.sort_by_key(|k| self.strikes(k));
     }
 }
 
@@ -401,6 +605,105 @@ mod tests {
     }
 
     #[test]
+    fn the_batch_lane_does_the_most_urgent_and_oldest_work_first() {
+        let (a, b, c) = (Pubkey::new_from_array([1; 32]), Pubkey::new_from_array([2; 32]), Pubkey::new_from_array([3; 32]));
+        let items = vec![
+            (a, "settle", 0, "settle a"),
+            (b, "deliver", 50, "deliver b/50 #0"),
+            (a, "clear", 70, "clear a/7"),
+            (b, "deliver", 50, "deliver b/50 #1"),
+            (a, "clear", 80, "clear a/8"),
+            (c, "close_batch", 10, "close c/1"),
+            (b, "clear", 40, "clear b/4"),
+            (c, "reading", 0, "reading c"),
+            (a, "clear", 90, "clear a/9"),
+        ];
+        let jobs = plan(items);
+        let order: Vec<(Urgency, Vec<&str>)> = jobs.iter().map(|j| (j.urgency, j.steps.clone())).collect();
+        assert_eq!(
+            order,
+            vec![
+                // A reading's window is a minute or two: first.
+                (Urgency::Reading, vec!["reading c"]),
+                // Then clears, the market whose batch closed earliest first; a market's
+                // queued batches are one job, in order, since each waits for the one before.
+                (Urgency::Clear, vec!["clear b/4"]),
+                (Urgency::Clear, vec!["clear a/7", "clear a/8", "clear a/9"]),
+                // Deliveries each on their own (they don't wait on each other).
+                (Urgency::Deliver, vec!["deliver b/50 #0"]),
+                (Urgency::Deliver, vec!["deliver b/50 #1"]),
+                (Urgency::CloseBatch, vec!["close c/1"]),
+                (Urgency::Settle, vec!["settle a"]),
+            ]
+        );
+        assert_eq!(jobs[2].since, 70, "a queued clear job is as old as its oldest batch");
+        assert_eq!(Urgency::of("observe"), Urgency::Settle);
+        assert!(plan::<()>(vec![]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_pass_starts_no_new_work_after_its_budget_and_cuts_off_slow_work() {
+        // 40 jobs of 100 ms, 4 at a time, 250 ms to start them: three rounds start
+        // (at 0, ~100 and ~200 ms), the rest wait for the next pass.
+        let done = Arc::new(AtomicUsize::new(0));
+        let start_by = tokio::time::Instant::now() + Duration::from_millis(250);
+        let out = bounded_until((0..40).collect::<Vec<u32>>(), 4, Duration::from_millis(500), start_by, |i| {
+            let done = done.clone();
+            async move {
+                if i == 1 {
+                    std::future::pending::<()>().await;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                done.fetch_add(1, Ordering::SeqCst);
+            }
+        })
+        .await;
+        let ran = |r: Ran| out.iter().filter(|(_, x)| *x == r).count();
+        assert_eq!(ran(Ran::TimedOut), 1, "the job that never ends is cut off at its deadline");
+        assert!((8..=16).contains(&ran(Ran::Done)), "{out:?}");
+        assert_eq!(ran(Ran::Done), done.load(Ordering::SeqCst));
+        assert_eq!(ran(Ran::Done) + ran(Ran::TimedOut) + ran(Ran::NotStarted), 40);
+        // Most urgent first: what didn't start is the tail.
+        let first_skipped = out.iter().filter(|(_, r)| *r == Ran::NotStarted).map(|(i, _)| *i).min().unwrap();
+        assert!(out.iter().filter(|(i, _)| *i > first_skipped).all(|(_, r)| *r == Ran::NotStarted));
+    }
+
+    #[test]
+    fn witnesses_are_asked_only_when_their_readings_could_count() {
+        let close = 100_000;
+        let final_result = WebClock { close_ts: close, grace_secs: 3_600, observe_after: close + 600, ..Default::default() };
+        // A result market before its result time: nothing they read could be used.
+        assert_eq!(web_ask(&final_result, close - 86_400), WebAsk::Wait);
+        assert_eq!(web_ask(&final_result, close + 599), WebAsk::Wait);
+        assert_eq!(web_ask(&final_result, close + 600), WebAsk::Every(120));
+        // A claim in its challenge window is watched closely.
+        assert_eq!(web_ask(&WebClock { observed: true, has_observation: true, ..final_result }, close + 900), WebAsk::Every(20));
+        // The grace period over without a claim: it settles INVALID; nothing to ask.
+        assert_eq!(web_ask(&final_result, close + 3_601), WebAsk::Over);
+        // ...but a claim posted near the end can still be challenged.
+        assert_eq!(web_ask(&WebClock { observed: true, has_observation: true, ..final_result }, close + 3_700), WebAsk::Every(20));
+        // A before-deadline market (no observe_after) is asked while it trades.
+        let before = WebClock { close_ts: close, grace_secs: 3_600, ..Default::default() };
+        assert_eq!(web_ask(&before, close - 86_400), WebAsk::Every(120));
+        assert_eq!(web_ask(&before, close + 30), WebAsk::Every(120));
+    }
+
+    #[test]
+    fn lane_stats_keep_ten_minutes_of_passes() {
+        let mut l = LaneStats::default();
+        l.started(1_000);
+        assert_eq!(l.json(1_000)["running_since_ts"], 1_000);
+        l.finished(1_001, 2_500, BTreeMap::from([("markets", 132), ("batch_markets", 9)]));
+        l.started(1_100);
+        l.finished(1_101, 700, BTreeMap::from([("markets", 132)]));
+        let j = l.json(1_101);
+        assert_eq!((j["last_ms"].as_u64(), j["max_ms_10m"].as_u64(), j["passes_10m"].as_u64()), (Some(700), Some(2_500), Some(2)));
+        assert_eq!(j["markets"], 132);
+        assert!(j["running_since_ts"].is_null() && j.get("batch_markets").is_none(), "the last pass's counts only");
+        assert_eq!(l.window(1_700), (700, 1), "the slow pass is over ten minutes old");
+    }
+
+    #[test]
     fn markets_that_keep_timing_out_back_off_and_go_last() {
         let (a, b, c) = (Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique());
         let mut bo = Backoff::default();
@@ -414,8 +717,9 @@ mod tests {
         }
         assert_eq!(bo.timed_out(a, 5_000), 1_800, "at most half an hour");
         bo.timed_out(b, 5_000);
+        // The slow lane sorts by strikes: never slow first, slowest last.
         let mut keys = vec![a, b, c];
-        bo.order(&mut keys);
+        keys.sort_by_key(|k| bo.strikes(k));
         assert_eq!(keys, vec![c, b, a], "never slow first, slowest last");
         assert_eq!(bo.waiting().iter().map(|(k, n, _)| (*k, *n)).collect::<Vec<_>>(), vec![(a, 14), (b, 1)], "slowest first");
         bo.finished(&a);

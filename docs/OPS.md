@@ -96,7 +96,7 @@ Then each process adds its own sections.
 |---|---|
 | `sent`, `failed` | the action: `clear`, `deliver`, `close_batch`, `reading` (a Pyth update posted as a price market's reading), `settle`, `observe` (an on-chain value read for a supply or balance market), `web_evidence`, `challenge`, `pay_witness`; `failed` also has `read_market` (the market's accounts couldn't be read), `ask_witnesses` (asking failed outright) and `pass` |
 | `refused` | why the keeper wouldn't send (`bots::Verdict`): `unprofitable`, `pays_others_rent`, `over_budget` |
-| `timeouts` | `chain` (a market's on-chain work passed its 20 s deadline), `web` (its witnesses passed the web deadline; the market backs off) |
+| `timeouts` | `chain` (a market's on-chain work passed its 20 s deadline), `deferred` (a batch-lane pass ran out of time before starting some work, left for the next pass), `web` (its witnesses passed the web deadline; the market backs off), `history` (a reading from the past passed its 60 s deadline; the market backs off) |
 | `witness_failed` | `keeper`: witnesses that gave no reading when asked |
 | `disagreements` | `witnesses`: readings of one source that disagree |
 
@@ -109,6 +109,33 @@ Sections:
             "slowest": [{"market": "9pQ…", "strikes": 3, "next_try_ts": 1765003300}]},
 "late_readings": [{"market": "7xKX…", "reading": 1, "due_ts": 1765002030, "missed": false,
                    "why": "the Pyth feed account has no update at or after the reading time (newest 95 s before it)"}]
+```
+
+- `lanes`: how the keeper's two lanes (docs/ARCHITECTURE.md, "Keepers") are going.
+  Each has `last_ms` (the last pass, in milliseconds), `last_ts` (when it ended),
+  `max_ms_10m` and `passes_10m` (the slowest pass and the number of passes in the last
+  ten minutes) and `running_since_ts` (when the pass under way started, or null), plus
+  the last pass's counts. The batch lane (`batch`): `markets` (opened markets scanned),
+  `work_markets` (markets with any on-chain work), `batch_markets` (with batches to
+  clear, deliver or close), `reading_markets`, `settle_markets`, `transactions`
+  (planned, deliveries after a clear in the same pass not included), `timed_out`
+  (markets whose work passed its deadline) and `deferred` (transactions left for the
+  next pass). The slow lane (`slow`): `web_markets` (web markets due to be asked),
+  `web_waiting` (not before their `observe_after`), `web_over` (grace period over
+  without a claim), `web_backoff`, `history_markets` (price markets needing a reading
+  from the past) and `history_backoff`. Counts that are zero are left out. The keeper's
+  `last_ok_ts` (and the gateway's `process_stuck`) follow the batch lane; the gateway's
+  health shows a warning, `keeper_slow_lane`, when a slow-lane pass has run, or none has
+  finished, for 15 minutes.
+
+```json
+"lanes": {
+  "batch": {"last_ms": 1840, "last_ts": 1765003010, "max_ms_10m": 4120, "passes_10m": 190,
+            "running_since_ts": null, "markets": 132, "work_markets": 9, "batch_markets": 8,
+            "transactions": 23, "timed_out": 0, "deferred": 0},
+  "slow": {"last_ms": 9300, "last_ts": 1765003001, "max_ms_10m": 12000, "passes_10m": 61,
+           "running_since_ts": 1765003004, "web_markets": 16, "web_waiting": 68}
+}
 ```
 
 - `witnesses`: what the keeper saw of each witness it asked (by 0x address).
@@ -234,6 +261,7 @@ market, data)` in Rust, `event(kind, level, msg, market, data)` in the swarm's h
 | `challenged` | warn | keeper | a posted web claim was challenged |
 | `chain_timeout` | warn | keeper | a market's on-chain work passed its deadline |
 | `witness_timeout` | warn | keeper | a market's witnesses passed the web deadline; `data`: `wait_secs`, `strikes` |
+| `history_timeout` | warn | keeper | taking a price market's reading from the past passed its 60 s deadline; `data`: `wait_secs`, `strikes` |
 | `witness_failed` | warn | keeper | a witness gave no reading when asked; `data`: `witness`, `source` |
 | `witness_disagreement` | warn | keeper | a market's witnesses read one source both ways; `data`: `source`, `holds`, `does_not_hold` |
 | `witness_refused` | warn | witness | the witness refused this machine's own request (the keeper's); `data`: `witness`, `reason` |
