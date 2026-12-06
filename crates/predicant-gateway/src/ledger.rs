@@ -74,9 +74,10 @@ pub fn holdings_of(c: &Cache, only: Option<&Pubkey>) -> HashMap<(String, String)
 }
 
 /// Open positions (a wallet holding shares in a market that hasn't settled) and
-/// the wallets holding them.
+/// the wallets holding them. Test markets (testmarkets.rs) aren't counted.
 pub fn open_positions(c: &Cache) -> (usize, usize) {
-    let open: std::collections::HashSet<String> = c.markets.iter().filter(|(_, m)| m.status != status::SETTLED).map(|(k, _)| k.to_string()).collect();
+    let open: std::collections::HashSet<String> =
+        c.markets.iter().filter(|(k, m)| m.status != status::SETTLED && !c.is_test(k)).map(|(k, _)| k.to_string()).collect();
     let mut wallets = std::collections::HashSet::new();
     let mut n = 0;
     for ((owner, market), h) in holdings(c) {
@@ -89,11 +90,11 @@ pub fn open_positions(c: &Cache) -> (usize, usize) {
 }
 
 /// Collateral the markets hold right now (base units), all markets and the unsettled ones,
-/// counting only markets in `mint` when one is given.
+/// counting only markets in `mint` when one is given. Test markets (testmarkets.rs) aren't counted.
 pub fn held_in_markets(c: &Cache, mint: Option<&Pubkey>) -> (u64, u64) {
     let (mut all, mut open) = (0u64, 0u64);
     for (k, m) in &c.markets {
-        if mint.is_some_and(|x| *x != m.collateral_mint) {
+        if mint.is_some_and(|x| *x != m.collateral_mint) || c.is_test(k) {
             continue;
         }
         // The indexer keys balances by the vault account's address, not the market's.
@@ -111,7 +112,7 @@ pub async fn totals(State(st): State<Shared>) -> R {
     let c = st.cache.read().await;
     let (positions, wallets) = open_positions(&c);
     let (held, held_open) = held_in_markets(&c, st.cfg.collateral_mint.as_ref());
-    let open_markets = c.markets.values().filter(|m| m.status != status::SETTLED).count();
+    let open_markets = c.markets.iter().filter(|(k, m)| m.status != status::SETTLED && !c.is_test(k)).count();
     Ok(Json(json!({
         "slot": c.slot,
         "open_positions": positions,
@@ -182,5 +183,8 @@ mod tests {
         c.vaults.insert(open, 1);
         assert_eq!(held_in_markets(&c, Some(&usdc)), (49_000_000, 40_000_000));
         assert_eq!(held_in_markets(&c, None), (54_000_000, 45_000_000));
+        // A test market's money isn't counted.
+        c.test_markets.insert(open);
+        assert_eq!(held_in_markets(&c, Some(&usdc)), (9_000_000, 0));
     }
 }

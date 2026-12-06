@@ -283,6 +283,11 @@ enum Cmd {
         #[command(subcommand)]
         action: FaucetAction,
     },
+    /// Operator's calls to a gateway (need the operator's token in PREDICANT_OPS_TOKEN).
+    Ops {
+        #[command(subcommand)]
+        action: OpsAction,
+    },
     /// Program and network facts.
     Info,
     /// Pilot metrics from a gateway (GET /v1/stats): lifecycles, settlement and payout
@@ -615,6 +620,20 @@ enum WalletAction {
     },
     /// Your wallet's address only, read from the keypair file (no network).
     Address,
+}
+
+#[derive(Subcommand)]
+enum OpsAction {
+    /// Mark markets as test markets on the gateway (POST /v1/ops/test-markets): an
+    /// off-chain mark that keeps them out of the app's lists. `--clear` removes it.
+    TagTest {
+        /// Market addresses (at most 500).
+        #[arg(required = true)]
+        markets: Vec<String>,
+        /// Clear the mark instead.
+        #[arg(long)]
+        clear: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1320,6 +1339,27 @@ async fn main() -> Result<()> {
             c.out(|| trades_human(&v), v.clone());
         }
         Cmd::Badges { action, owner } => badges_cmd(&c, &cli.gateway, action, owner).await?,
+        Cmd::Ops { action: OpsAction::TagTest { markets, clear } } => {
+            for m in &markets {
+                parse_pubkey(m).map_err(|e| anyhow!(e))?;
+            }
+            let token = std::env::var("PREDICANT_OPS_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+            let token = token.context("set PREDICANT_OPS_TOKEN to the gateway's operator token (e.g. through `secret exec`)")?;
+            let url = format!("{}/v1/ops/test-markets", cli.gateway.trim_end_matches('/'));
+            let req = c.http.post(&url).bearer_auth(token).json(&json!({"markets": markets, "test": !clear}));
+            let v = gateway_json(req, &url).await?;
+            c.out(
+                || {
+                    let what = if clear { "No longer test markets" } else { "Marked as test markets" };
+                    let mut s = format!("{what}: {} ({} changed; {} test markets now).", markets.len(), v["changed"], v["total"]);
+                    if let Some(n) = v["not_indexed"].as_array().filter(|a| !a.is_empty()) {
+                        s.push_str(&format!("\nNot indexed by the gateway yet (marked all the same): {}", n.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")));
+                    }
+                    s
+                },
+                v.clone(),
+            );
+        }
         Cmd::History { owner } => {
             let owner = match owner {
                 Some(o) => parse_pubkey(&o).map_err(|e| anyhow!(e))?,

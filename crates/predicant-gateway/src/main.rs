@@ -41,6 +41,7 @@ mod stream;
 #[cfg(test)]
 mod test_support;
 mod telemetry;
+mod testmarkets;
 mod trades;
 mod wallets;
 mod watchdog;
@@ -205,6 +206,7 @@ async fn main() -> anyhow::Result<()> {
             if let Err(e) = indexer::refresh_accounts(&st).await {
                 tracing::warn!("initial refresh failed: {e:#}");
             }
+            testmarkets::load(&st).await;
             if let Err(e) = tags::refresh(&st, true).await {
                 tracing::warn!("initial tags refresh failed: {e:#}");
             }
@@ -270,6 +272,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/health/history", get(snapshots::history))
                 .route("/v1/ops/events", get(opsevents::list))
                 .route("/v1/ops/logs", get(logs::list))
+                .route("/v1/ops/test-markets", post(testmarkets::update))
                 .route("/v1/telemetry/client", post(telemetry::report).layer(axum::extract::DefaultBodyLimit::max(telemetry::MAX_BODY)))
                 .route("/v1/markets", get(api::list_markets))
                 .route("/v1/markets/{address}", get(api::get_market))

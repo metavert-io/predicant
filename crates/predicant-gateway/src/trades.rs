@@ -286,6 +286,11 @@ impl TradeBook {
     /// Newest first: up to `limit` rows older than the row `before` (exclusive),
     /// optionally on one market, and the cursor for the next page (None at the end).
     pub fn page(&self, limit: usize, before: Option<&str>, market: Option<&str>) -> Result<(Vec<&Trade>, Option<String>), String> {
+        self.page_where(limit, before, |t| market.is_none_or(|m| m == t.market))
+    }
+
+    /// `page`, keeping only the rows `keep` accepts.
+    pub fn page_where(&self, limit: usize, before: Option<&str>, keep: impl Fn(&Trade) -> bool) -> Result<(Vec<&Trade>, Option<String>), String> {
         let end = match before {
             None => self.rows.len(),
             Some(id) => {
@@ -296,7 +301,7 @@ impl TradeBook {
         let mut out = vec![];
         let mut more = false;
         for t in self.rows[..end].iter().rev() {
-            if market.map(|m| m != t.market).unwrap_or(false) {
+            if !keep(t) {
                 continue;
             }
             if out.len() == limit {
@@ -311,6 +316,11 @@ impl TradeBook {
 
     /// Counters for the last hour and day before `now` (unix seconds, the chain's clock).
     pub fn summary(&self, now: i64, market: Option<&str>) -> Summary {
+        self.summary_where(now, |t| market.is_none_or(|m| m == t.market))
+    }
+
+    /// `summary` over the rows `keep` accepts.
+    pub fn summary_where(&self, now: i64, keep: impl Fn(&Trade) -> bool) -> Summary {
         let mut s = Summary::default();
         let mut traders = HashSet::new();
         for t in self.rows.iter().rev() {
@@ -319,7 +329,7 @@ impl TradeBook {
             if ts < now - 86_400 - 60 {
                 break;
             }
-            if ts < now - 86_400 || market.map(|m| m != t.market).unwrap_or(false) {
+            if ts < now - 86_400 || !keep(t) {
                 continue;
             }
             traders.insert(t.trader.as_str());
@@ -341,6 +351,10 @@ pub fn row(t: &Trade, c: &Cache) -> Value {
     let m = t.market.parse().ok().and_then(|k| c.markets.get(&k));
     v["title"] = json!(m.map(|m| c.title(m)));
     v["kind"] = json!(m.map(|m| predicant_sdk::render::rule_kind(&m.rule)));
+    // Only on test markets' orders (testmarkets.rs): interfaces leave them out of feeds.
+    if t.market.parse().is_ok_and(|k| c.is_test(&k)) {
+        v["test"] = json!(true);
+    }
     v
 }
 
@@ -356,16 +370,22 @@ pub struct TradesQ {
     pub market: Option<String>,
 }
 
-/// GET /v1/trades?limit=&before=&market=
+/// GET /v1/trades?limit=&before=&market=. Without `market`, test markets'
+/// orders (testmarkets.rs) are left out of the rows and the counters; a test
+/// market's own page asks with `market` and gets them.
 pub async fn list(State(st): State<Shared>, Query(q): Query<TradesQ>) -> R {
     if let Some(m) = &q.market {
         key(m)?;
     }
     let c = st.cache.read().await;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
-    let (rows, next) = c.trades.page(limit, q.before.as_deref(), q.market.as_deref()).map_err(|e| ApiError::bad_request(e))?;
+    let keep = |t: &Trade| match q.market.as_deref() {
+        Some(m) => m == t.market,
+        None => !t.market.parse().is_ok_and(|k| c.is_test(&k)),
+    };
+    let (rows, next) = c.trades.page_where(limit, q.before.as_deref(), keep).map_err(|e| ApiError::bad_request(e))?;
     let trades: Vec<Value> = rows.into_iter().map(|t| row(t, &c)).collect();
-    let summary = c.trades.summary(c.chain_ts, q.market.as_deref());
+    let summary = c.trades.summary_where(c.chain_ts, keep);
     Ok(axum::Json(json!({"slot": c.slot, "now": c.chain_ts, "trades": trades, "next": next, "summary": summary})))
 }
 
@@ -504,6 +524,33 @@ mod tests {
         assert_eq!(s.trades_1h, 3, "bob x2 + carol; dan was refunded");
         assert_eq!(s.volume_24h, 1_200_000 + 1_200_000 + 800_000);
         assert_eq!(b.summary(now, Some("Mkt2")), Summary::default());
+    }
+
+    #[tokio::test]
+    async fn test_markets_orders_are_left_out_unless_asked_for_by_market() {
+        let st = crate::state::AppState::for_tests();
+        let (real, test) = (anchor_lang::prelude::Pubkey::new_unique(), anchor_lang::prelude::Pubkey::new_unique());
+        {
+            let mut c = st.cache.write().await;
+            c.chain_ts = 10_000;
+            for (i, m) in [real, test, real, test].iter().enumerate() {
+                c.trades.place(Trade::placed(&m.to_string(), i as u64, 0, "alice", true, true, 1_000_000, i as u64 + 1, Some(9_900), &format!("s{i}")));
+            }
+            c.test_markets.insert(test);
+        }
+        let q = |v: Value| Query(serde_json::from_value::<TradesQ>(v).unwrap());
+        let all = list(State(st.clone()), q(json!({}))).await.ok().unwrap().0;
+        let rows = all["trades"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r["market"] == real.to_string() && r.get("test").is_none()));
+        assert_eq!(all["summary"]["trades_1h"], 2, "the counters leave them out too");
+        let one = list(State(st.clone()), q(json!({"market": test.to_string()}))).await.ok().unwrap().0;
+        let rows = one["trades"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "the test market's own page still gets its orders");
+        assert!(rows.iter().all(|r| r["test"] == true));
+        assert_eq!(one["summary"]["trades_1h"], 2);
+        let c = st.cache.read().await;
+        assert!(message(&c.trades.rows()[1], &c).contains("\"test\":true"), "stream messages carry the mark");
     }
 
     #[test]

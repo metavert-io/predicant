@@ -110,8 +110,22 @@ else
   SECRET="$(command -v secret || echo "$HOME/.local/bin/secret")"
   WITH_TOKEN=""
   if [ -x "$SECRET" ] && "$SECRET" check predicant/OPS_TOKEN >/dev/null 2>&1; then WITH_TOKEN="$SECRET exec PREDICANT_OPS_TOKEN=predicant/OPS_TOKEN --"; fi
-  if ( cd "$ROOT/web" && PREDICANT_E2E_URL="$BASE" PREDICANT_E2E_TREASURY="$TREASURY" \
-       PREDICANT_E2E_SETTLE_MIN="${CANARY_E2E_SETTLE_MIN:-0}" $WITH_TOKEN npx playwright test -c playwright.live.config.ts ); then
+  # The same token marks the run's market as a test market (POST /v1/ops/test-markets), so the
+  # site's lists leave it out (03-create.spec.ts). Without it the run still passes, loudly.
+  [ -n "$WITH_TOKEN" ] || echo "canary: WARN no operator token (Keychain predicant/OPS_TOKEN): this run's market won't be marked as a test market and will show in the site's lists"
+  e2e=0
+  ( cd "$ROOT/web" && PREDICANT_E2E_URL="$BASE" PREDICANT_E2E_TREASURY="$TREASURY" \
+       PREDICANT_E2E_SETTLE_MIN="${CANARY_E2E_SETTLE_MIN:-0}" $WITH_TOKEN npx playwright test -c playwright.live.config.ts ) || e2e=$?
+  notes="$ROOT/web/test-results-live-state/notes.json"
+  unmarked=""
+  [ -f "$notes" ] && unmarked=$(python3 -I -c "import json,sys; print(json.load(open(sys.argv[1])).get('unmarked') or '')" "$notes" 2>/dev/null || true)
+  if [ -n "$unmarked" ]; then
+    echo "canary: WARN ======================================================================" >&2
+    echo "canary: WARN the run's market(s) were NOT marked as test markets, so they show in the site's lists: $unmarked" >&2
+    echo "canary: WARN mark them: secret exec PREDICANT_OPS_TOKEN=predicant/OPS_TOKEN -- predicant ops tag-test <address>... (see docs/API.md, Test markets)" >&2
+    echo "canary: WARN ======================================================================" >&2
+  fi
+  if [ "$e2e" = 0 ]; then
     ok "live e2e"
   else
     fail "live e2e (npx playwright show-report web/playwright-report-live)"

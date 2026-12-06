@@ -6,6 +6,7 @@ import { ErrorNote, Skeleton, Stat } from "../components/bits";
 import { TradeTable, useTradeFeed } from "../components/Trades";
 import { CASH } from "../lib/cash";
 import { usdCompact } from "../lib/format";
+import { feedRows, isListed } from "../lib/listing";
 import type { RuleKind } from "../lib/types";
 import { Seg } from "./Markets";
 
@@ -22,8 +23,11 @@ export function LivePage() {
   const s = feed.summary;
   // The markets, so each row names its market by its headline (a minute old is fine for names).
   const noFeed = feed.state === "none";
-  const list = useLoad(noFeed ? null : (src) => src.listMarkets({}), [noFeed], { refreshMs: 60_000 });
+  // Every market, also those lists leave out, so their trades can be left out of the feed too.
+  const list = useLoad(noFeed ? null : (src) => src.listMarkets({ includeHidden: true }), [noFeed], { refreshMs: 60_000 });
   const markets = useMemo(() => new Map((list.data?.markets ?? []).map((m) => [m.address, m])), [list.data]);
+  const hidden = useMemo(() => new Set((list.data?.markets ?? []).filter((m) => !isListed(m)).map((m) => m.address)), [list.data]);
+  const rows = useMemo(() => feedRows(feed.rows, hidden), [feed.rows, hidden]);
 
   return (
     <div className="wrap pb-8 pt-10">
@@ -68,20 +72,20 @@ export function LivePage() {
           <div className="mt-4">
             {feed.state === "loading" ? (
               <Skeleton className="h-[360px]" />
-            ) : feed.state === "error" && !feed.rows.length ? (
+            ) : feed.state === "error" && !rows.length ? (
               <ErrorNote error={`Trades couldn't load: ${feed.error}`} />
-            ) : feed.rows.length === 0 ? (
+            ) : rows.length === 0 ? (
               <div className="card p-6">
                 <p className="text-soft">{kind ? "No trades on this kind of market yet." : "No trades yet."} New orders appear here the moment they land.</p>
               </div>
             ) : (
               <div className="card" aria-live="off">
-                <TradeTable rows={feed.rows} fresh={feed.fresh} markets={markets} />
+                <TradeTable rows={rows} fresh={feed.fresh} markets={markets} />
               </div>
             )}
           </div>
 
-          {feed.more && feed.rows.length > 0 && (
+          {feed.more && rows.length > 0 && (
             <div className="mt-5 flex justify-center">
               <button type="button" className="btn btn--secondary" disabled={feed.loadingMore} onClick={feed.loadMore}>
                 {feed.loadingMore ? "Loading…" : "Show older trades"}

@@ -403,6 +403,12 @@ export interface MarketView {
   /** The creator's tags (MarketTags account): 1–3 lowercase words, fixed once set; [] or absent when untagged. */
   tags?: string[];
   /**
+   * The operator marked it as a test market (the gateway's POST /v1/ops/test-markets):
+   * left out of every list, still opened by its address. Only the gateway knows it;
+   * absent when reading Solana directly.
+   */
+  test?: boolean;
+  /**
    * Gateway only: what the market is about, from its rule and the sources it reads (teams and
    * records, the weather station's name, the token): never AI-written, never part of the rule.
    * null when there's nothing reliable to say yet. lib/context.ts builds price and weather
@@ -714,6 +720,8 @@ export interface TradeView {
   signature: string;
   /** Slot of the latest change. */
   updated_slot: number;
+  /** An order in a test market (only from a gateway): left out of the Live feed. */
+  test?: boolean;
 }
 
 export interface TradeSummary {
@@ -752,6 +760,12 @@ export interface MarketFilter {
   q?: string;
   /** Only markets carrying this tag (already normalized). */
   tag?: string;
+  /**
+   * The app's own: also the markets lists leave out (test markets, retired kinds, old
+   * INVALID ones; lib/listing.ts), for pages that look markets up rather than list them
+   * (the Portfolio's own positions, the Live feed's market names). Never sent to a gateway.
+   */
+  includeHidden?: boolean;
 }
 
 /** GET /v1/faucet/{owner}: the faucet's terms and when this wallet may claim next. */

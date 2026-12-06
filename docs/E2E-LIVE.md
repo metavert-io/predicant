@@ -22,7 +22,7 @@ load-tests the live site, and a flaky send is a finding, not noise.
 |---|---|
 | `01-connect` | The test wallet appears in the wallet picker and connects; the first-visit welcome shows |
 | `02-faucet` | Claims pUSDC on the Faucet page (skipped, with the gateway's words, when the faucet's per-address hourly limit refuses it) |
-| `03-create` | Creates a SOL price market tagged `e2e-test` (YES if SOL/USD is at least $1, closing ten minutes later, liquidity 5): `create_market`, the witnesses' volume check, a fresh Pyth opening price and `open_market`, then buys YES in it |
+| `03-create` | Creates a SOL price market tagged `e2e-test` (YES if SOL/USD is at least $1, closing ten minutes later, liquidity 5): `create_market`, the witnesses' volume check, a fresh Pyth opening price and `open_market`, then buys YES in it. As soon as the market exists it is marked as a test market on the gateway (`POST /v1/ops/test-markets` with `PREDICANT_OPS_TOKEN`), so the site's lists leave it out; afterwards any other market the run wallet created is marked too. Marking can't fail the run: a failure prints a warning (and `scripts/canary.sh` repeats it with the addresses) |
 | `04-trade` | Buys YES in the open market closest to 50/50, waits for the batch to clear and deliver, checks the position on the market page and in the Portfolio, then sells it |
 | `06-donate` | Sends 0.001 SOL from the footer's Donate window |
 | `07-badge` | Mints a badge the run wallet has earned (First Prediction, after its first fill) and checks the mint finishes |

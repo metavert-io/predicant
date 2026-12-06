@@ -1,7 +1,7 @@
 //! Shared gateway state: an in-memory view of the chain, an optional MongoDB
 //! cache, and a broadcast channel for the WebSocket stream.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -109,6 +109,9 @@ pub struct Cache {
     pub supplies: HashMap<Pubkey, Supplies>,
     /// What markets are about, fetched from their sources (context.rs).
     pub context: crate::context::Facts,
+    /// Markets the operator marked as test markets (testmarkets.rs): off-chain,
+    /// kept apart from the cache that `reindex` drops.
+    pub test_markets: HashSet<Pubkey>,
 }
 
 /// A market's account, vault balance and outcome-token supplies, all read in
@@ -156,6 +159,11 @@ impl Cache {
         self.batches.get(k).and_then(|v| v.iter().find(|(_, b)| b.status == 0 && self.slot < b.close_slot).map(|(_, b)| b))
     }
 
+    /// Whether the operator marked this market as a test market (testmarkets.rs).
+    pub fn is_test(&self, k: &Pubkey) -> bool {
+        self.test_markets.contains(k)
+    }
+
     /// A market's tags, lowercase, in its creator's order; empty when untagged.
     pub fn market_tags(&self, k: &Pubkey) -> &[String] {
         self.tags.get(k).map(Vec::as_slice).unwrap_or(&[])
@@ -182,6 +190,10 @@ impl Cache {
         let mut v = view::market_view_with(k, m, vault, self.open_batch(k), slot, &ctx);
         add_price_opening(&mut v, m);
         view::set_tags(&mut v, self.market_tags(k));
+        // Only on test markets: interfaces leave them out of their lists.
+        if self.is_test(k) {
+            v["test"] = serde_json::json!(true);
+        }
         v["context"] = crate::context::build(m, &self.context);
         // Display names for the title (null until fetched, and for markets that aren't templates).
         let labels = self.labels(&m.rule);

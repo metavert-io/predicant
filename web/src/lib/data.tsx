@@ -15,7 +15,7 @@ import { ChainSource } from "./chain";
 import { config } from "./config";
 import { GatewayError, gatewayHealth, GatewaySource } from "./gateway";
 import { mockSource, MockSource } from "./mock";
-import { hideRetiredKinds } from "./retired";
+import { hideUnlisted } from "./listing";
 import { gatewayRelay, Relay } from "./relay";
 import { SendProgress, setDefaultRelay, Signer, signAndSend, TxTiming } from "./send";
 import { setTelemetryGateway, telemetryAction } from "./telemetry";
@@ -148,7 +148,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       ? "gateway"
       : "chain";
   const raw: DataSource = kind === "mock" ? mock! : kind === "gateway" ? gatewaySrc! : chain;
-  const source = useMemo(() => hideRetiredKinds(raw), [raw]);
+  // Lists leave out retired kinds, test markets and old INVALID ones (lib/listing.ts).
+  const source = useMemo(() => hideUnlisted(raw), [raw]);
 
   // Sends made elsewhere (Donate, badges, agent budgets) use the relay too while the gateway is the source.
   useEffect(() => {

@@ -106,6 +106,15 @@ fn add_monitoring(d: &mut Value) {
         "security": bearer,
         "responses": {"200": {"description": "since, until, truncated, lines[] ({ts, ts_ms, process, level, msg}); text/plain with format=text"}, "401": {"description": "No or wrong token"}, "404": {"description": "The route is off"}}
     }});
+    p["/v1/ops/test-markets"] = json!({"post": {
+        "summary": "Mark markets as test markets (or clear the mark): an off-chain mark the gateway keeps, nothing changes on chain. Marked markets' views carry test: true, /v1/trades without a market and /v1/totals leave them out, and /v1/stats counts them as ours. Operator's token only; off (404) when PREDICANT_OPS_TOKEN isn't set",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["markets"], "properties": {
+            "markets": {"type": "array", "minItems": 1, "maxItems": 500, "items": s.clone(), "description": "Market addresses (base58); a market not indexed yet is marked all the same"},
+            "test": {"type": "boolean", "default": true, "description": "false clears the mark"}
+        }}}}},
+        "security": bearer.clone(),
+        "responses": {"200": {"description": "test, markets[], changed (how many changed), not_indexed[] (addresses the gateway hasn't indexed), total (test markets now), stored (mongodb, file or memory)"}, "400": {"description": "Not an address, no markets, more than 500, or not the body above"}, "401": {"description": "No or wrong token"}, "404": {"description": "The route is off"}, "503": {"description": "The change couldn't be kept; nothing changed"}}
+    }});
     p["/v1/telemetry/client"] = json!({"post": {
         "summary": "A browser reports a failed send or simulation (no wallet address, IP or user agent is kept; body at most 2 KB)",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["action", "error"], "properties": {
