@@ -81,6 +81,7 @@ events_file keeper keeper
 events_file market-maker mm
 events_file witness witness
 events_file swarm swarm
+events_file warp witness
 
 # Logs: every part's output goes through `predicant-gateway logpipe <name>`, which passes it on
 # to the container's output (Fly's log) as before and keeps a copy here, without wireproxy's
@@ -133,18 +134,20 @@ if [ -n "$ATTESTER" ]; then export PREDICANT_BADGE_ATTESTER_KEYPAIR="$ATTESTER";
 if [ -n "$WK" ]; then
   WD="$(home_of witness)"
   if [ "${WARP_ENABLE:-0}" = "1" ]; then
-    # A fresh WARP device for this machine, used as the fallback route when a direct fetch
-    # is blocked. Its keys live only in the witness user's folder.
-    if ( WARP="$WD"; as witness WARP -- sh -c 'cd "$WARP" && wgcf register --accept-tos >/dev/null 2>&1 && wgcf generate >/dev/null 2>&1 \
-          && printf "WGConfig = %s/wgcf-profile.conf\n\n[Socks5]\nBindAddress = 127.0.0.1:40000\n" "$WARP" > wireproxy.conf' ); then
-      forever as witness -- wireproxy -c "$WD/wireproxy.conf" 2>&1 | logpipe wireproxy &
-      PREDICANT_WITNESS_FALLBACK_PROXY=socks5://127.0.0.1:40000
-      # The gateway fetches market context (team names, records) through it too, from sources
-      # that refuse this machine's address (ESPN). Exported: only the gateway keeps the environment.
-      export PREDICANT_CONTEXT_PROXY="${PREDICANT_CONTEXT_PROXY:-$PREDICANT_WITNESS_FALLBACK_PROXY}"
-    else
-      echo "WARP setup failed; witnesses fetch directly only" >&2
-    fi
+    # The WARP route, the fallback when a direct fetch is blocked: a WARP device for this machine
+    # behind a SOCKS5 proxy on 127.0.0.1:40000. The supervisor (scripts/warp-supervisor.sh)
+    # registers the device (its keys stay in the witness user's folder), runs wireproxy and keeps
+    # it working: every minute it checks that traffic passes through the tunnel, tries
+    # Cloudflare's other endpoints when nothing has for 3 minutes, and registers a new device when
+    # none works, backing off between registrations. It reports in the wireproxy log, warp.json
+    # (/v1/health/detail) and the event log.
+    WARP_DIR="$WD/warp"
+    forever as witness PREDICANT_HEALTH_DIR WARP_ENDPOINTS WARP_CHECK_SECS WARP_TRY_SECS WARP_FAIL_SECS WARP_BACKOFF WARP_PROBE_TARGET -- \
+      bash "${WARP_SUPERVISOR:-/app/warp-supervisor.sh}" "$WARP_DIR" 2>&1 | logpipe wireproxy &
+    PREDICANT_WITNESS_FALLBACK_PROXY=socks5://127.0.0.1:40000
+    # The gateway fetches market context (team names, records) through it too, from sources
+    # that refuse this machine's address (ESPN). Exported: only the gateway keeps the environment.
+    export PREDICANT_CONTEXT_PROXY="${PREDICANT_CONTEXT_PROXY:-$PREDICANT_WITNESS_FALLBACK_PROXY}"
   fi
   # Plain (unexported) shell variables: `as` hands them to the witness only.
   PREDICANT_WITNESS_KEYS="$WK"
