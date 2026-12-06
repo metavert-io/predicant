@@ -378,7 +378,8 @@ pub fn plan(spots: &[Spot], closes: &[(Horizon, i64)], existing: &[Existing], lv
                     let Some(level) = level_for(spot.price, spot.expo, *pct, side) else { continue };
                     let c = Candidate { feed: spot.feed.symbol, side, level, expo: spot.expo, pct: *pct, horizon: *horizon, close_ts: *close_ts, trading_end_ts: close_ts - stop_before };
                     let same = |e_feed: &str, e_side: Side, e_close: i64| e_feed == c.feed && e_side == side && e_close == c.close_ts;
-                    let gap = |l: i64| ((l - level).abs() as f64) * 100.0 < lv.min_gap_pct * spot.price as f64;
+                    // abs_diff: levels are any i64 on chain, so a subtraction could overflow.
+                    let gap = |l: i64| (l.abs_diff(level) as f64) * 100.0 < lv.min_gap_pct * spot.price as f64;
                     // Two aims rounding to the same level, or one too close to another planned.
                     if make.iter().any(|m| same(m.feed, m.side, m.close_ts) && (m.level == level || gap(m.level))) {
                         continue;
@@ -733,11 +734,13 @@ pub async fn pass(c: &Ctx, st: &mut State, a: &SeedArgs, check_recent: bool) -> 
         }
     }
 
-    // What's on chain: open markets anyone made, and this creator's own (opened or not).
+    // What's on chain: open markets anyone made, and this creator's own (opened or not),
+    // in this collateral only: anyone can open markets in a token of their own, and those
+    // mustn't keep the seeder from making the real ones.
     let mine = |m: &predicant_sdk::Market| m.creator == st.creator;
     let existing: Vec<Existing> = markets
         .iter()
-        .filter(|(_, m)| m.status == status::TRADING && m.close_ts > now && (m.opened || mine(m)))
+        .filter(|(_, m)| m.status == status::TRADING && m.close_ts > now && (m.opened || mine(m)) && m.collateral_mint == collateral)
         .filter_map(|(k, m)| Existing::of(*k, m))
         .collect();
     let standing = Standing {
@@ -784,11 +787,14 @@ pub async fn pass(c: &Ctx, st: &mut State, a: &SeedArgs, check_recent: bool) -> 
     let mut failures = 0usize;
     let mut stop: Option<Skip> = None;
     let kp = st.kp.as_ref();
+    // Finishing a market already created doesn't count against the daily limit or the
+    // hour between passes (its creation already did): only the money floors apply.
+    let mut resume_collateral = standing.collateral;
     for key in &unopened {
-        if used >= allowed || stop.is_some() {
+        if stop.is_some() || failures >= 3 || can_afford(&budget, standing.lamports, resume_collateral, cost, 0).is_some() {
             break;
         }
-        used += 1;
+        resume_collateral = resume_collateral.saturating_sub(cost);
         if dry_run {
             resumed.push(json!({"market": key.to_string(), "status": "would_open"}));
             continue;
@@ -884,7 +890,14 @@ pub async fn pass(c: &Ctx, st: &mut State, a: &SeedArgs, check_recent: bool) -> 
     let mut withdrawn = vec![];
     for key in withdrawable(&markets, &st.creator, &st.done).into_iter().take(a.max_withdraws) {
         let Some((_, m)) = markets.iter().find(|(k, _)| *k == key) else { continue };
-        let amount = claimable(c, &key, m).await.unwrap_or(0);
+        // A failed read is retried next pass; only a real zero marks the market done.
+        let amount = match claimable(c, &key, m).await {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("seeder: couldn't read what's left in {key}: {e:#}");
+                continue;
+            }
+        };
         if amount == 0 {
             st.done.insert(key);
             continue;
@@ -1208,6 +1221,22 @@ mod tests {
         // It moved 5%: new levels near the new price.
         let (moved, _) = plan(&[spot("BTC/USD", 43_700 * E8)], &closes, &all, &lv(), 3_600);
         assert!(!moved.is_empty());
+    }
+
+    #[test]
+    fn extreme_levels_on_chain_dont_break_the_plan() {
+        // Anyone can open a market at any i64 level; the gap check mustn't overflow
+        // (overflow checks are on in release builds) or treat it as close.
+        let closes = vec![(Horizon::Daily, 1_000_000)];
+        let existing: Vec<Existing> = [i64::MIN, i64::MIN + 1, i64::MAX]
+            .into_iter()
+            .flat_map(|level| {
+                [Side::Above, Side::Below].map(|side| Existing { market: Pubkey::new_unique(), feed: "BTC/USD", side, level, close_ts: 1_000_000 })
+            })
+            .collect();
+        let (make, _) = plan(&[spot("BTC/USD", 46_000 * E8)], &closes, &existing, &lv(), 3_600);
+        let (alone, _) = plan(&[spot("BTC/USD", 46_000 * E8)], &closes, &[], &lv(), 3_600);
+        assert_eq!(make.len(), alone.len());
     }
 
     #[test]
