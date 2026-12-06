@@ -110,7 +110,7 @@ beforeEach(async () => {
   // A real market from the demo fixtures, trading, with a cleared batch.
   const src = mockSource();
   const { markets } = await src.listMarkets({});
-  m = markets.find((x) => x.status === "trading" && x.rule_kind === "pyth_price") ?? markets[0];
+  m = markets.find((x) => x.status === "trading" && x.rule_kind === "pyth_price" && !x.test) ?? markets[0];
   state.detail = await src.getMarket(m.address);
   state.failPortfolio = false;
   state.submitted = [];

@@ -8,6 +8,7 @@ import { useTx } from "../components/tx";
 import { usePortfolioUpdates } from "../components/MyPosition";
 import { REDEEM_PER_TX } from "../lib/actions";
 import { useLoad } from "../lib/data";
+import { OWN_POSITIONS } from "../lib/listing";
 import { cents, shares, signedPct, signedUsd, usd } from "../lib/format";
 import { groupPositions } from "../lib/positiongroups";
 import { headline } from "../lib/render";
@@ -21,7 +22,9 @@ export function PortfolioPage() {
   const actor = useActor();
   const { zone } = useTimeZone();
   const portfolio = useLoad(actor.address ? (s) => s.portfolio(actor.address!) : null, [actor.address], { market: "*" });
-  const markets = useLoad((s) => s.listMarkets({}), [], { market: "*" });
+  // Every market, also those the lists leave out (test markets, old INVALID ones): your own
+  // positions in them still show here, with their value, and can be redeemed (lib/listing.ts).
+  const markets = useLoad((s) => s.listMarkets(OWN_POSITIONS), [], { market: "*" });
   const { run, busy } = useTx();
   const { pnl, reload: reloadBalances } = useBalances();
   // The tab and the sort live in the URL (?positions=past, ?sort=worth-desc), left out at their defaults.

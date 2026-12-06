@@ -13,6 +13,9 @@ export const T0 = new Date("2026-12-04T00:00:00Z");
 export const SOL_MARKET = "9SeTK6bft24nzvwpGm8AUTx4bgVWkFn2aiKpQK7dMtvH";
 export const BOS_MARKET = "6TpSraEyFsxyDaKEMDaaZFXppgn7imWQFxK2qZEMP1BH";
 export const BOS_CLOSES = T0.getTime() + 2 * 86_400_000;
+/** Demo markets the lists leave out (lib/listing.ts): a test market, and an INVALID result from before launch. */
+export const TEST_MARKET = "AYTdcgXEMUyrtpMK51UzQbZTES3ua3X1EwfB4K582Bpm";
+export const OLD_INVALID_MARKET = "5W1b835rj2qf9dxbi2G1YWkpZQxUbnHATCTHnqECHNPM";
 
 export const test = base.extend<{ pageErrors: string[] }>({
   pageErrors: [

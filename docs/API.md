@@ -128,6 +128,9 @@ sources (space-separated).
   "warnings_basis": { "witness_records": true, "stake_value": true },   // which optional inputs the warnings used
   // The creator's tags (MarketTags account): 1–3 lowercase words, fixed once set; [] when untagged
   "tags": ["nba", "playoffs"],
+  // Only on a market the operator marked as a test market (see "Test markets" below); absent otherwise.
+  // Interfaces leave these out of their lists; the market still trades, settles and opens by its address
+  "test": true,
   // What the market is about, for a line under its question (see "Market context" below); null when
   // there's nothing reliable to say yet
   "context": null | { "kind": "sports" | "weather" | "price" | "web", ... },
@@ -317,6 +320,9 @@ is `null` on the last page. `summary` counts, over the same market filter and by
 (`now`): `trades_1h` (orders placed in the last hour that weren't refunded), `volume_24h`
 (collateral moved by filled orders placed in the last 24 hours) and `traders_24h` (distinct
 addresses that placed an order in the last 24 hours).
+Without `market=`, orders in [test markets](#test-markets) are left out of the rows and the
+`summary`; with it they're included, and each such row carries `"test": true` (as do their
+`trade` messages on the stream).
 
 ```jsonc
 // Trade
@@ -589,6 +595,7 @@ Besides `issues`, `rpc`, `processes`, `chain`, `markets` and `wallets`:
 | GET | `/v1/ops/events?kind=&level=&since=&market=&source=&limit=` | `{ now, full, source, events[] }` newest first (`limit` 1–500, default 100; `since` unix seconds, default a day ago, at most 30 days; `level=warn` includes errors). Each event `{ ts, kind, level (info, warn, error), msg, market, market_title, source }` (`market_title`: the market's title when it names one the gateway knows, else null); with the operator's token also `data` and `public`, and every event, not only public ones |
 | GET | `/v1/faucet/log?limit=&since=&ours=` | The devnet faucet's log ([below](#the-faucets-log)): `{ now, enabled, stored, covers_from, keep_days, wallet, issues[], totals: { 24h, 7d }, claims[], more, refusals[] }`, claims newest first (`limit` 1–500, default 100; `since` unix seconds, default and at most 30 days ago; `ours` `true`, `false` or `all`). Public, served from memory |
 | GET | `/v1/ops/logs?process=&level=&since=&until=&q=&limit=&format=text` | Operator's token only. `{ since, until, truncated, lines[] ({ ts, ts_ms, process, level, msg }) }`: the newest `limit` lines (1–5,000, default 500) that match, oldest first; `since` defaults to an hour ago; `q` is a case-insensitive substring; `level=warn` includes errors. `format=text` answers `text/plain`, one `ts process LEVEL msg` line each. 404 when `PREDICANT_OPS_TOKEN` isn't set, 401 without the token |
+| POST | `/v1/ops/test-markets` | Operator's token only. Body `{ markets: ["<address>", …], test?: true }` (1–500 addresses; `test: false` clears the mark). Marks the markets as [test markets](#test-markets). `{ test, markets[], changed, not_indexed[], total, stored }`: `changed` how many changed, `not_indexed` addresses the gateway hasn't indexed yet (marked all the same), `total` test markets now, `stored` `mongodb`, `file` or `memory`. 400 for a bad address or body, 404 when `PREDICANT_OPS_TOKEN` isn't set, 401 without the token, 503 when the change couldn't be kept (nothing changed) |
 | POST | `/v1/telemetry/client` | A browser's failed send or simulation (below). `202 { ok: true }` |
 
 The token is the operator's `PREDICANT_OPS_TOKEN` (a Fly secret; at least 16
@@ -696,6 +703,29 @@ its data source (never in the demo), and not when the person declines in their
 wallet. It sends `text/plain` (no CORS preflight), scrubs the message itself
 first, never awaits the request, and sends at most five a minute, 30 a page
 load and the same failure once in five minutes.
+
+### Test markets
+
+The post-deploy live end-to-end run (`scripts/canary.sh`, `web/e2e-live`)
+creates a real devnet market every time. It marks each one as a test market
+through `POST /v1/ops/test-markets` right after creating it. The mark is the
+operator's, kept by the gateway, and nothing on chain changes: the market
+trades, settles and redeems like any other and opens by its address. Nothing is
+inferred from titles or creators; only marked markets are test markets.
+
+- Market views (`/v1/markets`, `/v1/markets/{address}`, the stream's `market`
+  messages, the MCP tools) carry `"test": true`; the web app leaves them out of
+  every list (it still opens them by address, and the Portfolio still shows a
+  wallet's own positions in them).
+- `/v1/trades` without `market=` and its `summary` leave their orders out.
+- `/v1/totals` doesn't count them (positions, open markets, money held).
+- `/v1/stats` counts them, and every order in them, as "ours".
+- The Health page's deadline notes treat them as test markets.
+
+Marks are kept in MongoDB (`test_markets`), which `reindex` doesn't drop (the
+chain can't rebuild them). Without MongoDB they're kept in the JSON file
+`PREDICANT_TEST_MARKETS_FILE` names, or else in memory until the next start.
+CLI: `PREDICANT_OPS_TOKEN=… predicant ops tag-test <address>… [--clear]`.
 
 ### Logs
 

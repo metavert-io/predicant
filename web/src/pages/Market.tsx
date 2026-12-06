@@ -253,6 +253,11 @@ export function MarketPage() {
         <h1 className="mt-3 text-[30px] leading-[1.12] sm:text-[44px]" title={times.zone === UTC ? undefined : headline(m)}>
           {headline(m, { timeZone: times.zone })}
         </h1>
+        {m.test && (
+          <p className="mt-2 text-[14px] text-muted" data-testid="test-market-note">
+            Test market: made by the site's own automated checks, and left out of market lists.
+          </p>
+        )}
         <ContextLine m={m} className="mt-3 max-w-[64ch] text-[17px] leading-relaxed text-soft sm:text-[19px]" />
         <TagChips tags={m.tags} className="mt-4" />
       </header>

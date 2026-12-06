@@ -94,11 +94,12 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 /// Everything late now. `now` is the wall clock (used until the chain's clock
-/// is known); markets created by `test_keys` are test markets.
+/// is known); markets created by `test_keys`, and markets the operator marked
+/// as test markets (testmarkets.rs), are test markets.
 pub fn check(c: &Cache, now: i64, test_keys: &KnownKeys) -> Vec<Finding> {
     let mut out = late(c, now);
     for f in &mut out {
-        let test = Pubkey::from_str(&f.market).ok().and_then(|k| c.markets.get(&k)).is_some_and(|m| test_keys.has(&m.creator));
+        let test = Pubkey::from_str(&f.market).ok().is_some_and(|k| c.is_test(&k) || c.markets.get(&k).is_some_and(|m| test_keys.has(&m.creator)));
         if test {
             f.level = "info";
             f.text = format!("Test market (live end-to-end tests): {}", f.text);

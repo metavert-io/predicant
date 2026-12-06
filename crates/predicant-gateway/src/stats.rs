@@ -119,6 +119,9 @@ pub struct Snapshot<'a> {
     pub web_records: &'a [(Pubkey, WebProofRecord)],
     pub sources: &'a [WebSource],
     pub known: &'a KnownKeys,
+    /// Markets the operator marked as test markets (testmarkets.rs): counted as "ours",
+    /// with every order in them, so they never show as organic use.
+    pub test_markets: &'a HashSet<Pubkey>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -208,7 +211,12 @@ struct Derived {
 }
 
 fn derive(s: &Snapshot) -> Derived {
-    let market_class = |k: &Pubkey| s.markets.get(k).map(|m| class(s.known.has(&m.creator))).unwrap_or(Class::Others);
+    let market_class = |k: &Pubkey| {
+        if s.test_markets.contains(k) {
+            return Class::Ours;
+        }
+        s.markets.get(k).map(|m| class(s.known.has(&m.creator))).unwrap_or(Class::Others)
+    };
     let operator_of = |a: &[u8; 20]| s.witnesses.iter().find(|w| &w.address == a).map(|w| w.operator);
     let witness_class = |a: &[u8; 20]| class(s.known.has_witness(a, operator_of(a).as_ref()));
 
@@ -258,7 +266,7 @@ fn derive(s: &Snapshot) -> Derived {
                 let b = batch_close.entry((x.market, x.batch_id)).or_insert((x.close_slot, ts));
                 b.1 = b.1.max(ts);
                 order_limits.insert((x.market, x.batch_id, x.index), (x.is_buy, x.limit));
-                placed.push((class(s.known.has(&x.owner)), x.owner));
+                placed.push((class(s.known.has(&x.owner) || s.test_markets.contains(&x.market)), x.owner));
             }
             Event::WitnessPaid(x) => {
                 let host = s.markets.get(&x.market).and_then(|m| match &m.rule {
@@ -328,7 +336,7 @@ fn derive(s: &Snapshot) -> Derived {
         let Event::OrderClaimed(x) = &e.event else { continue };
         let filled = x.state == predicant_sdk::order_state::FILLED;
         let mut it = OrderItem {
-            class: class(s.known.has(&x.owner)),
+            class: class(s.known.has(&x.owner) || s.test_markets.contains(&x.market)),
             owner: x.owner,
             filled,
             reason: None,
@@ -586,6 +594,7 @@ async fn compute_now(st: &Shared) -> Value {
         web_records: &c.web_records,
         sources: &c.sources,
         known: &st.cfg.known,
+        test_markets: &c.test_markets,
     };
     compute(&snap)
 }
@@ -711,7 +720,7 @@ mod tests {
         let records = vec![(ours_m, rec)];
         let known = KnownKeys::of(&[&bot.to_string()]);
         let history = HashMap::new();
-        let snap = Snapshot { slot: 70, now: 2_000, markets: &markets, events: &events, history: &history, witnesses: &witnesses, web_records: &records, sources: &[], known: &known };
+        let snap = Snapshot { slot: 70, now: 2_000, markets: &markets, events: &events, history: &history, witnesses: &witnesses, web_records: &records, sources: &[], known: &known, test_markets: &HashSet::new() };
         let v = compute(&snap);
 
         assert_eq!(v["known_keys"], 1);
@@ -753,6 +762,24 @@ mod tests {
     }
 
     #[test]
+    fn test_markets_and_their_orders_count_as_ours() {
+        let (m, t) = (pk(10), pk(11));
+        let mut markets = HashMap::new();
+        markets.insert(m, market(pk(2), 10_000));
+        markets.insert(t, market(pk(4), 10_000));
+        let order = |market: Pubkey, owner: Pubkey| ev(10, 100, Event::OrderPlaced(ev::OrderPlaced { market, batch: pk(50), batch_id: 0, index: 0, owner, side: 2, is_buy: true, shares: 1, limit: 1, close_slot: 20 }));
+        let events = vec![order(m, pk(2)), order(t, pk(4))];
+        let known = KnownKeys::default();
+        let history = HashMap::new();
+        let tests: HashSet<Pubkey> = [t].into_iter().collect();
+        let snap = Snapshot { slot: 1, now: 5_000, markets: &markets, events: &events, history: &history, witnesses: &[], web_records: &[], sources: &[], known: &known, test_markets: &tests };
+        let v = compute(&snap);
+        assert_eq!(v["others"]["markets"]["created"], 1, "the test market isn't someone else's");
+        assert_eq!(v["ours"]["markets"]["created"], 1);
+        assert_eq!(v["share_ours"]["markets"], 0.5);
+    }
+
+    #[test]
     fn stale_batches_and_empty_input() {
         let m = pk(10);
         let mut markets = HashMap::new();
@@ -763,7 +790,7 @@ mod tests {
         ];
         let known = KnownKeys::default();
         let history = HashMap::new();
-        let snap = Snapshot { slot: 1, now: 5_000, markets: &markets, events: &events, history: &history, witnesses: &[], web_records: &[], sources: &[], known: &known };
+        let snap = Snapshot { slot: 1, now: 5_000, markets: &markets, events: &events, history: &history, witnesses: &[], web_records: &[], sources: &[], known: &known, test_markets: &HashSet::new() };
         let v = compute(&snap);
         assert_eq!(v["others"]["batches"]["whole_batch_refunds"]["stale"], 1);
         assert_eq!(v["others"]["markets"]["trading"], 1);

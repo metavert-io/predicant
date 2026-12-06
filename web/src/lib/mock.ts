@@ -6,6 +6,7 @@
  */
 import { sha256 } from "@noble/hashes/sha2";
 import { invalidTerms, redeemable as redeemableAmount } from "./invalid";
+import { hiddenReason } from "./listing";
 import { PublicKey } from "@solana/web3.js";
 import type { Action } from "./actions";
 import { findMask, PendingOrder, toFloat } from "./clearing";
@@ -206,6 +207,7 @@ export class MockSource implements DataSource {
       retired: opts.retired,
       max_vault: opts.max_vault ?? null,
       tags: opts.tags ?? [],
+      ...(opts.test ? { test: true } : {}),
       slot,
     };
     view.rule_symbolic = ruleSymbolic(kind, rule, spec.closeTs, view.created_ts);
@@ -292,6 +294,19 @@ export class MockSource implements DataSource {
     m2.view.created_ts = now - 9 * 86_400;
     qualified(m2.view, 131.12);
     this.markets.set(m2.view.address, m2);
+
+    // 3. Two markets the lists leave out (lib/listing.ts) that still open by their address:
+    // a test market (the live end-to-end check makes one every run and the operator marks it
+    // through the gateway), and an INVALID result from the testing period before launch.
+    const t = solRule("gte", 1, at21(1));
+    const mt = this.make("e2e-test", t.spec, t.rule, { b: 5 * U, bps: 5000, walk: 0.01, points: 6, seed: 23, test: true, creator: key("e2e-run-wallet") });
+    qualified(mt.view, 140.2);
+    this.markets.set(mt.view.address, mt);
+    const iv = solRule("gte", 200, now - 2 * 86_400 - 3 * hour);
+    const mi = this.make("sol-200-invalid", iv.spec, iv.rule, { b: 50 * U, bps: 5000, walk: 0.02, points: 12, seed: 29, status: "settled", outcome: "invalid" });
+    mi.view.created_ts = now - 5 * 86_400;
+    qualified(mi.view, 131.4);
+    this.markets.set(mi.view.address, mi);
 
     // 4. Token-balance fundraising market.
     const fund = key("fundraising-usdc-account");
@@ -773,6 +788,7 @@ export class MockSource implements DataSource {
             ts: this.now() - Math.round(((slot - b.open_slot) * 400) / 1000),
             signature: bytesToHex(sha256(new TextEncoder().encode(id))).slice(0, 64),
             updated_slot: status === "placed" ? b.open_slot : b.cleared_slot,
+            ...(m.view.test ? { test: true } : {}),
           };
           if (prev) t.ts = prev.ts;
           this.tradeRows.set(id, t);
@@ -784,7 +800,9 @@ export class MockSource implements DataSource {
 
   async trades(q: TradesQuery): Promise<TradesPage> {
     this.syncTrades(false);
-    return pageOf([...this.tradeRows.values()], q, this.now(), this.currentSlot());
+    // Like the gateway: without a market, test markets' orders are left out.
+    const rows = [...this.tradeRows.values()].filter((t) => q.market || !t.test);
+    return pageOf(rows, q, this.now(), this.currentSlot());
   }
 
   private tick() {
@@ -803,8 +821,8 @@ export class MockSource implements DataSource {
           }
         }
       }
-      // Bots trade on the open SOL and fundraising markets now and then.
-      if (m.view.status === "trading" && marketTradingEnd(m.view) > this.now() && !m.view.open_batch && this.rand() < 0.035 && m.view.rule_kind !== "token_supply") {
+      // Bots trade on the open SOL and fundraising markets now and then (not the test market).
+      if (m.view.status === "trading" && !m.view.test && marketTradingEnd(m.view) > this.now() && !m.view.open_batch && this.rand() < 0.035 && m.view.rule_kind !== "token_supply") {
         const side = this.rand() < m.view.price_yes ? "yes" : "no";
         const shares = Math.round(10 + this.rand() * 80) * U;
         const p = side === "yes" ? m.view.price_yes : 1 - m.view.price_yes;
@@ -941,7 +959,8 @@ export class MockSource implements DataSource {
       }
       for (const m of this.markets.values()) {
         const v = m.view;
-        if (v.status !== "settled" || rows.some((r) => r.market === v.address)) continue;
+        // The demo wallet never traded the markets lists leave out.
+        if (v.status !== "settled" || hiddenReason(v) || rows.some((r) => r.market === v.address)) continue;
         rows.push(make(i++, { market: v.address, title: v.title, status: "settled", outcome: v.outcome as "yes" | "no", side: "yes", shares: 120 * U, price: 0.55, ts: v.close_ts - 4 * day, settled_ts: v.close_ts + 300, close_ts: v.close_ts, heldNow: false }));
       }
       const past: Array<[string, "yes" | "no", "yes" | "no", number, number, number]> = [
@@ -1014,12 +1033,14 @@ export class MockSource implements DataSource {
 
   /** The demo's totals: its wallet's open positions plus a made-up crowd, and the vaults. */
   async totals(): Promise<TotalsView> {
-    const open = [...this.markets.values()].filter((m) => m.view.status !== "settled");
+    // Like the gateway, test markets aren't counted.
+    const counted = [...this.markets.values()].filter((m) => !m.view.test);
+    const open = counted.filter((m) => m.view.status !== "settled");
     const mine = open.filter((m) => {
       const h = this.balances.get(m.view.address);
       return !!h && (h.yes > 0 || h.no > 0);
     }).length;
-    const held = [...this.markets.values()].reduce((a, m) => a + (m.view.vault_balance ?? 0), 0);
+    const held = counted.reduce((a, m) => a + (m.view.vault_balance ?? 0), 0);
     const heldOpen = open.reduce((a, m) => a + (m.view.vault_balance ?? 0), 0);
     return { slot: this.currentSlot(), open_positions: mine + open.length * 7, wallets_with_open_positions: 1 + open.length * 4, open_markets: open.length, held_in_markets: held, held_in_open_markets: heldOpen, collateral_mint: null };
   }

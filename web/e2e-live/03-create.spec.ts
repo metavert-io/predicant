@@ -6,6 +6,12 @@
  * small YES buy in it, so the run holds something to redeem once it settles
  * (10-redeem.spec.ts).
  *
+ * The market is marked as a test market on the gateway (POST /v1/ops/test-markets,
+ * with the operator's token) as soon as it exists, so the site's lists leave it out;
+ * the tests reach it by its address. After the test, every market the run wallet
+ * created that isn't marked yet (one that failed to open, say) is marked too. A
+ * failure to mark is loud but doesn't fail the run (live.ts markRunMarkets).
+ *
  * Two known bugs on the Create page are recognised by their exact signature,
  * recorded as "known-bug" annotations, and worked around so the rest still runs:
  *
@@ -24,7 +30,8 @@ import { Transaction } from "@solana/web3.js";
 import type { Page } from "@playwright/test";
 import { ensureCash, expect, expectClean, open, test, type Watch } from "./fixtures";
 import { sendAndConfirm, cashMint } from "./fund";
-import { gw, markets, note } from "./live";
+import { gw, markets, markRunMarkets, note, noted } from "./live";
+import { loadState } from "./run-state";
 
 /** Minutes from now to the market's close: enough to open it and trade, short enough to settle within the run. */
 const CLOSE_MIN = Number(process.env.PREDICANT_E2E_CLOSE_MIN ?? 10);
@@ -97,6 +104,21 @@ async function createThroughGateway(owner: import("@solana/web3.js").Keypair, cl
   return built.market;
 }
 
+/** Mark the run's new market as a test market; a failure becomes an annotation, not a failed test. */
+async function markNow(creator: string): Promise<void> {
+  const r = await markRunMarkets(creator, { waitMs: 60_000, expectOne: true });
+  if (r.failed) test.info().annotations.push({ type: "test-market-not-marked", description: r.failed });
+}
+
+// Whatever happened in the test (a market created but never opened, a timeout), mark every
+// market the run wallet made that isn't marked yet. Waits for the index only when a create
+// was sent and nothing was marked.
+test.afterAll(async () => {
+  test.setTimeout(120_000);
+  const waiting = !!noted("creating") && !noted("marked");
+  await markRunMarkets(loadState().address, { waitMs: waiting ? 60_000 : 0, expectOne: waiting });
+});
+
 test("create and open a short test market, then buy YES in it", async ({ page, wallet, watch, runKeypair }) => {
   // Creating, up to nine tries at the opening price (devnet's Pyth account can lag for minutes), and a buy.
   test.setTimeout(14 * 60_000);
@@ -125,6 +147,7 @@ test("create and open a short test market, then buy YES in it", async ({ page, w
   let reports = watch.reports.length;
   // The first signature: create_market (the opening steps follow on their own).
   const opening = page.getByRole("list", { name: "Opening steps" });
+  note("creating", wallet.address);
   await create.click();
   await expect(opened.or(opening).or(failed).first()).toBeVisible({ timeout: 120_000 });
 
@@ -139,6 +162,8 @@ test("create and open a short test market, then buy YES in it", async ({ page, w
 
   let address: string;
   if ((await opened.isVisible()) || (await opening.isVisible())) {
+    // Created: mark it before the opening steps (they can take minutes).
+    await markNow(wallet.address);
     await finishOpening(page, watch, opened);
     address = ((await opened.getAttribute("href")) ?? "").split("/m/")[1];
     expect(wallet.requests.filter((r) => r.kind === "signTransaction").length).toBeGreaterThanOrEqual(4);
@@ -153,6 +178,7 @@ test("create and open a short test market, then buy YES in it", async ({ page, w
     address = await createThroughGateway(runKeypair, Math.floor(close.getTime() / 1000));
     // The market page reads the gateway's index: wait until it lists the new market.
     await expect.poll(async () => (await markets()).some((m) => m.address === address), { timeout: 60_000, intervals: [3_000] }).toBe(true);
+    await markNow(wallet.address);
     await open(page, `/m/${address}`);
     const runChecks = page.getByRole("button", { name: "Run the checks and open" });
     await expect(runChecks).toBeVisible({ timeout: 60_000 });
