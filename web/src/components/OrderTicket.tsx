@@ -11,6 +11,9 @@ import { Hint } from "./bits";
 import { Link } from "react-router";
 import { CASH, collateralUnit, HAS_FAUCET } from "../lib/cash";
 import { FinalityTimer, useTx } from "./tx";
+import { SellFeeNote } from "./SellFeeNote";
+import { useBalances } from "../lib/balances";
+import { isSellFeeError, sellFeeFailure, sellNeedsFee } from "../lib/sellfee";
 import { useClock } from "./WebProof";
 
 /** Room for the batch price to move (basis points): 2% by default, 5% at most (as the CLI). */
@@ -41,6 +44,10 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
   // checked against the wallet; any other token is shown by its address.
   const { isCash, unit } = collateralUnit(m.collateral_mint);
   const cash = isCash ? usdc : null;
+  // The header's balance, read again after a faucet claim or a trade: the freshest
+  // view of the wallet's pUSDC, so the fee check below lifts as soon as it arrives.
+  const balances = useBalances();
+  const freshCash = isCash ? (balances.cash ?? usdc) : null;
   const slot = useSlot(400);
   const [side, setSide] = useState<"yes" | "no">("yes");
   const [action, setAction] = useState<"buy" | "sell">("buy");
@@ -80,10 +87,11 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
   const overCap = q !== null && action === "buy" && q.amount + q.fee > maxBuyLimit(q.shares);
   // Most this order can take from the wallet: the limit (fees included) plus the placement fee.
   const atMost = q ? (action === "buy" ? q.suggestedLimit + orderFee : orderFee) : null;
-  const tooMuch =
-    action === "sell"
-      ? (amount !== null && Number(amount) > held) || (cash !== null && Number(orderFee) > cash)
-      : atMost !== null && cash !== null && Number(atMost) > cash;
+  const overHeld = action === "sell" && amount !== null && Number(amount) > held;
+  // Every order, a sell too, pays the placement fee from the wallet's pUSDC: a wallet
+  // that spent it all on shares (or never had a pUSDC account) can't sell yet.
+  const feeShort = action === "sell" && !overHeld && sellNeedsFee(orderFee, freshCash);
+  const tooMuch = action === "sell" ? overHeld || feeShort : atMost !== null && cash !== null && Number(atMost) > cash;
   // Why the order can't be placed as entered (shown under the amount).
   const blocker = tooBig
     ? `At most ${maxWholeShares.toLocaleString()} shares per order.`
@@ -92,10 +100,14 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
       : overCap
         ? "The price is too close to 1 for a buy."
         : tooMuch
-          ? action === "sell" && amount !== null && Number(amount) > held
+          ? overHeld
             ? "That's more than you hold."
-            : `Not enough ${unit}.`
+            : feeShort
+              ? `Selling needs the order fee in ${unit}.`
+              : `Not enough ${unit}.`
           : null;
+  // The fee is the only thing in the way: the note below the button says it all.
+  const feeOnly = feeShort && !tooBig && !tooSmall;
   const closed = m.status !== "trading" || m.close_ts <= now;
   // Orders stop at the trading end (the program refuses them after it).
   const tradingEnd = marketTradingEnd(m);
@@ -107,6 +119,14 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
     setText(action === "sell" ? (held ? String(Math.floor(held / 10 ** m.collateral_decimals)) : "10") : by === "budget" ? "25" : "50");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [action, by]);
+
+  // A sell that failed for want of the placement fee (the balance changed after the
+  // page read it): say so plainly, and read the balance again so the note shows.
+  function explainSell(message: string): string | null {
+    if (!isSellFeeError(message, (balances.sol ?? 1) > 0)) return null;
+    balances.reload();
+    return sellFeeFailure(orderFee, unit, m.collateral_decimals);
+  }
 
   async function place() {
     if (!q || !actor.address) {
@@ -124,7 +144,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
       shares: q.shares,
       limit: q.suggestedLimit,
       slippageBps: slip,
-    });
+    }, action === "sell" && orderFee > 0n ? { explain: explainSell } : {});
     if (res) {
       const batchId = (res.extra?.batch_id as number | undefined) ?? pend.batchId;
       setPlaced({ batchId, side, action, shares: Number(q.shares), owner: actor.address });
@@ -200,17 +220,20 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
             type="button"
             className="btn btn--primary shrink-0 whitespace-nowrap px-5"
             disabled={busy || (!!actor.address && (!q || !!blocker))}
-            aria-describedby={blocker ? "ticket-blocker" : undefined}
+            aria-describedby={feeOnly ? "sell-fee-note" : blocker ? "ticket-blocker" : undefined}
             onClick={place}
           >
             {!actor.address ? "Connect wallet" : busy ? "Waiting…" : `${action === "buy" ? "Buy" : "Sell"} ${side.toUpperCase()}`}
           </button>
         </div>
         <WalletNetworkHint />
-        {actor.address && blocker && (
+        {actor.address && blocker && !feeOnly && (
           <p id="ticket-blocker" className="text-[13px]" style={{ color: "var(--no)" }}>
             {blocker}
           </p>
+        )}
+        {actor.address && feeShort && (
+          <SellFeeNote orderFee={Number(orderFee)} cash={freshCash ?? 0} unit={unit} decimals={m.collateral_decimals} isCash={isCash} />
         )}
         <div className="flex justify-between text-[13px] text-muted">
           <span>
@@ -306,7 +329,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
         . Every YES order in the batch fills at one price and every NO order at one minus it; arriving first or last changes nothing.
       </p>
 
-      {actor.address && tooMuch && !(action === "sell" && amount !== null && Number(amount) > held) && (
+      {actor.address && tooMuch && action === "buy" && (
         <p className="mt-3 text-[14px] leading-relaxed text-soft">
           {isCash ? (
             <>

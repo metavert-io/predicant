@@ -59,6 +59,8 @@ gateway's JSON types from `docs/API.md` (`src/lib/types.ts`):
   for live updates. Every transaction is built in the browser with the Anchor program client.
 - **Mock** (`src/lib/mock.ts`): fixtures in the same shapes plus a small simulation (slots tick,
   bots place orders, a keeper clears batches with the real clearing code). Clearly labelled.
+  `?demo=no-cash` before the `#` (e.g. `http://127.0.0.1:4880/?demo=no-cash#/`) starts the demo
+  wallet with its shares but no pUSDC: selling shows the placement-fee note and its faucet button.
 
 `src/lib/data.tsx` picks the source. In "Automatic" it uses the gateway while `/v1/health`
 answers (checked every 4 s) and Solana otherwise; any gateway call that cannot reach it flips

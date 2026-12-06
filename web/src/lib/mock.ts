@@ -71,6 +71,7 @@ import {
   webRuleView,
   witnessAddressOf,
 } from "./webproof";
+import { friendlyErrorText } from "./send";
 
 const key = (seed: string) => new PublicKey(sha256(new TextEncoder().encode(seed))).toBase58();
 
@@ -123,6 +124,9 @@ export class MockSource implements DataSource {
 
   constructor() {
     this.seed();
+    // `?demo=no-cash` (before the #): the demo wallet holds its shares but no pUSDC,
+    // so a sell can't pay the placement fee until the faucet sends some.
+    if (demoScenario() === "no-cash") this.usdc = 0;
     // Like the gateway: every `title` (markets, trades, positions) is the readable headline.
     for (const m of this.markets.values()) m.view.title = headline(m.view);
   }
@@ -1144,6 +1148,8 @@ export class MockSource implements DataSource {
     switch (a.type) {
       case "order": {
         if (this.now() >= marketTradingEnd(v)) throw new Error("Orders have stopped for this market.");
+        // Like the token program: the placement fee comes from the wallet's pUSDC.
+        if (a.owner === DEMO_WALLET && this.usdc < (v.order_fee ?? 0)) throw new Error(friendlyErrorText("Program log: Error: insufficient funds"));
         this.usdc -= v.order_fee ?? 0;
         let open = m.batches.find((b) => b.status === "open" && slot < b.close_slot);
         if (!open) open = this.openBatch(m, []);
@@ -1544,6 +1550,15 @@ export function mockFaucetLog(ours: "" | "true" | "false", now = Math.floor(Date
 }
 
 let instance: MockSource | null = null;
+/** The demo's starting state, from the page address's query (`?demo=no-cash`); null for the usual one. */
+export function demoScenario(): string | null {
+  try {
+    return typeof location === "undefined" ? null : new URLSearchParams(location.search).get("demo");
+  } catch {
+    return null;
+  }
+}
+
 export function mockSource(): MockSource {
   if (!instance) instance = new MockSource();
   return instance;

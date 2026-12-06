@@ -493,6 +493,13 @@ export async function friendlyError(err: unknown, connection?: Connection): Prom
   return friendlyErrorText(`${err instanceof Error ? err.message : String(err)}\n${logs.join("\n")}`);
 }
 
+/** How `friendlyErrorText` begins when a token account (pUSDC) is short. */
+export const NOT_ENOUGH_CASH = `Not enough ${CASH} in your wallet for this.`;
+/** ...when it can't tell whether SOL or a token account is short. */
+export const NOT_ENOUGH_BALANCE = "Not enough balance for this.";
+/** ...when SOL is short. */
+export const NOT_ENOUGH_SOL = "Not enough devnet SOL for this. Get some on the Faucet page first.";
+
 /** An error's text (with any program logs) as one plain sentence. */
 export function friendlyErrorText(text: string): string {
   const anchorMsg = /Error Message: ([^\n.]+)/.exec(text);
@@ -508,7 +515,11 @@ export function friendlyErrorText(text: string): string {
   // (it locked, or another account is selected there).
   if (/has not been authorized by the user|\b4100\b/i.test(text))
     return "Your wallet didn't let this site sign: it may be locked, or set to a different account than the one connected here. Open your wallet, select that account, reconnect if asked, and try again.";
-  if (/insufficient (funds|lamports)|0x1\b/i.test(text)) return `Not enough balance for this. Get ${CASH} or devnet SOL on the Faucet page first.`;
+  // SOL short (fees, rent, a transfer) is told apart from a token account short (the
+  // token program's "insufficient funds", e.g. a placement fee); a bare 0x1 could be either.
+  if (/insufficient lamports|insufficient funds for (fee|rent)|InsufficientFundsFor(Fee|Rent)/i.test(text)) return NOT_ENOUGH_SOL;
+  if (/insufficient funds/i.test(text)) return `${NOT_ENOUGH_CASH} Get some on the Faucet page first.`;
+  if (/0x1\b/i.test(text)) return `${NOT_ENOUGH_BALANCE} Get ${CASH} or devnet SOL on the Faucet page first.`;
   if (/AccountNotFound|could not find account/i.test(text)) return "Your wallet has no devnet SOL for fees yet.";
   if (/Blockhash not found|block height exceeded/i.test(text)) return "The network moved on before the transaction landed. Please try again.";
   return text.split("\n")[0].slice(0, 220);
