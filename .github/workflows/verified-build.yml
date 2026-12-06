@@ -1,6 +1,7 @@
 # Reproducible build of a Predicant program (predicant or predicant-badges), the same build
 # `solana-verify build` runs: the pinned solana-verifiable-build image, platform tools v1.57, sBPF v3. Run it on any commit and
-# compare the printed SHA-256 with the deployed program (`solana-verify get-program-hash`).
+# compare the printed SHA-256 with the deployed program (`solana-verify get-program-hash`, or
+# scripts/onchain-program-hash.py; both drop trailing zero bytes, and so does this hash).
 name: Verified build
 
 on:
@@ -43,7 +44,9 @@ jobs:
           LIB: ${{ inputs.program == 'predicant' && 'predicant' || 'predicant_badges' }}
         run: |
           echo "commit $(git rev-parse HEAD)"
-          sha256sum "target/deploy/$LIB.so" | tee "$LIB.so.sha256"
+          # Trailing zero bytes dropped, as `solana-verify get-program-hash` does for the deployed program.
+          python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read().rstrip(b"\0")).hexdigest(), sys.argv[1])' \
+            "target/deploy/$LIB.so" | tee "$LIB.so.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.program }}-${{ github.run_id }}
