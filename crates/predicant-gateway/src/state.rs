@@ -161,6 +161,16 @@ impl Cache {
         self.tags.get(k).map(Vec::as_slice).unwrap_or(&[])
     }
 
+    /// Display names for a template market's title, from facts its sources gave (context.rs `labels`).
+    pub fn labels(&self, rule: &predicant_sdk::Rule) -> Option<predicant_sdk::render::Labels> {
+        crate::context::labels(rule, &self.context)
+    }
+
+    /// A market's title as the API shows it: in display names once they're fetched.
+    pub fn title(&self, m: &Market) -> String {
+        predicant_sdk::render::market_title_with(m, self.labels(&m.rule).as_ref())
+    }
+
     /// A market's public view, with warnings from the cached registry and SOL price.
     pub fn market_view(&self, k: &Pubkey, m: &Market, slot: u64) -> serde_json::Value {
         let vault = self.vaults.get(&pda::vault(k)).copied();
@@ -173,6 +183,10 @@ impl Cache {
         add_price_opening(&mut v, m);
         view::set_tags(&mut v, self.market_tags(k));
         v["context"] = crate::context::build(m, &self.context);
+        // Display names for the title (null until fetched, and for markets that aren't templates).
+        let labels = self.labels(&m.rule);
+        v["title"] = serde_json::json!(predicant_sdk::render::market_title_with(m, labels.as_ref()));
+        v["labels"] = serde_json::to_value(&labels).unwrap_or(serde_json::Value::Null);
         v
     }
 }

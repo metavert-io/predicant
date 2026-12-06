@@ -146,7 +146,8 @@
           }
         ],
         "sources_needed": 1
-      }
+      },
+      "labels": null
     },
     {
       "address": "EvHtV2w6pSBfjeXYrYCGwKz9HiLTk6Rv74JB1JEQudSd",
@@ -273,7 +274,8 @@
         },
         "open_price": null,
         "close_ts": 1799172800
-      }
+      },
+      "labels": null
     }
   ]
 }

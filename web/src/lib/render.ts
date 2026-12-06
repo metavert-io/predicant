@@ -6,7 +6,7 @@
 import { config } from "./config";
 import { feedById } from "./constants";
 import { fmtScaled, shortAddr } from "./format";
-import type { CmpName, MarketView, RuleKind, RuleView, SourceView, StakeCapView, WebRuleView } from "./types";
+import type { CmpName, MarketLabels, MarketView, RuleKind, RuleView, SourceView, StakeCapView, WebRuleView } from "./types";
 import { STAKE_CAP_MULTIPLE } from "./constants";
 import { bpsPercent, durationWords, INVALID_GRACE_SECS, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, priceTestSymbol, priceTestWords, PRICE_SPACING_SECS, pythRule, testOf } from "./price";
 import { CMP_SYMBOL, CMP_WORDS, checkShort, fmtTimeUtc, hostOf, invalidPayout, recognize, ruleSources, sourcesNeeded, webRuleSymbolic, webRuleText, webTitle } from "./webproof";
@@ -136,8 +136,12 @@ export function ruleSymbolic(kind: RuleKind, rule: RuleView, closeTs: number, cr
   }
 }
 
-/** The market as a plain question, for headings: "Will SOL/USD be at or above $80.00 on 5 Dec 2026, 21:00 UTC?" */
-export function headline(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts">): string {
+/**
+ * The market as a plain question, for headings: "Will SOL/USD be at or above $80.00 on 5 Dec 2026, 21:00 UTC?".
+ * A template market with the gateway's `labels` is named by teams or station
+ * ("Will the Boston Celtics beat the New York Knicks (Dec 7)?"); without them (no gateway) by its ids.
+ */
+export function headline(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts"> & { labels?: MarketLabels | null }): string {
   const r = m.rule;
   const cmp = (r.cmp ?? "gte") as CmpName;
   const when = shortWhen(m.close_ts);
@@ -165,7 +169,7 @@ export function headline(m: Pick<MarketView, "rule_kind" | "rule" | "close_ts">)
       const first = ruleSources(w)[0];
       if (!first) return `Web market closing ${when}`;
       const known = recognize({ url: first.url, check: first.check, mode: w.mode });
-      if (known) return known.headline(when);
+      if (known) return known.headline(when, m.labels);
       if (first.check.type === "text_contains") {
         return w.mode === "before_deadline" ? `Will ${hostOf(first.url)} show “${first.check.text}” before ${when}?` : `Does ${hostOf(first.url)} show “${first.check.text}” in its final record?`;
       }

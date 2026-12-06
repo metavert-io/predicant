@@ -61,8 +61,18 @@ fn add_context(d: &mut Value) {
                 "kind": {"const": "web"}, "mode": s, "deadline_ts": i, "sources": {"type": "array", "items": source}, "sources_needed": i}}
         ]
     });
+    d["components"]["schemas"]["MarketLabels"] = json!({
+        "type": ["object", "null"],
+        "description": "Display names the title uses for a market whose first source is exactly a create-page template (ESPN game summary, MLB schedule, NWS latest observation). null until fetched and for other markets; without labels the title is the rule-only one. Fields a market lacks are left out. Third-party text; never part of the rule.",
+        "properties": {
+            "yes_team": {"type": "string", "description": "The team YES backs: the one the rule's check names"},
+            "other_team": {"type": "string", "description": "Its opponent in the same game"},
+            "event_date": {"type": "string", "format": "date", "description": "Scheduled date (MLB's official date; ESPN's start in US Eastern time)"},
+            "station_name": {"type": "string", "description": "NWS's name for the station the rule reads"}
+        }
+    });
     for path in ["/v1/markets", "/v1/markets/{address}"] {
-        d["paths"][path]["get"]["description"] = json!("Each market carries `context` (components/schemas/MarketContext): what it is about, for a line under its question.");
+        d["paths"][path]["get"]["description"] = json!("Each market carries `context` (components/schemas/MarketContext): what it is about, for a line under its question; and `labels` (components/schemas/MarketLabels): display names its `title` uses.");
     }
 }
 

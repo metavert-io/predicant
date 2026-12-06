@@ -95,6 +95,12 @@ pub fn price_test_symbol(test: &crate::PriceTest, expo: i32) -> String {
 
 /// One-line title, e.g. "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC".
 pub fn title(rule: &Rule, close_ts: i64, collateral_decimals: u8) -> String {
+    title_with(rule, close_ts, collateral_decimals, None)
+}
+
+/// `title` with display names for a template market (see `Labels`). Without
+/// labels, or with labels that don't fit the template, the title is `title`'s.
+pub fn title_with(rule: &Rule, close_ts: i64, collateral_decimals: u8, labels: Option<&Labels>) -> String {
     let when = fmt_time(close_ts);
     match rule {
         Rule::PythPrice { feed_id, test, expo, .. } => format!("{} {} at {}", feed_name(feed_id), price_test_symbol(test, *expo), when),
@@ -117,7 +123,7 @@ pub fn title(rule: &Rule, close_ts: i64, collateral_decimals: u8) -> String {
             text.clone()
         }
         Rule::WebProof { sources, mode, .. } => match sources.first() {
-            Some(s) if sources.len() == 1 && recognized_headline(s, *mode, &when).is_some() => recognized_headline(s, *mode, &when).unwrap_or_default(),
+            Some(s) if sources.len() == 1 && template_of(s, *mode).is_some() => template_of(s, *mode).map(|t| template_headline(&t, &when, labels)).unwrap_or_default(),
             Some(s) if sources.len() > 1 => {
                 format!("{} — {} by {} (and {} more source{})", host_of(&s.url), check_short(&s.check), when, sources.len() - 1, if sources.len() > 2 { "s" } else { "" })
             }
@@ -127,15 +133,142 @@ pub fn title(rule: &Rule, close_ts: i64, collateral_decimals: u8) -> String {
     }
 }
 
+/// A market built from one of the app's templates, with the parts its URL and check name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Template {
+    /// ESPN game summary: YES if the competitor whose team abbreviation is `team` is the winner.
+    Espn { sport: String, league: String, event: String, team: String },
+    /// MLB Stats API schedule: YES if the `side` ("home" or "away") team is the winner.
+    Mlb { pk: String, side: &'static str },
+    /// NWS station's latest observation: YES if the temperature (tenths of a °C) passes `cmp value` before close.
+    Noaa { station: String, cmp: Cmp, value: i64 },
+    /// US Treasury debt to the penny on `date` (cents).
+    Treasury { date: String, cmp: Cmp, value: i64 },
+}
+
+impl Template {
+    pub fn id(&self) -> &'static str {
+        match self {
+            Template::Espn { .. } => "espn",
+            Template::Mlb { .. } => "mlb",
+            Template::Noaa { .. } => "noaa",
+            Template::Treasury { .. } => "treasury",
+        }
+    }
+}
+
+/// Display names for a template market's title, looked up by the gateway from
+/// the host the rule reads (ESPN's summary, MLB's schedule, NWS's station
+/// record). They only ever name what the rule's check already picks out: the
+/// YES team is the one the check names, the other team is its opponent in the
+/// same game, the station is the one whose readings the check reads. They are
+/// never part of the rule and the program never reads them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Labels {
+    /// The team YES backs ("Boston Celtics").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yes_team: Option<String>,
+    /// Its opponent ("New York Knicks").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_team: Option<String>,
+    /// The scheduled date, YYYY-MM-DD (MLB's official date; ESPN's start in US Eastern time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_date: Option<String>,
+    /// NWS's name for the station ("New York City, Central Park").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub station_name: Option<String>,
+}
+
+impl Labels {
+    pub fn is_empty(&self) -> bool {
+        self == &Labels::default()
+    }
+}
+
 /// A plain-language headline for a source built from one of the app's templates
 /// (ESPN, MLB, NOAA weather, US Treasury debt), or `None`. Only an exact match
 /// counts: the URL, mode and every part of the check must be what the template
 /// makes, so the headline can't describe a check the market doesn't run. The web
 /// app's `recognize` (web/src/lib/webproof.ts) does the same.
 pub fn recognized_headline(src: &crate::SourceSpec, mode: crate::WebMode, when: &str) -> Option<String> {
+    recognized_headline_with(src, mode, when, None)
+}
+
+/// `recognized_headline` with display names (see `Labels`).
+pub fn recognized_headline_with(src: &crate::SourceSpec, mode: crate::WebMode, when: &str, labels: Option<&Labels>) -> Option<String> {
+    template_of(src, mode).map(|t| template_headline(&t, when, labels))
+}
+
+/// "2026-12-07" → "Dec 7".
+pub fn short_date(date: &str) -> Option<String> {
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok().map(|d| d.format("%b %-d").to_string())
+}
+
+/// Fixed point as a decimal without trailing zeros: (300, 1) → "30", (-45, 1) → "-4.5".
+pub fn trim_decimal(v: i64, decimals: u8) -> String {
+    let mut s = fmt_scaled(v as i128, -(decimals.min(18) as i32));
+    if s.contains('.') {
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+    }
+    s
+}
+
+/// °C in fixed point as °F, to a tenth, without trailing zeros: (300, 1) → "86".
+pub fn fahrenheit(v: i64, decimals: u8) -> String {
+    let c = v as f64 / 10f64.powi(decimals.min(18) as i32);
+    let tenths = ((c * 1.8 + 32.0) * 10.0).round() as i64;
+    trim_decimal(tenths, 1)
+}
+
+/// A temperature test in words with both units: "30 °C (86 °F) or more".
+pub fn temperature_words(cmp: Cmp, tenths: i64) -> String {
+    let t = format!("{} °C ({} °F)", trim_decimal(tenths, 1), fahrenheit(tenths, 1));
+    match cmp {
+        Cmp::Gte => format!("{t} or more"),
+        Cmp::Gt => format!("more than {t}"),
+        Cmp::Lte => format!("{t} or less"),
+        Cmp::Lt => format!("less than {t}"),
+        Cmp::Eq => format!("exactly {t}"),
+        Cmp::Ne => format!("anything but {t}"),
+    }
+}
+
+/// A template market's headline; with labels that fit it, in display names.
+pub fn template_headline(t: &Template, when: &str, labels: Option<&Labels>) -> String {
+    let l = labels.cloned().unwrap_or_default();
+    let date = l.event_date.as_deref().and_then(short_date).map(|d| format!(" ({d})")).unwrap_or_default();
+    match t {
+        Template::Espn { sport, league, event, team } => match (&l.yes_team, &l.other_team) {
+            (Some(yes), Some(other)) => {
+                // "the Boston Celtics", but "Arsenal": soccer clubs go without the article.
+                let the = if sport == "soccer" { "" } else { "the " };
+                format!("Will {the}{yes} beat {the}{other}{date}?")
+            }
+            _ => format!("Will {team} win ESPN {} game {event}?", league.to_uppercase()),
+        },
+        Template::Mlb { pk, side } => match (&l.yes_team, &l.other_team) {
+            (Some(yes), Some(other)) => format!("Will the {yes} beat the {other}{date}?"),
+            _ => format!("Will the {side} team win MLB game {pk}?"),
+        },
+        Template::Noaa { station, cmp, value } => match &l.station_name {
+            Some(name) => format!("Will {name} ({station}) report {} before {when}?", temperature_words(*cmp, *value)),
+            None => format!("Will weather station {station} report a temperature {} {} °C before {when}?", cmp_words(*cmp), fmt_scaled(*value as i128, -1)),
+        },
+        Template::Treasury { date, cmp, value } => format!("Will US total public debt on {date} be {} ${}?", cmp_words(*cmp), thousands(value / 100)),
+    }
+}
+
+/// Which template a source was built from, or `None`: only an exact match of
+/// URL, mode and every part of the check counts.
+pub fn template_of(src: &crate::SourceSpec, mode: crate::WebMode) -> Option<Template> {
     use crate::{JsonGuard, JsonSelect, JsonTest, WebCheck, WebMode};
     let WebCheck::Json { guard, select, test } = &src.check else { return None };
-    let (path, query) = src.url.strip_prefix("https://")?.split_once('/').map(|(host, rest)| (host, rest)).map(|(host, rest)| {
+    let (path, query) = src.url.strip_prefix("https://")?.split_once('/').map(|(host, rest)| {
         let (p, q) = rest.split_once('?').unwrap_or((rest, ""));
         (format!("{host}/{p}"), q.to_string())
     })?;
@@ -154,7 +287,7 @@ pub fn recognized_headline(src: &crate::SourceSpec, mode: crate::WebMode, when: 
         let guard_ok = guard.as_ref() == Some(&JsonGuard { select: JsonSelect::Pointer { pointer: format!("{comps}/status/type/completed") }, value: "true".into() });
         let shape_ok = parts.len() == 3 && parts[2] == "summary" && !event.is_empty() && !event.contains('&');
         if shape_ok && guard_ok && equals_true && mode == WebMode::FinalResult && !team.is_empty() && team == team.to_uppercase() {
-            return Some(format!("Will {team} win ESPN {} game {event}?", parts[1].to_uppercase()));
+            return Some(Template::Espn { sport: parts[0].to_string(), league: parts[1].to_string(), event: event.to_string(), team });
         }
         return None;
     }
@@ -166,7 +299,7 @@ pub fn recognized_headline(src: &crate::SourceSpec, mode: crate::WebMode, when: 
         let guard_ok = guard.as_ref() == Some(&JsonGuard { select: at("/status/abstractGameState"), value: "\"Final\"".into() });
         for side in ["home", "away"] {
             if *select == at(&format!("/teams/{side}/isWinner")) && guard_ok && equals_true && mode == WebMode::FinalResult && !pk.is_empty() {
-                return Some(format!("Will the {side} team win MLB game {pk}?"));
+                return Some(Template::Mlb { pk: pk.to_string(), side });
             }
         }
         return None;
@@ -176,7 +309,7 @@ pub fn recognized_headline(src: &crate::SourceSpec, mode: crate::WebMode, when: 
         let JsonTest::Number { cmp, value, decimals: 1, allow_string: false } = test else { return None };
         let select_ok = *select == JsonSelect::Pointer { pointer: "/properties/temperature/value".into() };
         if query.is_empty() && guard.is_none() && select_ok && mode == WebMode::BeforeDeadline && !station.is_empty() && !station.contains('/') && station == station.to_uppercase() {
-            return Some(format!("Will weather station {station} report a temperature {} {} °C before {when}?", cmp_words(*cmp), fmt_scaled(*value as i128, -1)));
+            return Some(Template::Noaa { station: station.to_string(), cmp: *cmp, value: *value });
         }
         return None;
     }
@@ -188,7 +321,7 @@ pub fn recognized_headline(src: &crate::SourceSpec, mode: crate::WebMode, when: 
         let guard_ok = guard.as_ref() == Some(&JsonGuard { select: JsonSelect::Pointer { pointer: "/data/0/record_date".into() }, value: format!("\"{date}\"") });
         let select_ok = *select == JsonSelect::Pointer { pointer: "/data/0/tot_pub_debt_out_amt".into() };
         if date_ok && guard_ok && select_ok && mode == WebMode::FinalResult {
-            return Some(format!("Will US total public debt on {date} be {} ${}?", cmp_words(*cmp), thousands(value / 100)));
+            return Some(Template::Treasury { date: date.to_string(), cmp: *cmp, value: *value });
         }
         return None;
     }
@@ -497,6 +630,11 @@ pub fn market_title(m: &Market) -> String {
     title(&m.rule, m.close_ts, m.collateral_decimals)
 }
 
+/// `market_title` with display names for a template market (see `Labels`).
+pub fn market_title_with(m: &Market, labels: Option<&Labels>) -> String {
+    title_with(&m.rule, m.close_ts, m.collateral_decimals, labels)
+}
+
 pub fn rule_kind(rule: &Rule) -> &'static str {
     match rule {
         Rule::PythPrice { .. } => "pyth_price",
@@ -571,6 +709,79 @@ mod tests {
             },
         };
         assert_eq!(recognized_headline(&debt, WebMode::FinalResult, when).as_deref(), Some("Will US total public debt on 2026-12-01 be above $38,000,000,000,000?"));
+    }
+
+    #[test]
+    fn labels_turn_template_titles_into_plain_questions() {
+        use crate::{JsonGuard, JsonSelect, JsonTest, WebCheck, WebMode};
+        let when = "2026-12-06 05:00:00 UTC";
+        let teams = |yes: &str, other: &str, date: Option<&str>| Labels {
+            yes_team: Some(yes.into()),
+            other_team: Some(other.into()),
+            event_date: date.map(String::from),
+            station_name: None,
+        };
+
+        // ESPN: the YES team is the one the check names; the date is the scheduled one.
+        let espn_nba = crate::SourceSpec { url: "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=401705123".into(), ..espn("BOS", "/header/competitions/0/status/type/completed") };
+        let l = teams("Boston Celtics", "New York Knicks", Some("2026-12-07"));
+        assert_eq!(recognized_headline_with(&espn_nba, WebMode::FinalResult, when, Some(&l)).as_deref(), Some("Will the Boston Celtics beat the New York Knicks (Dec 7)?"));
+        assert_eq!(recognized_headline_with(&espn_nba, WebMode::FinalResult, when, Some(&teams("Boston Celtics", "New York Knicks", None))).as_deref(), Some("Will the Boston Celtics beat the New York Knicks?"));
+        // Without labels, or with labels missing a team, the title is today's.
+        assert_eq!(recognized_headline_with(&espn_nba, WebMode::FinalResult, when, None).as_deref(), Some("Will BOS win ESPN NBA game 401705123?"));
+        let half = Labels { yes_team: Some("Boston Celtics".into()), ..Default::default() };
+        assert_eq!(recognized_headline_with(&espn_nba, WebMode::FinalResult, when, Some(&half)).as_deref(), Some("Will BOS win ESPN NBA game 401705123?"));
+        // Soccer clubs go without "the".
+        let epl = crate::SourceSpec { url: "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/summary?event=740001".into(), ..espn("ARS", "/header/competitions/0/status/type/completed") };
+        assert_eq!(recognized_headline_with(&epl, WebMode::FinalResult, when, Some(&teams("Arsenal", "Chelsea", Some("2026-04-03")))).as_deref(), Some("Will Arsenal beat Chelsea (Apr 3)?"));
+        // A near miss is still not a template, labels or not.
+        let near = espn("BOS", "/header/competitions/0/status/type/state");
+        assert_eq!(recognized_headline_with(&near, WebMode::FinalResult, when, Some(&l)), None);
+
+        // MLB: the side's team against the other side's.
+        let at = |field: &str| JsonSelect::Find { array: "/dates/0/games".into(), key: "/gamePk".into(), key_value: "778412".into(), field: field.into() };
+        let mlb = crate::SourceSpec {
+            url: "https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk=778412".into(),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: at("/status/abstractGameState"), value: "\"Final\"".into() }),
+                select: at("/teams/home/isWinner"),
+                test: JsonTest::Equals { value: "true".into() },
+            },
+        };
+        assert_eq!(template_of(&mlb, WebMode::FinalResult), Some(Template::Mlb { pk: "778412".into(), side: "home" }));
+        assert_eq!(recognized_headline_with(&mlb, WebMode::FinalResult, when, Some(&teams("New York Yankees", "Boston Red Sox", Some("2027-04-03")))).as_deref(), Some("Will the New York Yankees beat the Boston Red Sox (Apr 3)?"));
+        assert_eq!(recognized_headline_with(&mlb, WebMode::FinalResult, when, None).as_deref(), Some("Will the home team win MLB game 778412?"));
+
+        // NOAA: the station's name and both units.
+        let noaa = |cmp: Cmp, value: i64| crate::SourceSpec {
+            url: "https://api.weather.gov/stations/KNYC/observations/latest".into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/properties/temperature/value".into() }, test: JsonTest::Number { cmp, value, decimals: 1, allow_string: false } },
+        };
+        let station = Labels { station_name: Some("New York City, Central Park".into()), ..Default::default() };
+        assert_eq!(
+            recognized_headline_with(&noaa(Cmp::Gte, 300), WebMode::BeforeDeadline, when, Some(&station)).as_deref(),
+            Some("Will New York City, Central Park (KNYC) report 30 °C (86 °F) or more before 2026-12-06 05:00:00 UTC?")
+        );
+        assert_eq!(
+            recognized_headline_with(&noaa(Cmp::Lt, -45), WebMode::BeforeDeadline, when, Some(&station)).as_deref(),
+            Some("Will New York City, Central Park (KNYC) report less than -4.5 °C (23.9 °F) before 2026-12-06 05:00:00 UTC?")
+        );
+        // Team labels on a weather market change nothing.
+        assert_eq!(
+            recognized_headline_with(&noaa(Cmp::Gte, 300), WebMode::BeforeDeadline, when, Some(&l)).as_deref(),
+            Some("Will weather station KNYC report a temperature at or above 30.0 °C before 2026-12-06 05:00:00 UTC?")
+        );
+
+        // A market title uses labels only where the template headline is the title (one source).
+        let rule = |sources: Vec<crate::SourceSpec>| Rule::WebProof { sources, sources_needed: 1, witnesses: vec![[1; 20]; 4], threshold: 3, max_age_secs: 300, grace_secs: 172_800, mode: WebMode::FinalResult, observe_after: 0 };
+        let one = rule(vec![espn_nba.clone()]);
+        assert_eq!(title_with(&one, 1_796_533_200, 6, Some(&l)), "Will the Boston Celtics beat the New York Knicks (Dec 7)?");
+        assert_eq!(title_with(&one, 1_796_533_200, 6, None), title(&one, 1_796_533_200, 6));
+        let two = rule(vec![espn_nba.clone(), espn_nba]);
+        assert_eq!(title_with(&two, 1_796_533_200, 6, Some(&l)), title(&two, 1_796_533_200, 6));
+        // Labels serialize without the fields they lack.
+        assert_eq!(serde_json::to_value(&station).unwrap(), serde_json::json!({"station_name": "New York City, Central Park"}));
+        assert!(Labels::default().is_empty() && !station.is_empty());
     }
 
     #[test]

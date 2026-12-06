@@ -110,7 +110,8 @@ pub async fn build_tag_market(st: &Shared, b: TagBody) -> R {
         return Err(ApiError::bad_request(format!("this market is already tagged {} (tags are fixed once set)", existing.join(", "))));
     }
     let i = ix::tag_market(&payer, &creator, &market, &tags);
-    let message = format!("Tag the market \"{}\" with {} (once: tags can't change).", predicant_sdk::render::market_title(&m), tags.join(", "));
+    let title = st.cache.read().await.title(&m);
+    let message = format!("Tag the market \"{title}\" with {} (once: tags can't change).", tags.join(", "));
     api::unsigned(st, vec![vec![i]], &payer, message, json!({"market": market.to_string(), "tags": tags, "tags_account": pda::market_tags(&market).to_string()})).await
 }
 

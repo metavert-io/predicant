@@ -8,7 +8,7 @@
  */
 import { feedName, webRule } from "./render";
 import { priceTestView, testOf } from "./price";
-import { hostOf, ruleSources } from "./webproof";
+import { fahrenheit, hostOf, ruleSources, trimDecimal as decimalText, trimZeros } from "./webproof";
 import type { CmpName, ContextSource, MarketContext, MarketView, PriceContext, SportsContext, WeatherContext, WebContext } from "./types";
 
 /** Same as context.rs host_name. */
@@ -48,25 +48,6 @@ function contextSources(urls: string[]): ContextSource[] {
     const host = hostOf(url);
     return { host, name: HOST_NAMES[host] ?? null };
   });
-}
-
-/** °C in fixed point as °F to a tenth, without trailing zeros (context.rs fahrenheit). */
-function fahrenheit(value: bigint, decimals: number): string {
-  const c = Number(value) / 10 ** decimals;
-  return trimZeros(((Math.round((c * 1.8 + 32) * 10) / 10).toFixed(1)));
-}
-
-/** Fixed point as a decimal without trailing zeros: (300n, 1) → "30". */
-function decimalText(value: bigint, decimals: number): string {
-  if (decimals === 0) return value.toString();
-  const neg = value < 0n;
-  const a = neg ? -value : value;
-  const base = 10n ** BigInt(decimals);
-  return trimZeros(`${neg ? "-" : ""}${a / base}.${(a % base).toString().padStart(decimals, "0")}`);
-}
-
-function trimZeros(s: string): string {
-  return s.includes(".") ? s.replace(/0+$/, "").replace(/\.$/, "") : s;
 }
 
 /**

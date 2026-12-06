@@ -7,6 +7,7 @@
 //! anything: the program never reads it.
 //!
 //! The web app turns `context` into one plain sentence under the question.
+//! The same facts give a template market's title its display names (`labels`).
 //!
 //! Outside fetches run in the background, never on a request: at most one
 //! request every few seconds, with timeouts and a size cap, and each answer is
@@ -84,6 +85,9 @@ pub struct Game {
     pub season_type: Option<String>,
     /// Scheduled start, unix seconds.
     pub start_ts: Option<i64>,
+    /// The game's own date where the source gives one (MLB's `officialDate`, YYYY-MM-DD).
+    #[serde(default)]
+    pub local_date: Option<String>,
     /// The source's state when fetched: "pre", "in" or "post".
     pub state: Option<String>,
     pub neutral_site: bool,
@@ -164,6 +168,7 @@ pub fn parse_espn(v: &Value, sport: &str, league: &str, event: &str, now: i64) -
         event_id: event.to_string(),
         season_type: v.pointer("/header/season/type").and_then(Value::as_i64).and_then(espn_season_type).map(String::from),
         start_ts: comp.get("date").and_then(Value::as_str).and_then(iso_ts),
+        local_date: None,
         state: text(comp, "/status/type/state"),
         neutral_site: comp.get("neutralSite").and_then(Value::as_bool).unwrap_or(false),
         venue,
@@ -207,6 +212,7 @@ pub fn parse_mlb(v: &Value, pk: &str, now: i64) -> Option<Game> {
         event_id: pk.to_string(),
         season_type: g.get("gameType").and_then(Value::as_str).and_then(mlb_season_type).map(String::from),
         start_ts: g.get("gameDate").and_then(Value::as_str).and_then(iso_ts),
+        local_date: g.get("officialDate").and_then(Value::as_str).filter(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()).map(String::from),
         state,
         neutral_site: false,
         venue,
@@ -368,25 +374,12 @@ fn sources_json(sources: &[SourceSpec]) -> Value {
         .collect::<Vec<_>>())
 }
 
-/// A decimal from fixed point, without trailing zeros: (300, 1) → "30", (-45, 1) → "-4.5".
 fn decimal(v: i64, decimals: u8) -> String {
-    let mut s = render::fmt_scaled(v as i128, -(decimals.min(18) as i32));
-    if s.contains('.') {
-        while s.ends_with('0') {
-            s.pop();
-        }
-        if s.ends_with('.') {
-            s.pop();
-        }
-    }
-    s
+    render::trim_decimal(v, decimals)
 }
 
-/// °C in fixed point as °F, to a tenth, without trailing zeros: (300, 1) → "86".
 fn fahrenheit(v: i64, decimals: u8) -> String {
-    let c = v as f64 / 10f64.powi(decimals.min(18) as i32);
-    let tenths = ((c * 1.8 + 32.0) * 10.0).round() as i64;
-    decimal(tenths, 1)
+    render::fahrenheit(v, decimals)
 }
 
 fn cmp_name(c: predicant_sdk::Cmp) -> &'static str {
@@ -555,6 +548,77 @@ pub fn build(m: &Market, facts: &Facts) -> Value {
         }
         _ => Value::Null,
     }
+}
+
+// ---------------------------------------------------------------- display names for titles
+
+/// The calendar date of a moment in US Eastern time (YYYY-MM-DD): ESPN gives
+/// only a UTC start, and a 7:30 pm game in New York starts after midnight UTC.
+/// US rules since 2007: daylight time from 2 am on the second Sunday of March
+/// to 2 am on the first Sunday of November.
+pub fn eastern_date(ts: i64) -> Option<String> {
+    use chrono::{Datelike, NaiveDate, TimeZone, Utc};
+    let year = Utc.timestamp_opt(ts, 0).single()?.year();
+    let nth_sunday = |month: u32, n: u32| -> Option<NaiveDate> {
+        let first = NaiveDate::from_ymd_opt(year, month, 1)?;
+        let to_sunday = (7 - first.weekday().num_days_from_sunday()) % 7;
+        first.checked_add_days(chrono::Days::new((to_sunday + 7 * (n - 1)) as u64))
+    };
+    // 2 am EST = 07:00 UTC; 2 am EDT = 06:00 UTC.
+    let starts = nth_sunday(3, 2)?.and_hms_opt(7, 0, 0)?.and_utc().timestamp();
+    let ends = nth_sunday(11, 1)?.and_hms_opt(6, 0, 0)?.and_utc().timestamp();
+    let offset = if (starts..ends).contains(&ts) { -4 * 3600 } else { -5 * 3600 };
+    Some(Utc.timestamp_opt(ts + offset, 0).single()?.format("%Y-%m-%d").to_string())
+}
+
+/// Display names for a market's title (render::Labels), from the facts kept for
+/// its first source, when that source is exactly one of the templates. None when
+/// the facts aren't in yet or don't match the rule: an ESPN check whose team
+/// abbreviation isn't exactly one of the two competitors' gets no names, so the
+/// title can't name a team the check doesn't pick.
+pub fn labels(rule: &Rule, facts: &Facts) -> Option<render::Labels> {
+    let Rule::WebProof { sources, mode, .. } = rule else { return None };
+    let first = sources.first()?;
+    let template = render::template_of(first, *mode)?;
+    let need = need_of(&first.url)?;
+    let l = match (&template, &need) {
+        (render::Template::Espn { sport, league, event, team }, Need::Espn { sport: s, league: lg, event: e }) if sport == s && league == lg && event == e => {
+            let g = facts.games.get(&need.key()).filter(|g| g.source == "espn" && g.event_id == *event)?;
+            // The check compares the abbreviation as an exact string.
+            let is = |t: &Team| t.abbreviation.as_deref() == Some(team.as_str());
+            let (yes, other) = match (is(&g.home), is(&g.away)) {
+                (true, false) => (&g.home, &g.away),
+                (false, true) => (&g.away, &g.home),
+                _ => return None,
+            };
+            render::Labels {
+                yes_team: Some(yes.name.clone()),
+                other_team: Some(other.name.clone()),
+                event_date: g.local_date.clone().or_else(|| g.start_ts.and_then(eastern_date)),
+                station_name: None,
+            }
+        }
+        (render::Template::Mlb { pk, side }, Need::Mlb { pk: p }) if pk == p => {
+            let g = facts.games.get(&need.key()).filter(|g| g.source == "mlb" && g.event_id == *pk)?;
+            let (yes, other) = if *side == "home" { (&g.home, &g.away) } else { (&g.away, &g.home) };
+            render::Labels {
+                yes_team: Some(yes.name.clone()),
+                other_team: Some(other.name.clone()),
+                event_date: g.local_date.clone().or_else(|| g.start_ts.and_then(eastern_date)),
+                station_name: None,
+            }
+        }
+        (render::Template::Noaa { station, .. }, Need::Station { id }) if station == id => {
+            let s = facts.stations.get(&need.key()).filter(|s| s.id == *station)?;
+            render::Labels { station_name: Some(s.name.clone()), ..Default::default() }
+        }
+        _ => return None,
+    };
+    // Two names for one team would read as a game against itself.
+    if l.yes_team.is_some() && l.yes_team == l.other_team {
+        return None;
+    }
+    (!l.is_empty()).then_some(l)
 }
 
 // ---------------------------------------------------------------- fetching
@@ -1031,6 +1095,86 @@ mod tests {
         g.fetched_ts = now;
         g.records_ts = now;
         g
+    }
+
+    fn mlb_source(pk: &str, side: &str) -> SourceSpec {
+        let find = |field: &str| JsonSelect::Find { array: "/dates/0/games".into(), key: "/gamePk".into(), key_value: pk.into(), field: field.into() };
+        SourceSpec {
+            url: format!("https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk={pk}"),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: find("/status/abstractGameState"), value: "\"Final\"".into() }),
+                select: find(&format!("/teams/{side}/isWinner")),
+                test: JsonTest::Equals { value: "true".into() },
+            },
+        }
+    }
+
+    #[test]
+    fn template_markets_get_display_names_for_their_titles() {
+        // ESPN: BOS is the away team in Detroit; the 00:30 UTC start is the evening before in New York.
+        let m = web_market(vec![espn_source("basketball/nba", "401909452", "BOS")], 1, WebMode::FinalResult, 1_796_517_000);
+        let f = facts_with(&needs(&m)[0], NBA);
+        let l = labels(&m.rule, &f).unwrap();
+        assert_eq!(
+            l,
+            render::Labels { yes_team: Some("Boston Celtics".into()), other_team: Some("Detroit Pistons".into()), event_date: Some("2026-12-05".into()), station_name: None }
+        );
+        assert_eq!(render::title_with(&m.rule, m.close_ts, 6, Some(&l)), "Will the Boston Celtics beat the Detroit Pistons (Dec 5)?");
+        // The home side's team, from the NHL summary.
+        let m = web_market(vec![espn_source("hockey/nhl", "401892859", "BOS")], 1, WebMode::FinalResult, 1_796_493_600);
+        let l = labels(&m.rule, &facts_with(&needs(&m)[0], NHL)).unwrap();
+        assert_eq!((l.yes_team.as_deref(), l.other_team.as_deref(), l.event_date.as_deref()), (Some("Boston Bruins"), Some("Detroit Red Wings"), Some("2026-12-05")));
+
+        // A team the summary doesn't list, or lists in another case than the check compares: no names.
+        let m = web_market(vec![espn_source("basketball/nba", "401909452", "XYZ")], 1, WebMode::FinalResult, 1_796_517_000);
+        assert_eq!(labels(&m.rule, &f), None);
+        let m = web_market(vec![espn_source("basketball/nba", "401909452", "BOS")], 1, WebMode::FinalResult, 1_796_517_000);
+        let mut odd = Facts::default();
+        let mut g = f.games.values().next().unwrap().clone();
+        g.away.abbreviation = Some("Bos".into());
+        odd.games.insert(needs(&m)[0].key(), g);
+        assert_eq!(labels(&m.rule, &odd), None);
+        // Not fetched yet: no names.
+        assert_eq!(labels(&m.rule, &Facts::default()), None);
+        // Not exactly the template (wrong mode): no names, even with the game fetched.
+        let near = web_market(vec![espn_source("basketball/nba", "401909452", "BOS")], 1, WebMode::BeforeDeadline, 1_796_517_000);
+        assert_eq!(labels(&near.rule, &f), None);
+
+        // MLB: the rule's side against the other side, on MLB's own date.
+        let m = web_market(vec![mlb_source("776135", "away")], 1, WebMode::FinalResult, 1_759_086_420);
+        let f = facts_with(&needs(&m)[0], MLB);
+        let l = labels(&m.rule, &f).unwrap();
+        assert_eq!((l.yes_team.as_deref(), l.other_team.as_deref(), l.event_date.as_deref()), (Some("Houston Astros"), Some("Los Angeles Angels"), Some("2025-09-28")));
+        assert_eq!(render::title_with(&m.rule, m.close_ts, 6, Some(&l)), "Will the Houston Astros beat the Los Angeles Angels (Sep 28)?");
+        let home = web_market(vec![mlb_source("776135", "home")], 1, WebMode::FinalResult, 1_759_086_420);
+        assert_eq!(labels(&home.rule, &f).and_then(|l| l.yes_team).as_deref(), Some("Los Angeles Angels"));
+
+        // NWS: the station's own name.
+        let m = web_market(vec![temperature_source("https://api.weather.gov/stations/KMIA/observations/latest", "/properties/temperature/value")], 1, WebMode::BeforeDeadline, 1_796_446_800);
+        let l = labels(&m.rule, &facts_with(&needs(&m)[0], KMIA)).unwrap();
+        assert_eq!(l, render::Labels { station_name: Some("Miami, Miami International Airport".into()), ..Default::default() });
+        assert_eq!(render::title_with(&m.rule, m.close_ts, 6, Some(&l)), "Will Miami, Miami International Airport (KMIA) report 30 °C (86 °F) or more before 2026-12-05 05:00:00 UTC?");
+
+        // Treasury and other web markets need none.
+        let src = SourceSpec {
+            url: "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?filter=record_date:eq:2026-12-01".into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/data/0/tot_pub_debt_out_amt".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 1, decimals: 2, allow_string: true } },
+        };
+        assert_eq!(labels(&web_market(vec![src], 1, WebMode::FinalResult, 5).rule, &f), None);
+    }
+
+    #[test]
+    fn dates_are_taken_in_us_eastern_time() {
+        let ts = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp();
+        assert_eq!(eastern_date(ts("2026-12-06T00:30:00Z")).as_deref(), Some("2026-12-05"));
+        assert_eq!(eastern_date(ts("2026-12-06T05:00:00Z")).as_deref(), Some("2026-12-06"));
+        assert_eq!(eastern_date(ts("2026-07-04T03:59:00Z")).as_deref(), Some("2026-07-03"));
+        assert_eq!(eastern_date(ts("2026-07-04T04:00:00Z")).as_deref(), Some("2026-07-04"));
+        // Daylight time starts 8 March 2026 at 07:00 UTC and ends 1 November 2026 at 06:00 UTC.
+        assert_eq!(eastern_date(ts("2026-03-09T04:30:00Z")).as_deref(), Some("2026-03-09"));
+        assert_eq!(eastern_date(ts("2026-03-08T04:30:00Z")).as_deref(), Some("2026-03-07"));
+        assert_eq!(eastern_date(ts("2026-11-02T04:30:00Z")).as_deref(), Some("2026-11-01"));
+        assert_eq!(eastern_date(ts("2026-11-01T04:30:00Z")).as_deref(), Some("2026-11-01"));
     }
 
     #[test]

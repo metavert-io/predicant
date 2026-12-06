@@ -8,7 +8,7 @@ import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak_256 } from "@noble/hashes/sha3";
 import { addressBytes, bytesToHex, hexToBytes, statementDigest, WebStatement } from "./eventspec";
 import { fmtScaled } from "./format";
-import type { CheckJson, CmpName, EvidenceView, SelectJson, SightingView, SourceEvidenceView, SourceView, TestJson, WebMode, WebRuleView } from "./types";
+import type { CheckJson, CmpName, EvidenceView, MarketLabels, SelectJson, SightingView, SourceEvidenceView, SourceView, TestJson, WebMode, WebRuleView } from "./types";
 
 export const CMP_SYMBOL: Record<CmpName, string> = { gte: "≥", gt: ">", lte: "≤", lt: "<", eq: "=", ne: "≠" };
 export const CMP_WORDS: Record<CmpName, string> = { gte: "at or above", gt: "above", lte: "at or below", lt: "below", eq: "exactly", ne: "anything but" };
@@ -636,8 +636,64 @@ export function sameCheck(a: CheckJson, b: CheckJson): boolean {
 
 export interface Recognized {
   id: TemplateId;
-  /** A plain question, generated only when the rule is exactly one of the templates. */
-  headline: (when: string) => string;
+  /**
+   * A plain question, generated only when the rule is exactly one of the templates.
+   * With the gateway's display names (MarketView.labels) it names the teams or the
+   * station; without them, or with names that don't fit the template, it uses the ids.
+   */
+  headline: (when: string, labels?: MarketLabels | null) => string;
+}
+
+/** Fixed point as a decimal without trailing zeros: (300n, 1) → "30" (render::trim_decimal). */
+export function trimDecimal(value: bigint, decimals: number): string {
+  if (decimals === 0) return value.toString();
+  const neg = value < 0n;
+  const a = neg ? -value : value;
+  const base = 10n ** BigInt(decimals);
+  return trimZeros(`${neg ? "-" : ""}${a / base}.${(a % base).toString().padStart(decimals, "0")}`);
+}
+
+/** °C in fixed point as °F to a tenth, without trailing zeros (render::fahrenheit). */
+export function fahrenheit(value: bigint, decimals: number): string {
+  const c = Number(value) / 10 ** decimals;
+  return trimZeros((Math.round((c * 1.8 + 32) * 10) / 10).toFixed(1));
+}
+
+export function trimZeros(s: string): string {
+  return s.includes(".") ? s.replace(/0+$/, "").replace(/\.$/, "") : s;
+}
+
+const TEMP_WORDS: Record<CmpName, (t: string) => string> = {
+  gte: (t) => `${t} or more`,
+  gt: (t) => `more than ${t}`,
+  lte: (t) => `${t} or less`,
+  lt: (t) => `less than ${t}`,
+  eq: (t) => `exactly ${t}`,
+  ne: (t) => `anything but ${t}`,
+};
+
+/** A temperature test in both units: "30 °C (86 °F) or more" (render::temperature_words). */
+export function temperatureWords(cmp: CmpName, tenths: bigint): string {
+  return TEMP_WORDS[cmp](`${trimDecimal(tenths, 1)} °C (${fahrenheit(tenths, 1)} °F)`);
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "2026-12-07" → "Dec 7" (render::short_date); null for anything else. */
+export function shortDate(date: string | undefined | null): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date ?? "");
+  if (!m) return null;
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return `${MONTHS[month - 1]} ${day}`;
+}
+
+/** "Will the Boston Celtics beat the New York Knicks (Dec 7)?" from labels, or null without both teams. */
+function gameHeadline(labels: MarketLabels | null | undefined, article: string): string | null {
+  if (!labels?.yes_team || !labels.other_team) return null;
+  const d = shortDate(labels.event_date);
+  return `Will ${article}${labels.yes_team} beat ${article}${labels.other_team}${d ? ` (${d})` : ""}?`;
 }
 
 function sameDraft(r: Pick<WebRuleView, "url" | "check" | "mode">, d: WebDraft): boolean {
@@ -669,20 +725,30 @@ export function recognize(r: Pick<WebRuleView, "url" | "check" | "mode">): Recog
     if (m && event && typeof team === "string") {
       const p = { sport: m[1], league: m[2], event, team };
       if (sameDraft(r, espnTemplate(p)) && team === team.toUpperCase())
-        return { id: "espn", headline: () => `Will ${team} win ESPN ${p.league.toUpperCase()} game ${event}?` };
+        return {
+          id: "espn",
+          // Soccer clubs go without "the" ("Will Arsenal beat Chelsea?").
+          headline: (_when, labels) => gameHeadline(labels, p.sport === "soccer" ? "" : "the ") ?? `Will ${team} win ESPN ${p.league.toUpperCase()} game ${event}?`,
+        };
     }
   }
   if (u.host === "statsapi.mlb.com" && c.type === "json" && c.select.type === "find") {
     const pk = u.searchParams.get("gamePk");
     for (const side of ["home", "away"] as const) {
-      if (pk && sameDraft(r, mlbTemplate({ gamePk: pk, side }))) return { id: "mlb", headline: () => `Will the ${side} team win MLB game ${pk}?` };
+      if (pk && sameDraft(r, mlbTemplate({ gamePk: pk, side }))) return { id: "mlb", headline: (_when, labels) => gameHeadline(labels, "the ") ?? `Will the ${side} team win MLB game ${pk}?` };
     }
   }
   if (u.host === "api.weather.gov" && c.type === "json" && c.test.type === "number") {
     const m = /^\/stations\/([^/]+)\/observations\/latest$/.exec(u.pathname);
     const t = c.test;
     if (m && sameDraft(r, noaaTemplate({ station: m[1], cmp: t.cmp, celsius: fmtScaled(BigInt(t.value), -1) }))) {
-      return { id: "noaa", headline: (when) => `Will weather station ${m[1]} report a temperature ${CMP_WORDS[t.cmp]} ${fmtScaled(BigInt(t.value), -1)} °C before ${when}?` };
+      return {
+        id: "noaa",
+        headline: (when, labels) =>
+          labels?.station_name
+            ? `Will ${labels.station_name} (${m[1]}) report ${temperatureWords(t.cmp, BigInt(t.value))} before ${when}?`
+            : `Will weather station ${m[1]} report a temperature ${CMP_WORDS[t.cmp]} ${fmtScaled(BigInt(t.value), -1)} °C before ${when}?`,
+      };
     }
   }
   if (u.host === "api.fiscaldata.treasury.gov" && c.type === "json" && c.test.type === "number") {
