@@ -316,16 +316,41 @@ fn mint_badge<'info>(ctx: &mut Claim<'info>, (receipt_bump, mint_bump): (u8, u8)
     let meta_len = meta.tlv_size_of().map_err(|_| error!(BadgeError::UnknownBadge))?;
     // Fund the metadata's space now: Token-2022 reallocs the mint as it writes it.
     let lamports = Rent::get()?.minimum_balance(base_len + meta_len);
-    system_program::create_account(
-        CpiContext::new_with_signer(
-            ctx.system_program.key(),
-            system_program::CreateAccount { from: owner.clone(), to: mint.clone() },
-            signer,
-        ),
-        lamports,
-        base_len as u64,
-        &spl_token_2022::ID,
-    )?;
+    let prefunded = mint.lamports();
+    if prefunded > 0 && *mint.owner == system_program::ID && mint.data_is_empty() {
+        // Anyone can send lamports to this (published) address before the
+        // claim, which would make `create_account` fail for good. Take the
+        // account over instead, as Anchor's `init` does: pay only what's
+        // missing for rent, then size it and hand it to Token-2022.
+        let top_up = lamports.saturating_sub(prefunded);
+        if top_up > 0 {
+            system_program::transfer(
+                CpiContext::new(ctx.system_program.key(), system_program::Transfer { from: owner.clone(), to: mint.clone() }),
+                top_up,
+            )?;
+        }
+        system_program::allocate(
+            CpiContext::new_with_signer(ctx.system_program.key(), system_program::Allocate { account_to_allocate: mint.clone() }, signer),
+            base_len as u64,
+        )?;
+        system_program::assign(
+            CpiContext::new_with_signer(ctx.system_program.key(), system_program::Assign { account_to_assign: mint.clone() }, signer),
+            &spl_token_2022::ID,
+        )?;
+    } else {
+        // Empty address; or one owned by a program or holding data, which
+        // this fails on ("already in use").
+        system_program::create_account(
+            CpiContext::new_with_signer(
+                ctx.system_program.key(),
+                system_program::CreateAccount { from: owner.clone(), to: mint.clone() },
+                signer,
+            ),
+            lamports,
+            base_len as u64,
+            &spl_token_2022::ID,
+        )?;
+    }
 
     token_interface::non_transferable_mint_initialize(CpiContext::new(
         spl_token_2022::ID,
@@ -468,8 +493,9 @@ pub struct Claim<'info> {
         bump,
     )]
     pub receipt: Account<'info, Receipt>,
-    /// CHECK: the badge's mint, created here (PDA, so it can't already exist
-    /// with other contents: `create_account` fails if it does).
+    /// CHECK: the badge's mint, created here (PDA, so only this program can
+    /// give it data or an owner; lamports sent to it beforehand are taken
+    /// over, and an address already in use fails the claim).
     #[account(mut, seeds = [MINT_SEED, &[badge], &[tier], owner.key().as_ref()], bump)]
     pub mint: UncheckedAccount<'info>,
     /// CHECK: the owner's associated token account for the mint (checked
