@@ -22,7 +22,7 @@ with a `Retry-After` header (seconds) and `{ error, retry_after }`.
 | Routes | Burst | Refill |
 |---|---|---|
 | Everything else (lists, history, explainer reads, trades, the stream, `/mcp`, `POST /v1/tx/status`, `GET /v1/blockhash`, `GET /v1/faucet/log`) | 240 | 8 a second |
-| Reads and builds that go to Solana RPC: `GET /v1/markets/{address}`, `/v1/quote`, `/v1/positions/{owner}`, `/v1/balances/{owner}`, `/v1/pnl/{owner}`, `/v1/feeds`, `/v1/stats`, `/v1/witnesses/{address}`, `/v1/sources/{host}`, `GET /v1/faucet/{owner}`, `POST /v1/tx/*` (including `/v1/tx/send`), the MCP tools that do the same, and `/v1/ops/events` and `/v1/ops/logs` (MongoDB reads) | 60 | 1 a second |
+| Reads and builds that go to Solana RPC: `GET /v1/markets/{address}`, `/v1/quote`, `/v1/positions/{owner}`, `/v1/balances/{owner}`, `/v1/pnl/{owner}`, `/v1/feeds`, `/v1/stats`, `/v1/witnesses/{address}`, `/v1/sources/{host}`, `/v1/lookup/metar`, `GET /v1/faucet/{owner}`, `POST /v1/tx/*` (including `/v1/tx/send`), the MCP tools that do the same, and `/v1/ops/events` and `/v1/ops/logs` (MongoDB reads) | 60 | 1 a second |
 | Requests that spend something: `POST /v1/faucet`, `/v1/tx/check-volume`, `/v1/tx/open-price`, `POST /v1/markets/{address}/explainer`, `/witness/{n}/attest`, `POST /v1/telemetry/client` | 20 | 1 every 5 s |
 | x402 payment attempts (`/v1/premium/*`) | 5 | 1 every 10 s |
 
@@ -192,6 +192,16 @@ is AI-written and none of it decides anything: the question and the rule stay as
   "measure": "temperature", "unit": "celsius", "cmp": "gte", "threshold": "30", "threshold_f": "86",
   "mode": "before_deadline", "deadline_ts": 1796446800, "sources_needed": 2,
   "sources": [{ "host": "api.weather.gov", "name": "National Weather Service" }, { "host": "api.open-meteo.com", "name": "Open-Meteo" }] }
+// A temperature in an airport's METAR report (Aviation Weather Center) before a deadline: whole °C, °F rounded
+{ "kind": "weather", "network": "metar", "station": "EGLL", "station_name": "London Heathrow", "place": "London Heathrow",
+  "city": "London", "country": "United Kingdom",   // null for an airport not in the SDK's list (station_name then comes from its report, once fetched)
+  "measure": "temperature", "unit": "celsius", "cmp": "gte", "threshold": "12", "threshold_f": "54",
+  "mode": "before_deadline", "deadline_ts": 1796752800, "sources_needed": 1,
+  "sources": [{ "host": "aviationweather.gov", "name": "Aviation Weather Center" }] }
+// The ECB's euro reference rate for one currency on one day (from the rule; no fetch)
+{ "kind": "fx", "source": "ecb", "base": "EUR", "currency": "USD", "currency_name": "US dollar" | null, "date": "2026-12-15",
+  "cmp": "gte", "rate": "1.09", "rate_display": "$1.0900", "mode": "final_result", "deadline_ts": 1797346800, "sources_needed": 1,
+  "sources": [{ "host": "data-api.ecb.europa.eu", "name": "European Central Bank" }] }
 // A price market (from the rule and the market's fields; no fetch)
 { "kind": "price", "feed": "SOL/USD", "symbol": "SOL", "name": "Solana", "quote": "USD",
   "test": { "type": "move", "bps": 200 },  // as rule.test
@@ -203,7 +213,8 @@ is AI-written and none of it decides anything: the question and the rule stay as
 
 The gateway fetches in the background, never while answering a request, and keeps what it fetched
 in MongoDB (`market_context`): at most one outside request every 3 s, 10 s timeouts, 4 MB answers.
-A station's name is fetched once. A game is fetched once, then every 6 hours until it starts (start
+A station's name is fetched once, and so is the name of a METAR airport the SDK's list doesn't have
+(from its report on aviationweather.gov; listed airports and ECB markets need no fetch). A game is fetched once, then every 6 hours until it starts (start
 times and match-ups move); its teams' records are replaced at most once a day, and nothing is
 fetched after the game starts. A failed fetch waits an hour (a day for "not found"). Hosts that
 refuse the gateway's address are reached through `PREDICANT_CONTEXT_PROXY` (a `socks5://` URL; in
@@ -223,12 +234,15 @@ names for those ids, so the title can read as a plain question:
 | ESPN game summary | Will BOS win ESPN NBA game 401705123? | Will the Boston Celtics beat the New York Knicks (Dec 7)? |
 | MLB Stats API schedule | Will the home team win MLB game 778412? | Will the New York Yankees beat the Boston Red Sox (Apr 3)? |
 | NWS latest observation | Will weather station KNYC report a temperature at or above 30.0 °C before …? | Will New York City, Central Park (KNYC) report 30 °C (86 °F) or more before …? |
+| METAR airport report (aviationweather.gov) | Will it reach 12 °C (54 °F) at London Heathrow by …? (airports in the SDK's list, `airports.rs`, are named without labels; others read "at airport LFLL") | Will it reach 3 °C (37 °F) at Lyon/Saint-Exupery Arpt, AR, FR by …? |
+| ECB euro reference rate | Will the euro be worth at least $1.0900 on Tue 15 Dec? (ECB reference rate) | (no labels: the title needs none) |
 
 ```jsonc
 { "yes_team": "Boston Celtics",       // the team YES backs: the one the rule's check names
   "other_team": "New York Knicks",    // its opponent in the same game
   "event_date": "2026-12-07",         // scheduled date: MLB's official date; ESPN's start in US Eastern time
-  "station_name": "New York City, Central Park" }   // NWS's name for the station the rule reads
+  "station_name": "New York City, Central Park" }   // NWS's name for the station the rule reads, or the METAR airport's
+                                                     // (the SDK list's name, else the one in its report)
 ```
 
 Fields a market doesn't have are left out; `labels` is null for markets that aren't templates and
@@ -262,6 +276,7 @@ Labels are third-party text: the MCP tools list them under `untrusted`.
 | GET | `/v1/sources/{host}` | `{ slot, source: WebSource }` |
 | GET | `/v1/stats` | Pilot metrics (below), split into `ours` and `others` |
 | GET | `/v1/feeds` | `{ feeds: [{ symbol, feed_id, account, price, publish_time }] }` live Pyth readings |
+| GET | `/v1/lookup/metar?ids=EGLL,RJTT` | `{ reports: [{ icao, name, temp_c, observed_ts, raw }], missing: [icao], source }`: the latest METAR report of up to 10 airports from the Aviation Weather Center (aviationweather.gov, US National Weather Service), for the create page's world-weather picker, which can't read that site from a browser (it sends no CORS header). `temp_c` is the field the METAR template reads (`/0/temp`, whole °C). Only that host is read, from codes checked against `^[A-Z0-9]{4}$` (lower case is upper-cased; 400 otherwise, or past 10); each airport's answer, a missing one included, is kept 5 minutes; one outside request runs at a time and at most 30 go out a minute (503 with `Retry-After` past that; 502 when the site doesn't answer). A preview only: witnesses fetch reports themselves |
 | GET | `/v1/trades?limit=&before=&market=` | `{ slot, now, trades: [Trade], next, summary }` recent trades, newest first (below) |
 | GET | `/openapi.json` | OpenAPI 3.1 document |
 

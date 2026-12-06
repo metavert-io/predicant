@@ -161,10 +161,16 @@ handing surplus SOL back, and one turn of the loop.
 
 - `src/lib/eventspec.ts` borsh encoding of `EventSpec` and the event id (sha256), and of witness statements and their digest
 - `src/lib/webproof.ts` web-proof rules in words and as code (same text as the SDK's `render.rs` and `view.rs`),
-  signature recovery, the create page's templates (ESPN, MLB, NOAA, US Treasury) and rule validation
+  signature recovery, the create page's templates (ESPN, MLB, NOAA, US Treasury, METAR airport weather, ECB
+  euro reference rates) and rule validation
 - `src/lib/pickers.ts`, `src/components/GamePicker.tsx`, `src/components/StationPicker.tsx` the create page's
   finders: games from ESPN's scoreboard and MLB's schedule, weather stations (`src/lib/stations.ts`, checked
-  against the Weather Service) with their latest reading and forecast, and the Treasury's latest debt figure.
+  against the Weather Service) with their latest reading and forecast, and the Treasury's latest debt figure;
+  `src/components/AirportPicker.tsx` and `src/lib/airports.ts` world airports (checked against the Aviation Weather
+  Center's METAR API) with their latest report, which comes through the gateway's `/v1/lookup/metar` because
+  aviationweather.gov sends no CORS header (no gateway: no preview, the market works the same); `src/lib/fx.ts` the
+  ECB's currencies, its business days (TARGET: weekdays except 1 Jan, Good Friday, Easter Monday, 1 May, 25 and 26
+  Dec), 16:00 Frankfurt time as the close, and its latest rate for level chips.
   The browser asks those sites directly; the finders only fill in the template's fields. Tests answer from
   trimmed real responses in `src/lib/fixtures-api` (`e2e/apis.ts` serves them to every e2e test)
 - `src/lib/pda.ts` every address, same seeds as `crates/predicant-sdk/src/pda.rs`

@@ -144,6 +144,10 @@ pub enum Template {
     Noaa { station: String, cmp: Cmp, value: i64 },
     /// US Treasury debt to the penny on `date` (cents).
     Treasury { date: String, cmp: Cmp, value: i64 },
+    /// An airport's latest METAR report (Aviation Weather Center): YES if the temperature (whole °C) passes `cmp value` before close.
+    Metar { icao: String, cmp: Cmp, value: i64 },
+    /// The ECB's euro reference rate for `currency` on `date`: units of the currency per euro, 4 decimals.
+    Ecb { currency: String, date: String, cmp: Cmp, value: i64 },
 }
 
 impl Template {
@@ -153,6 +157,8 @@ impl Template {
             Template::Mlb { .. } => "mlb",
             Template::Noaa { .. } => "noaa",
             Template::Treasury { .. } => "treasury",
+            Template::Metar { .. } => "metar",
+            Template::Ecb { .. } => "ecb",
         }
     }
 }
@@ -174,7 +180,8 @@ pub struct Labels {
     /// The scheduled date, YYYY-MM-DD (MLB's official date; ESPN's start in US Eastern time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_date: Option<String>,
-    /// NWS's name for the station ("New York City, Central Park").
+    /// NWS's name for the station ("New York City, Central Park"), or the
+    /// airport a METAR market reads ("London Heathrow").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub station_name: Option<String>,
 }
@@ -186,7 +193,8 @@ impl Labels {
 }
 
 /// A plain-language headline for a source built from one of the app's templates
-/// (ESPN, MLB, NOAA weather, US Treasury debt), or `None`. Only an exact match
+/// (ESPN, MLB, NOAA weather, US Treasury debt, METAR airport weather, ECB
+/// exchange rates), or `None`. Only an exact match
 /// counts: the URL, mode and every part of the check must be what the template
 /// makes, so the headline can't describe a check the market doesn't run. The web
 /// app's `recognize` (web/src/lib/webproof.ts) does the same.
@@ -238,6 +246,90 @@ pub fn temperature_words(cmp: Cmp, tenths: i64) -> String {
     }
 }
 
+/// Whole °C as whole °F: 12 → "54" (a METAR reports whole degrees Celsius).
+pub fn fahrenheit_whole(celsius: i64) -> String {
+    ((celsius as f64 * 1.8 + 32.0).round() as i64).to_string()
+}
+
+/// A METAR temperature test as a verb phrase: "reach 12 °C (54 °F)".
+pub fn metar_words(cmp: Cmp, celsius: i64) -> String {
+    let t = format!("{celsius} °C ({} °F)", fahrenheit_whole(celsius));
+    match cmp {
+        Cmp::Gte => format!("reach {t}"),
+        Cmp::Gt => format!("go above {t}"),
+        Cmp::Lte => format!("drop to {t}"),
+        Cmp::Lt => format!("drop below {t}"),
+        Cmp::Eq => format!("read exactly {t}"),
+        Cmp::Ne => format!("read anything but {t}"),
+    }
+}
+
+/// Currencies the ECB publishes euro reference rates for that the create page
+/// offers: (code, symbol written before the amount or "", plural name, singular name).
+pub const ECB_CURRENCIES: &[(&str, &str, &str, &str)] = &[
+    ("USD", "$", "US dollars", "US dollar"),
+    ("GBP", "£", "British pounds", "British pound"),
+    ("JPY", "¥", "Japanese yen", "Japanese yen"),
+    ("CHF", "", "Swiss francs", "Swiss franc"),
+    ("CNY", "", "Chinese yuan", "Chinese yuan"),
+    ("INR", "", "Indian rupees", "Indian rupee"),
+    ("AUD", "", "Australian dollars", "Australian dollar"),
+    ("CAD", "", "Canadian dollars", "Canadian dollar"),
+    ("BRL", "", "Brazilian reais", "Brazilian real"),
+    ("KRW", "", "South Korean won", "South Korean won"),
+    ("MXN", "", "Mexican pesos", "Mexican peso"),
+    ("ZAR", "", "South African rand", "South African rand"),
+    ("SGD", "", "Singapore dollars", "Singapore dollar"),
+    ("TRY", "", "Turkish lira", "Turkish lira"),
+];
+
+/// A rate in fixed point with 4 decimals as the headline writes it: four decimals
+/// below 10 ("1.0900"), at least two above ("175.00", "1,523.4567"), with thousands separators.
+pub fn fx_number(value: i64) -> String {
+    let neg = value < 0;
+    let a = value.unsigned_abs();
+    let (whole, frac) = (a / 10_000, a % 10_000);
+    let mut f = format!("{frac:04}");
+    if whole >= 10 {
+        while f.len() > 2 && f.ends_with('0') {
+            f.pop();
+        }
+    }
+    format!("{}{}.{f}", if neg { "-" } else { "" }, thousands(whole as i64))
+}
+
+/// An amount of `currency` for the headline: "$1.0900", "¥175.00", "101.00 Indian rupees", "1.2345 XYZ".
+pub fn fx_amount(currency: &str, value: i64) -> String {
+    let n = fx_number(value);
+    match ECB_CURRENCIES.iter().find(|c| c.0 == currency) {
+        Some((_, sym, _, _)) if !sym.is_empty() => format!("{sym}{n}"),
+        Some((_, _, plural, _)) => format!("{n} {plural}"),
+        None => format!("{n} {currency}"),
+    }
+}
+
+/// "2026-12-15" → "Tue 15 Dec".
+pub fn day_month(date: &str) -> Option<String> {
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok().map(|d| d.format("%a %-d %b").to_string())
+}
+
+/// A rate test in words: "at least".
+pub fn fx_cmp_words(c: Cmp) -> &'static str {
+    match c {
+        Cmp::Gte => "at least",
+        Cmp::Gt => "more than",
+        Cmp::Lte => "at most",
+        Cmp::Lt => "less than",
+        Cmp::Eq => "exactly",
+        Cmp::Ne => "anything but",
+    }
+}
+
+/// A METAR market's place: the label, else the airport list's name, else the code.
+fn airport_label(icao: &str, labels: &Labels) -> String {
+    labels.station_name.clone().or_else(|| crate::airports::name(icao).map(String::from)).unwrap_or_else(|| format!("airport {icao}"))
+}
+
 /// A template market's headline; with labels that fit it, in display names.
 pub fn template_headline(t: &Template, when: &str, labels: Option<&Labels>) -> String {
     let l = labels.cloned().unwrap_or_default();
@@ -260,6 +352,13 @@ pub fn template_headline(t: &Template, when: &str, labels: Option<&Labels>) -> S
             None => format!("Will weather station {station} report a temperature {} {} °C before {when}?", cmp_words(*cmp), fmt_scaled(*value as i128, -1)),
         },
         Template::Treasury { date, cmp, value } => format!("Will US total public debt on {date} be {} ${}?", cmp_words(*cmp), thousands(value / 100)),
+        Template::Metar { icao, cmp, value } => format!("Will it {} at {} by {when}?", metar_words(*cmp, *value), airport_label(icao, &l)),
+        Template::Ecb { currency, date, cmp, value } => format!(
+            "Will the euro be worth {} {} on {}? (ECB reference rate)",
+            fx_cmp_words(*cmp),
+            fx_amount(currency, *value),
+            day_month(date).unwrap_or_else(|| date.clone())
+        ),
     }
 }
 
@@ -322,6 +421,30 @@ pub fn template_of(src: &crate::SourceSpec, mode: crate::WebMode) -> Option<Temp
         let select_ok = *select == JsonSelect::Pointer { pointer: "/data/0/tot_pub_debt_out_amt".into() };
         if date_ok && guard_ok && select_ok && mode == WebMode::FinalResult {
             return Some(Template::Treasury { date: date.to_string(), cmp: *cmp, value: *value });
+        }
+        return None;
+    }
+    // METAR: https://aviationweather.gov/api/data/metar?ids={ICAO}&format=json
+    if path == "aviationweather.gov/api/data/metar" {
+        let icao = query.strip_prefix("ids=")?.strip_suffix("&format=json")?;
+        let JsonTest::Number { cmp, value, decimals: 0, allow_string: false } = test else { return None };
+        let select_ok = *select == JsonSelect::Pointer { pointer: "/0/temp".into() };
+        if crate::airports::icao_ok(icao) && guard.is_none() && select_ok && mode == WebMode::BeforeDeadline {
+            return Some(Template::Metar { icao: icao.to_string(), cmp: *cmp, value: *value });
+        }
+        return None;
+    }
+    // ECB: https://data-api.ecb.europa.eu/service/data/EXR/D.{CUR}.EUR.SP00.A?startPeriod={D}&endPeriod={D}&format=jsondata
+    if let Some(cur) = path.strip_prefix("data-api.ecb.europa.eu/service/data/EXR/D.").and_then(|r| r.strip_suffix(".EUR.SP00.A")) {
+        let date = query.strip_prefix("startPeriod=")?.get(..10)?;
+        let JsonTest::Number { cmp, value, decimals: 4, allow_string: false } = test else { return None };
+        let date_ok = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok_and(|d| d.format("%Y-%m-%d").to_string() == date);
+        let query_ok = query == format!("startPeriod={date}&endPeriod={date}&format=jsondata");
+        let cur_ok = cur.len() == 3 && cur.bytes().all(|b| b.is_ascii_uppercase());
+        let guard_ok = guard.as_ref() == Some(&JsonGuard { select: JsonSelect::Pointer { pointer: "/structure/dimensions/observation/0/values/0/id".into() }, value: format!("\"{date}\"") });
+        let select_ok = *select == JsonSelect::Pointer { pointer: "/dataSets/0/series/0:0:0:0:0/observations/0/0".into() };
+        if date_ok && query_ok && cur_ok && guard_ok && select_ok && mode == WebMode::FinalResult {
+            return Some(Template::Ecb { currency: cur.to_string(), date: date.to_string(), cmp: *cmp, value: *value });
         }
         return None;
     }
@@ -709,6 +832,81 @@ mod tests {
             },
         };
         assert_eq!(recognized_headline(&debt, WebMode::FinalResult, when).as_deref(), Some("Will US total public debt on 2026-12-01 be above $38,000,000,000,000?"));
+    }
+
+    /// The create page's METAR template (aviationweather.gov, whole °C).
+    pub(crate) fn metar(icao: &str, cmp: Cmp, celsius: i64) -> crate::SourceSpec {
+        use crate::{JsonSelect, JsonTest, WebCheck};
+        crate::SourceSpec {
+            url: format!("https://aviationweather.gov/api/data/metar?ids={icao}&format=json"),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/0/temp".into() }, test: JsonTest::Number { cmp, value: celsius, decimals: 0, allow_string: false } },
+        }
+    }
+
+    /// The create page's ECB template (euro reference rate, 4 decimals).
+    pub(crate) fn ecb(cur: &str, date: &str, cmp: Cmp, rate: i64) -> crate::SourceSpec {
+        use crate::{JsonGuard, JsonSelect, JsonTest, WebCheck};
+        crate::SourceSpec {
+            url: format!("https://data-api.ecb.europa.eu/service/data/EXR/D.{cur}.EUR.SP00.A?startPeriod={date}&endPeriod={date}&format=jsondata"),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/structure/dimensions/observation/0/values/0/id".into() }, value: format!("\"{date}\"") }),
+                select: JsonSelect::Pointer { pointer: "/dataSets/0/series/0:0:0:0:0/observations/0/0".into() },
+                test: JsonTest::Number { cmp, value: rate, decimals: 4, allow_string: false },
+            },
+        }
+    }
+
+    #[test]
+    fn world_weather_and_euro_rate_templates_get_plain_headlines() {
+        use crate::{JsonSelect, JsonTest, WebCheck, WebMode};
+        let when = "2026-12-08 18:00:00 UTC";
+        let h = |s: &crate::SourceSpec, mode| recognized_headline(s, mode, when);
+        assert_eq!(h(&metar("EGLL", Cmp::Gte, 12), WebMode::BeforeDeadline).as_deref(), Some("Will it reach 12 °C (54 °F) at London Heathrow by 2026-12-08 18:00:00 UTC?"));
+        assert_eq!(h(&metar("ZBAA", Cmp::Lt, -5), WebMode::BeforeDeadline).as_deref(), Some("Will it drop below -5 °C (23 °F) at Beijing Capital by 2026-12-08 18:00:00 UTC?"));
+        // A code the list doesn't have goes by its code; a label names it.
+        assert_eq!(h(&metar("LFLL", Cmp::Gt, 0), WebMode::BeforeDeadline).as_deref(), Some("Will it go above 0 °C (32 °F) at airport LFLL by 2026-12-08 18:00:00 UTC?"));
+        let l = Labels { station_name: Some("Lyon/Saint-Exupéry".into()), ..Default::default() };
+        assert_eq!(
+            recognized_headline_with(&metar("LFLL", Cmp::Lte, 3), WebMode::BeforeDeadline, when, Some(&l)).as_deref(),
+            Some("Will it drop to 3 °C (37 °F) at Lyon/Saint-Exupéry by 2026-12-08 18:00:00 UTC?")
+        );
+        assert_eq!(template_of(&metar("EGLL", Cmp::Gte, 12), WebMode::BeforeDeadline).map(|t| t.id()), Some("metar"));
+
+        // Near misses are not the template.
+        assert_eq!(h(&metar("EGLL", Cmp::Gte, 12), WebMode::FinalResult), None);
+        assert_eq!(h(&metar("egll", Cmp::Gte, 12), WebMode::BeforeDeadline), None);
+        assert_eq!(h(&metar("EGL", Cmp::Gte, 12), WebMode::BeforeDeadline), None);
+        let mut other = metar("EGLL", Cmp::Gte, 12);
+        other.url = "https://aviationweather.gov/api/data/metar?ids=EGLL,LFPG&format=json".into();
+        assert_eq!(h(&other, WebMode::BeforeDeadline), None);
+        other.url = "https://aviationweather.gov/api/data/metar?format=json&ids=EGLL".into();
+        assert_eq!(h(&other, WebMode::BeforeDeadline), None);
+        let mut tenths = metar("EGLL", Cmp::Gte, 120);
+        tenths.check = WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/0/temp".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 120, decimals: 1, allow_string: false } };
+        assert_eq!(h(&tenths, WebMode::BeforeDeadline), None);
+
+        let d = "2026-12-15";
+        assert_eq!(h(&ecb("USD", d, Cmp::Gte, 10_900), WebMode::FinalResult).as_deref(), Some("Will the euro be worth at least $1.0900 on Tue 15 Dec? (ECB reference rate)"));
+        assert_eq!(h(&ecb("JPY", d, Cmp::Gte, 1_750_000), WebMode::FinalResult).as_deref(), Some("Will the euro be worth at least ¥175.00 on Tue 15 Dec? (ECB reference rate)"));
+        assert_eq!(h(&ecb("INR", d, Cmp::Gte, 1_010_000), WebMode::FinalResult).as_deref(), Some("Will the euro be worth at least 101.00 Indian rupees on Tue 15 Dec? (ECB reference rate)"));
+        assert_eq!(h(&ecb("GBP", d, Cmp::Lt, 8_341), WebMode::FinalResult).as_deref(), Some("Will the euro be worth less than £0.8341 on Tue 15 Dec? (ECB reference rate)"));
+        assert_eq!(h(&ecb("KRW", d, Cmp::Gt, 15_234_567), WebMode::FinalResult).as_deref(), Some("Will the euro be worth more than 1,523.4567 South Korean won on Tue 15 Dec? (ECB reference rate)"));
+        assert_eq!(h(&ecb("XAU", d, Cmp::Lte, 12_345), WebMode::FinalResult).as_deref(), Some("Will the euro be worth at most 1.2345 XAU on Tue 15 Dec? (ECB reference rate)"));
+        assert_eq!(template_of(&ecb("USD", d, Cmp::Gte, 10_900), WebMode::FinalResult).map(|t| t.id()), Some("ecb"));
+        // Near misses: another mode, a guard for another day, dates that don't parse, a different period, lower case.
+        assert_eq!(h(&ecb("USD", d, Cmp::Gte, 10_900), WebMode::BeforeDeadline), None);
+        let mut g = ecb("USD", d, Cmp::Gte, 10_900);
+        g.url = ecb("USD", "2026-12-16", Cmp::Gte, 10_900).url;
+        assert_eq!(h(&g, WebMode::FinalResult), None);
+        assert_eq!(h(&ecb("USD", "2026-02-30", Cmp::Gte, 10_900), WebMode::FinalResult), None);
+        assert_eq!(h(&ecb("usd", d, Cmp::Gte, 10_900), WebMode::FinalResult), None);
+        let mut p = ecb("USD", d, Cmp::Gte, 10_900);
+        p.url = format!("https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?startPeriod={d}&endPeriod=2026-12-16&format=jsondata");
+        assert_eq!(h(&p, WebMode::FinalResult), None);
+
+        assert_eq!((fx_number(10_801), fx_number(1_739_500), fx_number(1_004_270), fx_number(-5)), ("1.0801".into(), "173.95".into(), "100.427".into(), "-0.0005".into()));
+        assert_eq!((fahrenheit_whole(12), fahrenheit_whole(-1), fahrenheit_whole(-40), fahrenheit_whole(37)), ("54".into(), "30".into(), "-40".into(), "99".into()));
+        assert_eq!(day_month("2027-01-04").as_deref(), Some("Mon 4 Jan"));
     }
 
     #[test]

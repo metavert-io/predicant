@@ -1,4 +1,4 @@
-import { Baseball, Basketball, Bank, Check, Plus, ThermometerHot, X } from "@phosphor-icons/react";
+import { Baseball, Basketball, Bank, Check, CurrencyEur, GlobeHemisphereEast, Plus, ThermometerHot, X } from "@phosphor-icons/react";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useLoad } from "../lib/data";
@@ -23,6 +23,9 @@ import {
 import { useJson } from "../lib/usejson";
 import { GamePicker, gameTime, PickedGame } from "./GamePicker";
 import { StationPicker } from "./StationPicker";
+import { AirportPicker } from "./AirportPicker";
+import { Airport, CURATED_AIRPORTS } from "../lib/airports";
+import { currencyOf, dayMonth, ECB_CURRENCIES, ecbCloseTs, ecbLatestUrl, fxAmount, noRateReason, parseEcbLatest, rateLevels, upcomingTargetDays } from "../lib/fx";
 import type { CmpName, WitnessView } from "../lib/types";
 import {
   checkText,
@@ -36,6 +39,9 @@ import {
   draftFromJson,
   draftToJson,
   espnTemplate,
+  ecbTemplate,
+  FX_CMP_WORDS,
+  metarTemplate,
   withEarliestFinal,
   fixedPoint,
   defaultThreshold,
@@ -94,6 +100,8 @@ const TEMPLATES: Array<[TemplateId, string, string, ReactNode]> = [
   ["mlb", "MLB game winner", "From MLB's own Stats API, once the game is Final.", <Baseball size={20} key="m" />],
   ["noaa", "Temperature reading", "A US weather station reaching a temperature before a deadline (NOAA).", <ThermometerHot size={20} key="n" />],
   ["treasury", "US debt on a date", "Total public debt outstanding for one record date (US Treasury).", <Bank size={20} key="t" />],
+  ["metar", "World temperature", "An airport anywhere in the world reaching a temperature before a deadline (METAR reports).", <GlobeHemisphereEast size={20} key="w" />],
+  ["ecb", "Euro exchange rate", "The European Central Bank's euro reference rate for a currency on one day.", <CurrencyEur size={20} key="x" />],
 ];
 
 const NUM_CMPS: CmpName[] = ["gte", "gt", "lte", "lt"];
@@ -113,6 +121,14 @@ function defaultRecordDate(): string {
   let d = nextBusinessDay(new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10));
   while (Date.parse(`${d}T20:00:00Z`) < Date.now() + 3_600_000) d = nextBusinessDay(d);
   return d;
+}
+
+/** °F typed → whole °C (what an airport report gives), as text; null if not a number. */
+function fahrenheitToWholeCelsius(text: string): string | null {
+  const t = text.trim();
+  if (!/^-?\d+(\.\d+)?$/.test(t)) return null;
+  const c = Math.round((Number(t) - 32) / 1.8);
+  return String(Object.is(c, -0) ? 0 : c);
 }
 
 const MLB_LEAGUE = LEAGUES.find((l) => l.id === "mlb")!;
@@ -168,6 +184,18 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   const [dollars, setDollars] = useState("38000000000000");
   // Until the amount is typed or picked, it follows the latest published figure.
   const [dollarsSet, setDollarsSet] = useState(false);
+  const [icao, setIcao] = useState("EGLL");
+  const [pickedAirport, setPickedAirport] = useState<Airport | null>(CURATED_AIRPORTS.find((a) => a.icao === "EGLL") ?? null);
+  const [metarCmp, setMetarCmp] = useState<CmpName>("gte");
+  const [metarUnit, setMetarUnit] = useState<"C" | "F">("C");
+  const [metarC, setMetarC] = useState("12");
+  const [metarF, setMetarF] = useState("54");
+  const [currency, setCurrency] = useState("USD");
+  const [ecbDate, setEcbDate] = useState(() => upcomingTargetDays(Date.now() / 1000, 1)[0]);
+  const [fxCmp, setFxCmp] = useState<CmpName>("gte");
+  const [rate, setRate] = useState("");
+  // Until the rate is typed or picked, it follows the latest published one.
+  const [rateSet, setRateSet] = useState(false);
   const [raw, setRaw] = useState<string | null>(null);
   const [start, setStart] = useState(nextStart);
   // The earliest time a final result can exist; null follows the start (start + a typical game).
@@ -204,13 +232,18 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   const startTs = fromInput(start);
   const gameSecs = tpl === "mlb" ? GAME_SECS.baseball : (GAME_SECS[sport] ?? 10_800);
   const recordDay = Math.floor(Date.parse(`${date}T00:00:00Z`) / 1000);
-  const templateClose = raw !== null ? null : isGame ? startTs : tpl === "treasury" ? recordDay + 20 * 3600 : null;
+  // The ECB's rate appears around 16:00 in Frankfurt: trading closes and readings count from then.
+  const ecbClose = /^\d{4}-\d{2}-\d{2}$/.test(ecbDate) ? ecbCloseTs(ecbDate) : NaN;
+  const templateClose = raw !== null ? null : isGame ? startTs : tpl === "treasury" ? recordDay + 20 * 3600 : tpl === "ecb" ? ecbClose : null;
   const defaultFinal = isGame ? startTs + gameSecs : tpl === "treasury" ? recordDay + 86_400 : 0;
-  const finalTs = raw !== null || tpl === "noaa" ? null : finalAt !== null ? fromInput(finalAt) : defaultFinal;
+  const finalTs = raw !== null || tpl === "noaa" || tpl === "metar" ? null : tpl === "ecb" ? ecbClose : finalAt !== null ? fromInput(finalAt) : defaultFinal;
 
   // The temperature the rule uses, in °C to a tenth (typed in °F: converted to the nearest tenth).
   const celsiusText = unit === "F" ? (fahrenheitToCelsiusText(fahrenheit) ?? "") : celsius;
   const noRecord = tpl === "treasury" ? noRecordReason(date) : null;
+  // Airport reports give whole degrees Celsius.
+  const metarText = metarUnit === "F" ? (fahrenheitToWholeCelsius(metarF) ?? "") : metarC.trim();
+  const noRate = tpl === "ecb" ? noRateReason(ecbDate) : null;
 
   const template = useMemo((): { draft: WebDraft; error: string | null } => {
     switch (tpl) {
@@ -255,8 +288,32 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                 ? "Write the amount in dollars, at most two decimals."
                 : null,
         };
+      case "metar":
+        return {
+          draft: metarTemplate({ icao, cmp: metarCmp, celsius: metarText }),
+          error: !/^[A-Z0-9]{4}$/.test(icao.trim().toUpperCase())
+            ? "Pick an airport."
+            : fixedPoint(metarText, 0) === null
+              ? metarUnit === "F"
+                ? "Write the temperature in °F, like 54."
+                : "Write the temperature in whole °C, like 12 or -3: airport reports give whole degrees."
+              : null,
+        };
+      case "ecb":
+        return {
+          draft: ecbTemplate({ currency, date: ecbDate, cmp: fxCmp, rate }),
+          error: !/^[A-Z]{3}$/.test(currency)
+            ? "Pick a currency."
+            : noRate
+              ? `The ECB publishes no rate for ${ecbDate} (${noRate}), so the market could only settle INVALID: pick a business day.`
+              : !rate.trim()
+                ? "Write the rate, in units of the currency per euro."
+                : fixedPoint(rate, 4) === null || (fixedPoint(rate, 4) ?? 0n) <= 0n
+                  ? "Write the rate as a positive number with at most four decimals, like 1.09."
+                  : null,
+        };
     }
-  }, [tpl, sport, league, event, team, gamePk, side, station, tempCmp, celsiusText, unit, date, debtCmp, dollars, noRecord]);
+  }, [tpl, sport, league, event, team, gamePk, side, station, tempCmp, celsiusText, unit, date, debtCmp, dollars, noRecord, icao, metarCmp, metarText, metarUnit, currency, ecbDate, fxCmp, rate, noRate]);
 
   // The finder's pick, while the ids it filled in are still the ones in the rule.
   const game =
@@ -274,6 +331,12 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   const espnMatch = game && tpl === "mlb" && espnA.data && espnB.data ? matchEspnMlb([...espnA.data, ...espnB.data], game.game) : null;
 
   const debt = useJson(tpl === "treasury" ? TREASURY_LATEST_URL : null, parseDebt);
+  const fx = useJson(tpl === "ecb" && /^[A-Z]{3}$/.test(currency) ? ecbLatestUrl(currency) : null, parseEcbLatest);
+  // Default rate: the first round level above the latest one.
+  useEffect(() => {
+    if (fx.data && !rateSet) setRate(rateLevels(fx.data.rate)[2]);
+  }, [fx.data, rateSet]);
+  const ecbDays = useMemo(() => upcomingTargetDays(Date.now() / 1000, 30), []);
   // Default amount: the first round tenth of a trillion above the latest figure.
   useEffect(() => {
     if (debt.data && !dollarsSet) setDollars(String(Math.round(debtSteps(debt.data.dollars)[1])));
@@ -288,7 +351,11 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
           : []
         : tpl === "noaa"
           ? uniqueTags(["weather", pickedStation?.id === station.trim().toUpperCase() && pickedStation.city ? tagOf(pickedStation.city.split(",")[0]) : null, "temperature"])
-          : uniqueTags(["us-debt", "treasury"]);
+          : tpl === "metar"
+            ? uniqueTags(["weather", pickedAirport?.icao === icao.trim().toUpperCase() && pickedAirport.city ? tagOf(pickedAirport.city) : null, "temperature"])
+            : tpl === "ecb"
+              ? uniqueTags(["fx", "euro", currency.toLowerCase()])
+              : uniqueTags(["us-debt", "treasury"]);
 
   const advanced = useMemo((): { draft: WebDraft | null; error: string | null } => {
     if (raw === null) return { draft: null, error: null };
@@ -392,7 +459,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
           ))}
         </div>
         <p className="mt-2 text-[13px] text-muted">
-          The game and debt templates read a final record behind a guard: a page that isn't final yet (a game in progress, a date not yet published) is never evidence either way. The temperature template counts a reading taken before its deadline.
+          The game, debt and exchange-rate templates read a final record behind a guard: a page that isn't final yet (a game in progress, a date not yet published) is never evidence either way. The temperature templates count a reading taken before their deadline.
         </p>
       </div>
 
@@ -605,6 +672,170 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                     setDollarsSet(true);
                   }}
                 />
+              </Field>
+            </div>
+          </>
+        )}
+        {tpl === "metar" && (
+          <>
+            <AirportPicker
+              icao={icao}
+              onAirport={(a) => {
+                setIcao(a.icao);
+                setPickedAirport(a);
+              }}
+            />
+            <div className="grid items-start gap-4 sm:grid-cols-3">
+              <Field id="mcmp" label="YES if it reads">
+                <CmpSelect id="mcmp" value={metarCmp} onChange={setMetarCmp} />
+              </Field>
+              <Field
+                id="mtemp"
+                label={`Temperature (°${metarUnit})`}
+                hint={fixedPoint(metarText, 0) !== null ? `The rule uses ${metarText} °C (${Math.round(cToF(Number(metarText)))} °F): airport reports give whole degrees Celsius.` : undefined}
+              >
+                {metarUnit === "F" ? (
+                  <input id="mtemp" className="input input--num" inputMode="decimal" value={metarF} onChange={(e) => setMetarF(e.target.value)} />
+                ) : (
+                  <input id="mtemp" className="input input--num" inputMode="numeric" value={metarC} onChange={(e) => setMetarC(e.target.value)} />
+                )}
+              </Field>
+              <div className="field">
+                <span className="field__label" id="munit-label">
+                  Unit
+                </span>
+                <div className="flex gap-1.5" role="group" aria-labelledby="munit-label">
+                  {(["C", "F"] as const).map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      aria-pressed={metarUnit === u}
+                      onClick={() => {
+                        if (u === metarUnit) return;
+                        // Carry the value across, so switching units keeps the same temperature.
+                        if (fixedPoint(metarText, 0) !== null) {
+                          if (u === "C") setMetarC(metarText);
+                          else setMetarF(String(Math.round(cToF(Number(metarText)))));
+                        }
+                        setMetarUnit(u);
+                      }}
+                      className="num h-12 flex-1 rounded-md border text-[14px] transition-colors"
+                      style={{
+                        borderColor: metarUnit === u ? "var(--p-accent)" : "var(--line)",
+                        color: metarUnit === u ? "var(--p-accent)" : undefined,
+                        background: metarUnit === u ? "color-mix(in oklab, var(--p-accent) 8%, transparent)" : "transparent",
+                      }}
+                    >
+                      °{u}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+        {tpl === "ecb" && (
+          <>
+            <div className="field">
+              <span className="field__label" id="cur-label">
+                Currency (per 1 euro)
+              </span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-labelledby="cur-label">
+                {ECB_CURRENCIES.map(([code, , , single]) => (
+                  <button
+                    key={code}
+                    type="button"
+                    aria-pressed={currency === code}
+                    title={single}
+                    onClick={() => {
+                      if (code === currency) return;
+                      setCurrency(code);
+                      setRateSet(false);
+                      setRate("");
+                    }}
+                    className="num h-9 rounded-sm border px-2.5 text-[13px] transition-colors"
+                    style={{
+                      borderColor: currency === code ? "var(--p-accent)" : "var(--line)",
+                      color: currency === code ? "var(--p-accent)" : undefined,
+                      background: currency === code ? "color-mix(in oklab, var(--p-accent) 8%, transparent)" : "transparent",
+                    }}
+                  >
+                    {code}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-md border border-line p-3 text-[14px]" aria-live="polite">
+              <p className="label">Latest reference rate, {currencyOf(currency)?.[3] ?? currency} per euro</p>
+              {fx.data ? (
+                <>
+                  <p className="num mt-1 text-[15px]">
+                    {fx.data.rate}
+                    <span className="ml-2 text-[13px] text-muted">for {dayMonth(fx.data.date)} {fx.data.date.slice(0, 4)}</span>
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Rates near the latest one">
+                    {rateLevels(fx.data.rate).map((v) => {
+                      const on = fixedPoint(rate, 4) === fixedPoint(v, 4);
+                      return (
+                        <button
+                          key={v}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() => {
+                            setRate(v);
+                            setRateSet(true);
+                          }}
+                          className="num h-8 rounded-sm border px-2.5 text-[13px] transition-colors"
+                          style={{ borderColor: on ? "var(--p-accent)" : "var(--line)", color: on ? "var(--p-accent)" : undefined }}
+                        >
+                          {fxAmount(currency, fixedPoint(v, 4) ?? 0n)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <p className="mt-1 text-muted">{fx.loading ? "Loading…" : `Unavailable${fx.error ? ` (${fx.error})` : ""}. Type the rate below.`}</p>
+              )}
+            </div>
+            <div className="grid items-start gap-4 sm:grid-cols-3">
+              <Field id="edate" label="Day" hint={noRate ? undefined : "Only days the ECB publishes: weekdays except its holidays."}>
+                <select id="edate" className="input input--num" value={ecbDate} onChange={(e) => setEcbDate(e.target.value)} aria-invalid={!!noRate}>
+                  {(ecbDays.includes(ecbDate) ? ecbDays : [ecbDate, ...ecbDays]).map((d) => (
+                    <option key={d} value={d}>
+                      {dayMonth(d) ?? d} {d.slice(0, 4)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field id="fxcmp" label="YES if the euro is worth">
+                <select id="fxcmp" className="input" value={fxCmp} onChange={(e) => setFxCmp(e.target.value as CmpName)}>
+                  {NUM_CMPS.map((c) => (
+                    <option key={c} value={c}>
+                      {FX_CMP_WORDS[c]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field id="rate" label={`Rate (${currency} per euro)`} hint={fixedPoint(rate, 4) !== null && rate.trim() ? fxAmount(currency, fixedPoint(rate, 4)!) : undefined}>
+                <input
+                  id="rate"
+                  className="input input--num"
+                  inputMode="decimal"
+                  value={rate}
+                  onChange={(e) => {
+                    setRate(e.target.value);
+                    setRateSet(true);
+                  }}
+                />
+              </Field>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="eclose" label="Trading closes (UTC)" hint="16:00 in Frankfurt, around when the ECB publishes the day's rate.">
+                <input id="eclose" className="input input--num" value={Number.isFinite(ecbClose) ? toInput(ecbClose).replace("T", " ") : ""} readOnly />
+              </Field>
+              <Field id="efinal" label="Readings count from (UTC)" hint="The same moment: a reading before the rate is out never counts.">
+                <input id="efinal" className="input input--num" value={Number.isFinite(ecbClose) ? toInput(ecbClose).replace("T", " ") : ""} readOnly />
               </Field>
             </div>
           </>

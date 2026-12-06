@@ -74,6 +74,55 @@ test("pick a debt amount near the latest figure; a weekend record date is refuse
   await expect(page.getByText(/publishes no figure for 2026-12-05 \(a Saturday\)/)).toBeVisible();
 });
 
+test("draft a world temperature market at an airport, in °C or °F", async ({ page }) => {
+  await open(page, "/create");
+  await page.getByRole("button", { name: /World temperature/ }).click();
+  await page.locator("#airport-search").fill("tokyo");
+  const airports = page.getByRole("list", { name: "Airports" });
+  await expect(airports.getByRole("listitem")).toHaveCount(2);
+  await airports.getByRole("button", { name: /RJTT/ }).click();
+  // The demo's saved report from the Aviation Weather Center.
+  await expect(page.getByText("15 °C (59 °F)")).toBeVisible();
+  await page.locator("#mtemp").fill("20");
+  await expect(page.getByText("The rule uses 20 °C (68 °F)")).toBeVisible();
+  await page.getByRole("button", { name: "°F", exact: true }).click();
+  await expect(page.locator("#mtemp")).toHaveValue("68");
+  await page.locator("#mtemp").fill("70");
+  await expect(page.getByText("The rule uses 21 °C (70 °F)")).toBeVisible();
+  await expect(page.getByText("GET https://aviationweather.gov/api/data/metar?ids=RJTT&format=json").first()).toBeVisible();
+  await expect(preview(page)).toContainText("Will it reach 21 °C (70 °F) at Tokyo Haneda by");
+  const suggested = page.getByRole("group", { name: "Suggested tags" });
+  await expect(suggested).toContainText("weather");
+  await expect(suggested).toContainText("tokyo");
+});
+
+test("draft a euro exchange-rate market on an ECB business day", async ({ page }) => {
+  await open(page, "/create");
+  await page.getByRole("button", { name: /Euro exchange rate/ }).click();
+  await expect(page.getByText("1.0801")).toBeVisible();
+  // The rate starts at the first round level above the latest one.
+  await expect(page.locator("#rate")).toHaveValue("1.0850");
+  await page.getByRole("button", { name: "$1.0900" }).click();
+  await expect(page.locator("#rate")).toHaveValue("1.0900");
+  // Only days the ECB publishes: no weekends, no Christmas.
+  const days = page.locator("#edate option");
+  await expect(days.first()).toHaveText("Fri 4 Dec 2026");
+  await expect(page.locator("#edate")).not.toContainText("Sat 5 Dec");
+  await expect(page.locator("#edate")).not.toContainText("Fri 25 Dec");
+  await page.locator("#edate").selectOption("2026-12-08");
+  await expect(page.locator("#eclose")).toHaveValue("2026-12-08 15:00");
+  await expect(page.getByText("GET https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?startPeriod=2026-12-08&endPeriod=2026-12-08&format=jsondata").first()).toBeVisible();
+  await expect(preview(page)).toContainText("Will the euro be worth at least $1.0900 on Tue 8 Dec? (ECB reference rate)");
+
+  await page.getByRole("button", { name: "INR", exact: true }).click();
+  await expect(page.locator("#rate")).toHaveValue("100.5000");
+  await page.getByRole("button", { name: "101.00 Indian rupees" }).click();
+  await expect(preview(page)).toContainText("Will the euro be worth at least 101.00 Indian rupees on Tue 8 Dec?");
+  const suggested = page.getByRole("group", { name: "Suggested tags" });
+  await expect(suggested).toContainText("fx");
+  await expect(suggested).toContainText("inr");
+});
+
 test("the finders fit a phone screen", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await open(page, "/create");
@@ -81,5 +130,11 @@ test("the finders fit a phone screen", async ({ page }) => {
   await page.getByRole("list", { name: "NBA games" }).getByRole("button", { name: /^YES if the Miami Heat win/ }).click();
   expect(await overflowX(page)).toBeLessThanOrEqual(0);
   await page.getByRole("button", { name: /Temperature reading/ }).click();
+  expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  await page.getByRole("button", { name: /World temperature/ }).click();
+  await expect(page.getByText("9 °C (48 °F)")).toBeVisible();
+  expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  await page.getByRole("button", { name: /Euro exchange rate/ }).click();
+  await expect(page.locator("#rate")).toHaveValue("1.0850");
   expect(await overflowX(page)).toBeLessThanOrEqual(0);
 });

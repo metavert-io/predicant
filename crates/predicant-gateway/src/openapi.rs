@@ -248,6 +248,18 @@ fn base() -> Value {
             "/v1/witnesses/{address}": get("One witness by its 0x address", json!([path_param("address")])),
             "/v1/sources": get("Integrity records of web sources (one per host)", json!([])),
             "/v1/sources/{host}": get("One web source's integrity record", json!([path_param("host")])),
+            "/v1/lookup/metar": {"get": {
+                "summary": "The latest METAR report of up to 10 airports from the Aviation Weather Center (aviationweather.gov, US National Weather Service), for the create page's world-weather picker",
+                "description": "aviationweather.gov sends no CORS header, so browsers read it through here. Only that host is read; each airport's answer is kept 5 minutes and outside requests are capped. Witnesses fetch reports themselves: this is a preview and decides nothing.",
+                "parameters": [{"name": "ids", "in": "query", "required": true, "description": "Comma-separated ICAO codes (four letters or digits each, at most 10), like EGLL,RJTT", "schema": {"type": "string", "pattern": "^[A-Za-z0-9]{4}(,[A-Za-z0-9]{4}){0,9}$"}}],
+                "responses": {
+                    "200": {"description": "{reports: [{icao, name, temp_c (°C as reported, the field the METAR template reads), observed_ts, raw}], missing: [codes with no report], source}"},
+                    "400": {"description": "ids missing, not ICAO codes, or more than 10"},
+                    "429": {"description": "Rate limited; see Retry-After"},
+                    "502": {"description": "The Aviation Weather Center didn't answer"},
+                    "503": {"description": "Too many outside requests this minute; see Retry-After"}
+                }
+            }},
             "/v1/stats": {"get": {
                 "summary": "Pilot metrics, split into the gateway's known demo/bot/operator keys (ours) and everyone else (others)",
                 "description": "Market lifecycles and INVALID rate, close-to-settlement and close-to-first-payout times, challenges and disputes, batch fills and refunds by reason, execution cost against the price before each batch, witness readings, FETCH_FAILED share and reading-to-post latency, and per-host source success rates. Computed from indexed program events and cached accounts. Known keys come from PREDICANT_KNOWN_KEYS / PREDICANT_KNOWN_KEYS_FILE (default none).",
