@@ -4,6 +4,7 @@ import { Seg } from "../../pages/Markets";
 import { Skeleton, Stat } from "../bits";
 import { ago, buckets, count, HealthDetail, historySlots, normalizeHistory, processName, ProcessRpc } from "../../lib/health";
 import { BarChart, clock, day, dayClock, n, NotReported, Panel, Stats } from "./parts";
+import { useTimeZone } from "../../lib/timezone";
 
 export type Range = "24h" | "7d" | "30d";
 
@@ -47,6 +48,7 @@ function ProcessRows({ p }: { p: ProcessRpc }) {
 }
 
 function Today({ h }: { h: HealthDetail }) {
+  const { zone } = useTimeZone();
   const plan = h.rpc.plan;
   const share = planShare(h);
   const bars = useMemo(() => buckets(h.rpc.series, h.now).map((b) => ({ ts: b.ts, value: b.credits })), [h.rpc.series, h.now]);
@@ -76,8 +78,8 @@ function Today({ h }: { h: HealthDetail }) {
           bars={bars}
           label="RPC credits per 10 minutes, last 24 hours"
           caption="Credits per 10 minutes, last 24 hours"
-          readout={(b) => `${clock(b.ts)}–${clock(b.ts + 600)}: ${n(b.value ?? 0)} credits`}
-          ticks={[0, 48, 96, 143].map((i) => ({ at: i, text: clock(bars[i].ts) }))}
+          readout={(b) => `${clock(b.ts, zone)}–${clock(b.ts + 600, zone)}: ${n(b.value ?? 0)} credits`}
+          ticks={[0, 48, 96, 143].map((i) => ({ at: i, text: clock(bars[i].ts, zone) }))}
         />
       </div>
       <div className="mt-6 -mx-1 overflow-x-auto px-1">
@@ -109,6 +111,7 @@ const RANGES: Array<[Range, string]> = [
 ];
 
 function History({ load }: { load: ((range: Range) => Promise<unknown>) | null }) {
+  const { zone } = useTimeZone();
   const [range, setRange] = useState<Range>("24h");
   const [state, setState] = useState<{ range: Range; data: ReturnType<typeof normalizeHistory> | null; error: boolean } | null>(null);
   useEffect(() => {
@@ -154,8 +157,8 @@ function History({ load }: { load: ((range: Range) => Promise<unknown>) | null }
             bars={slots.map((s) => ({ ts: s.ts, value: s.credits }))}
             label={`RPC credits per ${unit}, last ${range === "24h" ? "24 hours" : range === "7d" ? "7 days" : "30 days"}`}
             caption={`Credits per ${unit}`}
-            readout={(b) => (b.value == null ? `${range === "30d" ? day(b.ts) : dayClock(b.ts)}: no snapshot` : `${range === "30d" ? day(b.ts) : dayClock(b.ts)}: ${n(b.value)} credits`)}
-            ticks={tickAt.filter((i) => i < slots.length).map((i) => ({ at: i, text: range === "24h" ? clock(slots[i].ts) : day(slots[i].ts) }))}
+            readout={(b) => (b.value == null ? `${range === "30d" ? day(b.ts, zone) : dayClock(b.ts, zone)}: no snapshot` : `${range === "30d" ? day(b.ts, zone) : dayClock(b.ts, zone)}: ${n(b.value)} credits`)}
+            ticks={tickAt.filter((i) => i < slots.length).map((i) => ({ at: i, text: range === "24h" ? clock(slots[i].ts, zone) : day(slots[i].ts, zone) }))}
           />
           <p className="mt-4 text-[14px] text-soft">
             {count(total)} credits over {covered} {unit}

@@ -93,6 +93,50 @@ pub fn price_test_symbol(test: &crate::PriceTest, expo: i32) -> String {
     }
 }
 
+/// How many decimals a price shows: cents from 1 up; below 1, four significant
+/// digits. Never more than `max` (the feed's own precision, where every price is
+/// exact). `v` is the price in units of 10^-scale. Same as the web app's
+/// price.ts displayDecimals.
+pub fn display_decimals(v: i128, scale: u32, max: u32) -> u32 {
+    let a = v.unsigned_abs();
+    let one = 10u128.pow(scale);
+    let mut d = 2;
+    if a > 0 && a < one {
+        let mut zeros = 0;
+        let mut x = a * 10;
+        while x < one {
+            x *= 10;
+            zeros += 1;
+        }
+        d = (zeros + 4).max(2);
+    }
+    d.min(max)
+}
+
+/// The closing price a move market compares with, as the program does (YES iff
+/// price·10⁴ ≥ open·(10⁴ + bps) for a rise, ≤ for a fall; state.rs
+/// PriceTest::Move), shown to cents (four significant digits below 1) and
+/// rounded the safe way: up for a rise ("or higher"), down for a fall ("or
+/// lower"), so any price at the precision shown is on the side the figure says.
+/// `open` is in the feed's units (10^expo): (5937936538639, -8, -300) →
+/// "57597.98". The web app's price.ts moveLevel is the same.
+pub fn move_level(open: i64, expo: i32, bps: i32) -> String {
+    let v = open as i128 * (10_000 + bps as i128);
+    let feed = (-expo).clamp(0, 30) as u32;
+    let scale = feed + 4;
+    let d = display_decimals(v, scale, feed);
+    let div = 10i128.pow(scale - d);
+    let (q, r) = (v.div_euclid(div), v.rem_euclid(div));
+    let units = if bps > 0 && r != 0 { q + 1 } else { q };
+    let sign = if units < 0 { "-" } else { "" };
+    let a = units.unsigned_abs();
+    if d == 0 {
+        return format!("{sign}{a}");
+    }
+    let base = 10u128.pow(d);
+    format!("{sign}{}.{:0width$}", a / base, a % base, width = d as usize)
+}
+
 /// One-line title, e.g. "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC".
 pub fn title(rule: &Rule, close_ts: i64, collateral_decimals: u8) -> String {
     title_with(rule, close_ts, collateral_decimals, None)
@@ -123,7 +167,9 @@ pub fn title_with(rule: &Rule, close_ts: i64, collateral_decimals: u8, labels: O
             text.clone()
         }
         Rule::WebProof { sources, mode, .. } => match sources.first() {
-            Some(s) if sources.len() == 1 && template_of(s, *mode).is_some() => template_of(s, *mode).map(|t| template_headline(&t, &when, labels)).unwrap_or_default(),
+            // A first source built exactly from a template names the question, however many
+            // sources back it up (rule_text lists every one).
+            Some(s) if template_of(s, *mode).is_some() => template_of(s, *mode).map(|t| template_headline(&t, &when, labels)).unwrap_or_default(),
             Some(s) if sources.len() > 1 => {
                 format!("{} — {} by {} (and {} more source{})", host_of(&s.url), check_short(&s.check), when, sources.len() - 1, if sources.len() > 2 { "s" } else { "" })
             }
@@ -138,24 +184,50 @@ pub fn title_with(rule: &Rule, close_ts: i64, collateral_decimals: u8, labels: O
 pub enum Template {
     /// ESPN game summary: YES if the competitor whose team abbreviation is `team` is the winner.
     Espn { sport: String, league: String, event: String, team: String },
+    /// ESPN cricket match summary: YES if the competitor whose team abbreviation is
+    /// `team` is marked the winner (the JSON string "true") once the match's state is
+    /// "post". `league` is ESPN's numeric competition id.
+    Cricket { league: String, event: String, team: String },
     /// MLB Stats API schedule: YES if the `side` ("home" or "away") team is the winner.
     Mlb { pk: String, side: &'static str },
     /// NWS station's latest observation: YES if the temperature (tenths of a °C) passes `cmp value` before close.
     Noaa { station: String, cmp: Cmp, value: i64 },
     /// US Treasury debt to the penny on `date` (cents).
     Treasury { date: String, cmp: Cmp, value: i64 },
+    /// An airport's latest METAR report (Aviation Weather Center): YES if the temperature (whole °C) passes `cmp value` before close.
+    Metar { icao: String, cmp: Cmp, value: i64 },
+    /// The ECB's euro reference rate for `currency` on `date`: units of the currency per euro, 4 decimals.
+    Ecb { currency: String, date: String, cmp: Cmp, value: i64 },
 }
 
 impl Template {
     pub fn id(&self) -> &'static str {
         match self {
             Template::Espn { .. } => "espn",
+            Template::Cricket { .. } => "cricket",
             Template::Mlb { .. } => "mlb",
             Template::Noaa { .. } => "noaa",
             Template::Treasury { .. } => "treasury",
+            Template::Metar { .. } => "metar",
+            Template::Ecb { .. } => "ecb",
+        }
+    }
+
+    /// What NO covers that a reader might not expect, in one sentence (rule text, market page).
+    pub fn no_note(&self) -> Option<&'static str> {
+        match self {
+            Template::Espn { sport, .. } if sport == "soccer" => Some(SOCCER_NO_NOTE),
+            Template::Cricket { .. } => Some(CRICKET_NO_NOTE),
+            _ => None,
         }
     }
 }
+
+/// A soccer market's NO, in words (the web app says the same: webproof.ts).
+pub const SOCCER_NO_NOTE: &str = "A draw counts as NO: ESPN marks neither side the winner.";
+/// A cricket market's NO, in words (the web app says the same: webproof.ts).
+pub const CRICKET_NO_NOTE: &str =
+    "A tie, draw or no result counts as NO, and so does a postponed or abandoned match: ESPN marks neither side the winner.";
 
 /// Display names for a template market's title, looked up by the gateway from
 /// the host the rule reads (ESPN's summary, MLB's schedule, NWS's station
@@ -171,10 +243,15 @@ pub struct Labels {
     /// Its opponent ("New York Knicks").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other_team: Option<String>,
-    /// The scheduled date, YYYY-MM-DD (MLB's official date; ESPN's start in US Eastern time).
+    /// The scheduled date, YYYY-MM-DD (MLB's official date; ESPN's start in US
+    /// Eastern time for North American leagues, in UTC for the rest of the world).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_date: Option<String>,
-    /// NWS's name for the station ("New York City, Central Park").
+    /// A cricket match's class as ESPN prints it ("ODI", "Test", "T20I", "Twenty20").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_class: Option<String>,
+    /// NWS's name for the station ("New York City, Central Park"), or the
+    /// airport a METAR market reads ("London Heathrow").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub station_name: Option<String>,
 }
@@ -186,7 +263,8 @@ impl Labels {
 }
 
 /// A plain-language headline for a source built from one of the app's templates
-/// (ESPN, MLB, NOAA weather, US Treasury debt), or `None`. Only an exact match
+/// (ESPN, MLB, NOAA weather, US Treasury debt, METAR airport weather, ECB
+/// exchange rates), or `None`. Only an exact match
 /// counts: the URL, mode and every part of the check must be what the template
 /// makes, so the headline can't describe a check the market doesn't run. The web
 /// app's `recognize` (web/src/lib/webproof.ts) does the same.
@@ -202,6 +280,11 @@ pub fn recognized_headline_with(src: &crate::SourceSpec, mode: crate::WebMode, w
 /// "2026-12-07" → "Dec 7".
 pub fn short_date(date: &str) -> Option<String> {
     chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok().map(|d| d.format("%b %-d").to_string())
+}
+
+/// "2026-12-13" → "13 Dec" (cricket titles, written the way most cricket countries write dates).
+pub fn day_month(date: &str) -> Option<String> {
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok().map(|d| d.format("%-d %b").to_string())
 }
 
 /// Fixed point as a decimal without trailing zeros: (300, 1) → "30", (-45, 1) → "-4.5".
@@ -238,6 +321,90 @@ pub fn temperature_words(cmp: Cmp, tenths: i64) -> String {
     }
 }
 
+/// Whole °C as whole °F: 12 → "54" (a METAR reports whole degrees Celsius).
+pub fn fahrenheit_whole(celsius: i64) -> String {
+    ((celsius as f64 * 1.8 + 32.0).round() as i64).to_string()
+}
+
+/// A METAR temperature test as a verb phrase: "reach 12 °C (54 °F)".
+pub fn metar_words(cmp: Cmp, celsius: i64) -> String {
+    let t = format!("{celsius} °C ({} °F)", fahrenheit_whole(celsius));
+    match cmp {
+        Cmp::Gte => format!("reach {t}"),
+        Cmp::Gt => format!("go above {t}"),
+        Cmp::Lte => format!("drop to {t}"),
+        Cmp::Lt => format!("drop below {t}"),
+        Cmp::Eq => format!("read exactly {t}"),
+        Cmp::Ne => format!("read anything but {t}"),
+    }
+}
+
+/// Currencies the ECB publishes euro reference rates for that the create page
+/// offers: (code, symbol written before the amount or "", plural name, singular name).
+pub const ECB_CURRENCIES: &[(&str, &str, &str, &str)] = &[
+    ("USD", "$", "US dollars", "US dollar"),
+    ("GBP", "£", "British pounds", "British pound"),
+    ("JPY", "¥", "Japanese yen", "Japanese yen"),
+    ("CHF", "", "Swiss francs", "Swiss franc"),
+    ("CNY", "", "Chinese yuan", "Chinese yuan"),
+    ("INR", "", "Indian rupees", "Indian rupee"),
+    ("AUD", "", "Australian dollars", "Australian dollar"),
+    ("CAD", "", "Canadian dollars", "Canadian dollar"),
+    ("BRL", "", "Brazilian reais", "Brazilian real"),
+    ("KRW", "", "South Korean won", "South Korean won"),
+    ("MXN", "", "Mexican pesos", "Mexican peso"),
+    ("ZAR", "", "South African rand", "South African rand"),
+    ("SGD", "", "Singapore dollars", "Singapore dollar"),
+    ("TRY", "", "Turkish lira", "Turkish lira"),
+];
+
+/// A rate in fixed point with 4 decimals as the headline writes it: four decimals
+/// below 10 ("1.0900"), at least two above ("175.00", "1,523.4567"), with thousands separators.
+pub fn fx_number(value: i64) -> String {
+    let neg = value < 0;
+    let a = value.unsigned_abs();
+    let (whole, frac) = (a / 10_000, a % 10_000);
+    let mut f = format!("{frac:04}");
+    if whole >= 10 {
+        while f.len() > 2 && f.ends_with('0') {
+            f.pop();
+        }
+    }
+    format!("{}{}.{f}", if neg { "-" } else { "" }, thousands(whole as i64))
+}
+
+/// An amount of `currency` for the headline: "$1.0900", "¥175.00", "101.00 Indian rupees", "1.2345 XYZ".
+pub fn fx_amount(currency: &str, value: i64) -> String {
+    let n = fx_number(value);
+    match ECB_CURRENCIES.iter().find(|c| c.0 == currency) {
+        Some((_, sym, _, _)) if !sym.is_empty() => format!("{sym}{n}"),
+        Some((_, _, plural, _)) => format!("{n} {plural}"),
+        None => format!("{n} {currency}"),
+    }
+}
+
+/// "2026-12-15" → "Tue 15 Dec" (ECB titles).
+pub fn weekday_day_month(date: &str) -> Option<String> {
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok().map(|d| d.format("%a %-d %b").to_string())
+}
+
+/// A rate test in words: "at least".
+pub fn fx_cmp_words(c: Cmp) -> &'static str {
+    match c {
+        Cmp::Gte => "at least",
+        Cmp::Gt => "more than",
+        Cmp::Lte => "at most",
+        Cmp::Lt => "less than",
+        Cmp::Eq => "exactly",
+        Cmp::Ne => "anything but",
+    }
+}
+
+/// A METAR market's place: the label, else the airport list's name, else the code.
+fn airport_label(icao: &str, labels: &Labels) -> String {
+    labels.station_name.clone().or_else(|| crate::airports::name(icao).map(String::from)).unwrap_or_else(|| format!("airport {icao}"))
+}
+
 /// A template market's headline; with labels that fit it, in display names.
 pub fn template_headline(t: &Template, when: &str, labels: Option<&Labels>) -> String {
     let l = labels.cloned().unwrap_or_default();
@@ -251,6 +418,15 @@ pub fn template_headline(t: &Template, when: &str, labels: Option<&Labels>) -> S
             }
             _ => format!("Will {team} win ESPN {} game {event}?", league.to_uppercase()),
         },
+        Template::Cricket { event, team, .. } => match (&l.yes_team, &l.other_team) {
+            // "Will India beat Sri Lanka? (ODI, 13 Dec)"
+            (Some(yes), Some(other)) => {
+                let parts: Vec<String> = [l.match_class.clone(), l.event_date.as_deref().and_then(day_month)].into_iter().flatten().collect();
+                let tail = if parts.is_empty() { String::new() } else { format!(" ({})", parts.join(", ")) };
+                format!("Will {yes} beat {other}?{tail}")
+            }
+            _ => format!("Will {team} win ESPN cricket match {event}?"),
+        },
         Template::Mlb { pk, side } => match (&l.yes_team, &l.other_team) {
             (Some(yes), Some(other)) => format!("Will the {yes} beat the {other}{date}?"),
             _ => format!("Will the {side} team win MLB game {pk}?"),
@@ -260,6 +436,13 @@ pub fn template_headline(t: &Template, when: &str, labels: Option<&Labels>) -> S
             None => format!("Will weather station {station} report a temperature {} {} °C before {when}?", cmp_words(*cmp), fmt_scaled(*value as i128, -1)),
         },
         Template::Treasury { date, cmp, value } => format!("Will US total public debt on {date} be {} ${}?", cmp_words(*cmp), thousands(value / 100)),
+        Template::Metar { icao, cmp, value } => format!("Will it {} at {} by {when}?", metar_words(*cmp, *value), airport_label(icao, &l)),
+        Template::Ecb { currency, date, cmp, value } => format!(
+            "Will the euro be worth {} {} on {}? (ECB reference rate)",
+            fx_cmp_words(*cmp),
+            fx_amount(currency, *value),
+            weekday_day_month(date).unwrap_or_else(|| date.clone())
+        ),
     }
 }
 
@@ -284,6 +467,19 @@ pub fn template_of(src: &crate::SourceSpec, mode: crate::WebMode) -> Option<Temp
         let event = query.strip_prefix("event=")?;
         let comps = "/header/competitions/0";
         let team: String = serde_json::from_str(&find(&format!("{comps}/competitors"), "/team/abbreviation", "/winner")?).ok()?;
+        // Cricket: ESPN's summary has no `completed`; a finished match's state is "post",
+        // and its winner is marked with the string "true".
+        if parts.first() == Some(&"cricket") {
+            let guard_ok = guard.as_ref() == Some(&JsonGuard { select: JsonSelect::Pointer { pointer: format!("{comps}/status/type/state") }, value: "\"post\"".into() });
+            let string_true = matches!(test, JsonTest::Equals { value } if value == "\"true\"");
+            let league_ok = parts.len() == 3 && parts[2] == "summary" && !parts[1].is_empty() && parts[1].bytes().all(|b| b.is_ascii_digit());
+            let event_ok = !event.is_empty() && event.bytes().all(|b| b.is_ascii_digit());
+            let team_ok = !team.is_empty() && team.len() <= 16 && !team.contains(char::is_whitespace);
+            if league_ok && event_ok && guard_ok && string_true && mode == WebMode::FinalResult && team_ok {
+                return Some(Template::Cricket { league: parts[1].to_string(), event: event.to_string(), team });
+            }
+            return None;
+        }
         let guard_ok = guard.as_ref() == Some(&JsonGuard { select: JsonSelect::Pointer { pointer: format!("{comps}/status/type/completed") }, value: "true".into() });
         let shape_ok = parts.len() == 3 && parts[2] == "summary" && !event.is_empty() && !event.contains('&');
         if shape_ok && guard_ok && equals_true && mode == WebMode::FinalResult && !team.is_empty() && team == team.to_uppercase() {
@@ -322,6 +518,30 @@ pub fn template_of(src: &crate::SourceSpec, mode: crate::WebMode) -> Option<Temp
         let select_ok = *select == JsonSelect::Pointer { pointer: "/data/0/tot_pub_debt_out_amt".into() };
         if date_ok && guard_ok && select_ok && mode == WebMode::FinalResult {
             return Some(Template::Treasury { date: date.to_string(), cmp: *cmp, value: *value });
+        }
+        return None;
+    }
+    // METAR: https://aviationweather.gov/api/data/metar?ids={ICAO}&format=json
+    if path == "aviationweather.gov/api/data/metar" {
+        let icao = query.strip_prefix("ids=")?.strip_suffix("&format=json")?;
+        let JsonTest::Number { cmp, value, decimals: 0, allow_string: false } = test else { return None };
+        let select_ok = *select == JsonSelect::Pointer { pointer: "/0/temp".into() };
+        if crate::airports::icao_ok(icao) && guard.is_none() && select_ok && mode == WebMode::BeforeDeadline {
+            return Some(Template::Metar { icao: icao.to_string(), cmp: *cmp, value: *value });
+        }
+        return None;
+    }
+    // ECB: https://data-api.ecb.europa.eu/service/data/EXR/D.{CUR}.EUR.SP00.A?startPeriod={D}&endPeriod={D}&format=jsondata
+    if let Some(cur) = path.strip_prefix("data-api.ecb.europa.eu/service/data/EXR/D.").and_then(|r| r.strip_suffix(".EUR.SP00.A")) {
+        let date = query.strip_prefix("startPeriod=")?.get(..10)?;
+        let JsonTest::Number { cmp, value, decimals: 4, allow_string: false } = test else { return None };
+        let date_ok = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok_and(|d| d.format("%Y-%m-%d").to_string() == date);
+        let query_ok = query == format!("startPeriod={date}&endPeriod={date}&format=jsondata");
+        let cur_ok = cur.len() == 3 && cur.bytes().all(|b| b.is_ascii_uppercase());
+        let guard_ok = guard.as_ref() == Some(&JsonGuard { select: JsonSelect::Pointer { pointer: "/structure/dimensions/observation/0/values/0/id".into() }, value: format!("\"{date}\"") });
+        let select_ok = *select == JsonSelect::Pointer { pointer: "/dataSets/0/series/0:0:0:0:0/observations/0/0".into() };
+        if date_ok && query_ok && cur_ok && guard_ok && select_ok && mode == WebMode::FinalResult {
+            return Some(Template::Ecb { currency: cur.to_string(), date: date.to_string(), cmp: *cmp, value: *value });
         }
         return None;
     }
@@ -546,8 +766,10 @@ pub fn rule_text_with(rule: &Rule, close_ts: i64, invalid_half: bool) -> String 
                      any listed source before {when} settle the market INVALID during the challenge window; nothing is forfeited."
                 ),
             };
+            // What a game template's NO covers that a reader might not expect (a draw, a tie, no result).
+            let no_note = sources.first().and_then(|s| template_of(s, *mode)).and_then(|t| t.no_note()).map(|t| format!(" {t}")).unwrap_or_default();
             format!(
-                "{when_evidence} Readings must be posted within {max_age_secs} seconds of being fetched. {tolerance} \
+                "{when_evidence}{no_note} Readings must be posted within {max_age_secs} seconds of being fetched. {tolerance} \
                  {challenge_rule} If no readable evidence arrives in time (for example the site was down), the market settles \
                  INVALID too: {payout}. No one adjudicates: the outcome follows from the listed \
                  witnesses' signatures. Witnesses: {list}."
@@ -627,11 +849,25 @@ pub fn invalid_text(m: &Market) -> String {
 }
 
 pub fn market_title(m: &Market) -> String {
-    title(&m.rule, m.close_ts, m.collateral_decimals)
+    market_title_with(m, None)
 }
 
-/// `market_title` with display names for a template market (see `Labels`).
+/// `market_title` with display names for a template market (see `Labels`). A
+/// price market that moves from its opening price also names the level once
+/// trading has opened: "BTC/USD ≤ 57597.98 (open − 3.00%) at 2026-12-06 21:00:00 UTC".
 pub fn market_title_with(m: &Market, labels: Option<&Labels>) -> String {
+    if let Rule::PythPrice { feed_id, test: crate::PriceTest::Move { bps }, expo, .. } = &m.rule {
+        if m.open_publish_time > 0 && m.open_price > 0 {
+            return format!(
+                "{} {} {} ({}) at {}",
+                feed_name(feed_id),
+                if *bps > 0 { "≥" } else { "≤" },
+                move_level(m.open_price, *expo, *bps),
+                price_test_symbol(&crate::PriceTest::Move { bps: *bps }, *expo).trim_start_matches(['≥', '≤', ' ']),
+                fmt_time(m.close_ts)
+            );
+        }
+    }
     title_with(&m.rule, m.close_ts, m.collateral_decimals, labels)
 }
 
@@ -711,6 +947,81 @@ mod tests {
         assert_eq!(recognized_headline(&debt, WebMode::FinalResult, when).as_deref(), Some("Will US total public debt on 2026-12-01 be above $38,000,000,000,000?"));
     }
 
+    /// The create page's METAR template (aviationweather.gov, whole °C).
+    pub(crate) fn metar(icao: &str, cmp: Cmp, celsius: i64) -> crate::SourceSpec {
+        use crate::{JsonSelect, JsonTest, WebCheck};
+        crate::SourceSpec {
+            url: format!("https://aviationweather.gov/api/data/metar?ids={icao}&format=json"),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/0/temp".into() }, test: JsonTest::Number { cmp, value: celsius, decimals: 0, allow_string: false } },
+        }
+    }
+
+    /// The create page's ECB template (euro reference rate, 4 decimals).
+    pub(crate) fn ecb(cur: &str, date: &str, cmp: Cmp, rate: i64) -> crate::SourceSpec {
+        use crate::{JsonGuard, JsonSelect, JsonTest, WebCheck};
+        crate::SourceSpec {
+            url: format!("https://data-api.ecb.europa.eu/service/data/EXR/D.{cur}.EUR.SP00.A?startPeriod={date}&endPeriod={date}&format=jsondata"),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/structure/dimensions/observation/0/values/0/id".into() }, value: format!("\"{date}\"") }),
+                select: JsonSelect::Pointer { pointer: "/dataSets/0/series/0:0:0:0:0/observations/0/0".into() },
+                test: JsonTest::Number { cmp, value: rate, decimals: 4, allow_string: false },
+            },
+        }
+    }
+
+    #[test]
+    fn world_weather_and_euro_rate_templates_get_plain_headlines() {
+        use crate::{JsonSelect, JsonTest, WebCheck, WebMode};
+        let when = "2026-12-08 18:00:00 UTC";
+        let h = |s: &crate::SourceSpec, mode| recognized_headline(s, mode, when);
+        assert_eq!(h(&metar("EGLL", Cmp::Gte, 12), WebMode::BeforeDeadline).as_deref(), Some("Will it reach 12 °C (54 °F) at London Heathrow by 2026-12-08 18:00:00 UTC?"));
+        assert_eq!(h(&metar("ZBAA", Cmp::Lt, -5), WebMode::BeforeDeadline).as_deref(), Some("Will it drop below -5 °C (23 °F) at Beijing Capital by 2026-12-08 18:00:00 UTC?"));
+        // A code the list doesn't have goes by its code; a label names it.
+        assert_eq!(h(&metar("LFLL", Cmp::Gt, 0), WebMode::BeforeDeadline).as_deref(), Some("Will it go above 0 °C (32 °F) at airport LFLL by 2026-12-08 18:00:00 UTC?"));
+        let l = Labels { station_name: Some("Lyon/Saint-Exupéry".into()), ..Default::default() };
+        assert_eq!(
+            recognized_headline_with(&metar("LFLL", Cmp::Lte, 3), WebMode::BeforeDeadline, when, Some(&l)).as_deref(),
+            Some("Will it drop to 3 °C (37 °F) at Lyon/Saint-Exupéry by 2026-12-08 18:00:00 UTC?")
+        );
+        assert_eq!(template_of(&metar("EGLL", Cmp::Gte, 12), WebMode::BeforeDeadline).map(|t| t.id()), Some("metar"));
+
+        // Near misses are not the template.
+        assert_eq!(h(&metar("EGLL", Cmp::Gte, 12), WebMode::FinalResult), None);
+        assert_eq!(h(&metar("egll", Cmp::Gte, 12), WebMode::BeforeDeadline), None);
+        assert_eq!(h(&metar("EGL", Cmp::Gte, 12), WebMode::BeforeDeadline), None);
+        let mut other = metar("EGLL", Cmp::Gte, 12);
+        other.url = "https://aviationweather.gov/api/data/metar?ids=EGLL,LFPG&format=json".into();
+        assert_eq!(h(&other, WebMode::BeforeDeadline), None);
+        other.url = "https://aviationweather.gov/api/data/metar?format=json&ids=EGLL".into();
+        assert_eq!(h(&other, WebMode::BeforeDeadline), None);
+        let mut tenths = metar("EGLL", Cmp::Gte, 120);
+        tenths.check = WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/0/temp".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 120, decimals: 1, allow_string: false } };
+        assert_eq!(h(&tenths, WebMode::BeforeDeadline), None);
+
+        let d = "2026-12-15";
+        assert_eq!(h(&ecb("USD", d, Cmp::Gte, 10_900), WebMode::FinalResult).as_deref(), Some("Will the euro be worth at least $1.0900 on Tue 15 Dec? (ECB reference rate)"));
+        assert_eq!(h(&ecb("JPY", d, Cmp::Gte, 1_750_000), WebMode::FinalResult).as_deref(), Some("Will the euro be worth at least ¥175.00 on Tue 15 Dec? (ECB reference rate)"));
+        assert_eq!(h(&ecb("INR", d, Cmp::Gte, 1_010_000), WebMode::FinalResult).as_deref(), Some("Will the euro be worth at least 101.00 Indian rupees on Tue 15 Dec? (ECB reference rate)"));
+        assert_eq!(h(&ecb("GBP", d, Cmp::Lt, 8_341), WebMode::FinalResult).as_deref(), Some("Will the euro be worth less than £0.8341 on Tue 15 Dec? (ECB reference rate)"));
+        assert_eq!(h(&ecb("KRW", d, Cmp::Gt, 15_234_567), WebMode::FinalResult).as_deref(), Some("Will the euro be worth more than 1,523.4567 South Korean won on Tue 15 Dec? (ECB reference rate)"));
+        assert_eq!(h(&ecb("XAU", d, Cmp::Lte, 12_345), WebMode::FinalResult).as_deref(), Some("Will the euro be worth at most 1.2345 XAU on Tue 15 Dec? (ECB reference rate)"));
+        assert_eq!(template_of(&ecb("USD", d, Cmp::Gte, 10_900), WebMode::FinalResult).map(|t| t.id()), Some("ecb"));
+        // Near misses: another mode, a guard for another day, dates that don't parse, a different period, lower case.
+        assert_eq!(h(&ecb("USD", d, Cmp::Gte, 10_900), WebMode::BeforeDeadline), None);
+        let mut g = ecb("USD", d, Cmp::Gte, 10_900);
+        g.url = ecb("USD", "2026-12-16", Cmp::Gte, 10_900).url;
+        assert_eq!(h(&g, WebMode::FinalResult), None);
+        assert_eq!(h(&ecb("USD", "2026-02-30", Cmp::Gte, 10_900), WebMode::FinalResult), None);
+        assert_eq!(h(&ecb("usd", d, Cmp::Gte, 10_900), WebMode::FinalResult), None);
+        let mut p = ecb("USD", d, Cmp::Gte, 10_900);
+        p.url = format!("https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?startPeriod={d}&endPeriod=2026-12-16&format=jsondata");
+        assert_eq!(h(&p, WebMode::FinalResult), None);
+
+        assert_eq!((fx_number(10_801), fx_number(1_739_500), fx_number(1_004_270), fx_number(-5)), ("1.0801".into(), "173.95".into(), "100.427".into(), "-0.0005".into()));
+        assert_eq!((fahrenheit_whole(12), fahrenheit_whole(-1), fahrenheit_whole(-40), fahrenheit_whole(37)), ("54".into(), "30".into(), "-40".into(), "99".into()));
+        assert_eq!(weekday_day_month("2027-01-04").as_deref(), Some("Mon 4 Jan"));
+    }
+
     #[test]
     fn labels_turn_template_titles_into_plain_questions() {
         use crate::{JsonGuard, JsonSelect, JsonTest, WebCheck, WebMode};
@@ -720,6 +1031,7 @@ mod tests {
             other_team: Some(other.into()),
             event_date: date.map(String::from),
             station_name: None,
+            match_class: None,
         };
 
         // ESPN: the YES team is the one the check names; the date is the scheduled one.
@@ -772,16 +1084,115 @@ mod tests {
             Some("Will weather station KNYC report a temperature at or above 30.0 °C before 2026-12-06 05:00:00 UTC?")
         );
 
-        // A market title uses labels only where the template headline is the title (one source).
+        // A market title is the template headline when its first source is a template, whatever follows it.
         let rule = |sources: Vec<crate::SourceSpec>| Rule::WebProof { sources, sources_needed: 1, witnesses: vec![[1; 20]; 4], threshold: 3, max_age_secs: 300, grace_secs: 172_800, mode: WebMode::FinalResult, observe_after: 0 };
         let one = rule(vec![espn_nba.clone()]);
         assert_eq!(title_with(&one, 1_796_533_200, 6, Some(&l)), "Will the Boston Celtics beat the New York Knicks (Dec 7)?");
         assert_eq!(title_with(&one, 1_796_533_200, 6, None), title(&one, 1_796_533_200, 6));
-        let two = rule(vec![espn_nba.clone(), espn_nba]);
-        assert_eq!(title_with(&two, 1_796_533_200, 6, Some(&l)), title(&two, 1_796_533_200, 6));
+        let two = rule(vec![espn_nba.clone(), mlb.clone()]);
+        assert_eq!(title_with(&two, 1_796_533_200, 6, Some(&l)), "Will the Boston Celtics beat the New York Knicks (Dec 7)?");
+        assert_eq!(title(&two, 1_796_533_200, 6), "Will BOS win ESPN NBA game 401705123?");
+        // A template second behind a source that isn't one keeps the generic title.
+        let behind = rule(vec![near.clone(), espn_nba]);
+        assert!(title_with(&behind, 1_796_533_200, 6, Some(&l)).starts_with("site.api.espn.com — "), "{}", title_with(&behind, 1_796_533_200, 6, Some(&l)));
+
+        // Two weather sources as the create page makes them (NWS, then Open-Meteo), as on devnet:
+        // the station's name, not the JSON pointer.
+        let meteo = crate::SourceSpec {
+            url: "https://api.open-meteo.com/v1/forecast?latitude=25.7959&longitude=-80.287&current=temperature_2m".into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/current/temperature_2m".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 300, decimals: 1, allow_string: false } },
+        };
+        let kmia = crate::SourceSpec { url: "https://api.weather.gov/stations/KMIA/observations/latest".into(), ..noaa(Cmp::Gte, 300) };
+        let weather = Rule::WebProof { sources: vec![kmia, meteo], sources_needed: 2, witnesses: vec![[1; 20]; 4], threshold: 3, max_age_secs: 300, grace_secs: 21_600, mode: WebMode::BeforeDeadline, observe_after: 0 };
+        let miami = Labels { station_name: Some("Miami, Miami International Airport".into()), ..Default::default() };
+        assert_eq!(title_with(&weather, 1_796_446_800, 6, Some(&miami)), "Will Miami, Miami International Airport (KMIA) report 30 °C (86 °F) or more before 2026-12-05 05:00:00 UTC?");
+        assert_eq!(title(&weather, 1_796_446_800, 6), "Will weather station KMIA report a temperature at or above 30.0 °C before 2026-12-05 05:00:00 UTC?");
         // Labels serialize without the fields they lack.
         assert_eq!(serde_json::to_value(&station).unwrap(), serde_json::json!({"station_name": "New York City, Central Park"}));
         assert!(Labels::default().is_empty() && !station.is_empty());
+    }
+
+    fn cricket(league: &str, event: &str, team: &str, guard_value: &str, test_value: &str) -> crate::SourceSpec {
+        use crate::{JsonGuard, JsonSelect, JsonTest, WebCheck};
+        crate::SourceSpec {
+            url: format!("https://site.api.espn.com/apis/site/v2/sports/cricket/{league}/summary?event={event}"),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/header/competitions/0/status/type/state".into() }, value: guard_value.into() }),
+                select: JsonSelect::Find {
+                    array: "/header/competitions/0/competitors".into(),
+                    key: "/team/abbreviation".into(),
+                    key_value: format!("\"{team}\""),
+                    field: "/winner".into(),
+                },
+                test: JsonTest::Equals { value: test_value.into() },
+            },
+        }
+    }
+
+    #[test]
+    fn cricket_matches_get_plain_titles_and_say_what_counts_as_no() {
+        use crate::WebMode;
+        let when = "2026-12-13 08:30:00 UTC";
+        let ok = cricket("24286", "1529235", "IND", "\"post\"", "\"true\"");
+        assert_eq!(template_of(&ok, WebMode::FinalResult), Some(Template::Cricket { league: "24286".into(), event: "1529235".into(), team: "IND".into() }));
+        assert_eq!(recognized_headline(&ok, WebMode::FinalResult, when).as_deref(), Some("Will IND win ESPN cricket match 1529235?"));
+        let l = Labels {
+            yes_team: Some("India".into()),
+            other_team: Some("Sri Lanka".into()),
+            event_date: Some("2026-12-13".into()),
+            match_class: Some("ODI".into()),
+            station_name: None,
+        };
+        assert_eq!(recognized_headline_with(&ok, WebMode::FinalResult, when, Some(&l)).as_deref(), Some("Will India beat Sri Lanka? (ODI, 13 Dec)"));
+        let no_class = Labels { match_class: None, ..l.clone() };
+        assert_eq!(recognized_headline_with(&ok, WebMode::FinalResult, when, Some(&no_class)).as_deref(), Some("Will India beat Sri Lanka? (13 Dec)"));
+        let bare = Labels { match_class: None, event_date: None, ..l.clone() };
+        assert_eq!(recognized_headline_with(&ok, WebMode::FinalResult, when, Some(&bare)).as_deref(), Some("Will India beat Sri Lanka?"));
+        // Mixed-case abbreviations are ESPN's own and are matched exactly.
+        assert!(template_of(&cricket("8044", "1", "Mali", "\"post\"", "\"true\""), WebMode::FinalResult).is_some());
+        // Near misses: the boolean true (ESPN writes the string "true" for cricket, so it would never hold),
+        // a completed guard (cricket summaries have none), a non-numeric league, the wrong mode.
+        assert_eq!(template_of(&cricket("24286", "1529235", "IND", "\"post\"", "true"), WebMode::FinalResult), None);
+        assert_eq!(template_of(&cricket("24286", "1529235", "IND", "true", "\"true\""), WebMode::FinalResult), None);
+        assert_eq!(template_of(&cricket("bbl", "1529235", "IND", "\"post\"", "\"true\""), WebMode::FinalResult), None);
+        assert_eq!(template_of(&ok, WebMode::BeforeDeadline), None);
+
+        // The rule text says what NO covers, for cricket and soccer only.
+        let rule = |s: crate::SourceSpec| Rule::WebProof { sources: vec![s], sources_needed: 1, witnesses: vec![[1; 20]; 4], threshold: 3, max_age_secs: 300, grace_secs: 172_800, mode: WebMode::FinalResult, observe_after: 1_797_150_600 };
+        assert!(rule_text(&rule(ok.clone()), 1_797_150_600).contains(CRICKET_NO_NOTE));
+        assert!(rule_text(&rule(ok), 1_797_150_600).contains("postponed or abandoned match"));
+        let epl = crate::SourceSpec { url: "https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/summary?event=401860001".into(), ..espn("PSG", "/header/competitions/0/status/type/completed") };
+        assert!(rule_text(&rule(epl), 1_797_150_600).contains("A draw counts as NO"));
+        let nba = espn("LAR", "/header/competitions/0/status/type/completed");
+        let text = rule_text(&rule(nba), 1_797_150_600);
+        assert!(!text.contains("counts as NO"), "{text}");
+    }
+
+    #[test]
+    fn move_levels_round_the_safe_way() {
+        // Devnet's BTC move markets (GG12fDDh…, 78KmYsnn…): open 59,379.36538639 and 58,619.90259999.
+        assert_eq!(move_level(5_937_936_538_639, -8, -300), "57597.98"); // 57,597.98442…: down for "or lower"
+        assert_eq!(move_level(5_861_990_259_999, -8, 200), "59792.31"); // 59,792.30065…: up for "or higher"
+        // Exactly on a cent: no rounding either way.
+        assert_eq!(move_level(10_000_000_000, -8, 500), "105.00");
+        assert_eq!(move_level(10_000_000_000, -8, -500), "95.00");
+        // Below $1: four significant digits, never more than the feed keeps.
+        assert_eq!(move_level(12_345_678, -8, 100), "0.1247"); // 0.12469134…
+        assert_eq!(move_level(12_345, -8, -100), "0.0001222"); // 0.000122215…
+        assert_eq!(move_level(3, -8, 100), "0.00000004"); // 0.0000000303 → the feed's last digit, up
+        // The program's test agrees with the level at the precision shown.
+        for (open, bps) in [(5_937_936_538_639i64, -300i32), (5_861_990_259_999, 200), (7_239_434_039, 500), (7_047_281_457, 200), (12_345_678, -9_999)] {
+            let level = move_level(open, -8, bps);
+            let cents = |s: &str| -> i128 {
+                let (w, f) = s.split_once('.').unwrap();
+                format!("{w}{f:0<8}").parse().unwrap()
+            };
+            let at = cents(&level);
+            let yes = |price: i128| if bps > 0 { price * 10_000 >= open as i128 * (10_000 + bps as i128) } else { price * 10_000 <= open as i128 * (10_000 + bps as i128) };
+            let step = 10i128.pow(8 - level.split_once('.').unwrap().1.len() as u32);
+            assert!(yes(at), "{open} {bps} {level}");
+            assert!(!yes(if bps > 0 { at - step } else { at + step }), "{open} {bps} {level}");
+        }
     }
 
     #[test]

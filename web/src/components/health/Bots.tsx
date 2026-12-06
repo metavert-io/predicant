@@ -1,12 +1,12 @@
 /**
- * Bots: whether each process is finishing its work, then what the keeper, market maker and
- * agent swarm did in the last day (docs/OPS.md): sends by action, refusals and skips by reason,
- * failures by cause, and anything stuck.
+ * Bots: whether each process is finishing its work, then what the keeper, market maker, agent
+ * swarm and (when it runs) the price-market seeder did in the last day (docs/OPS.md): sends by
+ * action, refusals and skips by reason, failures by cause, and anything stuck.
  */
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { actionName, agentsOf, ago, causeName, failuresOf, HealthDetail, lastOkOf, processName, ProcessStatus, reasonName, section, sectionList, short, stuckOf, sumGroup } from "../../lib/health";
-import { CountBars, LevelIcon, MarketLink, n, NotReported, Ok, Panel, since, Table, td, tdLast } from "./parts";
+import { CountBars, LevelIcon, MarketLink, n, NotReported, Ok, Panel, Table, td, tdLast, Since } from "./parts";
 
 function Processes({ h }: { h: HealthDetail }) {
   return (
@@ -59,7 +59,7 @@ function Activity({ ops, now, what }: { ops: unknown; now: number; what: string 
           </th>
           <td className={td}>{n(sent[k] ?? 0)}</td>
           <td className={`${td} ${failed[k] ? "text-no" : "text-muted"}`}>{n(failed[k] ?? 0)}</td>
-          <td className={`${tdLast} text-soft`}>{since(now, lastOk[k], "–")}</td>
+          <td className={`${tdLast} text-soft`}><Since now={now} ts={lastOk[k]} never="–" /></td>
         </tr>
       ))}
     </Table>
@@ -87,7 +87,7 @@ function Failures({ ops, now }: { ops: unknown; now: number }) {
                 </span>
                 <span className="num whitespace-nowrap text-[14px] text-soft sm:text-right">
                   {n(f.hour)} last hour · {n(f.day)} in 24 h
-                  <span className="block text-[13px] text-muted">{since(now, f.last_ts, "")}</span>
+                  <span className="block text-[13px] text-muted"><Since now={now} ts={f.last_ts} never="" /></span>
                 </span>
               </li>
             ))}
@@ -208,6 +208,22 @@ function MarketMaker({ p, now }: { p: ProcessStatus; now: number }) {
   );
 }
 
+function Seeder({ p, now }: { p: ProcessStatus; now: number }) {
+  const skipped = sumGroup(p.ops, "skipped");
+  return (
+    <Panel id="h-seeder" title="Price-market seeder" note="Opens SOL and BTC price markets near the live price once an hour, within a daily limit, and withdraws from them once they settle.">
+      <div className="grid gap-6 [&>*]:min-w-0">
+        <Activity ops={p.ops} now={now} what="seeder" />
+        <div>
+          <h4 className="label mb-2">Markets left out, last 24 hours</h4>
+          <CountBars label="Why the seeder left planned markets out" rows={Object.entries(skipped).map(([k, v]) => [reasonName(k), v])} empty="It made every market it planned." />
+        </div>
+        <Failures ops={p.ops} now={now} />
+      </div>
+    </Panel>
+  );
+}
+
 function Swarm({ p, now }: { p: ProcessStatus; now: number }) {
   const agents = agentsOf(p.ops);
   const rescue = sumGroup(p.ops, "rescue");
@@ -230,12 +246,12 @@ function Swarm({ p, now }: { p: ProcessStatus; now: number }) {
                     </span>
                     {a.stuck && <span className="mt-0.5 block text-[13px] text-no">Stuck{a.since ? ` for ${ago(now - a.since)}` : ""}</span>}
                   </th>
-                  <td className={`${td} text-soft`}>{since(now, a.last_trade_ts)}</td>
+                  <td className={`${td} text-soft`}><Since now={now} ts={a.last_trade_ts} /></td>
                   <td className="py-2.5 pr-4 text-left align-top text-[14px]">
                     {a.last_failure ? (
                       <>
                         <span className="text-soft">{causeName(a.last_failure.cause)}</span>
-                        <span className="text-muted"> · {since(now, a.last_failure.ts, "")}</span>
+                        <span className="text-muted"> · <Since now={now} ts={a.last_failure.ts} never="" /></span>
                         {a.last_failure.msg && <span className="block break-words text-[13px] text-muted">{a.last_failure.msg}</span>}
                       </>
                     ) : (
@@ -280,6 +296,11 @@ export function BotsSection({ h }: { h: HealthDetail }) {
           </Panel>
         );
       })}
+      {/* Optional: shown only when one reports. */}
+      {(() => {
+        const p = h.processes.find((x) => x.name === "seeder");
+        return p?.ops ? <Seeder p={p} now={h.now} /> : null;
+      })()}
       <p className="text-[13px] text-muted">
         Witnesses have their own section. Bots run off the chain: if one stops, <Link className="link" to="/build">anyone can run a keeper</Link>.
       </p>

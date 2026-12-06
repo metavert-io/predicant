@@ -8,6 +8,8 @@ import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak_256 } from "@noble/hashes/sha3";
 import { addressBytes, bytesToHex, hexToBytes, statementDigest, WebStatement } from "./eventspec";
 import { fmtScaled } from "./format";
+import { airportName, ICAO } from "./airports";
+import { ecbCloseTs, fxAmount, validDate, weekdayDayMonth } from "./fx";
 import type { CheckJson, CmpName, EvidenceView, MarketLabels, SelectJson, SightingView, SourceEvidenceView, SourceView, TestJson, WebMode, WebRuleView } from "./types";
 
 export const CMP_SYMBOL: Record<CmpName, string> = { gte: "≥", gt: ">", lte: "≤", lt: "<", eq: "=", ne: "≠" };
@@ -205,8 +207,9 @@ export function webTitle(r: WebRuleFields, closeTs: number): string {
   const when = fmtTimeUtc(closeTs);
   const s = sources[0];
   if (!s) return `Web market by ${when}`;
-  // render::title: a source built exactly from a template gets its plain question.
-  const known = sources.length === 1 ? recognize({ url: s.url, check: s.check, mode: r.mode }) : null;
+  // render::title: a first source built exactly from a template gets its plain question,
+  // however many sources back it up.
+  const known = recognize({ url: s.url, check: s.check, mode: r.mode });
   if (known) return known.headline(when);
   if (sources.length > 1) return `${hostOf(s.url)} — ${checkShort(s.check)} by ${when} (and ${sources.length - 1} more source${sources.length > 2 ? "s" : ""})`;
   return `${hostOf(s.url)} — ${checkShort(s.check)} by ${when}`;
@@ -274,8 +277,11 @@ export function webRuleText(r: WebRuleFields, closeTs: number, half = false): st
         "until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited."
       : "A YES claim can't be challenged: its readings already show the check held at that moment, and a later or different reading can't undo that. " +
         `Against a NO claim, ${challenge} listed witnesses who saw the check hold on any listed source before ${when} settle the market INVALID during the challenge window; nothing is forfeited.`;
+  // render::rule_text_with: what a game template's NO covers that a reader might not expect.
+  const first = sources[0];
+  const note = first ? recognize({ url: first.url, check: first.check, mode: r.mode })?.noNote : undefined;
   return (
-    `${evidence} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} ${challengeRule} ` +
+    `${evidence}${note ? ` ${note}` : ""} Readings must be posted within ${r.max_age_secs} seconds of being fetched. ${tolerance} ${challengeRule} ` +
     `If no readable evidence arrives in time (for example the site was down), the market ` +
     `settles INVALID too: ${invalidPayout(half)}. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: ${list}.`
   );
@@ -482,13 +488,22 @@ export interface WebDraft {
 /** A JSON literal for a string ("BOS" → "\"BOS\""). */
 const lit = (s: string) => JSON.stringify(s);
 
-export type TemplateId = "espn" | "mlb" | "noaa" | "treasury";
+export type TemplateId = "espn" | "cricket" | "mlb" | "noaa" | "treasury" | "metar" | "ecb";
 
 export interface EspnParams {
   sport: string;
   league: string;
   event: string;
   team: string;
+}
+export interface CricketParams {
+  /** ESPN's numeric competition id (8044 is the Big Bash League). */
+  league: string;
+  event: string;
+  /** ESPN's abbreviation for the team YES backs, exactly as ESPN writes it (IND). */
+  team: string;
+  /** A Test or other multi-day match: a longer grace period for the result to be read. */
+  multiDay: boolean;
 }
 export interface MlbParams {
   gamePk: string;
@@ -505,6 +520,23 @@ export interface TreasuryParams {
   cmp: CmpName;
   /** Whole dollars and cents, as typed ("38000000000000"). */
   dollars: string;
+}
+
+export interface MetarParams {
+  /** ICAO airport code, like EGLL. */
+  icao: string;
+  cmp: CmpName;
+  /** Whole degrees Celsius, as typed ("12" or "-4"). */
+  celsius: string;
+}
+export interface EcbParams {
+  /** ISO currency code, like USD. */
+  currency: string;
+  /** The rate's day, YYYY-MM-DD (a TARGET business day). */
+  date: string;
+  cmp: CmpName;
+  /** Units of the currency per euro, at most 4 decimals ("1.09"). */
+  rate: string;
 }
 
 /** At most this many sources per market (state.rs: Rule::WebProof sources, max_len 3). */
@@ -540,6 +572,36 @@ export function espnTemplate(p: EspnParams): WebDraft {
     observeAfter: 0,
   };
 }
+
+/** Grace for a cricket result: two days after a one-day or T20 match starts, the program's maximum (seven days) after a Test's. */
+export const CRICKET_GRACE_SECS = { short: 2 * 86_400, multiDay: 7 * 86_400 } as const;
+
+/**
+ * ESPN cricket match summary: YES if `team` is marked the winner once ESPN's
+ * state for the match is "post". Cricket summaries have no `completed` field,
+ * and ESPN writes a cricket winner as the string "true" (other sports use the
+ * boolean), so the test compares with "\"true\"". A tie, draw, no result, an
+ * abandoned or a postponed match marks no winner and settles NO.
+ */
+export function cricketTemplate(p: CricketParams): WebDraft {
+  const comps = "/header/competitions/0";
+  return {
+    ...one(`https://site.api.espn.com/apis/site/v2/sports/cricket/${p.league.trim()}/summary?event=${p.event.trim()}`, {
+      type: "json",
+      guard: { select: { type: "pointer", pointer: `${comps}/status/type/state` }, equals: lit("post") },
+      select: { type: "find", array: `${comps}/competitors`, key: "/team/abbreviation", key_value: lit(p.team.trim()), field: "/winner" },
+      test: { type: "equals", value: lit("true") },
+    }),
+    mode: "final_result",
+    maxAgeSecs: 300,
+    graceSecs: p.multiDay ? CRICKET_GRACE_SECS.multiDay : CRICKET_GRACE_SECS.short,
+    observeAfter: 0,
+  };
+}
+
+/** What a soccer or cricket market's NO covers, in the same words as render.rs SOCCER_NO_NOTE / CRICKET_NO_NOTE. */
+export const SOCCER_NO_NOTE = "A draw counts as NO: ESPN marks neither side the winner.";
+export const CRICKET_NO_NOTE = "A tie, draw or no result counts as NO, and so does a postponed or abandoned match: ESPN marks neither side the winner.";
 
 /** MLB Stats API schedule for one game: YES if the home (or away) team won, once the game is Final. */
 export function mlbTemplate(p: MlbParams): WebDraft {
@@ -613,6 +675,52 @@ export function treasuryTemplate(p: TreasuryParams): WebDraft {
   };
 }
 
+/**
+ * An airport's latest METAR report from the Aviation Weather Center (US National
+ * Weather Service), anywhere in the world: YES if the temperature, in whole °C,
+ * reaches a threshold at some moment before close. The answer is a JSON array
+ * with the report first; `temp` is whole degrees Celsius.
+ */
+export function metarTemplate(p: MetarParams): WebDraft {
+  const v = fixedPoint(p.celsius, 0);
+  return {
+    ...one(`https://aviationweather.gov/api/data/metar?ids=${p.icao.trim().toUpperCase()}&format=json`, {
+      type: "json",
+      guard: null,
+      select: { type: "pointer", pointer: "/0/temp" },
+      test: { type: "number", cmp: p.cmp, value: (v ?? 0n).toString(), decimals: 0, allow_string: false },
+    }),
+    mode: "before_deadline",
+    maxAgeSecs: 300,
+    graceSecs: 6 * 3_600,
+    observeAfter: 0,
+  };
+}
+
+/**
+ * The European Central Bank's euro reference rate for one currency on one day:
+ * YES if the rate (units of the currency per euro) compares to a level. The
+ * guard checks the answer is that day's observation; before the ECB publishes
+ * it (around 16:00 Frankfurt time), and on days it publishes none, there is no
+ * reading at all. Trading closes, and readings count, from 16:00 Frankfurt time.
+ */
+export function ecbTemplate(p: EcbParams): WebDraft {
+  const v = fixedPoint(p.rate, 4);
+  const cur = p.currency.trim().toUpperCase();
+  return {
+    ...one(`https://data-api.ecb.europa.eu/service/data/EXR/D.${cur}.EUR.SP00.A?startPeriod=${p.date}&endPeriod=${p.date}&format=jsondata`, {
+      type: "json",
+      guard: { select: { type: "pointer", pointer: "/structure/dimensions/observation/0/values/0/id" }, equals: lit(p.date) },
+      select: { type: "pointer", pointer: "/dataSets/0/series/0:0:0:0:0/observations/0/0" },
+      test: { type: "number", cmp: p.cmp, value: (v ?? 0n).toString(), decimals: 4, allow_string: false },
+    }),
+    mode: "final_result",
+    maxAgeSecs: 300,
+    graceSecs: 3 * 86_400,
+    observeAfter: validDate(p.date) ? ecbCloseTs(p.date) : 0,
+  };
+}
+
 /** Same check, field by field (literals compared as text, numbers as integers). */
 export function sameCheck(a: CheckJson, b: CheckJson): boolean {
   const norm = (c: CheckJson) => JSON.stringify(c, (k, v) => (k === "value" && (typeof v === "number" || typeof v === "string") && /^-?\d+$/.test(String(v)) ? `#${BigInt(v)}` : v));
@@ -642,6 +750,8 @@ export interface Recognized {
    * station; without them, or with names that don't fit the template, it uses the ids.
    */
   headline: (when: string, labels?: MarketLabels | null) => string;
+  /** What NO covers that a reader might not expect (a draw, a tie, no result), for soccer and cricket. */
+  noNote?: string;
 }
 
 /** Fixed point as a decimal without trailing zeros: (300n, 1) → "30" (render::trim_decimal). */
@@ -689,6 +799,34 @@ export function shortDate(date: string | undefined | null): string | null {
   return `${MONTHS[month - 1]} ${day}`;
 }
 
+/** "2026-12-13" → "13 Dec" (render::day_month, for cricket titles); null for anything else. */
+export function dayMonth(date: string | undefined | null): string | null {
+  const d = shortDate(date);
+  return d ? d.split(" ").reverse().join(" ") : null;
+}
+
+/** "Will India beat Sri Lanka? (ODI, 13 Dec)" from labels, or null without both teams. */
+function cricketHeadline(labels: MarketLabels | null | undefined): string | null {
+  if (!labels?.yes_team || !labels.other_team) return null;
+  const parts = [labels.match_class, dayMonth(labels.event_date)].filter(Boolean);
+  return `Will ${labels.yes_team} beat ${labels.other_team}?${parts.length ? ` (${parts.join(", ")})` : ""}`;
+}
+
+/** Whole °C as whole °F: 12 → "54" (render::fahrenheit_whole). */
+export function fahrenheitWhole(celsius: bigint): string {
+  return String(Math.round(Number(celsius) * 1.8 + 32));
+}
+
+const METAR_VERB: Record<CmpName, string> = { gte: "reach", gt: "go above", lte: "drop to", lt: "drop below", eq: "read exactly", ne: "read anything but" };
+
+/** A METAR temperature test as a verb phrase: "reach 12 °C (54 °F)" (render::metar_words). */
+export function metarWords(cmp: CmpName, celsius: bigint): string {
+  return `${METAR_VERB[cmp]} ${celsius} °C (${fahrenheitWhole(celsius)} °F)`;
+}
+
+/** A rate test in words (render::fx_cmp_words). */
+export const FX_CMP_WORDS: Record<CmpName, string> = { gte: "at least", gt: "more than", lte: "at most", lt: "less than", eq: "exactly", ne: "anything but" };
+
 /** "Will the Boston Celtics beat the New York Knicks (Dec 7)?" from labels, or null without both teams. */
 function gameHeadline(labels: MarketLabels | null | undefined, article: string): string | null {
   if (!labels?.yes_team || !labels.other_team) return null;
@@ -722,11 +860,18 @@ export function recognize(r: Pick<WebRuleView, "url" | "check" | "mode">): Recog
     } catch {
       return null;
     }
+    if (m && m[1] === "cricket") {
+      // render::template_of: a numeric competition, a numeric event, the "post" guard and the string "true".
+      if (event && /^\d+$/.test(m[2]) && /^\d+$/.test(event) && typeof team === "string" && team && team.length <= 16 && !/\s/.test(team) && sameDraft(r, cricketTemplate({ league: m[2], event, team, multiDay: false })))
+        return { id: "cricket", noNote: CRICKET_NO_NOTE, headline: (_when, labels) => cricketHeadline(labels) ?? `Will ${team} win ESPN cricket match ${event}?` };
+      return null;
+    }
     if (m && event && typeof team === "string") {
       const p = { sport: m[1], league: m[2], event, team };
       if (sameDraft(r, espnTemplate(p)) && team === team.toUpperCase())
         return {
           id: "espn",
+          noNote: p.sport === "soccer" ? SOCCER_NO_NOTE : undefined,
           // Soccer clubs go without "the" ("Will Arsenal beat Chelsea?").
           headline: (_when, labels) => gameHeadline(labels, p.sport === "soccer" ? "" : "the ") ?? `Will ${team} win ESPN ${p.league.toUpperCase()} game ${event}?`,
         };
@@ -757,6 +902,23 @@ export function recognize(r: Pick<WebRuleView, "url" | "check" | "mode">): Recog
     if (date && sameDraft(r, treasuryTemplate({ date, cmp: t.cmp, dollars: fmtScaled(BigInt(t.value), -2) }))) {
       const dollars = Number(BigInt(t.value) / 100n).toLocaleString("en-US");
       return { id: "treasury", headline: () => `Will US total public debt on ${date} be ${CMP_WORDS[t.cmp]} $${dollars}?` };
+    }
+  }
+  if (u.host === "aviationweather.gov" && u.pathname === "/api/data/metar" && c.type === "json" && c.test.type === "number") {
+    const icao = u.searchParams.get("ids") ?? "";
+    const t = c.test;
+    if (ICAO.test(icao) && /^-?\d+$/.test(String(t.value)) && sameDraft(r, metarTemplate({ icao, cmp: t.cmp, celsius: String(t.value) }))) {
+      const v = BigInt(t.value);
+      return { id: "metar", headline: (when, labels) => `Will it ${metarWords(t.cmp, v)} at ${labels?.station_name ?? airportName(icao) ?? `airport ${icao}`} by ${when}?` };
+    }
+  }
+  if (u.host === "data-api.ecb.europa.eu" && c.type === "json" && c.test.type === "number") {
+    const cur = /^\/service\/data\/EXR\/D\.([A-Z]{3})\.EUR\.SP00\.A$/.exec(u.pathname)?.[1];
+    const date = u.searchParams.get("startPeriod") ?? "";
+    const t = c.test;
+    if (cur && validDate(date) && /^-?\d+$/.test(String(t.value)) && sameDraft(r, ecbTemplate({ currency: cur, date, cmp: t.cmp, rate: fmtScaled(BigInt(t.value), -4) }))) {
+      const v = BigInt(t.value);
+      return { id: "ecb", headline: () => `Will the euro be worth ${FX_CMP_WORDS[t.cmp]} ${fxAmount(cur, v)} on ${weekdayDayMonth(date)}? (ECB reference rate)` };
     }
   }
   return null;
@@ -977,7 +1139,11 @@ export function settleExamples(r: WebRuleView, closeTs: number): SettleExample[]
   if (known?.id === "espn" && c0.type === "json" && c0.select.type === "find") {
     const team = JSON.parse(c0.select.key_value) as string;
     yesCase = `ESPN marks the game completed with ${team} as the winner`;
-    noCase = `ESPN marks the game completed and ${team} is not the winner`;
+    noCase = `ESPN marks the game completed and ${team} is not the winner${known.noNote ? " (a draw included)" : ""}`;
+  } else if (known?.id === "cricket" && c0.type === "json" && c0.select.type === "find") {
+    const team = JSON.parse(c0.select.key_value) as string;
+    yesCase = `ESPN marks the match finished with ${team} as the winner`;
+    noCase = `ESPN marks the match finished and ${team} is not the winner: a loss, a tie, a draw, no result, or a postponed or abandoned match`;
   } else if (known?.id === "mlb" && c0.type === "json" && c0.select.type === "find") {
     const side = c0.select.field.includes("/away/") ? "away" : "home";
     yesCase = `MLB lists the game as Final with the ${side} team as the winner`;
@@ -990,6 +1156,16 @@ export function settleExamples(r: WebRuleView, closeTs: number): SettleExample[]
     const t = `${CMP_WORDS[c0.test.cmp]} $${Number(BigInt(c0.test.value) / 100n).toLocaleString("en-US")}`;
     yesCase = `the Treasury publishes that day's total public debt ${t}`;
     noCase = `the Treasury publishes that day's figure and it is not ${t}`;
+  } else if (known?.id === "metar" && c0.type === "json" && c0.test.type === "number") {
+    const v = BigInt(c0.test.value);
+    const t = `${CMP_WORDS[c0.test.cmp]} ${v} °C (${fahrenheitWhole(v)} °F)`;
+    yesCase = `an airport report fetched before ${when} shows a temperature ${t}`;
+    noCase = `readings fetched after ${when} show it never got there (not ${t})`;
+  } else if (known?.id === "ecb" && c0.type === "json" && c0.test.type === "number") {
+    const cur = /EXR\/D\.([A-Z]{3})\./.exec(first.url)?.[1] ?? "";
+    const t = `${FX_CMP_WORDS[c0.test.cmp]} ${fxAmount(cur, BigInt(c0.test.value))}`;
+    yesCase = `the ECB publishes that day's euro reference rate and it is ${t}`;
+    noCase = `the ECB publishes that day's rate and it is not ${t}`;
   } else {
     yesCase = r.mode === "before_deadline" ? `a reading fetched before ${when} shows that ${first.check_text}` : `the final record shows that ${first.check_text}`;
     noCase = r.mode === "before_deadline" ? `readings fetched after ${when} show it did not hold` : "the final record shows it did not hold";

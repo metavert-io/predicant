@@ -314,11 +314,13 @@ pub async fn compute(st: &Shared) -> Value {
         })
         .collect();
     // How long each part may go without finishing a pass before it's a problem.
-    let limits: [(&str, &str, i64, &'static str); 4] = [
+    let limits: [(&str, &str, i64, &'static str); 5] = [
         ("gateway", "the index of the chain", 90, "critical"),
         ("keeper", "the keeper (clears batches, posts readings, settles)", 120, "critical"),
         ("market-maker", "the market maker", 600, "warning"),
         ("swarm", "the agent swarm", 1800, "warning"),
+        // One pass an hour: three missed is a problem.
+        ("seeder", "the price-market seeder", 3 * 3_600 + 600, "warning"),
     ];
     for (name, what, max_secs, level) in limits {
         let Some(r) = all.iter().find(|r| r.name == name) else {
@@ -351,6 +353,14 @@ pub async fn compute(st: &Shared) -> Value {
                     issues.push(Issue::new("warning", "witnesses", "source_failing", "", text));
                 }
             }
+        }
+    }
+
+    // The WARP route (scripts/warp-supervisor.sh): witnesses and the context fetcher read sites
+    // that refuse this server's address (ESPN) through it.
+    if let Some(w) = all.iter().find(|r| r.name == "warp") {
+        if let Some((level, text)) = warp_issue(w, now) {
+            issues.push(Issue::new(level, "witnesses", "warp_down", "", text));
         }
     }
 
@@ -547,6 +557,41 @@ fn source_failing(host: &str, s: &Value, now: i64) -> Option<String> {
     Some(format!("{host} hasn't answered the witness successfully {since} ({asked} requests in the last hour). Markets reading it can't get evidence.{why}"))
 }
 
+/// The WARP route down this long is a warning...
+const WARP_WARN_SECS: i64 = 300;
+/// ...and this long, critical (sports markets read through it close unread).
+const WARP_CRITICAL_SECS: i64 = 1800;
+
+/// The WARP supervisor's report (`warp.json`) as an issue: stopped reporting, or no
+/// traffic through the tunnel for a while.
+fn warp_issue(r: &health::Report, now: i64) -> Option<(&'static str, String)> {
+    const WHY: &str = "witnesses and market context can't read sites that refuse this server's address (ESPN) while it lasts";
+    if now - r.updated_ts > REPORT_STALE_SECS {
+        return Some(("warning", format!("The WARP route's supervisor stopped reporting {} ago; {WHY}.", ago(now - r.updated_ts))));
+    }
+    let ops = r.ops.as_ref()?;
+    if ops["state"] == "healthy" {
+        return None;
+    }
+    let down = now - ops["since_ts"].as_i64().unwrap_or(r.started_ts);
+    if down < WARP_WARN_SECS {
+        return None;
+    }
+    let level = if down >= WARP_CRITICAL_SECS { "critical" } else { "warning" };
+    let doing = match (ops["state"].as_str(), ops["next_registration_ts"].as_i64()) {
+        (Some("waiting" | "unregistered"), Some(t)) if t > now => format!("No endpoint worked; it registers a new WARP device in {}.", ago(t - now)),
+        (Some("waiting" | "unregistered"), _) => "No endpoint worked; it is registering a new WARP device.".to_string(),
+        _ => format!(
+            "It is trying endpoint {} of {} ({}).",
+            ops["endpoints_tried"].as_u64().unwrap_or(0) + 1,
+            ops["endpoints"].as_u64().unwrap_or(0),
+            ops["endpoint"].as_str().unwrap_or("?")
+        ),
+    };
+    let why = r.last_error.as_deref().map(|e| format!(" Last error: {e}.")).unwrap_or_default();
+    Some((level, format!("The WARP route has passed no traffic for {}: {WHY}. {doing}{why}", ago(down))))
+}
+
 fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
@@ -586,6 +631,33 @@ fn project_month(all: &[health::Report], now: i64) -> (f64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_warp_route_down_is_an_issue() {
+        let now = 1_800_000_000;
+        let rep = |state: &str, since: i64, updated: i64| health::Report {
+            name: "warp".into(),
+            started_ts: now - 7200,
+            updated_ts: updated,
+            last_error: Some("no traffic through the tunnel for 180 s via 162.159.192.1:2408 (no handshake yet)".into()),
+            ops: Some(json!({"state": state, "since_ts": since, "endpoint": "162.159.192.1:500", "endpoints_tried": 3, "endpoints": 7, "next_registration_ts": null})),
+            ..Default::default()
+        };
+        assert_eq!(warp_issue(&rep("healthy", now - 7200, now - 10), now), None);
+        // A short gap: still trying, nothing to report yet.
+        assert_eq!(warp_issue(&rep("failing", now - 120, now - 10), now), None);
+        let (level, text) = warp_issue(&rep("failing", now - 600, now - 10), now).unwrap();
+        assert_eq!(level, "warning");
+        assert!(text.starts_with("The WARP route has passed no traffic for 10 min"), "{text}");
+        assert!(text.contains("trying endpoint 4 of 7 (162.159.192.1:500)"), "{text}");
+        assert_eq!(warp_issue(&rep("failing", now - 3600, now - 10), now).unwrap().0, "critical");
+        let mut waiting = rep("waiting", now - 3600, now - 10);
+        waiting.ops.as_mut().unwrap()["next_registration_ts"] = json!(now + 300);
+        assert!(warp_issue(&waiting, now).unwrap().1.contains("registers a new WARP device in 5 min"));
+        let (level, text) = warp_issue(&rep("healthy", now, now - 600), now).unwrap();
+        assert_eq!(level, "warning");
+        assert!(text.starts_with("The WARP route's supervisor stopped reporting 10 min ago"), "{text}");
+    }
 
     #[test]
     fn only_the_providers_refusals_are_critical() {

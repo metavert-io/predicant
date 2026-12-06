@@ -61,7 +61,7 @@ import { fmtScaled } from "./format";
 import { ordersInBatches } from "./portfolio";
 import { priceYes } from "./lmsr";
 import * as pda from "./pda";
-import { headline, ruleSymbolic, ruleText, title } from "./render";
+import { headline, marketTitle, ruleSymbolic, ruleText } from "./render";
 import { decodeMarketTags, marketTagsPda, tagsSupported } from "./tags";
 import { applyFilter, BuiltTx, DataSource } from "./source";
 import type {
@@ -72,6 +72,7 @@ import type {
   PriceReadingView,
   PriceReadingsView,
   ExplainerView,
+  MetarLookupView,
   FeedView,
   HistoryPoint,
   MarketDetail,
@@ -396,7 +397,7 @@ export class ChainSource implements DataSource {
       address: address.toBase58(),
       event_id: bytesToHex(Uint8Array.from(m.eventId)),
       creator: m.creator.toBase58(),
-      title: title(kind, rule, closeTs),
+      title: marketTitle(kind, rule, closeTs, kind === "pyth_price" ? { open_price: s(m.openPrice), open_publish_time: n(m.openPublishTime) } : {}),
       rule_kind: kind,
       rule,
       rule_text: ruleText(kind, rule, closeTs, n(m.priceAvgTs ?? 0) === 0 || kind === "question"),
@@ -951,6 +952,11 @@ export class ChainSource implements DataSource {
       filters: [{ memcmp: { offset: 0, bytes: b64(DISCRIMINATORS.webSource), encoding: "base64" } }],
     });
     return accounts.map((a) => this.decodeSource(a.pubkey, a.account.data)).sort((a, b) => b.proofs - a.proofs || a.host.localeCompare(b.host));
+  }
+
+  /** aviationweather.gov can't be read from a browser; without a gateway there's no report to show. */
+  async metarReports(): Promise<MetarLookupView | null> {
+    return null;
   }
 
   /** Descriptions are written by a gateway; straight from Solana there is none. */

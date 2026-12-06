@@ -9,6 +9,7 @@ import type { Action } from "./actions";
 import type {
   EvidenceView,
   ExplainerView,
+  MetarLookupView,
   FeedView,
   HistoryPoint,
   MarketDetail,
@@ -58,6 +59,12 @@ export interface DataSource {
   sources(): Promise<WebSourceView[]>;
   /** The gateway's neutral AI description of a market (null where there is no gateway). */
   explainer(address: string): Promise<ExplainerView | null>;
+  /**
+   * Airports' latest METAR reports for the world-weather picker (the gateway's
+   * /v1/lookup/metar: aviationweather.gov can't be read from a browser). null
+   * where there is no gateway, or one without the lookup.
+   */
+  metarReports(ids: string[]): Promise<MetarLookupView | null>;
   slot(): Promise<number>;
   /** Live updates. Returns an unsubscribe function. */
   subscribe(onMessage: (m: StreamMessage) => void): () => void;

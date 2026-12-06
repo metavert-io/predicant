@@ -24,6 +24,7 @@ mod integrity;
 mod limits;
 mod local_rpc;
 mod logs;
+mod lookup;
 mod mcp;
 mod money;
 mod monitor;
@@ -287,6 +288,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/witnesses/{address}", get(api::get_witness))
                 .route("/v1/sources", get(api::sources))
                 .route("/v1/sources/{host}", get(api::get_source))
+                .route("/v1/lookup/metar", get(lookup::metar))
                 .route("/v1/stats", get(stats::stats))
                 .route("/v1/trades", get(trades::list))
                 .route("/v1/badges/{owner}", get(badges::get))

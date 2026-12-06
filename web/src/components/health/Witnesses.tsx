@@ -4,7 +4,7 @@
  */
 import { Link } from "react-router";
 import { HealthDetail, isObj, num, numOr, reasonName, section, str, sumGroup } from "../../lib/health";
-import { CountBars, n, NotReported, Ok, Panel, since, Table, td, tdLast } from "./parts";
+import { CountBars, n, NotReported, Ok, Panel, Table, td, tdLast, Since } from "./parts";
 
 const pct = (v: number | null) => (v == null ? "–" : `${v < 0.1 && v > 0 ? (v * 100).toFixed(1) : Math.round(v * 100)}%`);
 const ms = (v: number | null) => (v == null ? "–" : v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${Math.round(v)} ms`);
@@ -58,13 +58,13 @@ function Keys({ ops, now }: { ops: unknown; now: number }) {
                 <th scope="row" className="py-2.5 pr-4 text-left align-top font-normal">
                   <span className="num text-[14px]">{r.index != null ? `#${r.index} ` : ""}</span>
                   <span className="num text-[13px] text-muted">{shortHex(r.addr)}</span>
-                  {r.lastErr && <span className={`mt-0.5 block max-w-[36ch] break-words text-[13px] ${failing ? "text-no" : "text-muted"}`}>Last error {since(now, r.lastErrTs, "")}: {r.lastErr}</span>}
+                  {r.lastErr && <span className={`mt-0.5 block max-w-[36ch] break-words text-[13px] ${failing ? "text-no" : "text-muted"}`}>Last error <Since now={now} ts={r.lastErrTs} never="" />: {r.lastErr}</span>}
                 </th>
                 <td className={td}>{n(r.attested)}</td>
                 <td className={td}>{ms(r.p50)}</td>
                 <td className={td}>{ms(r.p95)}</td>
                 <td className={`${td} ${r.refused ? "" : "text-muted"}`}>{n(r.refused)}</td>
-                <td className={`${tdLast} text-soft`}>{since(now, r.lastOk)}</td>
+                <td className={`${tdLast} text-soft`}><Since now={now} ts={r.lastOk} /></td>
               </tr>
             );
           })}
@@ -98,7 +98,7 @@ function Sources({ ops, now }: { ops: unknown; now: number }) {
               <tr key={r.host} className="border-t border-line">
                 <th scope="row" className="py-2.5 pr-4 text-left align-top font-normal">
                   <span className="num text-[14px]">{r.host}</span>
-                  {r.lastErr && <span className="mt-0.5 block text-[13px] text-muted">Last error {since(now, r.lastErrTs, "")}: {r.lastErr}</span>}
+                  {r.lastErr && <span className="mt-0.5 block text-[13px] text-muted">Last error <Since now={now} ts={r.lastErrTs} never="" />: {r.lastErr}</span>}
                 </th>
                 <td className={td}>{n(r.rh)}</td>
                 <td className={`${td} ${(r.rateHour ?? 0) >= 0.1 ? "text-no" : r.eh ? "" : "text-muted"}`}>
@@ -137,7 +137,7 @@ function Disagreements({ ops, now }: { ops: unknown; now: number }) {
           {last && (
             <p className="text-soft">
               The last one: <span className="num">{str(last.host)}</span>
-              {typeof last.ts === "number" ? `, ${since(now, last.ts)}` : ""}. Witness {String(reading?.witness ?? "?")} read &ldquo;{RESULT[str(reading?.result)] ?? str(reading?.result)}&rdquo;
+              {typeof last.ts === "number" ? <>, <Since now={now} ts={last.ts} /></> : ""}. Witness {String(reading?.witness ?? "?")} read &ldquo;{RESULT[str(reading?.result)] ?? str(reading?.result)}&rdquo;
               {reading?.extracted != null ? ` (${String(reading.extracted)})` : ""}
               {against.map((a, i) => (
                 <span key={i}>
@@ -171,12 +171,12 @@ function KeeperView({ ops, now }: { ops: unknown; now: number }) {
             <tr key={r.addr} className="border-t border-line">
               <th scope="row" className="py-2.5 pr-4 text-left align-top font-normal">
                 <span className="num text-[13px]">{shortHex(r.addr)}</span>
-                {r.lastErr && <span className="mt-0.5 block max-w-[36ch] break-words text-[13px] text-muted">Last error {since(now, r.lastErrTs, "")}: {r.lastErr}</span>}
+                {r.lastErr && <span className="mt-0.5 block max-w-[36ch] break-words text-[13px] text-muted">Last error <Since now={now} ts={r.lastErrTs} never="" />: {r.lastErr}</span>}
               </th>
               <td className={td}>{n(r.asked)}</td>
               <td className={td}>{n(r.answered)}</td>
               <td className={`${td} ${r.failed ? "text-no" : "text-muted"}`}>{n(r.failed)}</td>
-              <td className={`${tdLast} text-soft`}>{since(now, r.lastOk)}</td>
+              <td className={`${tdLast} text-soft`}><Since now={now} ts={r.lastOk} /></td>
             </tr>
           ))}
         </Table>

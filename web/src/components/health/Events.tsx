@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Seg } from "../../pages/Markets";
 import { Skeleton } from "../bits";
 import { actionName, eventKindName, HealthDetail, normalizeEvents, OpsEvent, processName } from "../../lib/health";
-import { clock, dayClock, LevelIcon, MarketLink, n, NotReported, Ok, Panel } from "./parts";
+import { LevelIcon, MarketLink, n, NotReported, Ok, Panel, when } from "./parts";
+import { useTimeZone } from "../../lib/timezone";
 
 export interface EventQuery {
   level: "" | "warn" | "error";
@@ -65,13 +66,13 @@ function BrowserReports({ h }: { h: HealthDetail }) {
 }
 
 function EventRow({ e, now }: { e: OpsEvent; now: number }) {
-  const today = new Date(e.ts * 1000).toDateString() === new Date(now * 1000).toDateString();
+  const { zone } = useTimeZone();
   return (
     <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 border-t border-line py-3 first:border-t-0 first:pt-0">
       <LevelIcon level={e.level} />
       <div className="min-w-0">
         <p className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-muted">
-          <span className="num">{today ? clock(e.ts) : dayClock(e.ts)}</span>
+          <span className="num">{when(e.ts, now, zone)}</span>
           <span>{eventKindName(e.kind)}</span>
           {e.source && <span>· {processName(e.source)}</span>}
         </p>

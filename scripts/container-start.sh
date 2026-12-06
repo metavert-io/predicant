@@ -1,6 +1,7 @@
 #!/bin/sh
 # Start the witnesses, the keeper and market-maker bots (when their keys are provided), the
-# devnet agent swarm (when SWARM_SEED is set) and the gateway, each as its own user.
+# price-market seeder (when PREDICANT_SEEDER=1), the devnet agent swarm (when SWARM_SEED is
+# set) and the gateway, each as its own user.
 #
 # This script starts as root only to hand each part its own keys and then drop to that part's
 # user. Every part runs with no capabilities and no way to regain privileges, and the bots,
@@ -18,13 +19,14 @@ WK="${PREDICANT_WITNESS_KEYS:-${PREDICANT_WITNESS_KEY:-}}"
 SW="${SWARM_SEED:-}"
 KEEPER_JSON="${KEEPER_KEYPAIR:-}"
 MM_JSON="${MM_KEYPAIR:-}"
+SEEDER_JSON="${SEEDER_KEYPAIR:-}"
 FAUCET_JSON="${FAUCET_KEYPAIR:-}"
 ATTESTER_JSON="${PREDICANT_BADGE_ATTESTER_KEYPAIR:-}"
 # Pyth's Hermes API key: only the keeper uses it (readings its live feed account moved past).
 PYTH_KEY="${PYTH_API_KEY:-}"
 # CoinGecko's (free Demo) API key: only the witnesses use it, sent to api.coingecko.com alone.
 CG_KEY="${PREDICANT_WITNESS_COINGECKO_KEY:-}"
-unset PREDICANT_WITNESS_KEYS PREDICANT_WITNESS_KEY SWARM_SEED KEEPER_KEYPAIR MM_KEYPAIR FAUCET_KEYPAIR \
+unset PREDICANT_WITNESS_KEYS PREDICANT_WITNESS_KEY SWARM_SEED KEEPER_KEYPAIR MM_KEYPAIR SEEDER_KEYPAIR FAUCET_KEYPAIR \
   PREDICANT_BADGE_ATTESTER_KEYPAIR PYTH_API_KEY PREDICANT_WITNESS_COINGECKO_KEY
 
 # A private folder per user, readable by that user only.
@@ -81,6 +83,8 @@ events_file keeper keeper
 events_file market-maker mm
 events_file witness witness
 events_file swarm swarm
+events_file seeder seeder
+events_file warp witness
 
 # Logs: every part's output goes through `predicant-gateway logpipe <name>`, which passes it on
 # to the container's output (Fly's log) as before and keeps a copy here, without wireproxy's
@@ -105,6 +109,29 @@ export PREDICANT_LOCAL_RPC="$LOCAL_RPC"
 bot_rpc() {
   if [ "$LOCAL_RPC" = off ] || [ -z "$LOCAL_RPC" ]; then echo "$PREDICANT_RPC"; else echo "http://$LOCAL_RPC/rpc/$1"; fi
 }
+
+# Price-market seeder (`predicant seed-prices --loop`): keeps SOL/USD and BTC/USD price markets
+# open near the live price (docs/ARCHITECTURE.md). Off unless PREDICANT_SEEDER=1. Its key is
+# SEEDER_KEYPAIR, else a copy of the keeper's: the keeper always works its own markets (readings,
+# settlement) and holds the SOL and pUSDC they need. Its own user and folder, like every part.
+# Its address is worked out here, before the other parts start, so the market maker quotes its
+# markets, the keeper sponsors them and /v1/stats counts them as ours.
+SEEDER_ADDR=
+if [ "${PREDICANT_SEEDER:-0}" = "1" ]; then
+  [ -n "$SEEDER_JSON" ] || SEEDER_JSON="$KEEPER_JSON"
+  if [ -n "$SEEDER_JSON" ]; then
+    ED="$(home_of seeder)"
+    SEEDER="$(write_key seeder "$ED" seeder "$SEEDER_JSON")"
+    SEEDER_ADDR=$( ( as seeder -- predicant --keypair "$SEEDER" wallet address ) ) || SEEDER_ADDR=
+  fi
+  if [ -n "$SEEDER_ADDR" ]; then
+    PREDICANT_MM_CREATORS="${PREDICANT_MM_CREATORS:+$PREDICANT_MM_CREATORS,}$SEEDER_ADDR"
+    PREDICANT_KEEPER_SPONSORS="${PREDICANT_KEEPER_SPONSORS:+$PREDICANT_KEEPER_SPONSORS,}$SEEDER_ADDR"
+  else
+    echo "seeder: no key (SEEDER_KEYPAIR or KEEPER_KEYPAIR) or an unreadable one; not starting it" >&2
+  fi
+fi
+SEEDER_JSON=
 
 # Market maker: its own user and key. PREDICANT_MM_CREATORS (optional) names the market
 # creators it quotes for.
@@ -133,18 +160,20 @@ if [ -n "$ATTESTER" ]; then export PREDICANT_BADGE_ATTESTER_KEYPAIR="$ATTESTER";
 if [ -n "$WK" ]; then
   WD="$(home_of witness)"
   if [ "${WARP_ENABLE:-0}" = "1" ]; then
-    # A fresh WARP device for this machine, used as the fallback route when a direct fetch
-    # is blocked. Its keys live only in the witness user's folder.
-    if ( WARP="$WD"; as witness WARP -- sh -c 'cd "$WARP" && wgcf register --accept-tos >/dev/null 2>&1 && wgcf generate >/dev/null 2>&1 \
-          && printf "WGConfig = %s/wgcf-profile.conf\n\n[Socks5]\nBindAddress = 127.0.0.1:40000\n" "$WARP" > wireproxy.conf' ); then
-      forever as witness -- wireproxy -c "$WD/wireproxy.conf" 2>&1 | logpipe wireproxy &
-      PREDICANT_WITNESS_FALLBACK_PROXY=socks5://127.0.0.1:40000
-      # The gateway fetches market context (team names, records) through it too, from sources
-      # that refuse this machine's address (ESPN). Exported: only the gateway keeps the environment.
-      export PREDICANT_CONTEXT_PROXY="${PREDICANT_CONTEXT_PROXY:-$PREDICANT_WITNESS_FALLBACK_PROXY}"
-    else
-      echo "WARP setup failed; witnesses fetch directly only" >&2
-    fi
+    # The WARP route, the fallback when a direct fetch is blocked: a WARP device for this machine
+    # behind a SOCKS5 proxy on 127.0.0.1:40000. The supervisor (scripts/warp-supervisor.sh)
+    # registers the device (its keys stay in the witness user's folder), runs wireproxy and keeps
+    # it working: every minute it checks that traffic passes through the tunnel, tries
+    # Cloudflare's other endpoints when nothing has for 3 minutes, and registers a new device when
+    # none works, backing off between registrations. It reports in the wireproxy log, warp.json
+    # (/v1/health/detail) and the event log.
+    WARP_DIR="$WD/warp"
+    forever as witness PREDICANT_HEALTH_DIR WARP_ENDPOINTS WARP_CHECK_SECS WARP_TRY_SECS WARP_FAIL_SECS WARP_BACKOFF WARP_PROBE_TARGET -- \
+      bash "${WARP_SUPERVISOR:-/app/warp-supervisor.sh}" "$WARP_DIR" 2>&1 | logpipe wireproxy &
+    PREDICANT_WITNESS_FALLBACK_PROXY=socks5://127.0.0.1:40000
+    # The gateway fetches market context (team names, records) through it too, from sources
+    # that refuse this machine's address (ESPN). Exported: only the gateway keeps the environment.
+    export PREDICANT_CONTEXT_PROXY="${PREDICANT_CONTEXT_PROXY:-$PREDICANT_WITNESS_FALLBACK_PROXY}"
   fi
   # Plain (unexported) shell variables: `as` hands them to the witness only.
   PREDICANT_WITNESS_KEYS="$WK"
@@ -185,6 +214,16 @@ if [ -n "$KEEPER_JSON" ]; then
 fi
 KEEPER_JSON=
 PYTH_KEY=
+
+# The seeder, after the witnesses so it asks them here directly (PREDICANT_WITNESS_URLS), which
+# also makes them the witnesses its markets list unless PREDICANT_SEEDER_WITNESSES says otherwise.
+if [ -n "$SEEDER_ADDR" ]; then
+  ( PREDICANT_RPC="$(bot_rpc seeder)"
+    forever as seeder PREDICANT_RPC PREDICANT_RPC_FALLBACK PREDICANT_COLLATERAL PREDICANT_WITNESS_URLS PREDICANT_HEALTH_DIR \
+      PREDICANT_SEEDER_INTERVAL_SECS PREDICANT_SEEDER_FEEDS PREDICANT_SEEDER_LEVELS PREDICANT_SEEDER_HORIZONS PREDICANT_SEEDER_STOP_BEFORE \
+      PREDICANT_SEEDER_MAX_PER_DAY PREDICANT_SEEDER_MIN_SOL PREDICANT_SEEDER_COLLATERAL_RESERVE PREDICANT_SEEDER_LIQUIDITY PREDICANT_SEEDER_WITNESSES -- \
+      predicant --keypair "$SEEDER" seed-prices --loop ) 2>&1 | logpipe seeder &
+fi
 
 # The gateway tells the witness each client's address. Behind Fly's proxy that is the
 # Fly-Client-IP header; set PREDICANT_CLIENT_IP_HEADER to another header, or to empty to
@@ -236,6 +275,16 @@ if [ -n "$SW" ] && [ "${SWARM_ENABLE:-1}" != "0" ]; then
   fi
 fi
 SW=
+
+# The seeder's address counts as "ours" in /v1/stats too.
+if [ -n "$SEEDER_ADDR" ]; then
+  SK="$GD/known-seeder.txt"
+  : > "$SK"
+  if [ -n "${PREDICANT_KNOWN_KEYS_FILE:-}" ] && [ -f "$PREDICANT_KNOWN_KEYS_FILE" ]; then cat "$PREDICANT_KNOWN_KEYS_FILE" >> "$SK"; echo >> "$SK"; fi
+  echo "$SEEDER_ADDR  # price-market seeder" >> "$SK"
+  chown gateway:gateway "$SK"
+  export PREDICANT_KNOWN_KEYS_FILE="$SK"
+fi
 
 # The gateway keeps the rest of the environment (its own settings and secrets), as its own
 # user. HOME points at its folder. It keeps its own log lines as it writes them.

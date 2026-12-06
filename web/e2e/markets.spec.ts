@@ -1,5 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { BOS_CLOSES, BOS_MARKET, expect, open, test } from "./fixtures";
+import { CLICK_WAIT_MS } from "../src/lib/cardclick";
 
 /** The seconds a "Closes in 12 min 05 s" line shows (it must be in that form). */
 async function secondsLeft(l: Locator): Promise<number> {
@@ -49,8 +50,76 @@ test.describe("the market list", () => {
     for (const c of await trading.all()) await expect(c).toContainText("Web proof");
     await page.getByRole("group", { name: "Kind" }).getByRole("button", { name: "All kinds" }).click();
     await page.getByRole("link", { name: "Will BOS win ESPN NBA game 401705123?" }).click();
+    // A click waits a moment for a second one (a double click selects a word instead).
+    await page.clock.runFor(CLICK_WAIT_MS + 50);
     await expect(page).toHaveURL(new RegExp(`#/m/${BOS_MARKET}$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Will BOS win ESPN NBA game 401705123?");
+  });
+
+  test("a card's text can be selected and copied without opening the market", async ({ page }) => {
+    await open(page, "/");
+    const card = page.locator("article", { hasText: "Will BOS win" });
+    const title = card.getByRole("link", { name: "Will BOS win ESPN NBA game 401705123?" });
+    const line = card.getByTestId("market-context");
+    await expect(title).toBeVisible();
+    // Drag across the question: it is selected, and the page stays.
+    const box = (await title.boundingBox())!;
+    await page.mouse.move(box.x + 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await page.clock.runFor(CLICK_WAIT_MS + 50);
+    expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toContain("BOS win ESPN");
+    await expect(page).toHaveURL(/#\/$/);
+    // A click that only clears that selection doesn't open it either.
+    await card.getByText("YES market price").click();
+    await page.clock.runFor(CLICK_WAIT_MS + 50);
+    await expect(page).toHaveURL(/#\/$/);
+    // Double-clicking a word in the question, or in the line under it, selects it, and the page stays.
+    for (const target of [title, line]) {
+      if (!(await target.count())) continue;
+      await target.dblclick({ position: { x: 24, y: 10 } });
+      await page.clock.runFor(CLICK_WAIT_MS + 50);
+      expect((await page.evaluate(() => window.getSelection()?.toString() ?? "")).trim()).not.toBe("");
+      await expect(page).toHaveURL(/#\/$/);
+    }
+    // Drag across the price.
+    const price = (await card.locator("span.num", { hasText: "¢" }).boundingBox())!;
+    await page.mouse.move(price.x + 1, price.y + price.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(price.x + price.width - 1, price.y + price.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await page.clock.runFor(CLICK_WAIT_MS + 50);
+    expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toMatch(/¢/);
+    await expect(page).toHaveURL(/#\/$/);
+  });
+
+  test("a plain click anywhere on a card opens its market; the title stays a link for the keyboard", async ({ page }) => {
+    await open(page, "/");
+    const card = page.locator("article", { hasText: "Will BOS win" });
+    await card.getByText("YES market price").click();
+    await page.clock.runFor(CLICK_WAIT_MS + 50);
+    await expect(page).toHaveURL(new RegExp(`#/m/${BOS_MARKET}$`));
+    await open(page, "/");
+    // So does its kind label at the top.
+    await page.locator("article", { hasText: "Will BOS win" }).locator(".label").first().click();
+    await page.clock.runFor(CLICK_WAIT_MS + 50);
+    await expect(page).toHaveURL(new RegExp(`#/m/${BOS_MARKET}$`));
+    await open(page, "/");
+    // The keyboard reaches the title link, and Enter follows it.
+    const title = page.locator("article", { hasText: "Will BOS win" }).getByRole("link", { name: "Will BOS win ESPN NBA game 401705123?" });
+    await title.focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`#/m/${BOS_MARKET}$`));
+    await open(page, "/");
+    // A tag chip is still its own link.
+    const chip = page.locator("article", { hasText: "Will BOS win" }).locator("a.tag").first();
+    if (await chip.count()) {
+      const href = await chip.getAttribute("href");
+      await chip.click();
+      await expect(page).not.toHaveURL(new RegExp(`#/m/${BOS_MARKET}$`));
+      expect(href).toContain("tag=");
+    }
   });
 
   test("the market page counts down too", async ({ page }) => {

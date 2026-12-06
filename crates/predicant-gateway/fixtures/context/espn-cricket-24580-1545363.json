@@ -1,0 +1,90 @@
+{
+ "header": {
+  "id": "1545363",
+  "season": {
+   "year": 2026,
+   "current": true,
+   "type": 24580
+  },
+  "league": {
+   "id": "24580",
+   "name": "India A tour of Nepal 2026/27",
+   "abbreviation": "India A in Nepal 2026-27",
+   "slug": "24580",
+   "isTournament": false
+  },
+  "competitions": [
+   {
+    "id": "1545363",
+    "date": "2026-12-13T04:15Z",
+    "neutralSite": true,
+    "limitedOvers": true,
+    "class": {
+     "internationalClassId": "0",
+     "generalClassId": "6",
+     "generalClassCard": "Twenty20",
+     "name": "Twenty20 matches",
+     "eventType": "T20"
+    },
+    "status": {
+     "displayClock": "0'",
+     "presentLocalTime": "",
+     "period": 0,
+     "summary": "",
+     "type": {
+      "id": "113",
+      "description": "Postponed",
+      "detail": "Postponed",
+      "shortDetail": "POST",
+      "state": "post"
+     },
+     "displayPeriod": "0th"
+    },
+    "competitors": [
+     {
+      "id": "33",
+      "homeAway": "home",
+      "winner": "false",
+      "score": "",
+      "record": [],
+      "team": {
+       "id": "33",
+       "abbreviation": "NEP",
+       "displayName": "Nepal",
+       "name": "Nepal",
+       "location": "Nepal",
+       "color": ""
+      }
+     },
+     {
+      "id": "1781",
+      "homeAway": "away",
+      "winner": "false",
+      "score": "",
+      "record": [],
+      "team": {
+       "id": "1781",
+       "abbreviation": "IND-A",
+       "displayName": "India A",
+       "name": "India A",
+       "location": "India",
+       "color": ""
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "gameInfo": {
+  "venue": {
+   "id": "59566",
+   "fullName": "Tribhuvan University International Cricket Ground, Kirtipur",
+   "address": {
+    "city": "Kirtipur",
+    "zipCode": "",
+    "country": "Nepal",
+    "summary": ""
+   }
+  }
+ }
+}

@@ -3,7 +3,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { CASH } from "../lib/cash";
 import { useData } from "../lib/data";
-import { cents, relative, shares, shortAddr, usd, utcDate } from "../lib/format";
+import { cents, relative, shares, shortAddr, usd } from "../lib/format";
+import { useTimes } from "../lib/timezone";
 import { KIND_LABEL } from "../lib/render";
 import { matches, mergeTrades, newIds, shortList, SHORT_TRADES, TradeFilter, tradeOf, tradeTitle } from "../lib/trades";
 import type { MarketView, TradeSummary, TradeView } from "../lib/types";
@@ -167,6 +168,7 @@ export function TradeTable({
   markets?: ReadonlyMap<string, MarketView>;
 }) {
   const now = useNow();
+  const times = useTimes();
   return (
     <div className="overflow-x-auto">
       <table className={`w-full text-left text-[15px] ${showMarket ? "min-w-[760px]" : "min-w-[560px]"}`}>
@@ -183,10 +185,10 @@ export function TradeTable({
         </thead>
         <tbody>
           {rows.map((t) => {
-            const name = showMarket ? tradeTitle(t, markets) : null;
+            const name = showMarket ? tradeTitle(t, markets, times.zone) : null;
             return (
               <tr key={t.id} className={`border-t border-line${fresh.has(t.id) ? " row-in" : ""}`}>
-                <td className="whitespace-nowrap px-5 py-3 text-soft" title={t.ts ? utcDate(t.ts) : undefined}>
+                <td className="whitespace-nowrap px-5 py-3 text-soft" title={t.ts ? times.abs(t.ts) : undefined}>
                   {when(t, now)}
                 </td>
                 {showMarket && (
@@ -225,6 +227,7 @@ function when(t: TradeView, now: number): string {
 /** One market's trades as stacked rows, for phone widths (no sideways scrolling). */
 function TradeRows({ rows, fresh }: { rows: TradeView[]; fresh: Set<string> }) {
   const now = useNow();
+  const times = useTimes();
   return (
     <ul>
       {rows.map((t) => (
@@ -244,7 +247,7 @@ function TradeRows({ rows, fresh }: { rows: TradeView[]; fresh: Set<string> }) {
           </div>
           <div className="mt-1 flex items-center justify-between gap-3 text-[13px]">
             <span className="flex min-w-0 items-center gap-2 text-soft">
-              <span className="whitespace-nowrap" title={t.ts ? utcDate(t.ts) : undefined}>
+              <span className="whitespace-nowrap" title={t.ts ? times.abs(t.ts) : undefined}>
                 {when(t, now)}
               </span>
               <span className="text-muted" aria-hidden>

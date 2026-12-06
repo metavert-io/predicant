@@ -102,7 +102,16 @@ fn price_vectors(mint: &Pubkey) -> Value {
     .iter()
     .map(|(t, e)| json!({"text": t, "expo": e, "value": p::decimal_in_expo(t, *e).map(|v| v.to_string())}))
     .collect();
+    // render::move_level: a move market's level once trading has opened, rounded the safe way.
+    let move_levels: Vec<Value> = [
+        (5_937_936_538_639i64, -8, -300), (5_861_990_259_999, -8, 200), (7_239_434_039, -8, 500), (7_047_281_457, -8, 200), (10_000_000_000, -8, 500),
+        (10_000_000_000, -8, -500), (12_345_678, -8, 100), (12_345, -8, -100), (3, -8, 100), (12_345_678, -8, -9_999), (14_637, -2, 1), (14_637, -2, -1), (7, 0, 100_000), (99_999_999, -8, 1),
+    ]
+    .iter()
+    .map(|(open, expo, bps)| json!({"open": open.to_string(), "expo": expo, "bps": bps, "level": predicant_sdk::render::move_level(*open, *expo, *bps)}))
+    .collect();
     json!({
+        "move_levels": move_levels,
         "mint": mint.to_string(),
         "price_sources": p::PRICE_SOURCES,
         "sources": (0..p::PRICE_SOURCES).map(|i| json!({
@@ -278,6 +287,50 @@ fn vectors() -> Value {
             witnesses: four.clone(),
             threshold: 3, max_age_secs: 600, grace_secs: 3600, mode: WebMode::FinalResult, observe_after: 0,
         }, close_ts: 1_799_500_000 }),
+        // The ESPN template on a soccer game: its rule text says a draw is NO.
+        ("web_soccer", EventSpec { version: 1, rule: Rule::WebProof {
+            sources: vec![SourceSpec { url: "https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/summary?event=401876370".into(),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/header/competitions/0/status/type/completed".into() }, value: "true".into() }),
+                select: JsonSelect::Find { array: "/header/competitions/0/competitors".into(), key: "/team/abbreviation".into(), key_value: "\"PSG\"".into(), field: "/winner".into() },
+                test: JsonTest::Equals { value: "true".into() },
+            } }],
+            sources_needed: 1,
+            witnesses: four.clone(),
+            threshold: 3, max_age_secs: 300, grace_secs: 172_800, mode: WebMode::FinalResult, observe_after: 1_797_092_100,
+        }, close_ts: 1_797_092_100 }),
+        // The cricket template (a Test: the longest grace): "post" guard, the string "true".
+        ("web_cricket", EventSpec { version: 1, rule: Rule::WebProof {
+            sources: vec![SourceSpec { url: "https://site.api.espn.com/apis/site/v2/sports/cricket/24270/summary?event=1528711".into(),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/header/competitions/0/status/type/state".into() }, value: "\"post\"".into() }),
+                select: JsonSelect::Find { array: "/header/competitions/0/competitors".into(), key: "/team/abbreviation".into(), key_value: "\"AUS\"".into(), field: "/winner".into() },
+                test: JsonTest::Equals { value: "\"true\"".into() },
+            } }],
+            sources_needed: 1,
+            witnesses: four.clone(),
+            threshold: 3, max_age_secs: 300, grace_secs: 604_800, mode: WebMode::FinalResult, observe_after: 1_796_782_800,
+        }, close_ts: 1_796_782_800 }),
+        // The create page's world-weather template: an airport's METAR report, whole °C.
+        ("web_metar", EventSpec { version: 1, rule: Rule::WebProof {
+            sources: vec![SourceSpec { url: "https://aviationweather.gov/api/data/metar?ids=EGLL&format=json".into(),
+                check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/0/temp".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 12, decimals: 0, allow_string: false } } }],
+            sources_needed: 1,
+            witnesses: four.clone(),
+            threshold: 3, max_age_secs: 300, grace_secs: 21_600, mode: WebMode::BeforeDeadline, observe_after: 0,
+        }, close_ts: 1_796_752_800 }),
+        // The create page's exchange-rate template: the ECB's euro reference rate on one day.
+        ("web_ecb", EventSpec { version: 1, rule: Rule::WebProof {
+            sources: vec![SourceSpec { url: "https://data-api.ecb.europa.eu/service/data/EXR/D.INR.EUR.SP00.A?startPeriod=2026-12-15&endPeriod=2026-12-15&format=jsondata".into(),
+                check: WebCheck::Json {
+                    guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/structure/dimensions/observation/0/values/0/id".into() }, value: "\"2026-12-15\"".into() }),
+                    select: JsonSelect::Pointer { pointer: "/dataSets/0/series/0:0:0:0:0/observations/0/0".into() },
+                    test: JsonTest::Number { cmp: Cmp::Gte, value: 1_010_000, decimals: 4, allow_string: false },
+                } }],
+            sources_needed: 1,
+            witnesses: four.clone(),
+            threshold: 3, max_age_secs: 300, grace_secs: 259_200, mode: WebMode::FinalResult, observe_after: 1_797_346_800,
+        }, close_ts: 1_797_346_800 }),
     ];
     let mut ev = serde_json::Map::new();
     for (name, s) in &specs {
@@ -598,6 +651,9 @@ fn vectors() -> Value {
         "exact": exact,
         "clearings": clearings,
         "price": price_vectors(&wsol),
+        // The METAR and ECB templates' shared tables (the app keeps copies: airports.ts, fx.ts).
+        "airports": predicant_sdk::airports::AIRPORTS.iter().map(|a| json!([a.0, a.1, a.2, a.3])).collect::<Vec<_>>(),
+        "ecb_currencies": predicant_sdk::render::ECB_CURRENCIES.iter().map(|c| json!([c.0, c.1, c.2, c.3])).collect::<Vec<_>>(),
         "wire": wire::wire(&specs),
     });
     out

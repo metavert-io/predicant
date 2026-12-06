@@ -1,4 +1,474 @@
 {
+  "airports": [
+    [
+      "EGLL",
+      "London Heathrow",
+      "London",
+      "United Kingdom"
+    ],
+    [
+      "EGKK",
+      "London Gatwick",
+      "London",
+      "United Kingdom"
+    ],
+    [
+      "LFPG",
+      "Paris Charles de Gaulle",
+      "Paris",
+      "France"
+    ],
+    [
+      "EDDF",
+      "Frankfurt",
+      "Frankfurt",
+      "Germany"
+    ],
+    [
+      "EDDM",
+      "Munich",
+      "Munich",
+      "Germany"
+    ],
+    [
+      "EDDB",
+      "Berlin Brandenburg",
+      "Berlin",
+      "Germany"
+    ],
+    [
+      "LEMD",
+      "Madrid Barajas",
+      "Madrid",
+      "Spain"
+    ],
+    [
+      "LEBL",
+      "Barcelona El Prat",
+      "Barcelona",
+      "Spain"
+    ],
+    [
+      "LIRF",
+      "Rome Fiumicino",
+      "Rome",
+      "Italy"
+    ],
+    [
+      "LIMC",
+      "Milan Malpensa",
+      "Milan",
+      "Italy"
+    ],
+    [
+      "EHAM",
+      "Amsterdam Schiphol",
+      "Amsterdam",
+      "Netherlands"
+    ],
+    [
+      "EBBR",
+      "Brussels",
+      "Brussels",
+      "Belgium"
+    ],
+    [
+      "LSZH",
+      "Zurich",
+      "Zurich",
+      "Switzerland"
+    ],
+    [
+      "LOWW",
+      "Vienna",
+      "Vienna",
+      "Austria"
+    ],
+    [
+      "EKCH",
+      "Copenhagen Kastrup",
+      "Copenhagen",
+      "Denmark"
+    ],
+    [
+      "ESSA",
+      "Stockholm Arlanda",
+      "Stockholm",
+      "Sweden"
+    ],
+    [
+      "ENGM",
+      "Oslo Gardermoen",
+      "Oslo",
+      "Norway"
+    ],
+    [
+      "EFHK",
+      "Helsinki-Vantaa",
+      "Helsinki",
+      "Finland"
+    ],
+    [
+      "EIDW",
+      "Dublin",
+      "Dublin",
+      "Ireland"
+    ],
+    [
+      "LPPT",
+      "Lisbon",
+      "Lisbon",
+      "Portugal"
+    ],
+    [
+      "LGAV",
+      "Athens",
+      "Athens",
+      "Greece"
+    ],
+    [
+      "EPWA",
+      "Warsaw Chopin",
+      "Warsaw",
+      "Poland"
+    ],
+    [
+      "LKPR",
+      "Prague",
+      "Prague",
+      "Czechia"
+    ],
+    [
+      "LHBP",
+      "Budapest",
+      "Budapest",
+      "Hungary"
+    ],
+    [
+      "LROP",
+      "Bucharest Otopeni",
+      "Bucharest",
+      "Romania"
+    ],
+    [
+      "LTFM",
+      "Istanbul",
+      "Istanbul",
+      "Turkey"
+    ],
+    [
+      "OMDB",
+      "Dubai",
+      "Dubai",
+      "United Arab Emirates"
+    ],
+    [
+      "OTHH",
+      "Doha Hamad",
+      "Doha",
+      "Qatar"
+    ],
+    [
+      "OERK",
+      "Riyadh King Khalid",
+      "Riyadh",
+      "Saudi Arabia"
+    ],
+    [
+      "LLBG",
+      "Tel Aviv Ben Gurion",
+      "Tel Aviv",
+      "Israel"
+    ],
+    [
+      "HECA",
+      "Cairo",
+      "Cairo",
+      "Egypt"
+    ],
+    [
+      "GMMN",
+      "Casablanca Mohammed V",
+      "Casablanca",
+      "Morocco"
+    ],
+    [
+      "DNMM",
+      "Lagos Murtala Muhammed",
+      "Lagos",
+      "Nigeria"
+    ],
+    [
+      "DGAA",
+      "Accra Kotoka",
+      "Accra",
+      "Ghana"
+    ],
+    [
+      "HAAB",
+      "Addis Ababa Bole",
+      "Addis Ababa",
+      "Ethiopia"
+    ],
+    [
+      "HKJK",
+      "Nairobi Jomo Kenyatta",
+      "Nairobi",
+      "Kenya"
+    ],
+    [
+      "FAOR",
+      "Johannesburg O. R. Tambo",
+      "Johannesburg",
+      "South Africa"
+    ],
+    [
+      "FACT",
+      "Cape Town",
+      "Cape Town",
+      "South Africa"
+    ],
+    [
+      "VABB",
+      "Mumbai",
+      "Mumbai",
+      "India"
+    ],
+    [
+      "VIDP",
+      "Delhi Indira Gandhi",
+      "Delhi",
+      "India"
+    ],
+    [
+      "VOBL",
+      "Bengaluru Kempegowda",
+      "Bengaluru",
+      "India"
+    ],
+    [
+      "OPKC",
+      "Karachi Jinnah",
+      "Karachi",
+      "Pakistan"
+    ],
+    [
+      "VGHS",
+      "Dhaka Shahjalal",
+      "Dhaka",
+      "Bangladesh"
+    ],
+    [
+      "WSSS",
+      "Singapore Changi",
+      "Singapore",
+      "Singapore"
+    ],
+    [
+      "WMKK",
+      "Kuala Lumpur",
+      "Kuala Lumpur",
+      "Malaysia"
+    ],
+    [
+      "WIII",
+      "Jakarta Soekarno-Hatta",
+      "Jakarta",
+      "Indonesia"
+    ],
+    [
+      "VTBS",
+      "Bangkok Suvarnabhumi",
+      "Bangkok",
+      "Thailand"
+    ],
+    [
+      "VVTS",
+      "Ho Chi Minh City Tan Son Nhat",
+      "Ho Chi Minh City",
+      "Vietnam"
+    ],
+    [
+      "RPLL",
+      "Manila Ninoy Aquino",
+      "Manila",
+      "Philippines"
+    ],
+    [
+      "VHHH",
+      "Hong Kong",
+      "Hong Kong",
+      "Hong Kong"
+    ],
+    [
+      "RCTP",
+      "Taipei Taoyuan",
+      "Taipei",
+      "Taiwan"
+    ],
+    [
+      "ZGGG",
+      "Guangzhou Baiyun",
+      "Guangzhou",
+      "China"
+    ],
+    [
+      "ZSPD",
+      "Shanghai Pudong",
+      "Shanghai",
+      "China"
+    ],
+    [
+      "ZBAA",
+      "Beijing Capital",
+      "Beijing",
+      "China"
+    ],
+    [
+      "RKSI",
+      "Seoul Incheon",
+      "Seoul",
+      "South Korea"
+    ],
+    [
+      "RJTT",
+      "Tokyo Haneda",
+      "Tokyo",
+      "Japan"
+    ],
+    [
+      "RJAA",
+      "Tokyo Narita",
+      "Tokyo",
+      "Japan"
+    ],
+    [
+      "RJBB",
+      "Osaka Kansai",
+      "Osaka",
+      "Japan"
+    ],
+    [
+      "YSSY",
+      "Sydney",
+      "Sydney",
+      "Australia"
+    ],
+    [
+      "YMML",
+      "Melbourne",
+      "Melbourne",
+      "Australia"
+    ],
+    [
+      "YBBN",
+      "Brisbane",
+      "Brisbane",
+      "Australia"
+    ],
+    [
+      "YPPH",
+      "Perth",
+      "Perth",
+      "Australia"
+    ],
+    [
+      "NZAA",
+      "Auckland",
+      "Auckland",
+      "New Zealand"
+    ],
+    [
+      "SBGR",
+      "São Paulo Guarulhos",
+      "São Paulo",
+      "Brazil"
+    ],
+    [
+      "SBGL",
+      "Rio de Janeiro Galeão",
+      "Rio de Janeiro",
+      "Brazil"
+    ],
+    [
+      "SAEZ",
+      "Buenos Aires Ezeiza",
+      "Buenos Aires",
+      "Argentina"
+    ],
+    [
+      "SCEL",
+      "Santiago",
+      "Santiago",
+      "Chile"
+    ],
+    [
+      "SPJC",
+      "Lima Jorge Chávez",
+      "Lima",
+      "Peru"
+    ],
+    [
+      "SKBO",
+      "Bogotá El Dorado",
+      "Bogotá",
+      "Colombia"
+    ],
+    [
+      "MPTO",
+      "Panama City Tocumen",
+      "Panama City",
+      "Panama"
+    ],
+    [
+      "MMMX",
+      "Mexico City",
+      "Mexico City",
+      "Mexico"
+    ],
+    [
+      "MMUN",
+      "Cancún",
+      "Cancún",
+      "Mexico"
+    ],
+    [
+      "CYYZ",
+      "Toronto Pearson",
+      "Toronto",
+      "Canada"
+    ],
+    [
+      "CYUL",
+      "Montreal Trudeau",
+      "Montreal",
+      "Canada"
+    ],
+    [
+      "CYVR",
+      "Vancouver",
+      "Vancouver",
+      "Canada"
+    ],
+    [
+      "KJFK",
+      "New York JFK",
+      "New York",
+      "United States"
+    ],
+    [
+      "KORD",
+      "Chicago O'Hare",
+      "Chicago",
+      "United States"
+    ],
+    [
+      "KLAX",
+      "Los Angeles",
+      "Los Angeles",
+      "United States"
+    ]
+  ],
   "budgets": [
     {
       "budget": 25000000,
@@ -5303,6 +5773,92 @@
     }
   ],
   "created_ts": 1795000000,
+  "ecb_currencies": [
+    [
+      "USD",
+      "$",
+      "US dollars",
+      "US dollar"
+    ],
+    [
+      "GBP",
+      "£",
+      "British pounds",
+      "British pound"
+    ],
+    [
+      "JPY",
+      "¥",
+      "Japanese yen",
+      "Japanese yen"
+    ],
+    [
+      "CHF",
+      "",
+      "Swiss francs",
+      "Swiss franc"
+    ],
+    [
+      "CNY",
+      "",
+      "Chinese yuan",
+      "Chinese yuan"
+    ],
+    [
+      "INR",
+      "",
+      "Indian rupees",
+      "Indian rupee"
+    ],
+    [
+      "AUD",
+      "",
+      "Australian dollars",
+      "Australian dollar"
+    ],
+    [
+      "CAD",
+      "",
+      "Canadian dollars",
+      "Canadian dollar"
+    ],
+    [
+      "BRL",
+      "",
+      "Brazilian reais",
+      "Brazilian real"
+    ],
+    [
+      "KRW",
+      "",
+      "South Korean won",
+      "South Korean won"
+    ],
+    [
+      "MXN",
+      "",
+      "Mexican pesos",
+      "Mexican peso"
+    ],
+    [
+      "ZAR",
+      "",
+      "South African rand",
+      "South African rand"
+    ],
+    [
+      "SGD",
+      "",
+      "Singapore dollars",
+      "Singapore dollar"
+    ],
+    [
+      "TRY",
+      "",
+      "Turkish lira",
+      "Turkish lira"
+    ]
+  ],
   "events": {
     "balance": {
       "batch3": "EsGEvaKg5Uhj9YXb3ZuWje2MhEL2sZcnEacNe9y9eL9n",
@@ -5706,6 +6262,166 @@
       "web_record": "DQLnoASQB52quuShyy9ewGqXvhYZZktXnwLc6uTurDff",
       "yes_mint": "8uWUKWQCQ93ybsHyxkRUXNHUuZkoMHEcmJ7um367msii"
     },
+    "web_cricket": {
+      "batch3": "CpP5RJp45NBZFrNwLqZPT99rzS4oRR1rUvLr6qpriE3Z",
+      "borsh": "0104010000005100000068747470733a2f2f736974652e6170692e6573706e2e636f6d2f617069732f736974652f76322f73706f7274732f637269636b65742f32343237302f73756d6d6172793f6576656e743d31353238373131010100280000002f6865616465722f636f6d7065746974696f6e732f302f7374617475732f747970652f73746174650600000022706f73742201220000002f6865616465722f636f6d7065746974696f6e732f302f636f6d70657469746f7273120000002f7465616d2f616262726576696174696f6e050000002241555322070000002f77696e6e6572000600000022747275652201040000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333334444444444444444444444444444444444444444032c010000803a090000d0ba186b00000000d0ba186b00000000",
+      "event_id": "c6bdc8beb01f7dc9d2efc8e94e6305921a55dc4d79ef52c32394cffe7713a458",
+      "market": "6usupdMRsoZDLuT2RZ2bdEq9sjjaYQZ2gCzr3K35XE2q",
+      "rule_json": {
+        "challenge_threshold": 2,
+        "check": {
+          "guard": {
+            "equals": "\"post\"",
+            "select": {
+              "pointer": "/header/competitions/0/status/type/state",
+              "type": "pointer"
+            }
+          },
+          "select": {
+            "array": "/header/competitions/0/competitors",
+            "field": "/winner",
+            "key": "/team/abbreviation",
+            "key_value": "\"AUS\"",
+            "type": "find"
+          },
+          "test": {
+            "type": "equals",
+            "value": "\"true\""
+          },
+          "type": "json"
+        },
+        "check_text": "the response is strict JSON and in the list at /header/competitions/0/competitors, the one item whose /team/abbreviation is \"AUS\" (no match or several matches make the page unreadable), its value at /winner is exactly \"true\" (the page only counts once the value at /header/competitions/0/status/type/state is \"post\")",
+        "fault_tolerance": 1,
+        "grace_secs": 604800,
+        "host": "site.api.espn.com",
+        "kind": "web_proof",
+        "max_age_secs": 300,
+        "mode": "final_result",
+        "observe_after": 1796782800,
+        "sources": [
+          {
+            "check": {
+              "guard": {
+                "equals": "\"post\"",
+                "select": {
+                  "pointer": "/header/competitions/0/status/type/state",
+                  "type": "pointer"
+                }
+              },
+              "select": {
+                "array": "/header/competitions/0/competitors",
+                "field": "/winner",
+                "key": "/team/abbreviation",
+                "key_value": "\"AUS\"",
+                "type": "find"
+              },
+              "test": {
+                "type": "equals",
+                "value": "\"true\""
+              },
+              "type": "json"
+            },
+            "check_text": "the response is strict JSON and in the list at /header/competitions/0/competitors, the one item whose /team/abbreviation is \"AUS\" (no match or several matches make the page unreadable), its value at /winner is exactly \"true\" (the page only counts once the value at /header/competitions/0/status/type/state is \"post\")",
+            "host": "site.api.espn.com",
+            "url": "https://site.api.espn.com/apis/site/v2/sports/cricket/24270/summary?event=1528711"
+          }
+        ],
+        "sources_needed": 1,
+        "threshold": 3,
+        "url": "https://site.api.espn.com/apis/site/v2/sports/cricket/24270/summary?event=1528711",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333",
+          "0x4444444444444444444444444444444444444444"
+        ]
+      },
+      "rule_symbolic": "rule        web_proof\nsource 1    GET https://site.api.espn.com/apis/site/v2/sports/cricket/24270/summary?event=1528711  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/header/competitions/0/status/type/state\") == \"post\"\ncheck       json_pointer(only(item in json_pointer(\"/header/competitions/0/competitors\") where item/team/abbreviation == \"AUS\"), \"/winner\") == \"true\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x1111111111111111111111111111111111111111\n              0x2222222222222222222222222222222222222222\n              0x3333333333333333333333333333333333333333\n              0x4444444444444444444444444444444444444444\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2026-12-09 02:20:00 UTC, posted by close + 604800s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2026-12-09 02:20:00 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 604800s",
+      "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching https://site.api.espn.com/apis/site/v2/sports/cricket/24270/summary?event=1528711 (plain GET, no login) returned a successful response where the response is strict JSON and in the list at /header/competitions/0/competitors, the one item whose /team/abbreviation is \"AUS\" (no match or several matches make the page unreadable), its value at /winner is exactly \"true\" (the page only counts once the value at /header/competitions/0/status/type/state is \"post\"); NO if 3 sign that it did not. Either can be posted until 7 days after 2026-12-09 02:20:00 UTC; the first reading posted stops trading. Readings fetched before 2026-12-09 02:20:00 UTC don't count, a challenge's included. A tie, draw or no result counts as NO, and so does a postponed or abandoned match: ESPN marks neither side the winner. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x1111111111111111111111111111111111111111, 0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333, 0x4444444444444444444444444444444444444444.",
+      "title": "Will AUS win ESPN cricket match 1528711?",
+      "web_record": "7H8edPNyBpCEkKE4gRnwce8VrMfYCyN4AJuLVakFRLEw",
+      "yes_mint": "3whhKtr7tMih5E8niTK5XyRtDmKTK5tL82zZaVbf32p4"
+    },
+    "web_ecb": {
+      "batch3": "GSuH76Qr1xDbcvnPEHo6PjHYQ8SkHWukjbTTGA7Lnrqu",
+      "borsh": "0104010000007c00000068747470733a2f2f646174612d6170692e6563622e6575726f70612e65752f736572766963652f646174612f4558522f442e494e522e4555522e535030302e413f7374617274506572696f643d323032362d31322d313526656e64506572696f643d323032362d31322d313526666f726d61743d6a736f6e646174610101002f0000002f7374727563747572652f64696d656e73696f6e732f6f62736572766174696f6e2f302f76616c7565732f302f69640c00000022323032362d31322d313522002d0000002f64617461536574732f302f7365726965732f303a303a303a303a302f6f62736572766174696f6e732f302f30020050690f0000000000040001040000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333334444444444444444444444444444444444444444032c01000080f4030000f055216b00000000f055216b00000000",
+      "event_id": "8a11c5c6e6373a284168db16f94fbb5fb6eae48a5531f0e7de5ed76b23ea4d30",
+      "market": "GRHewYFcvHaFK19EnqjCrsZD6f4tmNh4fVYofc2sWu2h",
+      "rule_json": {
+        "challenge_threshold": 2,
+        "check": {
+          "guard": {
+            "equals": "\"2026-12-15\"",
+            "select": {
+              "pointer": "/structure/dimensions/observation/0/values/0/id",
+              "type": "pointer"
+            }
+          },
+          "select": {
+            "pointer": "/dataSets/0/series/0:0:0:0:0/observations/0/0",
+            "type": "pointer"
+          },
+          "test": {
+            "allow_string": false,
+            "cmp": "gte",
+            "decimals": 4,
+            "type": "number",
+            "value": 1010000
+          },
+          "type": "json"
+        },
+        "check_text": "the response is strict JSON and the value at /dataSets/0/series/0:0:0:0:0/observations/0/0 is a number at or above 101.00 (the page only counts once the value at /structure/dimensions/observation/0/values/0/id is \"2026-12-15\")",
+        "fault_tolerance": 1,
+        "grace_secs": 259200,
+        "host": "data-api.ecb.europa.eu",
+        "kind": "web_proof",
+        "max_age_secs": 300,
+        "mode": "final_result",
+        "observe_after": 1797346800,
+        "sources": [
+          {
+            "check": {
+              "guard": {
+                "equals": "\"2026-12-15\"",
+                "select": {
+                  "pointer": "/structure/dimensions/observation/0/values/0/id",
+                  "type": "pointer"
+                }
+              },
+              "select": {
+                "pointer": "/dataSets/0/series/0:0:0:0:0/observations/0/0",
+                "type": "pointer"
+              },
+              "test": {
+                "allow_string": false,
+                "cmp": "gte",
+                "decimals": 4,
+                "type": "number",
+                "value": 1010000
+              },
+              "type": "json"
+            },
+            "check_text": "the response is strict JSON and the value at /dataSets/0/series/0:0:0:0:0/observations/0/0 is a number at or above 101.00 (the page only counts once the value at /structure/dimensions/observation/0/values/0/id is \"2026-12-15\")",
+            "host": "data-api.ecb.europa.eu",
+            "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.INR.EUR.SP00.A?startPeriod=2026-12-15&endPeriod=2026-12-15&format=jsondata"
+          }
+        ],
+        "sources_needed": 1,
+        "threshold": 3,
+        "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.INR.EUR.SP00.A?startPeriod=2026-12-15&endPeriod=2026-12-15&format=jsondata",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333",
+          "0x4444444444444444444444444444444444444444"
+        ]
+      },
+      "rule_symbolic": "rule        web_proof\nsource 1    GET https://data-api.ecb.europa.eu/service/data/EXR/D.INR.EUR.SP00.A?startPeriod=2026-12-15&endPeriod=2026-12-15&format=jsondata  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/structure/dimensions/observation/0/values/0/id\") == \"2026-12-15\"\ncheck       fixed_point(number(json_pointer(\"/dataSets/0/series/0:0:0:0:0/observations/0/0\")), 4) ≥ 1010000\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x1111111111111111111111111111111111111111\n              0x2222222222222222222222222222222222222222\n              0x3333333333333333333333333333333333333333\n              0x4444444444444444444444444444444444444444\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2026-12-15 15:00:00 UTC, posted by close + 259200s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2026-12-15 15:00:00 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 259200s",
+      "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching https://data-api.ecb.europa.eu/service/data/EXR/D.INR.EUR.SP00.A?startPeriod=2026-12-15&endPeriod=2026-12-15&format=jsondata (plain GET, no login) returned a successful response where the response is strict JSON and the value at /dataSets/0/series/0:0:0:0:0/observations/0/0 is a number at or above 101.00 (the page only counts once the value at /structure/dimensions/observation/0/values/0/id is \"2026-12-15\"); NO if 3 sign that it did not. Either can be posted until 3 days after 2026-12-15 15:00:00 UTC; the first reading posted stops trading. Readings fetched before 2026-12-15 15:00:00 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x1111111111111111111111111111111111111111, 0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333, 0x4444444444444444444444444444444444444444.",
+      "title": "Will the euro be worth at least 101.00 Indian rupees on Tue 15 Dec? (ECB reference rate)",
+      "web_record": "CXSr4i9YHUjQipUk9qHUZXzm19gNiViFKRuLcztfkfMZ",
+      "yes_mint": "6vc8Sy1di28SnfsbSKTApnKXQsTPxxUqXUQBhShrUtyD"
+    },
     "web_espn": {
       "batch3": "93PCRpFj1y72soHogFgcjGF6rPiy7k76b36cRixv2Q6c",
       "borsh": "0104010000005400000068747470733a2f2f736974652e6170692e6573706e2e636f6d2f617069732f736974652f76322f73706f7274732f6261736b657462616c6c2f6e62612f73756d6d6172793f6576656e743d3430313730343536370101002c0000002f6865616465722f636f6d7065746974696f6e732f302f7374617475732f747970652f636f6d706c65746564040000007472756501220000002f6865616465722f636f6d7065746974696f6e732f302f636f6d70657469746f7273120000002f7465616d2f616262726576696174696f6e0500000022424f5322070000002f77696e6e65720004000000747275650104000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbccccccccccccccccccccccccccccccccccccccccdddddddddddddddddddddddddddddddddddddddd032c010000805101000088393c6b0000000060163c6b00000000",
@@ -5917,6 +6633,74 @@
       "web_record": "7iuVEpFkmR6SAbhCYymrZ72YGPnnPgLPutDb7tBerchB",
       "yes_mint": "HyLtxkmRmnGX2WD5zPTxZKyuxyZLrXwiFtq8RobjqTDW"
     },
+    "web_metar": {
+      "batch3": "7ZuxtFYsyt9uCx8Xq9RewSNYWnQS2Se7hXttN9inWoWG",
+      "borsh": "0104010000003f00000068747470733a2f2f6176696174696f6e776561746865722e676f762f6170692f646174612f6d657461723f6964733d45474c4c26666f726d61743d6a736f6e010000070000002f302f74656d7002000c00000000000000000001040000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333334444444444444444444444444444444444444444032c01000060540000010000000000000000a045186b00000000",
+      "event_id": "92b1a30a31d7b24208307f229c6b4be332e2b8bbcb975444c82fd0963602f13e",
+      "market": "9hi6Jh4nCvtbnqpThhS1ek6wJZkYgd7ZPjoPPwFF8rFR",
+      "rule_json": {
+        "challenge_threshold": 2,
+        "check": {
+          "guard": null,
+          "select": {
+            "pointer": "/0/temp",
+            "type": "pointer"
+          },
+          "test": {
+            "allow_string": false,
+            "cmp": "gte",
+            "decimals": 0,
+            "type": "number",
+            "value": 12
+          },
+          "type": "json"
+        },
+        "check_text": "the response is strict JSON and the value at /0/temp is a number at or above 12",
+        "fault_tolerance": 1,
+        "grace_secs": 21600,
+        "host": "aviationweather.gov",
+        "kind": "web_proof",
+        "max_age_secs": 300,
+        "mode": "before_deadline",
+        "observe_after": 0,
+        "sources": [
+          {
+            "check": {
+              "guard": null,
+              "select": {
+                "pointer": "/0/temp",
+                "type": "pointer"
+              },
+              "test": {
+                "allow_string": false,
+                "cmp": "gte",
+                "decimals": 0,
+                "type": "number",
+                "value": 12
+              },
+              "type": "json"
+            },
+            "check_text": "the response is strict JSON and the value at /0/temp is a number at or above 12",
+            "host": "aviationweather.gov",
+            "url": "https://aviationweather.gov/api/data/metar?ids=EGLL&format=json"
+          }
+        ],
+        "sources_needed": 1,
+        "threshold": 3,
+        "url": "https://aviationweather.gov/api/data/metar?ids=EGLL&format=json",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333",
+          "0x4444444444444444444444444444444444444444"
+        ]
+      },
+      "rule_symbolic": "rule        web_proof\nsource 1    GET https://aviationweather.gov/api/data/metar?ids=EGLL&format=json  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body)\ncheck       fixed_point(number(json_pointer(\"/0/temp\")), 0) ≥ 12\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x1111111111111111111111111111111111111111\n              0x2222222222222222222222222222222222222222\n              0x3333333333333333333333333333333333333333\n              0x4444444444444444444444444444444444444444\nfreshness   posted_at - fetched_at <= 300s\nmode        before_deadline\nYES  iff    >= 3 witnesses sign check == true, fetched in [2026-11-18 11:06:40 UTC, 2026-12-08 18:00:00 UTC)\nNO   iff    >= 3 witnesses sign check == false, fetched >= 2026-12-08 18:00:00 UTC,\n            posted in [close + 300s, close + 21600s]\nchallenge   against YES: none (its readings show the check held at that moment)\n            against NO:  >= 2 (f + 1) witnesses sign check == true on any listed source,\n            fetched in [2026-11-18 11:06:40 UTC, 2026-12-08 18:00:00 UTC), during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 21600s",
+      "rule_text": "YES if 3 of these 4 registered witnesses sign that, before 2026-12-08 18:00:00 UTC, fetching https://aviationweather.gov/api/data/metar?ids=EGLL&format=json (plain GET, no login) returned a successful response where the response is strict JSON and the value at /0/temp is a number at or above 12. NO if 3 sign that it did not, fetched after 2026-12-08 18:00:00 UTC and posted within 6 hours of it. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. A YES claim can't be challenged: its readings already show the check held at that moment, and a later or different reading can't undo that. Against a NO claim, 2 listed witnesses who saw the check hold on any listed source before 2026-12-08 18:00:00 UTC settle the market INVALID during the challenge window; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x1111111111111111111111111111111111111111, 0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333, 0x4444444444444444444444444444444444444444.",
+      "title": "Will it reach 12 °C (54 °F) at London Heathrow by 2026-12-08 18:00:00 UTC?",
+      "web_record": "Gu68nURpgHRktR2i2pVdQxVztQG1PALtjXGJxuR4vhh6",
+      "yes_mint": "3VQQGRMZQJD2bKvmevWE88eoCrfTM6ecuU3mnghLPjTy"
+    },
     "web_number": {
       "batch3": "22sWfEfWDYUapCtEeFXexdY546ZnbCSEUjtK4gd9b8xs",
       "borsh": "0104010000003900000068747470733a2f2f6170692e776561746865722e676f762f73746174696f6e732f4b4e59432f6f62736572766174696f6e732f6c61746573740100001d0000002f70726f706572746965732f74656d70657261747572652f76616c7565020083ffffffffffffff0101010100000001010101010101010101010101010101010101010158020000201c000001b0d93c6b00000000009d3d6b00000000",
@@ -5981,6 +6765,86 @@
       "title": "api.weather.gov — /properties/temperature/value ≥ -12.5 by 2027-01-06 01:46:40 UTC",
       "web_record": "GxC8dfipBRULXHHdahRUDt5FUjgDTfuXaecLm1iEeQNo",
       "yes_mint": "E7iGEbcTBZ5Y1VDzVuWDp2G25f6pwb6fkygGL8oMGZ6g"
+    },
+    "web_soccer": {
+      "batch3": "adPDGTxnNEEjRkgA8MTswSRdzxgygM7b2J76rUeoJxH",
+      "borsh": "0104010000005200000068747470733a2f2f736974652e6170692e6573706e2e636f6d2f617069732f736974652f76322f73706f7274732f736f636365722f6672612e312f73756d6d6172793f6576656e743d3430313837363337300101002c0000002f6865616465722f636f6d7065746974696f6e732f302f7374617475732f747970652f636f6d706c65746564040000007472756501220000002f6865616465722f636f6d7065746974696f6e732f302f636f6d70657469746f7273120000002f7465616d2f616262726576696174696f6e050000002250534722070000002f77696e6e657200040000007472756501040000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333334444444444444444444444444444444444444444032c01000000a302000004731d6b0000000004731d6b00000000",
+      "event_id": "4f62e595ef26ea43c69f54624886bd7f6b6168546f58ac09e9d5d56dfb5831f0",
+      "market": "Hw3V8PzYvfoPjzx9zK2BmMsvwrjSpPDDGu4v89dppvZv",
+      "rule_json": {
+        "challenge_threshold": 2,
+        "check": {
+          "guard": {
+            "equals": "true",
+            "select": {
+              "pointer": "/header/competitions/0/status/type/completed",
+              "type": "pointer"
+            }
+          },
+          "select": {
+            "array": "/header/competitions/0/competitors",
+            "field": "/winner",
+            "key": "/team/abbreviation",
+            "key_value": "\"PSG\"",
+            "type": "find"
+          },
+          "test": {
+            "type": "equals",
+            "value": "true"
+          },
+          "type": "json"
+        },
+        "check_text": "the response is strict JSON and in the list at /header/competitions/0/competitors, the one item whose /team/abbreviation is \"PSG\" (no match or several matches make the page unreadable), its value at /winner is exactly true (the page only counts once the value at /header/competitions/0/status/type/completed is true)",
+        "fault_tolerance": 1,
+        "grace_secs": 172800,
+        "host": "site.api.espn.com",
+        "kind": "web_proof",
+        "max_age_secs": 300,
+        "mode": "final_result",
+        "observe_after": 1797092100,
+        "sources": [
+          {
+            "check": {
+              "guard": {
+                "equals": "true",
+                "select": {
+                  "pointer": "/header/competitions/0/status/type/completed",
+                  "type": "pointer"
+                }
+              },
+              "select": {
+                "array": "/header/competitions/0/competitors",
+                "field": "/winner",
+                "key": "/team/abbreviation",
+                "key_value": "\"PSG\"",
+                "type": "find"
+              },
+              "test": {
+                "type": "equals",
+                "value": "true"
+              },
+              "type": "json"
+            },
+            "check_text": "the response is strict JSON and in the list at /header/competitions/0/competitors, the one item whose /team/abbreviation is \"PSG\" (no match or several matches make the page unreadable), its value at /winner is exactly true (the page only counts once the value at /header/competitions/0/status/type/completed is true)",
+            "host": "site.api.espn.com",
+            "url": "https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/summary?event=401876370"
+          }
+        ],
+        "sources_needed": 1,
+        "threshold": 3,
+        "url": "https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/summary?event=401876370",
+        "witnesses": [
+          "0x1111111111111111111111111111111111111111",
+          "0x2222222222222222222222222222222222222222",
+          "0x3333333333333333333333333333333333333333",
+          "0x4444444444444444444444444444444444444444"
+        ]
+      },
+      "rule_symbolic": "rule        web_proof\nsource 1    GET https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/summary?event=401876370  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/header/competitions/0/status/type/completed\") == true\ncheck       json_pointer(only(item in json_pointer(\"/header/competitions/0/competitors\") where item/team/abbreviation == \"PSG\"), \"/winner\") == true\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x1111111111111111111111111111111111111111\n              0x2222222222222222222222222222222222222222\n              0x3333333333333333333333333333333333333333\n              0x4444444444444444444444444444444444444444\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2026-12-12 16:15:00 UTC, posted by close + 172800s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2026-12-12 16:15:00 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 172800s",
+      "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/summary?event=401876370 (plain GET, no login) returned a successful response where the response is strict JSON and in the list at /header/competitions/0/competitors, the one item whose /team/abbreviation is \"PSG\" (no match or several matches make the page unreadable), its value at /winner is exactly true (the page only counts once the value at /header/competitions/0/status/type/completed is true); NO if 3 sign that it did not. Either can be posted until 2 days after 2026-12-12 16:15:00 UTC; the first reading posted stops trading. Readings fetched before 2026-12-12 16:15:00 UTC don't count, a challenge's included. A draw counts as NO: ESPN marks neither side the winner. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x1111111111111111111111111111111111111111, 0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333, 0x4444444444444444444444444444444444444444.",
+      "title": "Will PSG win ESPN FRA.1 game 401876370?",
+      "web_record": "39YfsiPzLRH4L5EtaY7SYtz7RpGnNMc1DDTRbJKQe591",
+      "yes_mint": "DirbfzETTUCsfjgyPcHSL2ri39CWwUAguLEWp69vw1pR"
     },
     "web_text": {
       "batch3": "VyKtB7GYyrqiZwir8QMEur8vWZzmAYqpTdXr4vjeW3i",
@@ -6244,7 +7108,7 @@
       },
       "rule_symbolic": "rule        web_proof\nsource 1    GET https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk=778412  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(only(item in json_pointer(\"/dates/0/games\") where item/gamePk == 778412), \"/status/abstractGameState\") == \"Final\"\ncheck       json_pointer(only(item in json_pointer(\"/dates/0/games\") where item/gamePk == 778412), \"/teams/home/isWinner\") == true\nsource 2    GET https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/summary?event=401816943  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/header/competitions/0/status/type/completed\") == true\ncheck       json_pointer(only(item in json_pointer(\"/header/competitions/0/competitors\") where item/homeAway == \"home\"), \"/winner\") == true\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n              0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n              0xcccccccccccccccccccccccccccccccccccccccc\n              0xdddddddddddddddddddddddddddddddddddddddd\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true, on >= 2 of the 2 sources (each with its own readings)\nNO   iff    >= 3 witnesses sign check == false, on >= 2 of the 2 sources (each with its own readings)\n            fetched >= 2027-01-07 08:20:00 UTC, posted by close + 172800s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2027-01-07 08:20:00 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 172800s",
       "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching each of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk=778412, where the response is strict JSON and in the list at /dates/0/games, the one item whose /gamePk is 778412 (no match or several matches make the page unreadable), its value at /teams/home/isWinner is exactly true (the page only counts once in the list at /dates/0/games, the one item whose /gamePk is 778412 (no match or several matches make the page unreadable), its value at /status/abstractGameState is \"Final\"); (2) https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/summary?event=401816943, where the response is strict JSON and in the list at /header/competitions/0/competitors, the one item whose /homeAway is \"home\" (no match or several matches make the page unreadable), its value at /winner is exactly true (the page only counts once the value at /header/competitions/0/status/type/completed is true); NO if 3 sign that it did not, on each of these 2 sources. Either can be posted until 2 days after 2027-01-07 05:33:20 UTC; the first reading posted stops trading. Readings fetched before 2027-01-07 08:20:00 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, 0xcccccccccccccccccccccccccccccccccccccccc, 0xdddddddddddddddddddddddddddddddddddddddd.",
-      "title": "statsapi.mlb.com — /dates/0/games[/gamePk=778412]/teams/home/isWinner = true by 2027-01-07 05:33:20 UTC (and 1 more source)",
+      "title": "Will the home team win MLB game 778412?",
       "web_record": "GKbp1w2oANkY7Cs7ck54M7QGpgNSHtFBcBswym5c11fB",
       "yes_mint": "6Lma8SG1Se5cW41Pw5P1cYL9r1Uzi2oW79jrEtjhcts9"
     },
@@ -6324,7 +7188,7 @@
       },
       "rule_symbolic": "rule        web_proof\nsource 1    GET https://api.weather.gov/stations/KNYC/observations/latest  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body)\ncheck       fixed_point(number(json_pointer(\"/properties/temperature/value\")), 1) ≥ 300\nsource 2    GET https://example.org/weather/central-park  (no cookies, no redirects)\nreadable    http_status in 200..299 and lowercase(visible_text(body)) contains \"Central Park\"\ncheck       lowercase(visible_text(body)) contains \"30 °C\"\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0x1111111111111111111111111111111111111111\n              0x2222222222222222222222222222222222222222\n              0x3333333333333333333333333333333333333333\n              0x4444444444444444444444444444444444444444\nfreshness   posted_at - fetched_at <= 300s\nmode        before_deadline\nYES  iff    >= 3 witnesses sign check == true, on >= 1 of the 2 sources (each with its own readings), fetched in [2026-11-18 11:06:40 UTC, 2027-01-08 09:20:00 UTC)\nNO   iff    >= 3 witnesses sign check == false, on >= 1 of the 2 sources (each with its own readings), fetched >= 2027-01-08 09:20:00 UTC,\n            posted in [close + 300s, close + 21600s]\nchallenge   against YES: none (its readings show the check held at that moment)\n            against NO:  >= 2 (f + 1) witnesses sign check == true on any listed source,\n            fetched in [2026-11-18 11:06:40 UTC, 2027-01-08 09:20:00 UTC), during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 21600s",
       "rule_text": "YES if 3 of these 4 registered witnesses sign that, before 2027-01-08 09:20:00 UTC, fetching any one of these 2 sources (plain GET, no login; each source with its own readings) returned a successful response where its check holds: (1) https://api.weather.gov/stations/KNYC/observations/latest, where the response is strict JSON and the value at /properties/temperature/value is a number at or above 30.0; (2) https://example.org/weather/central-park, where the page as a reader sees it (scripts, styles and tags removed) contains the text \"30 °C\" (ignoring case); a page without \"Central Park\" on it doesn't count. NO if 3 sign that it did not, on any one of these 2 sources, fetched after 2027-01-08 09:20:00 UTC and posted within 6 hours of it. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. A YES claim can't be challenged: its readings already show the check held at that moment, and a later or different reading can't undo that. Against a NO claim, 2 listed witnesses who saw the check hold on any listed source before 2027-01-08 09:20:00 UTC settle the market INVALID during the challenge window; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0x1111111111111111111111111111111111111111, 0x2222222222222222222222222222222222222222, 0x3333333333333333333333333333333333333333, 0x4444444444444444444444444444444444444444.",
-      "title": "api.weather.gov — /properties/temperature/value ≥ 30.0 by 2027-01-08 09:20:00 UTC (and 1 more source)",
+      "title": "Will weather station KNYC report a temperature at or above 30.0 °C before 2027-01-08 09:20:00 UTC?",
       "web_record": "BvdXutqtcUbjksuYDmjQtSD6SJ92mx5tsbNUN8uqG3Hc",
       "yes_mint": "7rUB1apr9Kv15nFs6Q3K63SeCrKVW442r3uTXLA1A88R"
     }
@@ -7454,6 +8318,92 @@
     "max_price_gap_bps": 200,
     "min_daily_volume_usd": 50000000,
     "mint": "So11111111111111111111111111111111111111112",
+    "move_levels": [
+      {
+        "bps": -300,
+        "expo": -8,
+        "level": "57597.98",
+        "open": "5937936538639"
+      },
+      {
+        "bps": 200,
+        "expo": -8,
+        "level": "59792.31",
+        "open": "5861990259999"
+      },
+      {
+        "bps": 500,
+        "expo": -8,
+        "level": "76.02",
+        "open": "7239434039"
+      },
+      {
+        "bps": 200,
+        "expo": -8,
+        "level": "71.89",
+        "open": "7047281457"
+      },
+      {
+        "bps": 500,
+        "expo": -8,
+        "level": "105.00",
+        "open": "10000000000"
+      },
+      {
+        "bps": -500,
+        "expo": -8,
+        "level": "95.00",
+        "open": "10000000000"
+      },
+      {
+        "bps": 100,
+        "expo": -8,
+        "level": "0.1247",
+        "open": "12345678"
+      },
+      {
+        "bps": -100,
+        "expo": -8,
+        "level": "0.0001222",
+        "open": "12345"
+      },
+      {
+        "bps": 100,
+        "expo": -8,
+        "level": "0.00000004",
+        "open": "3"
+      },
+      {
+        "bps": -9999,
+        "expo": -8,
+        "level": "0.00001234",
+        "open": "12345678"
+      },
+      {
+        "bps": 1,
+        "expo": -2,
+        "level": "146.39",
+        "open": "14637"
+      },
+      {
+        "bps": -1,
+        "expo": -2,
+        "level": "146.35",
+        "open": "14637"
+      },
+      {
+        "bps": 100000,
+        "expo": 0,
+        "level": "77",
+        "open": "7"
+      },
+      {
+        "bps": 1,
+        "expo": -8,
+        "level": "1.01",
+        "open": "99999999"
+      }
+    ],
     "open_price_max_age_secs": 60,
     "price_sources": 2,
     "price_witness_window_secs": 120,
@@ -11708,6 +12658,754 @@
         ],
         "args": {
           "case": "web_three_two"
+        },
+        "data": "74137b4bd9f4452c",
+        "name": "open_market"
+      },
+      {
+        "accounts": [
+          {
+            "pubkey": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+            "signer": true,
+            "writable": true
+          },
+          {
+            "pubkey": "72qCazqPswW4wSinfg79HjeThDgUAyzi1SRR3YqLJyS8",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "dvTJ4kKKifiiTbTQ8xkDRUqAeGQzXnrVZhsaVKW5B2W",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "gsunTwRS8wUSBoM1gaNJwiLRc9GA8q95AtmMaNnCmYP",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "11111111111111111111111111111111",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "BCXCs3hTwCLMH8V3TQ9CHWh8BN7d2VVzbxEyMr8ZmnGz",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "5XSE3dd4hAaaTXffoXESW3iEG9PgtBtCHy2FJtPgxd4j",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "5bkXL8v4ZatxxboS6Ew3giD2AfJoGvn2RWfUD5om6fdB",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "HPokL4VMoLabGJeMUhLxpsqmk3Lip7a3qxi6fLGhmBEN",
+            "signer": false,
+            "writable": true
+          }
+        ],
+        "args": {
+          "case": "web_soccer",
+          "event_id": "4f62e595ef26ea43c69f54624886bd7f6b6168546f58ac09e9d5d56dfb5831f0",
+          "params": {
+            "b": "100000000",
+            "batch_slots": 20,
+            "challenge_slots": 150,
+            "clear_reserve": "500000",
+            "clear_reward": "10000",
+            "fee_bps": 200,
+            "initial_price_bps": 6200,
+            "keeper_bounty": "250000",
+            "max_vault": "5000000000",
+            "order_fee": "20000",
+            "witness_fee": "1000000"
+          }
+        },
+        "data": "67e261ebc8bcfbfe4f62e595ef26ea43c69f54624886bd7f6b6168546f58ac09e9d5d56dfb5831f00104010000005200000068747470733a2f2f736974652e6170692e6573706e2e636f6d2f617069732f736974652f76322f73706f7274732f736f636365722f6672612e312f73756d6d6172793f6576656e743d3430313837363337300101002c0000002f6865616465722f636f6d7065746974696f6e732f302f7374617475732f747970652f636f6d706c65746564040000007472756501220000002f6865616465722f636f6d7065746974696f6e732f302f636f6d70657469746f7273120000002f7465616d2f616262726576696174696f6e050000002250534722070000002f77696e6e657200040000007472756501040000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333334444444444444444444444444444444444444444032c01000000a302000004731d6b0000000004731d6b0000000000e1f505000000003818c80014009600000090d003000000000000f2052a0100000040420f0000000000102700000000000020a1070000000000204e000000000000",
+        "name": "create_market"
+      },
+      {
+        "accounts": [
+          {
+            "pubkey": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+            "signer": true,
+            "writable": true
+          },
+          {
+            "pubkey": "72qCazqPswW4wSinfg79HjeThDgUAyzi1SRR3YqLJyS8",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "dvTJ4kKKifiiTbTQ8xkDRUqAeGQzXnrVZhsaVKW5B2W",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "gsunTwRS8wUSBoM1gaNJwiLRc9GA8q95AtmMaNnCmYP",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "GiSv7UdKHfjvgVZdMAgQCnQYF1o2aYFA9HnS1iKKfQze",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "5vL85ygHh6JPtaxjQTkk2ht8gCimMoaWVyLepM3UsU3g",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "6uYY5Xm6jBa1tchzJxZyDZsSxcn1MuF7XZCvFHCTv3s3",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "8egv4m5HERDMTxCm9oEahcCtX6mSzGgKNBvsgUCxcKCB",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "AVQ2B35WoHoueP7BuoZgQYN5w12e9hqVAHMArugEY6ea",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "Bf5qvhUFaJ3416cuWnSuQSssrMSYVE6DGu2UzgbjWf9G",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "11111111111111111111111111111111",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "BCXCs3hTwCLMH8V3TQ9CHWh8BN7d2VVzbxEyMr8ZmnGz",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "5XSE3dd4hAaaTXffoXESW3iEG9PgtBtCHy2FJtPgxd4j",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "5bkXL8v4ZatxxboS6Ew3giD2AfJoGvn2RWfUD5om6fdB",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "HPokL4VMoLabGJeMUhLxpsqmk3Lip7a3qxi6fLGhmBEN",
+            "signer": false,
+            "writable": false
+          }
+        ],
+        "args": {
+          "case": "web_soccer"
+        },
+        "data": "74137b4bd9f4452c",
+        "name": "open_market"
+      },
+      {
+        "accounts": [
+          {
+            "pubkey": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+            "signer": true,
+            "writable": true
+          },
+          {
+            "pubkey": "3vfmHbdvQ9SR37JV4uykZCoXPKTe7aUD6ySVSSUqeYmf",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "45LdKxP15bnw6o7wTnQ3joKVTLMo2mb8ncsuLwVYzicG",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "WptbWktLLQ9ETrC9Jz2BeeM4pwBW762VJQxMnJ2XNCA",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "11111111111111111111111111111111",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "BCXCs3hTwCLMH8V3TQ9CHWh8BN7d2VVzbxEyMr8ZmnGz",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "5XSE3dd4hAaaTXffoXESW3iEG9PgtBtCHy2FJtPgxd4j",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "5bkXL8v4ZatxxboS6Ew3giD2AfJoGvn2RWfUD5om6fdB",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "HPokL4VMoLabGJeMUhLxpsqmk3Lip7a3qxi6fLGhmBEN",
+            "signer": false,
+            "writable": true
+          }
+        ],
+        "args": {
+          "case": "web_cricket",
+          "event_id": "c6bdc8beb01f7dc9d2efc8e94e6305921a55dc4d79ef52c32394cffe7713a458",
+          "params": {
+            "b": "100000000",
+            "batch_slots": 20,
+            "challenge_slots": 150,
+            "clear_reserve": "500000",
+            "clear_reward": "10000",
+            "fee_bps": 200,
+            "initial_price_bps": 6200,
+            "keeper_bounty": "250000",
+            "max_vault": "5000000000",
+            "order_fee": "20000",
+            "witness_fee": "1000000"
+          }
+        },
+        "data": "67e261ebc8bcfbfec6bdc8beb01f7dc9d2efc8e94e6305921a55dc4d79ef52c32394cffe7713a4580104010000005100000068747470733a2f2f736974652e6170692e6573706e2e636f6d2f617069732f736974652f76322f73706f7274732f637269636b65742f32343237302f73756d6d6172793f6576656e743d31353238373131010100280000002f6865616465722f636f6d7065746974696f6e732f302f7374617475732f747970652f73746174650600000022706f73742201220000002f6865616465722f636f6d7065746974696f6e732f302f636f6d70657469746f7273120000002f7465616d2f616262726576696174696f6e050000002241555322070000002f77696e6e6572000600000022747275652201040000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333334444444444444444444444444444444444444444032c010000803a090000d0ba186b00000000d0ba186b0000000000e1f505000000003818c80014009600000090d003000000000000f2052a0100000040420f0000000000102700000000000020a1070000000000204e000000000000",
+        "name": "create_market"
+      },
+      {
+        "accounts": [
+          {
+            "pubkey": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+            "signer": true,
+            "writable": true
+          },
+          {
+            "pubkey": "3vfmHbdvQ9SR37JV4uykZCoXPKTe7aUD6ySVSSUqeYmf",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "45LdKxP15bnw6o7wTnQ3joKVTLMo2mb8ncsuLwVYzicG",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "WptbWktLLQ9ETrC9Jz2BeeM4pwBW762VJQxMnJ2XNCA",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "8gUScxX2SC57GanbgvC1DTVBYiwrXDLgKCWNJiG2S6uU",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "6i2FTmE8LoKAjTQTEBGrNRCHgi8k3Qw2mnc4oyNyUdQS",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "AYoFYvYqu1ePpWPExxqQqq889ygGrcCtahKyBZV3LarX",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "D7Ctjrr8mbx2EjZzBuzmyo9csoLsfLJi42pff51hoAPK",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "edehrAT1fP6LA7JYiWFjLjHnEtaxLkf66yFPQscsFUb",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "Bf5qvhUFaJ3416cuWnSuQSssrMSYVE6DGu2UzgbjWf9G",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "11111111111111111111111111111111",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "BCXCs3hTwCLMH8V3TQ9CHWh8BN7d2VVzbxEyMr8ZmnGz",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "5XSE3dd4hAaaTXffoXESW3iEG9PgtBtCHy2FJtPgxd4j",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "5bkXL8v4ZatxxboS6Ew3giD2AfJoGvn2RWfUD5om6fdB",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "HPokL4VMoLabGJeMUhLxpsqmk3Lip7a3qxi6fLGhmBEN",
+            "signer": false,
+            "writable": false
+          }
+        ],
+        "args": {
+          "case": "web_cricket"
+        },
+        "data": "74137b4bd9f4452c",
+        "name": "open_market"
+      },
+      {
+        "accounts": [
+          {
+            "pubkey": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+            "signer": true,
+            "writable": true
+          },
+          {
+            "pubkey": "7jwyV9PBNxGJoDrp8XqBJLLnLec6gNpAEJ2CaZvFTv1A",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "FgyTAqHdDNdJHpJJsjSv3gJKz9jnjWLMkveEdLmtGniA",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "8uDqWNVkp3SwTehFHatsGj9AxoSWhHsdDvH9L8LRU3fa",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "11111111111111111111111111111111",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "BCXCs3hTwCLMH8V3TQ9CHWh8BN7d2VVzbxEyMr8ZmnGz",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "5XSE3dd4hAaaTXffoXESW3iEG9PgtBtCHy2FJtPgxd4j",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "5bkXL8v4ZatxxboS6Ew3giD2AfJoGvn2RWfUD5om6fdB",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "HPokL4VMoLabGJeMUhLxpsqmk3Lip7a3qxi6fLGhmBEN",
+            "signer": false,
+            "writable": true
+          }
+        ],
+        "args": {
+          "case": "web_metar",
+          "event_id": "92b1a30a31d7b24208307f229c6b4be332e2b8bbcb975444c82fd0963602f13e",
+          "params": {
+            "b": "100000000",
+            "batch_slots": 20,
+            "challenge_slots": 150,
+            "clear_reserve": "500000",
+            "clear_reward": "10000",
+            "fee_bps": 200,
+            "initial_price_bps": 6200,
+            "keeper_bounty": "250000",
+            "max_vault": "5000000000",
+            "order_fee": "20000",
+            "witness_fee": "1000000"
+          }
+        },
+        "data": "67e261ebc8bcfbfe92b1a30a31d7b24208307f229c6b4be332e2b8bbcb975444c82fd0963602f13e0104010000003f00000068747470733a2f2f6176696174696f6e776561746865722e676f762f6170692f646174612f6d657461723f6964733d45474c4c26666f726d61743d6a736f6e010000070000002f302f74656d7002000c00000000000000000001040000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333334444444444444444444444444444444444444444032c01000060540000010000000000000000a045186b0000000000e1f505000000003818c80014009600000090d003000000000000f2052a0100000040420f0000000000102700000000000020a1070000000000204e000000000000",
+        "name": "create_market"
+      },
+      {
+        "accounts": [
+          {
+            "pubkey": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+            "signer": true,
+            "writable": true
+          },
+          {
+            "pubkey": "7jwyV9PBNxGJoDrp8XqBJLLnLec6gNpAEJ2CaZvFTv1A",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "FgyTAqHdDNdJHpJJsjSv3gJKz9jnjWLMkveEdLmtGniA",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "8uDqWNVkp3SwTehFHatsGj9AxoSWhHsdDvH9L8LRU3fa",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "DxhtP6E6L5toFZemu5C52jgkD87WuHodDkS7X2hhrnSm",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "FpbYnxE3dGeYa5nAz8EAoSh538SPwQ8y7zTLcA7iGkue",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "2uXHGvrvwqXgDGSsDU9BspvwEyiTzs3NN9ab6qryywy4",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "8ffoRtUtpp3R1sWkVe6HupKLTxXjGfm9mqEM2nkm92bY",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "BLVhsbwfyKWYip8c2za2bSBcaYzyfSvw1omR3nNfe9Ln",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "Bf5qvhUFaJ3416cuWnSuQSssrMSYVE6DGu2UzgbjWf9G",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "11111111111111111111111111111111",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "BCXCs3hTwCLMH8V3TQ9CHWh8BN7d2VVzbxEyMr8ZmnGz",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "5XSE3dd4hAaaTXffoXESW3iEG9PgtBtCHy2FJtPgxd4j",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "5bkXL8v4ZatxxboS6Ew3giD2AfJoGvn2RWfUD5om6fdB",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "HPokL4VMoLabGJeMUhLxpsqmk3Lip7a3qxi6fLGhmBEN",
+            "signer": false,
+            "writable": false
+          }
+        ],
+        "args": {
+          "case": "web_metar"
+        },
+        "data": "74137b4bd9f4452c",
+        "name": "open_market"
+      },
+      {
+        "accounts": [
+          {
+            "pubkey": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+            "signer": true,
+            "writable": true
+          },
+          {
+            "pubkey": "6hsNwUCmvba6iPFJtkLRBA5tgbAvNR8pj4e7aqUKSTkL",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "7xdTa4VNMVtyPTiUEB5ycVKkyi8RZPxf2YLPBemWZt3C",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "3Gk3FKiwue9oERQvcxkg4TKSBJtMbBrjBwPgpsoLeo2f",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "11111111111111111111111111111111",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "BCXCs3hTwCLMH8V3TQ9CHWh8BN7d2VVzbxEyMr8ZmnGz",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "5XSE3dd4hAaaTXffoXESW3iEG9PgtBtCHy2FJtPgxd4j",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "5bkXL8v4ZatxxboS6Ew3giD2AfJoGvn2RWfUD5om6fdB",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "HPokL4VMoLabGJeMUhLxpsqmk3Lip7a3qxi6fLGhmBEN",
+            "signer": false,
+            "writable": true
+          }
+        ],
+        "args": {
+          "case": "web_ecb",
+          "event_id": "8a11c5c6e6373a284168db16f94fbb5fb6eae48a5531f0e7de5ed76b23ea4d30",
+          "params": {
+            "b": "100000000",
+            "batch_slots": 20,
+            "challenge_slots": 150,
+            "clear_reserve": "500000",
+            "clear_reward": "10000",
+            "fee_bps": 200,
+            "initial_price_bps": 6200,
+            "keeper_bounty": "250000",
+            "max_vault": "5000000000",
+            "order_fee": "20000",
+            "witness_fee": "1000000"
+          }
+        },
+        "data": "67e261ebc8bcfbfe8a11c5c6e6373a284168db16f94fbb5fb6eae48a5531f0e7de5ed76b23ea4d300104010000007c00000068747470733a2f2f646174612d6170692e6563622e6575726f70612e65752f736572766963652f646174612f4558522f442e494e522e4555522e535030302e413f7374617274506572696f643d323032362d31322d313526656e64506572696f643d323032362d31322d313526666f726d61743d6a736f6e646174610101002f0000002f7374727563747572652f64696d656e73696f6e732f6f62736572766174696f6e2f302f76616c7565732f302f69640c00000022323032362d31322d313522002d0000002f64617461536574732f302f7365726965732f303a303a303a303a302f6f62736572766174696f6e732f302f30020050690f0000000000040001040000001111111111111111111111111111111111111111222222222222222222222222222222222222222233333333333333333333333333333333333333334444444444444444444444444444444444444444032c01000080f4030000f055216b00000000f055216b0000000000e1f505000000003818c80014009600000090d003000000000000f2052a0100000040420f0000000000102700000000000020a1070000000000204e000000000000",
+        "name": "create_market"
+      },
+      {
+        "accounts": [
+          {
+            "pubkey": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+            "signer": true,
+            "writable": true
+          },
+          {
+            "pubkey": "6hsNwUCmvba6iPFJtkLRBA5tgbAvNR8pj4e7aqUKSTkL",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "7xdTa4VNMVtyPTiUEB5ycVKkyi8RZPxf2YLPBemWZt3C",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "3Gk3FKiwue9oERQvcxkg4TKSBJtMbBrjBwPgpsoLeo2f",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "CifNFHi4F9k4Fb5h7omY5EqbYbEfdd9wt1eAbxiWoKpX",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "5srG7usSS8KeejzQ79hLAGr4WzGT9Bvw8hB9cZz1m7AX",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "HS9UAoRN4g9PN2MSyu1XY7SDi8fBiNUmFbNdtDpTRdcq",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "4ykDNm4uRf5RnwTDG8KVGqMHkjGyn92vLc4V3nyuEbUv",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "HwmJKW4xJH5dAU9vwQHQ8LUPVLaSCb4yMFDykc651TjM",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "Bf5qvhUFaJ3416cuWnSuQSssrMSYVE6DGu2UzgbjWf9G",
+            "signer": false,
+            "writable": true
+          },
+          {
+            "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "11111111111111111111111111111111",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "BCXCs3hTwCLMH8V3TQ9CHWh8BN7d2VVzbxEyMr8ZmnGz",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "5XSE3dd4hAaaTXffoXESW3iEG9PgtBtCHy2FJtPgxd4j",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "5bkXL8v4ZatxxboS6Ew3giD2AfJoGvn2RWfUD5om6fdB",
+            "signer": false,
+            "writable": false
+          },
+          {
+            "pubkey": "HPokL4VMoLabGJeMUhLxpsqmk3Lip7a3qxi6fLGhmBEN",
+            "signer": false,
+            "writable": false
+          }
+        ],
+        "args": {
+          "case": "web_ecb"
         },
         "data": "74137b4bd9f4452c",
         "name": "open_market"

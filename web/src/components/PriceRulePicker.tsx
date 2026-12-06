@@ -5,7 +5,8 @@ import { FEEDS, FeedInfo } from "../lib/constants";
 import { useLoad } from "../lib/data";
 import type { Cmp, PythRuleSpec } from "../lib/eventspec";
 import { shortAddr } from "../lib/format";
-import { DEFAULT_MAX_CONF_BPS, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, MIN_PRICE_DELAY_SECS, priceInExpo, usdWhole } from "../lib/price";
+import { DEFAULT_MAX_CONF_BPS, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, MIN_PRICE_DELAY_SECS, priceForPeople, priceInExpo, usdWhole } from "../lib/price";
+import { priceSteps } from "../lib/pickers";
 import { CMP_WORDS, defaultThreshold, faultTolerance, MAX_WITNESSES, validThresholds } from "../lib/webproof";
 import { ExplorerLink } from "./bits";
 import { sol } from "./WebProof";
@@ -18,9 +19,9 @@ export interface PricePick {
 
 type TestKind = "level" | "move" | "range";
 
+/** The main choices: a dollar level (the default) or a range. A move from the opening price is offered below them. */
 const TEST_KINDS: Array<[TestKind, string, string, ReactNode]> = [
-  ["level", "Above or below", "The closing price against a level you set.", <Crosshair size={18} key="l" />],
-  ["move", "Move from open", "At least a set percentage up or down from the opening price.", <TrendUp size={18} key="m" />],
+  ["level", "Above or below a price", "The closing price against a dollar level you set.", <Crosshair size={18} key="l" />],
   ["range", "Within a range", "At least the low and below the high at close.", <ArrowsDownUp size={18} key="r" />],
 ];
 
@@ -64,14 +65,15 @@ export function PriceRulePicker({ onChange }: { onChange: (p: PricePick) => void
   const live = feeds.data?.find((f) => f.symbol === feed.symbol);
   const now = live?.price;
 
-  // Start the inputs near the live price once it is known.
+  // Round levels around the live price, offered as one-click choices.
+  const steps = useMemo(() => (now === undefined ? [] : priceSteps(now)), [now]);
+  // Start the inputs near the live price once it is known: the first step above it, and a range around it.
   useEffect(() => {
-    if (now === undefined) return;
-    const round = now > 1_000 ? 1_000 : 5;
-    if (level === "") setLevel(String(Math.ceil(now / round) * round));
-    if (low === "") setLow(String(Math.floor(now / round) * round));
-    if (high === "") setHigh(String((Math.floor(now / round) + 2) * round));
-  }, [now, level, low, high]);
+    if (steps.length < 6) return;
+    if (level === "") setLevel(steps[3]);
+    if (low === "") setLow(steps[2]);
+    if (high === "") setHigh(steps[4]);
+  }, [steps, level, low, high]);
 
   const registry = useLoad((s) => s.witnesses(), [], { refreshMs: 60_000 });
   const active = useMemo(() => (registry.data ?? []).filter((w) => w.active), [registry.data]);
@@ -145,18 +147,35 @@ export function PriceRulePicker({ onChange }: { onChange: (p: PricePick) => void
         keeps fresh on devnet.
       </p>
 
-      <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="What the market asks">
-        {TEST_KINDS.map(([t, title, hint, icon]) => {
-          const on = testKind === t;
-          return (
-            <button key={t} type="button" role="radio" aria-checked={on} onClick={() => setTestKind(t)} className="rounded-lg border p-3.5 text-left transition-colors" style={choice(on)}>
-              <span className="flex items-center gap-2 text-[16px]" style={{ color: on ? "var(--p-accent)" : undefined }}>
-                {icon} {title}
-              </span>
-              <span className="mt-1 block text-[13px] leading-snug text-soft">{hint}</span>
-            </button>
-          );
-        })}
+      <div role="radiogroup" aria-label="What the market asks">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {TEST_KINDS.map(([t, title, hint, icon]) => {
+            const on = testKind === t;
+            return (
+              <button key={t} type="button" role="radio" aria-checked={on} onClick={() => setTestKind(t)} className="rounded-lg border p-3.5 text-left transition-colors" style={choice(on)}>
+                <span className="flex items-center gap-2 text-[16px]" style={{ color: on ? "var(--p-accent)" : undefined }}>
+                  {icon} {title}
+                </span>
+                <span className="mt-1 block text-[13px] leading-snug text-soft">{hint}</span>
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={testKind === "move"}
+          onClick={() => setTestKind("move")}
+          className="mt-2 flex w-full items-center gap-2 rounded-md border px-3.5 py-2.5 text-left text-[14px] text-soft transition-colors"
+          style={choice(testKind === "move")}
+          data-testid="price-kind-move"
+        >
+          <TrendUp size={16} aria-hidden style={{ color: testKind === "move" ? "var(--p-accent)" : undefined }} />
+          <span>
+            <span style={{ color: testKind === "move" ? "var(--p-accent)" : "var(--p-ink)" }}>Or a move from the price when trading opens</span>
+            <span className="text-muted">: at least a set percentage up or down.</span>
+          </span>
+        </button>
       </div>
 
       {testKind === "level" && (
@@ -174,7 +193,27 @@ export function PriceRulePicker({ onChange }: { onChange: (p: PricePick) => void
           <div className="field">
             <label htmlFor="price">Price in US dollars</label>
             <input id="price" className="input input--num" inputMode="decimal" value={level} onChange={(e) => setLevel(e.target.value)} />
+            {now !== undefined && <span className="field__hint">Now {priceForPeople(now.toFixed(8), "USD")} on Pyth.</span>}
           </div>
+          {steps.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 sm:col-span-2" role="group" aria-label="Prices near the current price" data-testid="price-steps">
+              {steps.map((v) => {
+                const on = priceInExpo(level, EXPO) === priceInExpo(v, EXPO);
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setLevel(v)}
+                    className="num h-8 rounded-sm border px-2.5 text-[13px] transition-colors"
+                    style={{ borderColor: on ? "var(--p-accent)" : "var(--line)", color: on ? "var(--p-accent)" : undefined }}
+                  >
+                    {priceForPeople(v, "USD", null)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
       {testKind === "move" && (
@@ -182,14 +221,14 @@ export function PriceRulePicker({ onChange }: { onChange: (p: PricePick) => void
           <div className="field">
             <label htmlFor="dir">YES if at close it is</label>
             <select id="dir" className="input" value={direction} onChange={(e) => setDirection(e.target.value as "up" | "down")}>
-              <option value="up">up from the opening price</option>
-              <option value="down">down from the opening price</option>
+              <option value="up">up from its price when trading opens</option>
+              <option value="down">down from its price when trading opens</option>
             </select>
           </div>
           <div className="field">
             <label htmlFor="pct">By at least (%)</label>
             <input id="pct" className="input input--num" inputMode="decimal" value={percent} onChange={(e) => setPercent(e.target.value)} />
-            <span className="field__hint">The opening price is the verified Pyth price recorded just before trading starts.</span>
+            <span className="field__hint">Measured from the verified Pyth price recorded just before trading starts; the market's question then names the dollar level.</span>
           </div>
         </div>
       )}

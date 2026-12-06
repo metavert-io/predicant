@@ -161,17 +161,31 @@ handing surplus SOL back, and one turn of the loop.
 
 - `src/lib/eventspec.ts` borsh encoding of `EventSpec` and the event id (sha256), and of witness statements and their digest
 - `src/lib/webproof.ts` web-proof rules in words and as code (same text as the SDK's `render.rs` and `view.rs`),
-  signature recovery, the create page's templates (ESPN, MLB, NOAA, US Treasury) and rule validation
+  signature recovery, the create page's templates (ESPN, ESPN cricket, MLB, NOAA, US Treasury, METAR airport
+  weather, ECB euro reference rates) and rule validation
 - `src/lib/pickers.ts`, `src/components/GamePicker.tsx`, `src/components/StationPicker.tsx` the create page's
-  finders: games from ESPN's scoreboard and MLB's schedule, weather stations (`src/lib/stations.ts`, checked
-  against the Weather Service) with their latest reading and forecast, and the Treasury's latest debt figure.
+  finders: games from ESPN's scoreboard (North American leagues and world football, grouped by region),
+  cricket matches from ESPN's day-by-day score panel (well-known competitions pinned first, youth and minor
+  fixtures behind "Show all") and MLB's schedule, weather stations (`src/lib/stations.ts`, checked
+  against the Weather Service) with their latest reading and forecast, and the Treasury's latest debt figure;
+  `src/components/AirportPicker.tsx` and `src/lib/airports.ts` world airports (checked against the Aviation Weather
+  Center's METAR API) with their latest report, which comes through the gateway's `/v1/lookup/metar` because
+  aviationweather.gov sends no CORS header (no gateway: no preview, the market works the same); `src/lib/fx.ts` the
+  ECB's currencies, its business days (TARGET: weekdays except 1 Jan, Good Friday, Easter Monday, 1 May, 25 and 26
+  Dec), 16:00 Frankfurt time as the close, and its latest rate for level chips.
   The browser asks those sites directly; the finders only fill in the template's fields. Tests answer from
   trimmed real responses in `src/lib/fixtures-api` (`e2e/apis.ts` serves them to every e2e test)
 - `src/lib/pda.ts` every address, same seeds as `crates/predicant-sdk/src/pda.rs`
 - `src/lib/lmsr.ts`, `src/lib/clearing.ts` LMSR, the Shapley batch split, clearing, quotes,
   shares for a budget (floats and BigInt; for display and limits, the program enforces the real numbers)
 - `src/lib/render.ts` the rule in plain words, generated from the rule, never typed by a creator
+- `src/lib/time.ts`, `src/lib/timezone.tsx` every time on screen: UTC by default ("21:00 UTC"), or the zone picked
+  under "Times" in the header ("4:00 PM EST", "GMT+5:30" where a zone has no short name), kept in the
+  `predicant_tz` cookie (an IANA name, checked on read; anything else means UTC). Hovering a time shown in
+  another zone gives it in UTC, and relative times ("in 3 h") give the absolute time. Text stored on-chain or
+  written by the gateway (rule text, titles) stays in UTC
 - `src/lib/send.ts` sign, send and time transactions (processed, confirmed, finalized); `src/lib/relay.ts` the gateway's send relay
+- `src/lib/cardclick.ts` market cards that open on a plain click anywhere but keep their text selectable (a drag, a double click or an existing selection doesn't open the market)
 - `src/lib/marketlist.ts` the Markets page's sort and sections; `src/lib/faucet.ts` the faucet's pUSDC + one-time SOL wording
 - `src/lib/mandate.ts` agent mandates on Swig: permissions, owner actions, reading budgets, wrapping orders
 - `src/lib/passkey.ts` WebAuthn passkeys as the owner (make, find, sign)

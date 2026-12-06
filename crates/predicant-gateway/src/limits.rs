@@ -81,6 +81,8 @@ pub fn classify(method: &Method, path: &str) -> Class {
         ["v1", "quote" | "feeds" | "stats"] => Class::Heavy,
         ["v1", "markets", _] => Class::Heavy,
         ["v1", "witnesses" | "sources", _] => Class::Heavy,
+        // Lookups may go to an outside site (cached; lookup.rs caps those requests too).
+        ["v1", "lookup", ..] => Class::Heavy,
         _ => Class::General,
     }
 }

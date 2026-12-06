@@ -15,6 +15,7 @@ import { PROTOCOL, ProtocolMenu } from "./ProtocolMenu";
 import { usePortfolioUpdates } from "./MyPosition";
 import type { PortfolioUpdates } from "../lib/mypositions";
 import { SourceSwitch } from "./SourceSwitch";
+import { TimeZoneSwitch } from "./TimeZoneSwitch";
 import { WelcomeModal } from "./Welcome";
 import { scrollToSection } from "../lib/scroll";
 
@@ -378,6 +379,7 @@ export function Layout() {
             </div>
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+            <TimeZoneSwitch />
             <div className="hidden md:block">
               <SourceSwitch compact />
             </div>

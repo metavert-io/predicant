@@ -2,7 +2,8 @@ import { ShieldCheck } from "@phosphor-icons/react";
 import { ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { useLoad, useSlot } from "../lib/data";
-import { cents, duration, fmtScaled, parseAmount, relative, shares as fmtShares, slotsToSeconds, usd, utcDate } from "../lib/format";
+import { cents, duration, fmtScaled, parseAmount, shares as fmtShares, slotsToSeconds, usd } from "../lib/format";
+import { useTimes, When } from "../lib/timezone";
 import { durationWords, INVALID_GRACE_SECS, priceTestWords, testOf } from "../lib/price";
 import { CMP_WORDS, feedName, sourceLine, tokenAmount, webRule } from "../lib/render";
 import type { MarketView, PortfolioView } from "../lib/types";
@@ -27,6 +28,7 @@ function Row({ k, children }: { k: string; children: ReactNode }) {
 }
 
 function WebRows({ m }: { m: MarketView }) {
+  const times = useTimes();
   const r = webRule(m.rule);
   const sources = ruleSources(r);
   const witnesses = useLoad((s) => s.witnesses(), [], { refreshMs: 120_000 });
@@ -59,8 +61,8 @@ function WebRows({ m }: { m: MarketView }) {
           </>
         )}
         {r.mode === "final_result"
-          ? `This is a final record: evidence either way counts from ${r.observe_after > 0 ? utcDate(r.observe_after) : "creation"} until ${fmtDuration(r.grace_secs)} after close, and the first evidence posted stops trading.`
-          : `YES needs a reading fetched before close${r.observe_after > 0 ? ` (and after ${utcDate(r.observe_after)})` : ""}; NO needs readings fetched after close, posted between ${r.max_age_secs} seconds and ${fmtDuration(r.grace_secs)} after it.`}{" "}
+          ? `This is a final record: evidence either way counts from ${r.observe_after > 0 ? times.dateTime(r.observe_after) : "creation"} until ${fmtDuration(r.grace_secs)} after close, and the first evidence posted stops trading.`
+          : `YES needs a reading fetched before close${r.observe_after > 0 ? ` (and after ${times.dateTime(r.observe_after)})` : ""}; NO needs readings fetched after close, posted between ${r.max_age_secs} seconds and ${fmtDuration(r.grace_secs)} after it.`}{" "}
         Each reading must be posted within {r.max_age_secs} seconds of its fetch.
       </Row>
       <Row k="Witnesses">
@@ -108,7 +110,7 @@ export function HowItSettles({ m }: { m: MarketView }) {
         <Row k="Follows from">{sourceLine(m)}</Row>
         {m.rule_kind === "pyth_price" && (
           <Row k="The readings that count">
-            The median of three {feedName(m.rule)} readings: the feed's first update at or after {utcDate(m.close_ts)}, 30 seconds after and 60 seconds after. YES if
+            The median of three {feedName(m.rule)} readings: the feed's first update at or after <When ts={m.close_ts} />, 30 seconds after and 60 seconds after. YES if
             the median is {priceTestWords(testOf(m.rule), Number(m.rule.expo ?? 0))}
             {testOf(m.rule).type === "move" && m.open_price_display ? ` (the opening price was $${m.open_price_display})` : ""}. A reading that isn't provably the first
             after its time can be replaced by an earlier one for {duration(challengeSecs)}. Readings with a confidence band wider than{" "}
@@ -122,7 +124,7 @@ export function HowItSettles({ m }: { m: MarketView }) {
         )}
         {(m.rule_kind === "token_balance" || m.rule_kind === "token_supply") && (
           <Row k="The reading that counts">
-            The first on-chain read at or after {utcDate(m.close_ts)}: {m.rule_kind === "token_balance" ? "the account's balance" : "the token's supply"} must be {CMP_WORDS[cmp]}{" "}
+            The first on-chain read at or after <When ts={m.close_ts} />: {m.rule_kind === "token_balance" ? "the account's balance" : "the token's supply"} must be {CMP_WORDS[cmp]}{" "}
             {tokenAmount(m.rule, Number(m.rule.threshold))}. The program reads the account itself, so the reading cannot be faked.
           </Row>
         )}
@@ -290,6 +292,7 @@ function WebSettle({ m, onDone }: { m: MarketView; onDone: () => void }) {
 export function SettlePanel({ m, position, onDone }: { m: MarketView; position: PortfolioView["positions"][number] | null; onDone: () => void }) {
   const slot = useSlot(400);
   const { run, progress, busy, actor } = useTx();
+  const times = useTimes();
   const now = Date.now() / 1000;
   if (neverOpened(m, now)) {
     return (
@@ -317,7 +320,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
             {m.outcome === "invalid"
               ? `The rule's conditions for a YES or NO result weren't met. Every YES and every NO token redeems for 0.50 ${CASH}.`
               : `Each ${m.outcome.toUpperCase()} token redeems for 1 ${CASH}. ${m.outcome === "yes" ? "NO" : "YES"} tokens are worth nothing.`}
-            {m.observation && m.rule_kind === "pyth_price" && m.outcome !== "invalid" && ` Decided on the median of three Pyth readings: ${m.observation.value_display ?? m.observation.value}, published ${utcDate(m.observation.publish_time)}.`}
+            {m.observation && m.rule_kind === "pyth_price" && m.outcome !== "invalid" && ` Decided on the median of three Pyth readings: ${m.observation.value_display ?? m.observation.value}, published ${times.dateTime(m.observation.publish_time)}.`}
             {m.rule_kind === "web_proof" &&
               m.evidence &&
               (m.evidence.challenged
@@ -326,7 +329,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
                   ? ` Only ${evidenceBySource(m.evidence).length} of the ${sourcesNeeded(webRule(m.rule))} sources needed showed the claim in time.`
                   : ` Settled on ${evidenceBySource(m.evidence).reduce((a, g) => a + g.sightings.length, 0)} signed witness readings${
                       evidenceBySource(m.evidence).length > 1 ? ` from ${evidenceBySource(m.evidence).length} sources` : ""
-                    }, first posted ${relative(m.evidence.posted_ts)}.`)}
+                    }, first posted ${times.dateTime(m.evidence.posted_ts)}.`)}
           </p>
         </div>
         <div className="p-5">
@@ -403,7 +406,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
               <li key={i} className="flex justify-between gap-3">
                 <span className="text-soft">{["At close", "+30 s", "+60 s"][i]}</span>
                 <span className="num" style={{ color: allPosted && rd.median_index === i ? "var(--p-ink)" : undefined }}>
-                  {r.posted ? `${r.price_display} · ${utcDate(r.publish_time)}${r.canonical ? " · final" : slot < r.end_slot ? " · can be replaced" : " · final"}` : now >= r.at ? "waiting for a keeper" : "not yet"}
+                  {r.posted ? `${r.price_display} · ${times.dateTime(r.publish_time)}${r.canonical ? " · final" : slot < r.end_slot ? " · can be replaced" : " · final"}` : now >= r.at ? "waiting for a keeper" : "not yet"}
                 </span>
               </li>
             ))}
@@ -422,7 +425,7 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
         <>
           <p className="mt-1 text-[20px]">Reading posted: {value}</p>
           <p className="mt-2 text-soft">
-            Published {utcDate(obs.publish_time)}.{" "}
+            Published <When ts={obs.publish_time} />.{" "}
             {windowOpen ? (
               <>
                 An earlier reading can still replace it for <SlotCountdown until={obs.challenge_end_slot} />.

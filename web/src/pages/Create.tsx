@@ -17,7 +17,8 @@ import { MAX_TAGS, normalizeTag } from "../lib/tags";
 import { priceRuleProblem, priceTestFromSpec, pythRuleView } from "../lib/price";
 import { feePerShare } from "../lib/clearing";
 import { eventIdHex, EventSpec, hexToBytes } from "../lib/eventspec";
-import { duration, parseAmount, pct, slotsToSeconds, usd, utcDate } from "../lib/format";
+import { duration, parseAmount, pct, slotsToSeconds, usd } from "../lib/format";
+import { useTimes, When, ZonedInput } from "../lib/timezone";
 import { worstCaseLoss } from "../lib/lmsr";
 import { marketPda } from "../lib/pda";
 import { headline, ruleSymbolic, ruleText } from "../lib/render";
@@ -30,7 +31,7 @@ import { CASH } from "../lib/cash";
 type CreateKind = Extract<RuleKind, "pyth_price" | "web_proof">;
 
 const KINDS: Array<[CreateKind, string, string, ReactNode]> = [
-  ["pyth_price", "Price", "SOL or BTC at a set time, from Pyth: above or below a price, a move from the opening price, or a range.", <ChartLineUp size={22} key="p" />],
+  ["pyth_price", "Price", "SOL or BTC at a set time, from Pyth: above or below a price, within a range, or a move from the price when trading opens.", <ChartLineUp size={22} key="p" />],
   ["web_proof", "Web proof", "A game result, a weather reading or a public figure, read from the web by registered witnesses.", <Globe size={22} key="g" />],
 ];
 
@@ -52,10 +53,11 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   );
 }
 
-function defaultClose(): string {
+/** Three days out at 21:00 UTC, as unix seconds. */
+function defaultClose(): number {
   const d = new Date(Date.now() + 3 * 86_400_000);
   d.setUTCHours(21, 0, 0, 0);
-  return d.toISOString().slice(0, 16);
+  return d.getTime() / 1000;
 }
 
 /** A USDC amount typed by the creator, or an error. */
@@ -85,9 +87,11 @@ export function CreatePage() {
   const [pricePick, setPricePick] = useState<PricePick | null>(null);
   const onPricePick = useCallback((p: PricePick) => setPricePick(p), []);
   const [web, setWeb] = useState<WebPick | null>(null);
+  const times = useTimes();
+  // Unix seconds, read and shown in the viewer's time zone (NaN: empty).
   const [close, setClose] = useState(defaultClose);
   // Optional: stop trading before close (empty: trade until close).
-  const [tradingEnd, setTradingEnd] = useState("");
+  const [tradingEnd, setTradingEnd] = useState(NaN);
   const [openBps, setOpenBps] = useState(5000);
   const [liquidity, setLiquidity] = useState("100");
   const [feeRate, setFeeRate] = useState("0.02");
@@ -105,12 +109,12 @@ export function CreatePage() {
   const tagsOk = useTagsSupported(sourceKind, chain, health === null ? null : (health.tags_supported ?? undefined));
 
   const isWeb = kind === "web_proof";
-  const typedClose = Math.floor(new Date(`${close}:00Z`).getTime() / 1000);
+  const typedClose = Math.floor(close);
   // Event templates close trading at the event's scheduled start.
   const closeTs = isWeb && web?.closeTs != null ? web.closeTs : typedClose;
   // Templates already stop trading at the event's start, so they don't take an earlier end.
   const takesTradingEnd = !(isWeb && web?.closeTs != null);
-  const tradingEndTs = takesTradingEnd && tradingEnd ? Math.floor(new Date(`${tradingEnd}:00Z`).getTime() / 1000) : undefined;
+  const tradingEndTs = takesTradingEnd && Number.isFinite(tradingEnd) ? Math.floor(tradingEnd) : undefined;
   const tradingEndError =
     tradingEndTs === undefined
       ? null
@@ -302,13 +306,13 @@ export function CreatePage() {
             {isWeb && <WebRulePicker onChange={setWeb} closeTs={Number.isFinite(closeTs) ? closeTs : 0} challengeSlots={challengeSlots} />}
             {isWeb && web?.closeTs != null ? (
               <p className="text-[14px] text-soft">
-                Trading closes <span className="num text-ink">{utcDate(web.closeTs)}</span>, when the event starts, so nobody trades on a result already known. Orders stop 15
+                Trading closes <span className="num text-ink"><When ts={web.closeTs} /></span>, when the event starts, so nobody trades on a result already known. Orders stop 15
                 seconds before that.
               </p>
             ) : (
               <div className="field">
-                <label htmlFor="close">Close time (UTC)</label>
-                <input id="close" type="datetime-local" className="input input--num" value={close} onChange={(e) => setClose(e.target.value)} />
+                <label htmlFor="close">Close time ({times.label})</label>
+                <ZonedInput id="close" ts={close} onChange={setClose} />
                 <span className="field__hint">
                   {isWeb && web
                     ? web.draft.mode === "final_result"
@@ -320,8 +324,8 @@ export function CreatePage() {
             )}
             {takesTradingEnd && (
               <div className="field">
-                <label htmlFor="trading-end">Stop trading early (UTC, optional)</label>
-                <input id="trading-end" type="datetime-local" className="input input--num" value={tradingEnd} onChange={(e) => setTradingEnd(e.target.value)} />
+                <label htmlFor="trading-end">Stop trading early ({times.label}, optional)</label>
+                <ZonedInput id="trading-end" ts={tradingEnd} onChange={setTradingEnd} />
                 <span className="field__hint">
                   Leave empty to trade until close. For a game, its start time; for a price, some time before the reading. People who learn the answer late trade against your
                   liquidity, so stopping early protects it. The result is still read at close.
@@ -441,7 +445,7 @@ export function CreatePage() {
             <h2 id="preview" className="text-[22px]">
               Your market
             </h2>
-            <p className="mt-4 text-[22px] leading-snug">{preview ? headline(preview) : <span className="text-muted">Fill in the rule to see it.</span>}</p>
+            <p className="mt-4 text-[22px] leading-snug">{preview ? headline(preview, { timeZone: times.zone }) : <span className="text-muted">Fill in the rule to see it.</span>}</p>
             {preview && <ContextLine m={preview} className="mt-2 text-[15px] leading-relaxed text-soft" />}
             {tagsOk && tags.length > 0 && (
               <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Tags">

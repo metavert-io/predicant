@@ -22,6 +22,7 @@ import type {
   WalletBalances,
   EvidenceView,
   ExplainerView,
+  MetarLookupView,
   FeedView,
   HealthView,
   HistoryPoint,
@@ -377,6 +378,16 @@ export class GatewaySource implements DataSource {
       return await this.get<ExplainerView>(`/v1/markets/${address}/explainer`);
     } catch (e) {
       if (e instanceof GatewayError && !e.unreachable && (e.status === 404 || e.status === 501)) return null;
+      throw e;
+    }
+  }
+
+  async metarReports(ids: string[]): Promise<MetarLookupView | null> {
+    try {
+      return await this.get<MetarLookupView>(`/v1/lookup/metar?ids=${ids.map(encodeURIComponent).join(",")}`);
+    } catch (e) {
+      // A gateway from before the lookup.
+      if (e instanceof GatewayError && !e.unreachable && e.status === 404) return null;
       throw e;
     }
   }

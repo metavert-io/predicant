@@ -1,8 +1,9 @@
-import { Baseball, Basketball, Bank, Check, Plus, ThermometerHot, X } from "@phosphor-icons/react";
+import { Baseball, Basketball, Bank, Check, CurrencyEur, GlobeHemisphereEast, Plus, ThermometerHot, X } from "@phosphor-icons/react";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useLoad } from "../lib/data";
 import {
+  ALL_CRICKET,
   cToF,
   CURATED_STATIONS,
   debtSteps,
@@ -17,16 +18,24 @@ import {
   parseEspnScoreboard,
   Station,
   tagOf,
+  theFor,
   TREASURY_LATEST_URL,
   uniqueTags,
 } from "../lib/pickers";
 import { useJson } from "../lib/usejson";
-import { GamePicker, gameTime, PickedGame } from "./GamePicker";
+import { GamePicker, PickedGame } from "./GamePicker";
+import { dayLong, toZonedInput } from "../lib/time";
+import { useTimes, When, ZonedInput } from "../lib/timezone";
 import { StationPicker } from "./StationPicker";
+import { AirportPicker } from "./AirportPicker";
+import { Airport, CURATED_AIRPORTS } from "../lib/airports";
+import { currencyOf, ECB_CURRENCIES, ecbCloseTs, ecbLatestUrl, fxAmount, noRateReason, parseEcbLatest, rateLevels, upcomingTargetDays, weekdayDayMonth } from "../lib/fx";
 import type { CmpName, WitnessView } from "../lib/types";
 import {
   checkText,
   CMP_WORDS,
+  CRICKET_GRACE_SECS,
+  cricketTemplate,
   espnMlbSideSource,
   hostOf,
   MAX_SOURCES,
@@ -36,6 +45,9 @@ import {
   draftFromJson,
   draftToJson,
   espnTemplate,
+  ecbTemplate,
+  FX_CMP_WORDS,
+  metarTemplate,
   withEarliestFinal,
   fixedPoint,
   defaultThreshold,
@@ -76,24 +88,33 @@ export interface WebPick {
  */
 type Extra = { id: number; kind: "espn_mlb"; event: string } | { id: number; kind: "json"; raw: string };
 
-/** Typical length of a game, for the default "earliest final" time (start + this). */
-const GAME_SECS: Record<string, number> = { basketball: 9_000, football: 12_600, hockey: 9_000, baseball: 10_800, soccer: 7_200 };
+/**
+ * Typical length of a game, for the default "earliest final" time (start + this).
+ * Cricket: from the start (a match can be decided early, or washed out), since
+ * ESPN only marks it "post" once it is over.
+ */
+const GAME_SECS: Record<string, number> = { basketball: 9_000, football: 12_600, hockey: 9_000, baseball: 10_800, soccer: 7_200, cricket: 0 };
 
-/** datetime-local value (UTC) ↔ unix seconds. */
-const toInput = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 16);
-const fromInput = (v: string) => Math.floor(new Date(`${v}:00Z`).getTime() / 1000);
+/** A read-only time field's text in the viewer's zone: "2026-12-08 00:00". */
+const shown = (ts: number, zone: string) => toZonedInput(ts, zone).replace("T", " ");
 
-function nextStart(): string {
+/** Two days out at 00:30 UTC, as unix seconds. */
+function nextStart(): number {
   const d = new Date(Date.now() + 2 * 86_400_000);
   d.setUTCHours(0, 30, 0, 0);
-  return d.toISOString().slice(0, 16);
+  return d.getTime() / 1000;
 }
 
-const TEMPLATES: Array<[TemplateId, string, string, ReactNode]> = [
-  ["espn", "Game winner (ESPN)", "Any league ESPN covers, once ESPN marks the game completed.", <Basketball size={20} key="e" />],
+/** The create page's template cards (cricket is a league of the game template, not a card of its own). */
+type PickerTemplate = Exclude<TemplateId, "cricket">;
+
+const TEMPLATES: Array<[PickerTemplate, string, string, ReactNode]> = [
+  ["espn", "Game winner (ESPN)", "Football, cricket, basketball and more: any league ESPN covers, once ESPN marks the game finished.", <Basketball size={20} key="e" />],
   ["mlb", "MLB game winner", "From MLB's own Stats API, once the game is Final.", <Baseball size={20} key="m" />],
   ["noaa", "Temperature reading", "A US weather station reaching a temperature before a deadline (NOAA).", <ThermometerHot size={20} key="n" />],
   ["treasury", "US debt on a date", "Total public debt outstanding for one record date (US Treasury).", <Bank size={20} key="t" />],
+  ["metar", "World temperature", "An airport anywhere in the world reaching a temperature before a deadline (METAR reports).", <GlobeHemisphereEast size={20} key="w" />],
+  ["ecb", "Euro exchange rate", "The European Central Bank's euro reference rate for a currency on one day.", <CurrencyEur size={20} key="x" />],
 ];
 
 const NUM_CMPS: CmpName[] = ["gte", "gt", "lte", "lt"];
@@ -103,6 +124,7 @@ const SPORTS: Array<[string, string, string]> = [
   ["hockey", "nhl", "Hockey"],
   ["baseball", "mlb", "Baseball"],
   ["soccer", "eng.1", "Soccer"],
+  ["cricket", "8044", "Cricket"],
 ];
 
 /**
@@ -113,6 +135,14 @@ function defaultRecordDate(): string {
   let d = nextBusinessDay(new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10));
   while (Date.parse(`${d}T20:00:00Z`) < Date.now() + 3_600_000) d = nextBusinessDay(d);
   return d;
+}
+
+/** °F typed → whole °C (what an airport report gives), as text; null if not a number. */
+function fahrenheitToWholeCelsius(text: string): string | null {
+  const t = text.trim();
+  if (!/^-?\d+(\.\d+)?$/.test(t)) return null;
+  const c = Math.round((Number(t) - 32) / 1.8);
+  return String(Object.is(c, -0) ? 0 : c);
 }
 
 const MLB_LEAGUE = LEAGUES.find((l) => l.id === "mlb")!;
@@ -148,7 +178,7 @@ function CmpSelect({ id, value, onChange }: { id: string; value: CmpName; onChan
 }
 
 export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange: (p: WebPick | null) => void; closeTs: number; challengeSlots: number }) {
-  const [tpl, setTpl] = useState<TemplateId>("espn");
+  const [tpl, setTpl] = useState<PickerTemplate>("espn");
   const [sport, setSport] = useState("basketball");
   const [league, setLeague] = useState("nba");
   const [event, setEvent] = useState("");
@@ -157,6 +187,9 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   const [side, setSide] = useState<"home" | "away">("home");
   // The game and team picked in the finder (null: none, or the ids were typed by hand).
   const [pickedGame, setPickedGame] = useState<PickedGame | null>(null);
+  // The finder's cricket choice (every match, or one pinned competition), and whether the match runs over several days.
+  const [cricketChoice, setCricketChoice] = useState(ALL_CRICKET.id);
+  const [multiDay, setMultiDay] = useState(false);
   const [station, setStation] = useState("KNYC");
   const [pickedStation, setPickedStation] = useState<Station | null>(CURATED_STATIONS.find((s) => s.id === "KNYC") ?? null);
   const [tempCmp, setTempCmp] = useState<CmpName>("gte");
@@ -168,10 +201,23 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   const [dollars, setDollars] = useState("38000000000000");
   // Until the amount is typed or picked, it follows the latest published figure.
   const [dollarsSet, setDollarsSet] = useState(false);
+  const [icao, setIcao] = useState("EGLL");
+  const [pickedAirport, setPickedAirport] = useState<Airport | null>(CURATED_AIRPORTS.find((a) => a.icao === "EGLL") ?? null);
+  const [metarCmp, setMetarCmp] = useState<CmpName>("gte");
+  const [metarUnit, setMetarUnit] = useState<"C" | "F">("C");
+  const [metarC, setMetarC] = useState("12");
+  const [metarF, setMetarF] = useState("54");
+  const [currency, setCurrency] = useState("USD");
+  const [ecbDate, setEcbDate] = useState(() => upcomingTargetDays(Date.now() / 1000, 1)[0]);
+  const [fxCmp, setFxCmp] = useState<CmpName>("gte");
+  const [rate, setRate] = useState("");
+  // Until the rate is typed or picked, it follows the latest published one.
+  const [rateSet, setRateSet] = useState(false);
   const [raw, setRaw] = useState<string | null>(null);
   const [start, setStart] = useState(nextStart);
   // The earliest time a final result can exist; null follows the start (start + a typical game).
-  const [finalAt, setFinalAt] = useState<string | null>(null);
+  const [finalAt, setFinalAt] = useState<number | null>(null);
+  const times = useTimes();
   const [picked, setPicked] = useState<string[] | null>(null);
   const [threshold, setThreshold] = useState<number | null>(null);
   // Sources after the first, and how many must agree (null: every one).
@@ -201,20 +247,39 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
 
   // Event templates: trading closes at the scheduled start, and readings count from the earliest final time.
   const isGame = raw === null && (tpl === "espn" || tpl === "mlb");
-  const startTs = fromInput(start);
+  const startTs = Math.floor(start);
   const gameSecs = tpl === "mlb" ? GAME_SECS.baseball : (GAME_SECS[sport] ?? 10_800);
   const recordDay = Math.floor(Date.parse(`${date}T00:00:00Z`) / 1000);
-  const templateClose = raw !== null ? null : isGame ? startTs : tpl === "treasury" ? recordDay + 20 * 3600 : null;
+  // The ECB's rate appears around 16:00 in Frankfurt: trading closes and readings count from then.
+  const ecbClose = /^\d{4}-\d{2}-\d{2}$/.test(ecbDate) ? ecbCloseTs(ecbDate) : NaN;
+  const templateClose = raw !== null ? null : isGame ? startTs : tpl === "treasury" ? recordDay + 20 * 3600 : tpl === "ecb" ? ecbClose : null;
   const defaultFinal = isGame ? startTs + gameSecs : tpl === "treasury" ? recordDay + 86_400 : 0;
-  const finalTs = raw !== null || tpl === "noaa" ? null : finalAt !== null ? fromInput(finalAt) : defaultFinal;
+  const finalTs = raw !== null || tpl === "noaa" || tpl === "metar" ? null : tpl === "ecb" ? ecbClose : finalAt !== null ? Math.floor(finalAt) : defaultFinal;
 
   // The temperature the rule uses, in °C to a tenth (typed in °F: converted to the nearest tenth).
   const celsiusText = unit === "F" ? (fahrenheitToCelsiusText(fahrenheit) ?? "") : celsius;
   const noRecord = tpl === "treasury" ? noRecordReason(date) : null;
+  // Airport reports give whole degrees Celsius.
+  const metarText = metarUnit === "F" ? (fahrenheitToWholeCelsius(metarF) ?? "") : metarC.trim();
+  const noRate = tpl === "ecb" ? noRateReason(ecbDate) : null;
 
   const template = useMemo((): { draft: WebDraft; error: string | null } => {
     switch (tpl) {
       case "espn":
+        if (sport === "cricket")
+          return {
+            draft: cricketTemplate({ league, event, team, multiDay }),
+            error:
+              !event.trim() && !team.trim()
+                ? "Pick a match, then the team YES backs (or enter the ids by hand)."
+                : !/^\d+$/.test(league.trim())
+                  ? "The competition is ESPN's number for it, like 8044 for the Big Bash League."
+                  : !/^\d+$/.test(event.trim())
+                    ? "The ESPN match id is a number."
+                    : !/^[A-Za-z0-9&.'-]{1,16}$/.test(team.trim())
+                      ? "The team is its ESPN abbreviation, exactly as ESPN writes it, like IND."
+                      : null,
+          };
         return {
           draft: espnTemplate({ sport, league, event, team }),
           error:
@@ -224,7 +289,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                 ? "The ESPN event id is a number."
                 : !/^[A-Za-z0-9&.'-]{1,12}$/.test(team.trim())
                   ? "The team is its ESPN abbreviation, like BOS."
-                  : !/^[a-z0-9.-]+$/.test(league.trim())
+                  : !/^[a-z0-9._-]+$/.test(league.trim())
                     ? "The league is ESPN's code, like nba."
                     : null,
         };
@@ -255,17 +320,48 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                 ? "Write the amount in dollars, at most two decimals."
                 : null,
         };
+      case "metar":
+        return {
+          draft: metarTemplate({ icao, cmp: metarCmp, celsius: metarText }),
+          error: !/^[A-Z0-9]{4}$/.test(icao.trim().toUpperCase())
+            ? "Pick an airport."
+            : fixedPoint(metarText, 0) === null
+              ? metarUnit === "F"
+                ? "Write the temperature in °F, like 54."
+                : "Write the temperature in whole °C, like 12 or -3: airport reports give whole degrees."
+              : null,
+        };
+      case "ecb":
+        return {
+          draft: ecbTemplate({ currency, date: ecbDate, cmp: fxCmp, rate }),
+          error: !/^[A-Z]{3}$/.test(currency)
+            ? "Pick a currency."
+            : noRate
+              ? `The ECB publishes no rate for ${ecbDate} (${noRate}), so the market could only settle INVALID: pick a business day.`
+              : !rate.trim()
+                ? "Write the rate, in units of the currency per euro."
+                : fixedPoint(rate, 4) === null || (fixedPoint(rate, 4) ?? 0n) <= 0n
+                  ? "Write the rate as a positive number with at most four decimals, like 1.09."
+                  : null,
+        };
     }
-  }, [tpl, sport, league, event, team, gamePk, side, station, tempCmp, celsiusText, unit, date, debtCmp, dollars, noRecord]);
+  }, [tpl, sport, league, event, team, multiDay, gamePk, side, station, tempCmp, celsiusText, unit, date, debtCmp, dollars, noRecord, icao, metarCmp, metarText, metarUnit, currency, ecbDate, fxCmp, rate, noRate]);
 
   // The finder's pick, while the ids it filled in are still the ones in the rule.
   const game =
     pickedGame &&
-    ((tpl === "espn" && pickedGame.league.id !== "mlb-stats" && pickedGame.game.id === event.trim() && pickedGame.team.abbr === team.trim().toUpperCase() && pickedGame.league.league === league.trim()) ||
+    ((tpl === "espn" &&
+      pickedGame.league.id !== "mlb-stats" &&
+      pickedGame.game.id === event.trim() &&
+      // Cricket abbreviations are matched exactly as ESPN writes them; the others in upper case.
+      pickedGame.team.abbr === (sport === "cricket" ? team.trim() : team.trim().toUpperCase()) &&
+      pickedGame.league.sport === sport &&
+      pickedGame.league.league === league.trim()) ||
       (tpl === "mlb" && pickedGame.league.id === "mlb-stats" && pickedGame.game.id === gamePk.trim() && pickedGame.team.side === side))
       ? pickedGame
       : null;
-  const espnLeague = leagueOf(sport, league.trim()) ?? LEAGUES[0];
+  // The finder's league: for cricket, the choice made there (the rule's own competition may not be pinned).
+  const espnLeague = sport === "cricket" ? (LEAGUES.find((l) => l.id === cricketChoice) ?? ALL_CRICKET) : (leagueOf(sport, league.trim()) ?? LEAGUES[0]);
 
   // ESPN's id for the MLB game picked, for the second source.
   const [espnDayA, espnDayB] = game && tpl === "mlb" ? espnDaysOf(game.game.startTs) : [null, null];
@@ -274,6 +370,12 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
   const espnMatch = game && tpl === "mlb" && espnA.data && espnB.data ? matchEspnMlb([...espnA.data, ...espnB.data], game.game) : null;
 
   const debt = useJson(tpl === "treasury" ? TREASURY_LATEST_URL : null, parseDebt);
+  const fx = useJson(tpl === "ecb" && /^[A-Z]{3}$/.test(currency) ? ecbLatestUrl(currency) : null, parseEcbLatest);
+  // Default rate: the first round level above the latest one.
+  useEffect(() => {
+    if (fx.data && !rateSet) setRate(rateLevels(fx.data.rate)[2]);
+  }, [fx.data, rateSet]);
+  const ecbDays = useMemo(() => upcomingTargetDays(Date.now() / 1000, 30), []);
   // Default amount: the first round tenth of a trillion above the latest figure.
   useEffect(() => {
     if (debt.data && !dollarsSet) setDollars(String(Math.round(debtSteps(debt.data.dollars)[1])));
@@ -284,11 +386,19 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
       ? []
       : tpl === "espn" || tpl === "mlb"
         ? game
-          ? uniqueTags([tpl === "mlb" ? "mlb" : game.league.tag, tagOf(game.team.short), tagOf(game.game.teams.find((t) => t !== game.team)?.short ?? "")])
+          ? uniqueTags([
+              tpl === "mlb" ? "mlb" : game.league.sport === "cricket" ? "cricket" : game.league.tag,
+              tagOf(game.team.short),
+              tagOf(game.game.teams.find((t) => t !== game.team)?.short ?? ""),
+            ])
           : []
         : tpl === "noaa"
           ? uniqueTags(["weather", pickedStation?.id === station.trim().toUpperCase() && pickedStation.city ? tagOf(pickedStation.city.split(",")[0]) : null, "temperature"])
-          : uniqueTags(["us-debt", "treasury"]);
+          : tpl === "metar"
+            ? uniqueTags(["weather", pickedAirport?.icao === icao.trim().toUpperCase() && pickedAirport.city ? tagOf(pickedAirport.city) : null, "temperature"])
+            : tpl === "ecb"
+              ? uniqueTags(["fx", "euro", currency.toLowerCase()])
+              : uniqueTags(["us-debt", "treasury"]);
 
   const advanced = useMemo((): { draft: WebDraft | null; error: string | null } => {
     if (raw === null) return { draft: null, error: null };
@@ -392,7 +502,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
           ))}
         </div>
         <p className="mt-2 text-[13px] text-muted">
-          The game and debt templates read a final record behind a guard: a page that isn't final yet (a game in progress, a date not yet published) is never evidence either way. The temperature template counts a reading taken before its deadline.
+          The game, debt and exchange-rate templates read a final record behind a guard: a page that isn't final yet (a game in progress, a date not yet published) is never evidence either way. The temperature templates count a reading taken before their deadline.
         </p>
       </div>
 
@@ -404,7 +514,12 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
               league={espnLeague}
               onLeague={(l) => {
                 setSport(l.sport);
-                setLeague(l.league);
+                if (l.sport === "cricket") {
+                  setCricketChoice(l.id);
+                  // "All cricket matches" has no competition of its own: keep the last one until a match is picked.
+                  if (l.league) setLeague(l.league);
+                  else if (!/^\d+$/.test(league.trim())) setLeague("");
+                } else setLeague(l.league);
               }}
               picked={game ? { id: game.game.id, side: game.team.side } : null}
               onPick={(p) => {
@@ -413,8 +528,9 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                 setLeague(p.league.league);
                 setEvent(p.game.id);
                 setTeam(p.team.abbr);
-                setStart(toInput(p.game.startTs));
+                setStart(p.game.startTs);
                 setFinalAt(null);
+                if (p.game.cricket) setMultiDay(p.game.cricket.multiDay);
               }}
             />
             {game && <GameSummary p={game} />}
@@ -430,6 +546,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                       onChange={(e) => {
                         setSport(e.target.value);
                         setLeague(SPORTS.find(([s]) => s === e.target.value)?.[1] ?? league);
+                        if (e.target.value === "cricket") setCricketChoice(ALL_CRICKET.id);
                       }}
                     >
                       {SPORTS.map(([s, , l]) => (
@@ -439,18 +556,26 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                       ))}
                     </select>
                   </Field>
-                  <Field id="league" label="League code">
+                  <Field id="league" label={sport === "cricket" ? "Competition id" : "League code"} hint={sport === "cricket" ? "ESPN's number for the competition, like 8044 (Big Bash League)." : undefined}>
                     <input id="league" className="input input--num" value={league} onChange={(e) => setLeague(e.target.value)} spellCheck={false} />
                   </Field>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field id="event" label="ESPN event id" hint="The number in the game's ESPN link (…/gameId/401705123).">
+                  <Field id="event" label={sport === "cricket" ? "ESPN match id" : "ESPN event id"} hint="The number in the game's ESPN link (…/gameId/401705123).">
                     <input id="event" className="input input--num" inputMode="numeric" value={event} onChange={(e) => setEvent(e.target.value)} />
                   </Field>
-                  <Field id="team" label="YES if this team wins" hint="ESPN's abbreviation, like BOS or LAL.">
-                    <input id="team" className="input input--num" value={team} onChange={(e) => setTeam(e.target.value.toUpperCase())} spellCheck={false} />
+                  <Field id="team" label="YES if this team wins" hint={sport === "cricket" ? "ESPN's abbreviation exactly as ESPN writes it, like IND or SL." : "ESPN's abbreviation, like BOS or LAL."}>
+                    <input id="team" className="input input--num" value={team} onChange={(e) => setTeam(sport === "cricket" ? e.target.value : e.target.value.toUpperCase())} spellCheck={false} />
                   </Field>
                 </div>
+                {sport === "cricket" && (
+                  <Field id="match-length" label="Match length" hint="How long the witnesses have to read the result after the start.">
+                    <select id="match-length" className="input" value={multiDay ? "multi" : "one"} onChange={(e) => setMultiDay(e.target.value === "multi")}>
+                      <option value="one">One day or T20 ({CRICKET_GRACE_SECS.short / 86_400} days to read the result)</option>
+                      <option value="multi">Test or other multi-day match ({CRICKET_GRACE_SECS.multiDay / 86_400} days, the most allowed)</option>
+                    </select>
+                  </Field>
+                )}
                 <StartField value={start} onChange={setStart} />
               </div>
             </details>
@@ -466,7 +591,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                 setPickedGame(p);
                 setGamePk(p.game.id);
                 setSide(p.team.side);
-                setStart(toInput(p.game.startTs));
+                setStart(p.game.startTs);
                 setFinalAt(null);
               }}
             />
@@ -560,7 +685,7 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
                 <>
                   <p className="num mt-1 text-[15px]">
                     ${debt.data.dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    <span className="ml-2 text-[13px] text-muted">for {new Date(`${debt.data.date}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}</span>
+                    <span className="ml-2 text-[13px] text-muted">for {dayLong(debt.data.date)}</span>
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Amounts near the latest figure">
                     {debtSteps(debt.data.dollars).map((v) => {
@@ -609,29 +734,193 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
             </div>
           </>
         )}
+        {tpl === "metar" && (
+          <>
+            <AirportPicker
+              icao={icao}
+              onAirport={(a) => {
+                setIcao(a.icao);
+                setPickedAirport(a);
+              }}
+            />
+            <div className="grid items-start gap-4 sm:grid-cols-3">
+              <Field id="mcmp" label="YES if it reads">
+                <CmpSelect id="mcmp" value={metarCmp} onChange={setMetarCmp} />
+              </Field>
+              <Field
+                id="mtemp"
+                label={`Temperature (°${metarUnit})`}
+                hint={fixedPoint(metarText, 0) !== null ? `The rule uses ${metarText} °C (${Math.round(cToF(Number(metarText)))} °F): airport reports give whole degrees Celsius.` : undefined}
+              >
+                {metarUnit === "F" ? (
+                  <input id="mtemp" className="input input--num" inputMode="decimal" value={metarF} onChange={(e) => setMetarF(e.target.value)} />
+                ) : (
+                  <input id="mtemp" className="input input--num" inputMode="numeric" value={metarC} onChange={(e) => setMetarC(e.target.value)} />
+                )}
+              </Field>
+              <div className="field">
+                <span className="field__label" id="munit-label">
+                  Unit
+                </span>
+                <div className="flex gap-1.5" role="group" aria-labelledby="munit-label">
+                  {(["C", "F"] as const).map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      aria-pressed={metarUnit === u}
+                      onClick={() => {
+                        if (u === metarUnit) return;
+                        // Carry the value across, so switching units keeps the same temperature.
+                        if (fixedPoint(metarText, 0) !== null) {
+                          if (u === "C") setMetarC(metarText);
+                          else setMetarF(String(Math.round(cToF(Number(metarText)))));
+                        }
+                        setMetarUnit(u);
+                      }}
+                      className="num h-12 flex-1 rounded-md border text-[14px] transition-colors"
+                      style={{
+                        borderColor: metarUnit === u ? "var(--p-accent)" : "var(--line)",
+                        color: metarUnit === u ? "var(--p-accent)" : undefined,
+                        background: metarUnit === u ? "color-mix(in oklab, var(--p-accent) 8%, transparent)" : "transparent",
+                      }}
+                    >
+                      °{u}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+        {tpl === "ecb" && (
+          <>
+            <div className="field">
+              <span className="field__label" id="cur-label">
+                Currency (per 1 euro)
+              </span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-labelledby="cur-label">
+                {ECB_CURRENCIES.map(([code, , , single]) => (
+                  <button
+                    key={code}
+                    type="button"
+                    aria-pressed={currency === code}
+                    title={single}
+                    onClick={() => {
+                      if (code === currency) return;
+                      setCurrency(code);
+                      setRateSet(false);
+                      setRate("");
+                    }}
+                    className="num h-9 rounded-sm border px-2.5 text-[13px] transition-colors"
+                    style={{
+                      borderColor: currency === code ? "var(--p-accent)" : "var(--line)",
+                      color: currency === code ? "var(--p-accent)" : undefined,
+                      background: currency === code ? "color-mix(in oklab, var(--p-accent) 8%, transparent)" : "transparent",
+                    }}
+                  >
+                    {code}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-md border border-line p-3 text-[14px]" aria-live="polite">
+              <p className="label">Latest reference rate, {currencyOf(currency)?.[3] ?? currency} per euro</p>
+              {fx.data ? (
+                <>
+                  <p className="num mt-1 text-[15px]">
+                    {fx.data.rate}
+                    <span className="ml-2 text-[13px] text-muted">for {weekdayDayMonth(fx.data.date)} {fx.data.date.slice(0, 4)}</span>
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Rates near the latest one">
+                    {rateLevels(fx.data.rate).map((v) => {
+                      const on = fixedPoint(rate, 4) === fixedPoint(v, 4);
+                      return (
+                        <button
+                          key={v}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() => {
+                            setRate(v);
+                            setRateSet(true);
+                          }}
+                          className="num h-8 rounded-sm border px-2.5 text-[13px] transition-colors"
+                          style={{ borderColor: on ? "var(--p-accent)" : "var(--line)", color: on ? "var(--p-accent)" : undefined }}
+                        >
+                          {fxAmount(currency, fixedPoint(v, 4) ?? 0n)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <p className="mt-1 text-muted">{fx.loading ? "Loading…" : `Unavailable${fx.error ? ` (${fx.error})` : ""}. Type the rate below.`}</p>
+              )}
+            </div>
+            <div className="grid items-start gap-4 sm:grid-cols-3">
+              <Field id="edate" label="Day" hint={noRate ? undefined : "Only days the ECB publishes: weekdays except its holidays."}>
+                <select id="edate" className="input input--num" value={ecbDate} onChange={(e) => setEcbDate(e.target.value)} aria-invalid={!!noRate}>
+                  {(ecbDays.includes(ecbDate) ? ecbDays : [ecbDate, ...ecbDays]).map((d) => (
+                    <option key={d} value={d}>
+                      {weekdayDayMonth(d) ?? d} {d.slice(0, 4)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field id="fxcmp" label="YES if the euro is worth">
+                <select id="fxcmp" className="input" value={fxCmp} onChange={(e) => setFxCmp(e.target.value as CmpName)}>
+                  {NUM_CMPS.map((c) => (
+                    <option key={c} value={c}>
+                      {FX_CMP_WORDS[c]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field id="rate" label={`Rate (${currency} per euro)`} hint={fixedPoint(rate, 4) !== null && rate.trim() ? fxAmount(currency, fixedPoint(rate, 4)!) : undefined}>
+                <input
+                  id="rate"
+                  className="input input--num"
+                  inputMode="decimal"
+                  value={rate}
+                  onChange={(e) => {
+                    setRate(e.target.value);
+                    setRateSet(true);
+                  }}
+                />
+              </Field>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="eclose" label={`Trading closes (${times.label})`} hint="16:00 in Frankfurt, around when the ECB publishes the day's rate.">
+                <input id="eclose" className="input input--num" value={Number.isFinite(ecbClose) ? shown(ecbClose, times.zone) : ""} title={Number.isFinite(ecbClose) ? times.title(ecbClose) : undefined} readOnly />
+              </Field>
+              <Field id="efinal" label={`Readings count from (${times.label})`} hint="The same moment: a reading before the rate is out never counts.">
+                <input id="efinal" className="input input--num" value={Number.isFinite(ecbClose) ? shown(ecbClose, times.zone) : ""} title={Number.isFinite(ecbClose) ? times.title(ecbClose) : undefined} readOnly />
+              </Field>
+            </div>
+          </>
+        )}
         {((isGame && (game || event.trim() || gamePk.trim())) || tpl === "treasury") && (
           <div className="grid gap-4 sm:grid-cols-2">
             {isGame ? (
-              <Field id="close-at" label="Trading closes (UTC)" hint="At the scheduled start, before anyone can know the result.">
-                <input id="close-at" className="input input--num" value={Number.isFinite(startTs) ? toInput(startTs).replace("T", " ") : ""} readOnly />
+              <Field id="close-at" label={`Trading closes (${times.label})`} hint="At the scheduled start, before anyone can know the result.">
+                <input id="close-at" className="input input--num" value={Number.isFinite(startTs) ? shown(startTs, times.zone) : ""} title={Number.isFinite(startTs) ? times.title(startTs) : undefined} readOnly />
               </Field>
             ) : (
-              <Field id="tclose" label="Trading closes (UTC)" hint="The end of the record date, before the figure is published.">
-                <input id="tclose" className="input input--num" value={templateClose ? toInput(templateClose).replace("T", " ") : ""} readOnly />
+              <Field id="tclose" label={`Trading closes (${times.label})`} hint="The end of the record date, before the figure is published.">
+                <input id="tclose" className="input input--num" value={templateClose ? shown(templateClose, times.zone) : ""} title={templateClose ? times.title(templateClose) : undefined} readOnly />
               </Field>
             )}
             <Field
               id="final"
-              label="Earliest final result (UTC)"
-              hint={isGame ? "Start plus a typical game. Readings fetched before this never count, so a page can't settle early." : "Readings fetched before this never count."}
+              label={`Earliest final result (${times.label})`}
+              hint={
+                isGame && tpl === "espn" && sport === "cricket"
+                  ? "The scheduled start. ESPN marks a match finished only once it is over, and readings fetched before this never count."
+                  : isGame
+                    ? "Start plus a typical game. Readings fetched before this never count, so a page can't settle early."
+                    : "Readings fetched before this never count."
+              }
             >
-              <input
-                id="final"
-                type="datetime-local"
-                className="input input--num"
-                value={finalAt ?? (Number.isFinite(defaultFinal) ? toInput(defaultFinal) : "")}
-                onChange={(e) => setFinalAt(e.target.value || null)}
-              />
+              <ZonedInput id="final" ts={finalAt ?? defaultFinal} onChange={(ts) => setFinalAt(Number.isFinite(ts) ? ts : null)} />
             </Field>
           </div>
         )}
@@ -758,10 +1047,11 @@ export function WebRulePicker({ onChange, closeTs, challengeSlots }: { onChange:
 }
 
 /** The scheduled start, for ids typed by hand (the finder fills it in). */
-function StartField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function StartField({ value, onChange }: { value: number; onChange: (ts: number) => void }) {
+  const times = useTimes();
   return (
-    <Field id="start" label="Scheduled start (UTC)" hint="Trading closes here, before anyone can know the result.">
-      <input id="start" type="datetime-local" className="input input--num" value={value} onChange={(e) => onChange(e.target.value)} />
+    <Field id="start" label={`Scheduled start (${times.label})`} hint="Trading closes here, before anyone can know the result.">
+      <ZonedInput id="start" ts={value} onChange={onChange} />
     </Field>
   );
 }
@@ -769,17 +1059,26 @@ function StartField({ value, onChange }: { value: string; onChange: (v: string) 
 /** What the picked game and team mean for the market, in one card. */
 function GameSummary({ p }: { p: PickedGame }) {
   const [away, home] = p.game.teams;
-  const tie = p.league.sport === "soccer" ? " A draw counts as NO." : p.league.sport === "football" ? " A tie counts as NO." : "";
+  const sport = p.league.sport;
+  const c = p.game.cricket;
+  const tie =
+    sport === "soccer" ? " A draw counts as NO." : sport === "cricket" ? " A tie, draw or no result counts as NO, and so does a postponed or abandoned match." : sport === "football" ? " A tie counts as NO." : "";
+  const read = c ? ` The witnesses have ${c.multiDay ? CRICKET_GRACE_SECS.multiDay / 86_400 : CRICKET_GRACE_SECS.short / 86_400} days from the start to read the result.` : "";
   return (
     <div className="rounded-md border p-3" style={{ borderColor: "var(--p-accent)" }} aria-live="polite">
       <p className="text-[16px]">
-        YES if the <span style={{ color: "var(--p-accent)" }}>{p.team.name}</span> win
+        YES if {theFor(sport)}
+        <span style={{ color: "var(--p-accent)" }}>{p.team.name}</span> win
       </p>
       <p className="mt-1 text-[14px] text-soft">
-        {away.name} at {home.name} · <span className="num">{gameTime(p.game.startTs)}</span>
+        {away.name} {c ? "v" : "at"} {home.name} · <When ts={p.game.startTs} weekday className="num" />
         {p.game.kind ? ` · ${p.game.kind}` : ""}
+        {c ? ` · ${[c.leagueName, c.classCard].filter(Boolean).join(", ")}` : ""}
       </p>
-      <p className="mt-1 text-[13px] text-muted">Trading closes when the game starts.{tie}</p>
+      <p className="mt-1 text-[13px] text-muted">
+        Trading closes when the {c ? "match" : "game"} starts.{tie}
+        {read}
+      </p>
     </div>
   );
 }

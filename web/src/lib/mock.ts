@@ -17,6 +17,8 @@ import { ordersInBatches } from "./portfolio";
 import { LmsrState, opening, priceYes } from "./lmsr";
 import { pythRuleView } from "./price";
 import { ruleContext } from "./context";
+import { awcLookup } from "./airports";
+import AWC_FIXTURE from "./fixtures-api/awc-metar.json";
 import * as pda from "./pda";
 import { headline, ruleSymbolic, ruleText, title } from "./render";
 import { applyFilter, BuiltTx, DataSource } from "./source";
@@ -32,6 +34,7 @@ import type {
   BatchView,
   EvidenceView,
   ExplainerView,
+  MetarLookupView,
   FeedView,
   HistoryPoint,
   MarketDetail,
@@ -697,6 +700,11 @@ export class MockSource implements DataSource {
     return structuredClone(this.sourceList);
   }
 
+  /** The demo's airport reports: a saved real answer from the Aviation Weather Center. */
+  async metarReports(ids: string[]): Promise<MetarLookupView | null> {
+    return awcLookup(AWC_FIXTURE, ids);
+  }
+
   async explainer(address: string): Promise<ExplainerView | null> {
     const text = this.notes.get(address);
     return {
@@ -937,10 +945,10 @@ export class MockSource implements DataSource {
         rows.push(make(i++, { market: v.address, title: v.title, status: "settled", outcome: v.outcome as "yes" | "no", side: "yes", shares: 120 * U, price: 0.55, ts: v.close_ts - 4 * day, settled_ts: v.close_ts + 300, close_ts: v.close_ts, heldNow: false }));
       }
       const past: Array<[string, "yes" | "no", "yes" | "no", number, number, number]> = [
-        ["Will SOL/USD be at or above $140.00 on 20 Nov 2026, 21:00 UTC?", "yes", "yes", 80, 0.36, 13],
-        ["Will BTC/USD be at or above $105,000.00 on 22 Nov 2026, 21:00 UTC?", "no", "yes", 60, 0.58, 11],
-        ["Will ETH/USD be at or above $3,900.00 on 24 Nov 2026, 21:00 UTC?", "yes", "yes", 150, 0.71, 9],
-        ["Will SOL/USD be at or above $150.00 on 26 Nov 2026, 21:00 UTC?", "yes", "no", 90, 0.44, 7],
+        ["Will SOL/USD be $140 or higher at 21:00 UTC, Fri 20 Nov?", "yes", "yes", 80, 0.36, 13],
+        ["Will BTC/USD be $105,000 or higher at 21:00 UTC, Sun 22 Nov?", "no", "yes", 60, 0.58, 11],
+        ["Will ETH/USD be $3,900 or higher at 21:00 UTC, Tue 24 Nov?", "yes", "yes", 150, 0.71, 9],
+        ["Will SOL/USD be $150 or higher at 21:00 UTC, Thu 26 Nov?", "yes", "no", 90, 0.44, 7],
         ["Will BOS win ESPN NBA game 7?", "no", "no", 70, 0.31, 5],
       ];
       past.forEach(([title, side, outcome, n, price, ago], k) => {

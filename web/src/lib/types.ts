@@ -425,7 +425,9 @@ export interface MarketLabels {
   other_team?: string;
   /** Scheduled date, YYYY-MM-DD. */
   event_date?: string;
-  /** NWS's name for the station ("New York City, Central Park"). */
+  /** A cricket match's class as ESPN prints it ("ODI", "Test", "T20I"). */
+  match_class?: string;
+  /** NWS's name for the station ("New York City, Central Park"), or the airport a METAR market reads ("London Heathrow"). */
   station_name?: string;
 }
 
@@ -457,6 +459,8 @@ export interface SportsContext {
   event_id: string;
   /** "regular season", "preseason" or "postseason". */
   season_type: string | null;
+  /** A cricket match's class ("ODI", "Test", "T20I"); absent or null for other sports. */
+  match_class?: string | null;
   /** Scheduled start, unix seconds. */
   start_ts: number | null;
   neutral_site: boolean;
@@ -470,9 +474,13 @@ export interface SportsContext {
   records_ts: number;
 }
 
-/** A temperature reading at a National Weather Service station before a deadline. */
+/** A temperature reading at a National Weather Service station, or an airport's METAR report, before a deadline. */
 export interface WeatherContext {
   kind: "weather";
+  /** "metar": an airport's report from the Aviation Weather Center (whole °C); absent for an NWS station. */
+  network?: "metar";
+  /** METAR airports in the list: the country ("United Kingdom"). */
+  country?: string | null;
   /** "KMIA". */
   station: string;
   /** NWS's name for it ("Miami, Miami International Airport"); null until fetched, or without a gateway. */
@@ -516,7 +524,47 @@ export interface WebContext {
   sources_needed: number;
 }
 
-export type MarketContext = SportsContext | WeatherContext | PriceContext | WebContext;
+/** The ECB's euro reference rate for one currency on one day. */
+export interface FxContext {
+  kind: "fx";
+  source: "ecb";
+  base: "EUR";
+  /** "USD". */
+  currency: string;
+  /** "US dollar"; null for a currency the list doesn't name. */
+  currency_name: string | null;
+  /** The rate's day, YYYY-MM-DD. */
+  date: string;
+  cmp: CmpName;
+  /** Units of the currency per euro, without trailing zeros: "1.09". */
+  rate: string;
+  /** As the title writes it: "$1.0900", "101.00 Indian rupees". */
+  rate_display: string;
+  mode: WebMode;
+  deadline_ts: number;
+  sources: ContextSource[];
+  sources_needed: number;
+}
+
+export type MarketContext = SportsContext | WeatherContext | PriceContext | WebContext | FxContext;
+
+/** One airport's latest METAR report, as the gateway's /v1/lookup/metar gives it. */
+export interface MetarReportView {
+  icao: string;
+  /** The Aviation Weather Center's name ("London/Heathrow Intl, EN, GB"). */
+  name: string | null;
+  /** °C as reported: the field the METAR template reads. */
+  temp_c: number | null;
+  observed_ts: number | null;
+  raw: string | null;
+}
+
+export interface MetarLookupView {
+  reports: MetarReportView[];
+  /** Codes with no report. */
+  missing: string[];
+  source: string;
+}
 
 export type OrderStateName = "pending" | "filled" | "excluded" | "claimed";
 

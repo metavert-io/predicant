@@ -1,8 +1,9 @@
-//! `predicant`: every Predicant action from the command line, plus the keeper
-//! and market-maker bots. Every command takes `--json`.
+//! `predicant`: every Predicant action from the command line, plus the keeper,
+//! market-maker and price-market seeder bots. Every command takes `--json`.
 
 mod botops;
 mod bots;
+mod seeder;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -270,6 +271,13 @@ enum Cmd {
         #[arg(long)]
         once: bool,
     },
+    /// Keep Pyth price markets open near the live price (SOL/USD, BTC/USD): dollar
+    /// levels about 3% and 7% above and below it, closing 21:00 UTC tomorrow, on the
+    /// coming Friday and at month end, each made as `create price` makes one. Skips
+    /// markets that exist, stays within a daily limit, a SOL floor and its collateral,
+    /// and withdraws from its settled markets. One pass; `--loop` runs one an hour;
+    /// `--dry-run` shows the plan and sends nothing.
+    SeedPrices(seeder::SeedArgs),
     /// Devnet test USDC: create the mint (`init`) or mint to an address.
     Faucet {
         #[command(subcommand)]
@@ -605,6 +613,8 @@ enum WalletAction {
         #[arg(long)]
         owner: Option<String>,
     },
+    /// Your wallet's address only, read from the keypair file (no network).
+    Address,
 }
 
 #[derive(Subcommand)]
@@ -1242,6 +1252,10 @@ async fn main() -> Result<()> {
                     json!({"address": addr, "file": out.display().to_string()}),
                 );
             }
+            WalletAction::Address => {
+                let addr = c.signer()?.pubkey().to_string();
+                c.out(|| addr.clone(), json!({"address": addr}));
+            }
             WalletAction::Show { owner } => {
                 let owner = match owner {
                     Some(o) => parse_pubkey(&o).map_err(|e| anyhow!(e))?,
@@ -1425,191 +1439,8 @@ async fn main() -> Result<()> {
             );
         }
         Cmd::Create { kind, p } => {
-            let tags = if p.tags.is_empty() { vec![] } else { checked_tags(&p.tags)? };
-            let kp = c.signer()?;
-            let (_, now) = c.clock().await?;
-            let close_ts = parse_time(&p.at, now)?;
-            let trading_end_ts = p.trading_end.as_deref().map(|s| parse_trading_end(s, now, close_ts)).transpose()?;
-            let collateral = parse_pubkey(c.collateral.as_deref().ok_or_else(|| anyhow!("set --collateral (devnet test USDC mint)"))?)
-                .map_err(|e| anyhow!(e))?;
-            let cmint = c.rpc.account(&collateral).await?.ok_or_else(|| anyhow!("collateral mint not found"))?;
-            let decimals = cmint.data[44];
-            let max_vault = 0;
-            let rule = match kind {
-                CreateKind::Price { feed, mint, above, below, move_up, move_down, range, witnesses, threshold, max_conf_bps, max_delay_secs } => {
-                    let f = feeds::by_symbol(&feed).ok_or_else(|| anyhow!("unknown feed {feed} (known: SOL/USD, BTC/USD, ETH/USD)"))?;
-                    let mint = match mint {
-                        Some(m) => parse_pubkey(&m).map_err(|e| anyhow!(e))?,
-                        None => f.mint(),
-                    };
-                    let test = price_test_arg(f.expo, above, below, move_up, move_down, range)?;
-                    let witnesses = parse_witnesses(&witnesses)?;
-                    let threshold = match threshold {
-                        Some(k) => k,
-                        None => default_threshold(witnesses.len()).ok_or_else(|| anyhow!("list 1 to 5 witnesses"))?,
-                    };
-                    check_panel(&witnesses, threshold)?;
-                    // The program refuses less than a 90 s reading window (BadRule): say so before signing.
-                    if let Some(why) = predicant_sdk::price_limits_problem(max_conf_bps, max_delay_secs) {
-                        bail!("--{}", why.replacen("max_conf_bps", "max-conf-bps", 1).replacen("max_delay_secs", "max-delay-secs", 1));
-                    }
-                    Rule::PythPrice { feed_id: f.id(), expo: f.expo, mint, test, max_conf_bps, max_delay_secs, witnesses, threshold }
-                }
-                CreateKind::Web {
-                    url, witnesses, threshold, max_age_secs, grace_secs, observe_after, mode, text, marker, guard_pointer, guard_equals,
-                    raw, ignore_case, pointer, find_array, find_key, find_value, field, equals, cmp, number, allow_string,
-                    extra_sources, sources_needed,
-                } => {
-                    let witnesses = witnesses
-                        .iter()
-                        .map(|w| predicant_sdk::witness::parse_address(w).map_err(|e| anyhow!("bad witness address {w}: {e}")))
-                        .collect::<Result<Vec<_>>>()?;
-                    let check = if let Some(text) = text {
-                        let marker = marker.ok_or_else(|| anyhow!("text checks need --marker (text that must be on the page)"))?;
-                        WebCheck::TextContains { text, marker, visible: !raw, case_insensitive: ignore_case }
-                    } else {
-                        let select = match (pointer, find_array, find_key, find_value) {
-                            (Some(pointer), None, None, None) => JsonSelect::Pointer { pointer },
-                            (None, Some(array), Some(key), Some(key_value)) => JsonSelect::Find { array, key, key_value, field },
-                            _ => bail!("give --text, --pointer, or --find-array with --find-key and --find-value"),
-                        };
-                        let test = match (equals, cmp, number) {
-                            (Some(value), None, None) => JsonTest::Equals { value },
-                            (None, Some(c), Some(n)) => {
-                                let (value, decimals) = exact_decimal(&n)?;
-                                JsonTest::Number { cmp: c.cmp(), value, decimals, allow_string }
-                            }
-                            _ => bail!("give --equals, or --cmp with --number"),
-                        };
-                        let guard = match (guard_pointer, guard_equals) {
-                            (Some(pointer), Some(value)) => Some(JsonGuard { select: JsonSelect::Pointer { pointer }, value }),
-                            (None, None) => None,
-                            _ => bail!("give both --guard-pointer and --guard-equals"),
-                        };
-                        WebCheck::Json { guard, select, test }
-                    };
-                    // Default: the largest f with n ≥ 3f + 1, claim with n − f.
-                    let threshold = threshold.unwrap_or((witnesses.len() - (witnesses.len().saturating_sub(1)) / 3) as u8);
-                    let mode = match mode {
-                        ModeArg::FinalResult => WebMode::FinalResult,
-                        ModeArg::BeforeDeadline => WebMode::BeforeDeadline,
-                    };
-                    // Final-result markets stop trading at observe_after (default: close).
-                    let observe_after = match observe_after {
-                        Some(t) => parse_time(&t, now)?,
-                        None if mode == WebMode::FinalResult => close_ts,
-                        None => 0,
-                    };
-                    let mut sources = vec![predicant_sdk::SourceSpec { url, check }];
-                    for e in &extra_sources {
-                        let v: Value = serde_json::from_str(e).map_err(|err| anyhow!("--extra-source must be JSON {{\"url\": ..., \"check\": {{...}}}}: {err}"))?;
-                        let url = v.get("url").and_then(Value::as_str).ok_or_else(|| anyhow!("--extra-source needs a url"))?.to_string();
-                        let check = predicant_sdk::view::check_from_json(v.get("check").ok_or_else(|| anyhow!("--extra-source needs a check"))?)
-                            .map_err(|err| anyhow!("--extra-source check: {err}"))?;
-                        sources.push(predicant_sdk::SourceSpec { url, check });
-                    }
-                    if sources.len() > 3 {
-                        bail!("a market lists at most 3 sources");
-                    }
-                    let sources_needed = sources_needed.unwrap_or(sources.len() as u8);
-                    if sources_needed == 0 || sources_needed as usize > sources.len() {
-                        bail!("--sources-needed must be between 1 and the number of sources ({})", sources.len());
-                    }
-                    Rule::WebProof { sources, sources_needed, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after }
-                }
-            };
-            let web = matches!(rule, Rule::WebProof { .. });
-            let spec = EventSpec { version: 1, rule, close_ts };
-            let params = MarketParams {
-                b: units(p.liquidity, decimals),
-                initial_price_bps: (p.open * 10_000.0).round() as u16,
-                fee_bps: p.fee_bps,
-                batch_slots: p.batch_slots,
-                challenge_slots: p.challenge_slots.unwrap_or(if web {
-                    predicant::instructions::MIN_WEB_CHALLENGE_SLOTS
-                } else {
-                    predicant::instructions::create_market::MIN_PRICE_CHALLENGE_SLOTS
-                }),
-                keeper_bounty: units(p.bounty, decimals),
-                max_vault,
-                witness_fee: if web { units(p.witness_fee, decimals) } else { 0 },
-                clear_reward: units(p.clear_reward, decimals),
-                clear_reserve: units(p.clear_reserve, decimals),
-                order_fee: units(p.order_fee, decimals),
-            };
-            // Warnings first: what an interface would tell people about this market. Nothing is asked.
-            let ws = {
-                let records = if web { Some(client::witnesses(&c.rpc).await?) } else { None };
-                let price = if web { client::sol_price(&c.rpc).await } else { None };
-                let mut subject = warnings::Subject::of_new(kp.pubkey(), &spec.rule, &params, decimals).with_collateral(collateral);
-                subject.subsidy = predicant_sdk::lmsr::opening(params.b, params.initial_price_bps).2;
-                warnings::warnings(&subject, &warnings::Context { witnesses: records.as_deref(), vault_balance: None, sol_price: price })
-            };
-            if !c.json && !ws.is_empty() {
-                eprintln!("Warnings for this market ({}):\n{}\nSee docs/MARKET-POLICY.md for what the reference app does with them.", warning_counts(&ws), warning_lines(&ws));
-            }
-            if !tags.is_empty() && !client::tags_supported(&c.rpc).await? {
-                bail!("the deployed program doesn't take tags yet; create the market without --tag");
-            }
-            let cprog = cmint_owner(&c.rpc, &collateral).await?;
-            let (market, ixs) = ix::create_and_open(&kp.pubkey(), &spec, &params, &collateral, &cprog);
-            // The two steps go in separate transactions when they don't fit in one.
-            let (create, open) = (ixs[0].clone(), ixs[1].clone());
-            let price = matches!(spec.rule, Rule::PythPrice { .. });
-            if price {
-                c.progress(&format!("1/4  Creating the market {market}…"));
-            }
-            // Tags go in the create transaction when they fit, else right after it.
-            let tag_ix = (!tags.is_empty()).then(|| ix::tag_market(&kp.pubkey(), &kp.pubkey(), &market, &tags));
-            let tag_with_create = tag_ix.as_ref().is_some_and(|t| fits_one_tx(&[create.clone(), t.clone()], &kp.pubkey()));
-            let mut first = vec![create];
-            // An early end of trading must be set before the market opens: with the create step.
-            if let Some(t) = trading_end_ts {
-                first.push(ix::set_trading_end(&kp.pubkey(), &market, t));
-            }
-            let tag_with_create = tag_with_create && fits_one_tx(&[first.clone(), tag_ix.clone().into_iter().collect()].concat(), &kp.pubkey());
-            if tag_with_create {
-                first.extend(tag_ix.clone());
-            }
-            let s1 = c.send(first, &kp, &[]).await?;
-            let mut steps = vec![json!({"step": if tag_with_create { "create+tag" } else { "create" }, "tx": sent_json(&s1)})];
-            let mut lines = vec![sent_line(&s1)];
-            if let (Some(t), false) = (tag_ix, tag_with_create) {
-                let st = c.send(vec![t], &kp, &[]).await.map_err(|e| {
-                    anyhow!("{e:#}\nThe market {market} was created but not tagged. Tag it with: predicant tag {market} {}", tags.join(" "))
-                })?;
-                lines.push(sent_line(&st));
-                steps.push(json!({"step": "tag", "tx": sent_json(&st)}));
-            }
-            if price {
-                // A price market opens only after its witnesses show the token
-                // qualifies and an opening price is recorded.
-                let done = open_price_market(&c, &kp, &market).await.map_err(|e| {
-                    anyhow!("{e:#}\nThe market {market} was created but not opened. Finish with: predicant open {market}")
-                })?;
-                for s in done {
-                    lines.push(s.line.clone());
-                    steps.push(s.json);
-                }
-            } else {
-                let s2 = c.send(vec![open], &kp, &[]).await?;
-                lines.push(sent_line(&s2));
-                steps.push(json!({"step": "open", "tx": sent_json(&s2)}));
-            }
-            let m = client::market(&c.rpc, &market).await?.ok_or_else(|| anyhow!("market not found after create"))?;
-            let txs: Vec<Value> = steps.iter().filter_map(|s| s.get("tx").cloned()).collect();
-            c.out(
-                || format!(
-                    "Created {}\n  {}{}\n  worst-case loss {:.2}{}\n{}",
-                    render::market_title(&m),
-                    market,
-                    if tags.is_empty() { String::new() } else { format!("\n  tags {}", tags_words(&tags)) },
-                    display(m.subsidy, decimals),
-                    price_open_words(&m),
-                    lines.join("\n")
-                ),
-                json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": render::market_title(&m), "subsidy": display(m.subsidy, decimals), "warnings": warnings::warnings_json(&ws), "tx": txs, "steps": steps, "opening": price_open_json(&m), "tags": tags}),
-            );
+            let r = create_market(&c, kind, p).await?;
+            c.out(|| r.human.clone(), r.json.clone());
         }
         Cmd::Open { market } => {
             let kp = c.signer()?;
@@ -2195,6 +2026,7 @@ async fn main() -> Result<()> {
                 tokio::time::sleep(Duration::from_millis(interval_ms)).await;
             }
         }
+        Cmd::SeedPrices(a) => seeder::run(&c, a).await?,
         Cmd::Faucet { action } => {
             let kp = c.signer()?;
             match action {
@@ -2222,6 +2054,203 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What `create` made: the market, its summary for people and its JSON.
+struct Created {
+    market: Pubkey,
+    human: String,
+    json: Value,
+}
+
+/// `predicant create`: every step of making a market (all four for a price
+/// market: create, volume check, opening price, open). The price-market
+/// seeder creates its markets through here too.
+async fn create_market(c: &Ctx, kind: CreateKind, p: CreateParams) -> Result<Created> {
+    let tags = if p.tags.is_empty() { vec![] } else { checked_tags(&p.tags)? };
+    let kp = c.signer()?;
+    let (_, now) = c.clock().await?;
+    let close_ts = parse_time(&p.at, now)?;
+    let trading_end_ts = p.trading_end.as_deref().map(|s| parse_trading_end(s, now, close_ts)).transpose()?;
+    let collateral = parse_pubkey(c.collateral.as_deref().ok_or_else(|| anyhow!("set --collateral (devnet test USDC mint)"))?)
+        .map_err(|e| anyhow!(e))?;
+    let cmint = c.rpc.account(&collateral).await?.ok_or_else(|| anyhow!("collateral mint not found"))?;
+    let decimals = cmint.data[44];
+    let max_vault = 0;
+    let rule = match kind {
+        CreateKind::Price { feed, mint, above, below, move_up, move_down, range, witnesses, threshold, max_conf_bps, max_delay_secs } => {
+            let f = feeds::by_symbol(&feed).ok_or_else(|| anyhow!("unknown feed {feed} (known: SOL/USD, BTC/USD, ETH/USD)"))?;
+            let mint = match mint {
+                Some(m) => parse_pubkey(&m).map_err(|e| anyhow!(e))?,
+                None => f.mint(),
+            };
+            let test = price_test_arg(f.expo, above, below, move_up, move_down, range)?;
+            let witnesses = parse_witnesses(&witnesses)?;
+            let threshold = match threshold {
+                Some(k) => k,
+                None => default_threshold(witnesses.len()).ok_or_else(|| anyhow!("list 1 to 5 witnesses"))?,
+            };
+            check_panel(&witnesses, threshold)?;
+            // The program refuses less than a 90 s reading window (BadRule): say so before signing.
+            if let Some(why) = predicant_sdk::price_limits_problem(max_conf_bps, max_delay_secs) {
+                bail!("--{}", why.replacen("max_conf_bps", "max-conf-bps", 1).replacen("max_delay_secs", "max-delay-secs", 1));
+            }
+            Rule::PythPrice { feed_id: f.id(), expo: f.expo, mint, test, max_conf_bps, max_delay_secs, witnesses, threshold }
+        }
+        CreateKind::Web {
+            url, witnesses, threshold, max_age_secs, grace_secs, observe_after, mode, text, marker, guard_pointer, guard_equals,
+            raw, ignore_case, pointer, find_array, find_key, find_value, field, equals, cmp, number, allow_string,
+            extra_sources, sources_needed,
+        } => {
+            let witnesses = witnesses
+                .iter()
+                .map(|w| predicant_sdk::witness::parse_address(w).map_err(|e| anyhow!("bad witness address {w}: {e}")))
+                .collect::<Result<Vec<_>>>()?;
+            let check = if let Some(text) = text {
+                let marker = marker.ok_or_else(|| anyhow!("text checks need --marker (text that must be on the page)"))?;
+                WebCheck::TextContains { text, marker, visible: !raw, case_insensitive: ignore_case }
+            } else {
+                let select = match (pointer, find_array, find_key, find_value) {
+                    (Some(pointer), None, None, None) => JsonSelect::Pointer { pointer },
+                    (None, Some(array), Some(key), Some(key_value)) => JsonSelect::Find { array, key, key_value, field },
+                    _ => bail!("give --text, --pointer, or --find-array with --find-key and --find-value"),
+                };
+                let test = match (equals, cmp, number) {
+                    (Some(value), None, None) => JsonTest::Equals { value },
+                    (None, Some(c), Some(n)) => {
+                        let (value, decimals) = exact_decimal(&n)?;
+                        JsonTest::Number { cmp: c.cmp(), value, decimals, allow_string }
+                    }
+                    _ => bail!("give --equals, or --cmp with --number"),
+                };
+                let guard = match (guard_pointer, guard_equals) {
+                    (Some(pointer), Some(value)) => Some(JsonGuard { select: JsonSelect::Pointer { pointer }, value }),
+                    (None, None) => None,
+                    _ => bail!("give both --guard-pointer and --guard-equals"),
+                };
+                WebCheck::Json { guard, select, test }
+            };
+            // Default: the largest f with n ≥ 3f + 1, claim with n − f.
+            let threshold = threshold.unwrap_or((witnesses.len() - (witnesses.len().saturating_sub(1)) / 3) as u8);
+            let mode = match mode {
+                ModeArg::FinalResult => WebMode::FinalResult,
+                ModeArg::BeforeDeadline => WebMode::BeforeDeadline,
+            };
+            // Final-result markets stop trading at observe_after (default: close).
+            let observe_after = match observe_after {
+                Some(t) => parse_time(&t, now)?,
+                None if mode == WebMode::FinalResult => close_ts,
+                None => 0,
+            };
+            let mut sources = vec![predicant_sdk::SourceSpec { url, check }];
+            for e in &extra_sources {
+                let v: Value = serde_json::from_str(e).map_err(|err| anyhow!("--extra-source must be JSON {{\"url\": ..., \"check\": {{...}}}}: {err}"))?;
+                let url = v.get("url").and_then(Value::as_str).ok_or_else(|| anyhow!("--extra-source needs a url"))?.to_string();
+                let check = predicant_sdk::view::check_from_json(v.get("check").ok_or_else(|| anyhow!("--extra-source needs a check"))?)
+                    .map_err(|err| anyhow!("--extra-source check: {err}"))?;
+                sources.push(predicant_sdk::SourceSpec { url, check });
+            }
+            if sources.len() > 3 {
+                bail!("a market lists at most 3 sources");
+            }
+            let sources_needed = sources_needed.unwrap_or(sources.len() as u8);
+            if sources_needed == 0 || sources_needed as usize > sources.len() {
+                bail!("--sources-needed must be between 1 and the number of sources ({})", sources.len());
+            }
+            Rule::WebProof { sources, sources_needed, witnesses, threshold, max_age_secs, grace_secs, mode, observe_after }
+        }
+    };
+    let web = matches!(rule, Rule::WebProof { .. });
+    let spec = EventSpec { version: 1, rule, close_ts };
+    let params = MarketParams {
+        b: units(p.liquidity, decimals),
+        initial_price_bps: (p.open * 10_000.0).round() as u16,
+        fee_bps: p.fee_bps,
+        batch_slots: p.batch_slots,
+        challenge_slots: p.challenge_slots.unwrap_or(if web {
+            predicant::instructions::MIN_WEB_CHALLENGE_SLOTS
+        } else {
+            predicant::instructions::create_market::MIN_PRICE_CHALLENGE_SLOTS
+        }),
+        keeper_bounty: units(p.bounty, decimals),
+        max_vault,
+        witness_fee: if web { units(p.witness_fee, decimals) } else { 0 },
+        clear_reward: units(p.clear_reward, decimals),
+        clear_reserve: units(p.clear_reserve, decimals),
+        order_fee: units(p.order_fee, decimals),
+    };
+    // Warnings first: what an interface would tell people about this market. Nothing is asked.
+    let ws = {
+        let records = if web { Some(client::witnesses(&c.rpc).await?) } else { None };
+        let price = if web { client::sol_price(&c.rpc).await } else { None };
+        let mut subject = warnings::Subject::of_new(kp.pubkey(), &spec.rule, &params, decimals).with_collateral(collateral);
+        subject.subsidy = predicant_sdk::lmsr::opening(params.b, params.initial_price_bps).2;
+        warnings::warnings(&subject, &warnings::Context { witnesses: records.as_deref(), vault_balance: None, sol_price: price })
+    };
+    if !c.json && !ws.is_empty() {
+        eprintln!("Warnings for this market ({}):\n{}\nSee docs/MARKET-POLICY.md for what the reference app does with them.", warning_counts(&ws), warning_lines(&ws));
+    }
+    if !tags.is_empty() && !client::tags_supported(&c.rpc).await? {
+        bail!("the deployed program doesn't take tags yet; create the market without --tag");
+    }
+    let cprog = cmint_owner(&c.rpc, &collateral).await?;
+    let (market, ixs) = ix::create_and_open(&kp.pubkey(), &spec, &params, &collateral, &cprog);
+    // The two steps go in separate transactions when they don't fit in one.
+    let (create, open) = (ixs[0].clone(), ixs[1].clone());
+    let price = matches!(spec.rule, Rule::PythPrice { .. });
+    if price {
+        c.progress(&format!("1/4  Creating the market {market}…"));
+    }
+    // Tags go in the create transaction when they fit, else right after it.
+    let tag_ix = (!tags.is_empty()).then(|| ix::tag_market(&kp.pubkey(), &kp.pubkey(), &market, &tags));
+    let tag_with_create = tag_ix.as_ref().is_some_and(|t| fits_one_tx(&[create.clone(), t.clone()], &kp.pubkey()));
+    let mut first = vec![create];
+    // An early end of trading must be set before the market opens: with the create step.
+    if let Some(t) = trading_end_ts {
+        first.push(ix::set_trading_end(&kp.pubkey(), &market, t));
+    }
+    let tag_with_create = tag_with_create && fits_one_tx(&[first.clone(), tag_ix.clone().into_iter().collect()].concat(), &kp.pubkey());
+    if tag_with_create {
+        first.extend(tag_ix.clone());
+    }
+    let s1 = c.send(first, &kp, &[]).await?;
+    let mut steps = vec![json!({"step": if tag_with_create { "create+tag" } else { "create" }, "tx": sent_json(&s1)})];
+    let mut lines = vec![sent_line(&s1)];
+    if let (Some(t), false) = (tag_ix, tag_with_create) {
+        let st = c.send(vec![t], &kp, &[]).await.map_err(|e| {
+            anyhow!("{e:#}\nThe market {market} was created but not tagged. Tag it with: predicant tag {market} {}", tags.join(" "))
+        })?;
+        lines.push(sent_line(&st));
+        steps.push(json!({"step": "tag", "tx": sent_json(&st)}));
+    }
+    if price {
+        // A price market opens only after its witnesses show the token
+        // qualifies and an opening price is recorded.
+        let done = open_price_market(&c, &kp, &market).await.map_err(|e| {
+            anyhow!("{e:#}\nThe market {market} was created but not opened. Finish with: predicant open {market}")
+        })?;
+        for s in done {
+            lines.push(s.line.clone());
+            steps.push(s.json);
+        }
+    } else {
+        let s2 = c.send(vec![open], &kp, &[]).await?;
+        lines.push(sent_line(&s2));
+        steps.push(json!({"step": "open", "tx": sent_json(&s2)}));
+    }
+    let m = client::market(&c.rpc, &market).await?.ok_or_else(|| anyhow!("market not found after create"))?;
+    let txs: Vec<Value> = steps.iter().filter_map(|s| s.get("tx").cloned()).collect();
+    let human = format!(
+        "Created {}\n  {}{}\n  worst-case loss {:.2}{}\n{}",
+        render::market_title(&m),
+        market,
+        if tags.is_empty() { String::new() } else { format!("\n  tags {}", tags_words(&tags)) },
+        display(m.subsidy, decimals),
+        price_open_words(&m),
+        lines.join("\n")
+    );
+    let json = json!({"market": market.to_string(), "event_id": hex::encode(spec.event_id()), "title": render::market_title(&m), "subsidy": display(m.subsidy, decimals), "warnings": warnings::warnings_json(&ws), "tx": txs, "steps": steps, "opening": price_open_json(&m), "tags": tags});
+    Ok(Created { market, human, json })
 }
 
 // ---------------------------------------------------------------- price markets

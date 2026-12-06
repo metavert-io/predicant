@@ -124,10 +124,12 @@ a.card, .card--link { display: block; color: inherit; text-decoration: none; tra
   a.card:hover, .card--link:hover { transform: translateY(-2px); border-color: var(--line-strong); box-shadow: 0 12px 24px rgb(0 0 0 / .28); }
 }
 .hair { border-top: 1px solid var(--line); }
-/* a card with a stretched main link, so other links (tag chips) can sit inside it */
-.card__link::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
-.card__link:focus-visible { outline: none; }
-.card__link:focus-visible::after { outline: 2px solid var(--p-action); outline-offset: 2px; }
+/* a card that opens on a plain click anywhere but keeps its text selectable (lib/cardclick.ts):
+   its title is a real link; the focus ring goes round the whole card */
+.card--click { cursor: pointer; }
+.card__title { color: inherit; text-decoration: none; cursor: pointer; }
+.card__title:focus-visible { outline: none; }
+.card--click:has(.card__title:focus-visible) { outline: 2px solid var(--p-action); outline-offset: 2px; }
 
 /* ---------------------------------------------------------------- tags */
 .tag { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px; border-radius: 99px;

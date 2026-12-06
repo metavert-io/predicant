@@ -63,7 +63,7 @@ test.describe("your positions on the market list", () => {
 test.describe("your position on a market's page", () => {
   test("the banner's worth and what each outcome pays agree with the shares held", async ({ page }) => {
     await open(page, "/");
-    const strip = page.locator("article", { hasText: "Will SOL/USD be at or above $150.00" }).getByTestId("card-position");
+    const strip = page.locator("article", { hasText: "Will SOL/USD be $150 or higher" }).getByTestId("card-position");
     const cardWorth = (await strip.innerText()).match(/\n([\d,]+\.\d\d)\n/)?.[1];
 
     await open(page, `/m/${SOL_MARKET}`);

@@ -3,7 +3,8 @@
 //! name and place; the token and test of a price market. Every value comes
 //! from the market's own rule and fields, or from the sources its rule reads
 //! (ESPN's game summary, MLB's schedule, the National Weather Service's
-//! station record). Nothing is written by a model and nothing decides
+//! station record, the Aviation Weather Center's METAR report for an airport
+//! the SDK's list doesn't name). An ECB exchange-rate market needs no fetch. Nothing is written by a model and nothing decides
 //! anything: the program never reads it.
 //!
 //! The web app turns `context` into one plain sentence under the question.
@@ -43,6 +44,10 @@ const RETRY_AFTER_MISSING: i64 = 86_400;
 const BLOCKED_FOR: Duration = Duration::from_secs(6 * 3600);
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BYTES: usize = 4 * 1024 * 1024;
+/// The version of the parsers below. A kept game parsed by an older version is
+/// fetched again once (whether or not it has started), so markets that already
+/// exist get the facts a newer parser reads (a cricket match's class, say).
+pub const PARSER_VERSION: u32 = 2;
 /// Longest third-party name kept (characters).
 const MAX_NAME: usize = 80;
 const COLLECTION: &str = "market_context";
@@ -90,6 +95,9 @@ pub struct Game {
     pub local_date: Option<String>,
     /// The source's state when fetched: "pre", "in" or "post".
     pub state: Option<String>,
+    /// A cricket match's class as ESPN prints it: "Test", "ODI", "T20I", "Twenty20", "First-class".
+    #[serde(default)]
+    pub match_class: Option<String>,
     pub neutral_site: bool,
     pub venue: Option<Venue>,
     pub home: Team,
@@ -97,6 +105,9 @@ pub struct Game {
     /// When it was fetched, and when the records were last taken.
     pub fetched_ts: i64,
     pub records_ts: i64,
+    /// PARSER_VERSION when it was parsed (0: before versions were kept).
+    #[serde(default)]
+    pub parser: u32,
 }
 
 /// A weather station's own record.
@@ -143,7 +154,9 @@ fn espn_season_type(n: i64) -> Option<&'static str> {
     }
 }
 
-/// ESPN's game summary (header.competitions[0] and gameInfo.venue).
+/// ESPN's game summary (header.competitions[0] and gameInfo.venue). The same
+/// shape serves soccer and cricket: a cricket summary has no records and no
+/// `completed`, and adds the match's class (competitions[0].class).
 pub fn parse_espn(v: &Value, sport: &str, league: &str, event: &str, now: i64) -> Option<Game> {
     let comp = v.pointer("/header/competitions/0")?;
     if comp.get("id").and_then(Value::as_str).is_some_and(|id| id != event) {
@@ -170,12 +183,14 @@ pub fn parse_espn(v: &Value, sport: &str, league: &str, event: &str, now: i64) -
         start_ts: comp.get("date").and_then(Value::as_str).and_then(iso_ts),
         local_date: None,
         state: text(comp, "/status/type/state"),
+        match_class: if sport == "cricket" { text(comp, "/class/generalClassCard") } else { None },
         neutral_site: comp.get("neutralSite").and_then(Value::as_bool).unwrap_or(false),
         venue,
         home: side("home")?,
         away: side("away")?,
         fetched_ts: now,
         records_ts: now,
+        parser: PARSER_VERSION,
     })
 }
 
@@ -214,13 +229,26 @@ pub fn parse_mlb(v: &Value, pk: &str, now: i64) -> Option<Game> {
         start_ts: g.get("gameDate").and_then(Value::as_str).and_then(iso_ts),
         local_date: g.get("officialDate").and_then(Value::as_str).filter(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()).map(String::from),
         state,
+        match_class: None,
         neutral_site: false,
         venue,
         home: team("home")?,
         away: team("away")?,
         fetched_ts: now,
         records_ts: now,
+        parser: PARSER_VERSION,
     })
+}
+
+/// An airport's name from its METAR report (`[0].name`, "London/Heathrow Intl, EN, GB").
+pub fn parse_metar_station(v: &Value, icao: &str, now: i64) -> Option<Station> {
+    let r = v.as_array()?.iter().find(|r| r.get("icaoId").and_then(Value::as_str) == Some(icao))?;
+    Some(Station { id: icao.to_string(), name: text(r, "/name")?, fetched_ts: now })
+}
+
+/// An airport's display name: the SDK's list first (the title's own name), else the fetched report's.
+fn airport_name(icao: &str, facts: &Facts) -> Option<String> {
+    predicant_sdk::airports::name(icao).map(String::from).or_else(|| facts.stations.get(&Need::Metar { icao: icao.to_string() }.key()).map(|s| s.name.clone()))
 }
 
 /// NWS's station record (`properties.name`).
@@ -245,9 +273,10 @@ pub fn merge_game(old: Option<&Game>, mut new: Game, now: i64) -> Game {
     new
 }
 
-/// Whether a kept game should be fetched again: only before it starts.
+/// Whether a kept game should be fetched again: every few hours before it starts,
+/// and once whenever it was parsed by an older version of the parsers.
 pub fn game_due(g: &Game, now: i64) -> bool {
-    g.start_ts.is_some_and(|s| now < s) && now - g.fetched_ts >= REFRESH_BEFORE_START
+    g.parser < PARSER_VERSION || (g.start_ts.is_some_and(|s| now < s) && now - g.fetched_ts >= REFRESH_BEFORE_START)
 }
 
 // ---------------------------------------------------------------- what a market needs
@@ -259,6 +288,8 @@ pub enum Need {
     Espn { sport: String, league: String, event: String },
     Mlb { pk: String },
     Station { id: String },
+    /// An airport's METAR report, for its name (only airports the SDK's list doesn't have).
+    Metar { icao: String },
 }
 
 impl Need {
@@ -267,6 +298,7 @@ impl Need {
             Need::Espn { sport, league, event } => format!("espn:{sport}/{league}/{event}"),
             Need::Mlb { pk } => format!("mlb:{pk}"),
             Need::Station { id } => format!("nws:{id}"),
+            Need::Metar { icao } => format!("metar:{icao}"),
         }
     }
 
@@ -275,12 +307,14 @@ impl Need {
             Need::Espn { sport, league, event } => format!("https://site.api.espn.com/apis/site/v2/sports/{sport}/{league}/summary?event={event}"),
             Need::Mlb { pk } => format!("https://statsapi.mlb.com/api/v1/schedule?sportId=1&gamePk={pk}&hydrate=venue(location)"),
             Need::Station { id } => format!("https://api.weather.gov/stations/{id}"),
+            Need::Metar { icao } => format!("https://aviationweather.gov/api/data/metar?ids={icao}&format=json"),
         }
     }
 }
 
+/// ESPN's sport and league codes: "soccer", "eng.1", "esp.copa_del_rey", "8044".
 fn slug_ok(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+    !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-' || b == b'_')
 }
 
 fn digits_ok(s: &str) -> bool {
@@ -311,6 +345,9 @@ pub fn need_of(url: &str) -> Option<Need> {
             }
             _ => None,
         },
+        "aviationweather.gov" if u.path() == "/api/data/metar" && param("format").as_deref() == Some("json") => {
+            param("ids").filter(|c| predicant_sdk::airports::icao_ok(c)).map(|icao| Need::Metar { icao })
+        }
         _ => None,
     }
 }
@@ -346,6 +383,8 @@ pub fn host_name(host: &str) -> Option<&'static str> {
         "site.api.espn.com" => Some("ESPN"),
         "statsapi.mlb.com" => Some("MLB Stats API"),
         "api.fiscaldata.treasury.gov" => Some("US Treasury Fiscal Data"),
+        "aviationweather.gov" => Some("Aviation Weather Center"),
+        "data-api.ecb.europa.eu" => Some("European Central Bank"),
         _ => None,
     }
 }
@@ -416,7 +455,9 @@ fn price_context(m: &Market) -> Value {
 /// Which side YES backs, from a winner check on a game source: "home", "away" or None.
 fn yes_side(check: &WebCheck, game: &Game) -> Option<&'static str> {
     let WebCheck::Json { select: JsonSelect::Find { key, key_value, field, .. }, test: JsonTest::Equals { value }, .. } = check else { return None };
-    if value.trim() != "true" {
+    // ESPN marks a cricket winner with the string "true", every other sport with true.
+    let want = if game.sport.as_deref() == Some("cricket") { "\"true\"" } else { "true" };
+    if value.trim() != want {
         return None;
     }
     // ESPN's checks pick a team by a JSON string; MLB's pick the game by its number.
@@ -455,6 +496,7 @@ fn sports_context(g: &Game, check: &WebCheck) -> Value {
         "league_name": g.league_name,
         "event_id": g.event_id,
         "season_type": g.season_type,
+        "match_class": g.match_class,
         "start_ts": g.start_ts,
         "neutral_site": g.neutral_site,
         "venue": g.venue.as_ref().map(|v| json!({"name": v.name, "city": v.city, "state": v.state})),
@@ -472,6 +514,65 @@ fn station_place(name: &str) -> (String, Option<String>) {
         Some((city, place)) if !place.is_empty() => (place.to_string(), Some(city.to_string())),
         _ => (name.to_string(), None),
     }
+}
+
+/// A before-deadline temperature market on an airport's METAR report (the create page's world-weather template, with any second source).
+fn metar_context(m: &Market, facts: &Facts) -> Option<Value> {
+    let (sources, needed, mode) = web_sources(m)?;
+    if mode != WebMode::BeforeDeadline {
+        return None;
+    }
+    let (icao, cmp, value) = sources.iter().find_map(|s| {
+        let Some(Need::Metar { icao }) = need_of(&s.url) else { return None };
+        match &s.check {
+            WebCheck::Json { select: JsonSelect::Pointer { pointer }, test: JsonTest::Number { cmp, value, decimals: 0, .. }, .. } if pointer == "/0/temp" => Some((icao, *cmp, *value)),
+            _ => None,
+        }
+    })?;
+    let listed = predicant_sdk::airports::by_code(&icao);
+    Some(json!({
+        "kind": "weather",
+        "network": "metar",
+        "station": icao,
+        "station_name": airport_name(&icao, facts),
+        "place": listed.map(|a| a.0),
+        "city": listed.map(|a| a.1),
+        "country": listed.map(|a| a.2),
+        "measure": "temperature",
+        "unit": "celsius",
+        "cmp": cmp_name(cmp),
+        "threshold": value.to_string(),
+        "threshold_f": render::fahrenheit_whole(value),
+        "mode": view::mode_name(mode),
+        "deadline_ts": m.close_ts,
+        "sources": sources_json(sources),
+        "sources_needed": needed,
+    }))
+}
+
+/// A final-result market on the ECB's euro reference rate (the create page's exchange-rate template, with any second source).
+fn fx_context(m: &Market) -> Option<Value> {
+    let (sources, needed, mode) = web_sources(m)?;
+    let (currency, date, cmp, value) = sources.iter().find_map(|s| match render::template_of(s, mode)? {
+        render::Template::Ecb { currency, date, cmp, value } => Some((currency, date, cmp, value)),
+        _ => None,
+    })?;
+    let name = render::ECB_CURRENCIES.iter().find(|c| c.0 == currency).map(|c| c.3);
+    Some(json!({
+        "kind": "fx",
+        "source": "ecb",
+        "base": "EUR",
+        "currency": currency,
+        "currency_name": name,
+        "date": date,
+        "cmp": cmp_name(cmp),
+        "rate": decimal(value, 4),
+        "rate_display": render::fx_amount(&currency, value),
+        "mode": view::mode_name(mode),
+        "deadline_ts": m.close_ts,
+        "sources": sources_json(sources),
+        "sources_needed": needed,
+    }))
 }
 
 /// A before-deadline temperature market on an NWS station (the create page's template, with any second source).
@@ -535,7 +636,7 @@ pub fn build(m: &Market, facts: &Facts) -> Value {
                 // Not fetched yet (or the source didn't answer): nothing rather than something vaguer.
                 return Value::Null;
             }
-            if let Some(w) = weather_context(m, facts) {
+            if let Some(w) = weather_context(m, facts).or_else(|| metar_context(m, facts)).or_else(|| fx_context(m)) {
                 return w;
             }
             json!({
@@ -571,6 +672,21 @@ pub fn eastern_date(ts: i64) -> Option<String> {
     Some(Utc.timestamp_opt(ts + offset, 0).single()?.format("%Y-%m-%d").to_string())
 }
 
+/// The calendar date of a game for its title: in US Eastern time for North
+/// American leagues (a 7:30 pm game in New York starts after midnight UTC),
+/// in UTC for soccer and cricket elsewhere (a Premier League or Big Bash
+/// match's UTC date is the date where it is played; Eastern time would put an
+/// afternoon match in Sydney on the day before).
+pub fn game_date(sport: &str, league: &str, ts: i64) -> Option<String> {
+    const AMERICAS: [&str; 6] = ["usa.", "mex.", "conmebol.", "concacaf.", "bra.", "arg."];
+    let world = sport == "cricket" || (sport == "soccer" && !AMERICAS.iter().any(|p| league.starts_with(p)));
+    if world {
+        use chrono::{TimeZone, Utc};
+        return Some(Utc.timestamp_opt(ts, 0).single()?.format("%Y-%m-%d").to_string());
+    }
+    eastern_date(ts)
+}
+
 /// Display names for a market's title (render::Labels), from the facts kept for
 /// its first source, when that source is exactly one of the templates. None when
 /// the facts aren't in yet or don't match the rule: an ESPN check whose team
@@ -594,7 +710,23 @@ pub fn labels(rule: &Rule, facts: &Facts) -> Option<render::Labels> {
             render::Labels {
                 yes_team: Some(yes.name.clone()),
                 other_team: Some(other.name.clone()),
-                event_date: g.local_date.clone().or_else(|| g.start_ts.and_then(eastern_date)),
+                event_date: g.local_date.clone().or_else(|| g.start_ts.and_then(|t| game_date(sport, league, t))),
+                ..Default::default()
+            }
+        }
+        (render::Template::Cricket { league, event, team }, Need::Espn { sport: s, league: lg, event: e }) if s == "cricket" && league == lg && event == e => {
+            let g = facts.games.get(&need.key()).filter(|g| g.source == "espn" && g.event_id == *event)?;
+            let is = |t: &Team| t.abbreviation.as_deref() == Some(team.as_str());
+            let (yes, other) = match (is(&g.home), is(&g.away)) {
+                (true, false) => (&g.home, &g.away),
+                (false, true) => (&g.away, &g.home),
+                _ => return None,
+            };
+            render::Labels {
+                yes_team: Some(yes.name.clone()),
+                other_team: Some(other.name.clone()),
+                event_date: g.start_ts.and_then(|t| game_date("cricket", league, t)),
+                match_class: g.match_class.clone(),
                 station_name: None,
             }
         }
@@ -605,13 +737,15 @@ pub fn labels(rule: &Rule, facts: &Facts) -> Option<render::Labels> {
                 yes_team: Some(yes.name.clone()),
                 other_team: Some(other.name.clone()),
                 event_date: g.local_date.clone().or_else(|| g.start_ts.and_then(eastern_date)),
-                station_name: None,
+                ..Default::default()
             }
         }
         (render::Template::Noaa { station, .. }, Need::Station { id }) if station == id => {
             let s = facts.stations.get(&need.key()).filter(|s| s.id == *station)?;
             render::Labels { station_name: Some(s.name.clone()), ..Default::default() }
         }
+        // The SDK's list names its airports itself; others take the name in their report.
+        (render::Template::Metar { icao, .. }, Need::Metar { icao: i }) if icao == i => render::Labels { station_name: Some(airport_name(icao, facts)?), ..Default::default() },
         _ => return None,
     };
     // Two names for one team would read as a game against itself.
@@ -727,6 +861,7 @@ pub fn due(markets: &HashMap<Pubkey, Market>, facts: &Facts, retry_at: &HashMap<
             }
             let wanted = match &n {
                 Need::Station { .. } => !facts.stations.contains_key(&k),
+                Need::Metar { icao } => predicant_sdk::airports::name(icao).is_none() && !facts.stations.contains_key(&k),
                 Need::Espn { .. } | Need::Mlb { .. } => facts.games.get(&k).is_none_or(|g| game_due(g, now)),
             };
             if wanted {
@@ -775,24 +910,36 @@ async fn fetch_one(st: &Shared, f: &mut Fetcher, n: &Need, now: i64) -> Result<(
     let k = n.key();
     let v = match f.get_json(&n.url()).await {
         Ok(v) => v,
-        Err(FetchError::Missing) => return Err(now + RETRY_AFTER_MISSING),
+        Err(FetchError::Missing) => {
+            tracing::info!("context: {k}: not found; trying again in a day");
+            return Err(now + RETRY_AFTER_MISSING);
+        }
         Err(FetchError::Failed(e)) => {
             tracing::warn!("context: {k}: {e}");
             return Err(now + RETRY_AFTER);
         }
     };
+    let unreadable = || {
+        tracing::warn!("context: {k}: the answer isn't the record expected; trying again in a day");
+        now + RETRY_AFTER_MISSING
+    };
     let row = match n {
         Need::Station { id } => {
-            let s = parse_station(&v, id, now).ok_or(now + RETRY_AFTER_MISSING)?;
+            let s = parse_station(&v, id, now).ok_or_else(unreadable)?;
+            st.cache.write().await.context.stations.insert(k.clone(), s.clone());
+            Stored { id: k, game: None, station: Some(s) }
+        }
+        Need::Metar { icao } => {
+            let s = parse_metar_station(&v, icao, now).ok_or(now + RETRY_AFTER_MISSING)?;
             st.cache.write().await.context.stations.insert(k.clone(), s.clone());
             Stored { id: k, game: None, station: Some(s) }
         }
         Need::Espn { sport, league, event } => {
-            let g = parse_espn(&v, sport, league, event, now).ok_or(now + RETRY_AFTER_MISSING)?;
+            let g = parse_espn(&v, sport, league, event, now).ok_or_else(unreadable)?;
             keep_game(st, &k, g, now).await
         }
         Need::Mlb { pk } => {
-            let g = parse_mlb(&v, pk, now).ok_or(now + RETRY_AFTER_MISSING)?;
+            let g = parse_mlb(&v, pk, now).ok_or_else(unreadable)?;
             keep_game(st, &k, g, now).await
         }
     };
@@ -859,6 +1006,14 @@ mod tests {
     const NFL: &str = include_str!("../fixtures/context/espn-nfl-401873096.json");
     const MLB: &str = include_str!("../fixtures/context/mlb-schedule-776135.json");
     const KMIA: &str = include_str!("../fixtures/context/nws-station-KMIA.json");
+    // Trimmed real ESPN summaries: a Champions League game before kick-off, a Ligue 1 draw,
+    // an ODI before it starts, a finished T20, an abandoned and a postponed match.
+    const UCL: &str = include_str!("../fixtures/context/espn-soccer-ucl-401915285.json");
+    const FRA_DRAW: &str = include_str!("../fixtures/context/espn-soccer-fra1-401876399.json");
+    const ODI: &str = include_str!("../fixtures/context/espn-cricket-24286-1529235.json");
+    const T20_DONE: &str = include_str!("../fixtures/context/espn-cricket-20921-1557462.json");
+    const ABANDONED: &str = include_str!("../fixtures/context/espn-cricket-1560145-1560155.json");
+    const POSTPONED: &str = include_str!("../fixtures/context/espn-cricket-24580-1545363.json");
     const NOW: i64 = 1_796_440_000;
 
     fn blank_market() -> Market {
@@ -887,6 +1042,19 @@ mod tests {
         }
     }
 
+    /// The create page's cricket template: YES if `team` is marked the winner (the string "true") once the state is "post".
+    fn cricket_source(league: &str, event: &str, team: &str) -> SourceSpec {
+        let comps = "/header/competitions/0";
+        SourceSpec {
+            url: format!("https://site.api.espn.com/apis/site/v2/sports/cricket/{league}/summary?event={event}"),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: format!("{comps}/status/type/state") }, value: "\"post\"".into() }),
+                select: JsonSelect::Find { array: format!("{comps}/competitors"), key: "/team/abbreviation".into(), key_value: format!("\"{team}\""), field: "/winner".into() },
+                test: JsonTest::Equals { value: "\"true\"".into() },
+            },
+        }
+    }
+
     fn temperature_source(url: &str, pointer: &str) -> SourceSpec {
         SourceSpec {
             url: url.into(),
@@ -907,6 +1075,9 @@ mod tests {
             Need::Station { id } => {
                 f.stations.insert(n.key(), parse_station(&v, id, NOW).unwrap());
             }
+            Need::Metar { icao } => {
+                f.stations.insert(n.key(), parse_metar_station(&v, icao, NOW).unwrap());
+            }
         }
         f
     }
@@ -921,7 +1092,7 @@ mod tests {
             c,
             json!({
                 "kind": "sports", "source": "espn", "sport": "hockey", "league": "NHL", "league_name": "National Hockey League",
-                "event_id": "401892859", "season_type": "regular season", "start_ts": 1_796_493_600, "neutral_site": false,
+                "event_id": "401892859", "season_type": "regular season", "match_class": null, "start_ts": 1_796_493_600, "neutral_site": false,
                 "venue": {"name": "TD Garden", "city": "Boston", "state": "MA"},
                 "home": {"name": "Boston Bruins", "short_name": "Bruins", "abbreviation": "BOS", "record": "16-10-1"},
                 "away": {"name": "Detroit Red Wings", "short_name": "Red Wings", "abbreviation": "DET", "record": "10-15-3"},
@@ -1021,6 +1192,43 @@ mod tests {
     }
 
     #[test]
+    fn move_market_titles_name_the_level_once_trading_opens() {
+        // Devnet's GG12fDDhrNgFjXNUscgR276WjPSue1hYciDsmoedCogj: BTC/USD at least 3% down from its opening price.
+        let btc = feeds::by_symbol("BTC/USD").unwrap();
+        let mut m = blank_market();
+        m.rule = Rule::PythPrice { feed_id: btc.id(), expo: -8, mint: btc.mint(), test: PriceTest::Move { bps: -300 }, max_conf_bps: 100, max_delay_secs: 120, witnesses: vec![], threshold: 3 };
+        m.close_ts = 1_796_590_800;
+        assert_eq!(render::market_title_with(&m, None), "BTC/USD ≤ open − 3.00% at 2026-12-06 21:00:00 UTC");
+        m.open_price = 5_937_936_538_639;
+        m.open_publish_time = 1_796_224_123;
+        assert_eq!(render::market_title_with(&m, None), "BTC/USD ≤ 57597.98 (open − 3.00%) at 2026-12-06 21:00:00 UTC");
+        assert_eq!(build(&m, &Facts::default())["open_price"], "59379.36538639");
+        // 78KmYsnnMNy6TNERoWpBNa1JBtr7h2Q4W6dKwvBqsoKa: at least 2% up, rounded up.
+        m.rule = Rule::PythPrice { feed_id: btc.id(), expo: -8, mint: btc.mint(), test: PriceTest::Move { bps: 200 }, max_conf_bps: 100, max_delay_secs: 120, witnesses: vec![], threshold: 3 };
+        m.open_price = 5_861_990_259_999;
+        m.close_ts = 1_796_562_000;
+        assert_eq!(render::market_title_with(&m, None), "BTC/USD ≥ 59792.31 (open + 2.00%) at 2026-12-06 13:00:00 UTC");
+    }
+
+    #[test]
+    fn two_source_weather_markets_take_the_first_sources_title() {
+        // Devnet's B5k4ANQH…: NWS at KMIA, then Open-Meteo at the same spot; both must agree.
+        let nws = SourceSpec {
+            url: "https://api.weather.gov/stations/KMIA/observations/latest".into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/properties/temperature/value".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 300, decimals: 1, allow_string: false } },
+        };
+        let meteo = SourceSpec {
+            url: "https://api.open-meteo.com/v1/forecast?latitude=25.7959&longitude=-80.287&current=temperature_2m".into(),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/current/temperature_2m".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 300, decimals: 1, allow_string: false } },
+        };
+        let m = web_market(vec![nws, meteo], 2, WebMode::BeforeDeadline, 1_796_446_800);
+        let l = labels(&m.rule, &facts_with(&needs(&m)[0], KMIA)).unwrap();
+        assert_eq!(l.station_name.as_deref(), Some("Miami, Miami International Airport"));
+        assert_eq!(render::market_title_with(&m, Some(&l)), "Will Miami, Miami International Airport (KMIA) report 30 °C (86 °F) or more before 2026-12-05 05:00:00 UTC?");
+        assert_eq!(render::market_title_with(&m, None), "Will weather station KMIA report a temperature at or above 30.0 °C before 2026-12-05 05:00:00 UTC?");
+    }
+
+    #[test]
     fn other_web_markets_say_only_where_they_read() {
         let src = SourceSpec {
             url: "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?filter=record_date:eq:2026-12-01".into(),
@@ -1117,7 +1325,7 @@ mod tests {
         let l = labels(&m.rule, &f).unwrap();
         assert_eq!(
             l,
-            render::Labels { yes_team: Some("Boston Celtics".into()), other_team: Some("Detroit Pistons".into()), event_date: Some("2026-12-05".into()), station_name: None }
+            render::Labels { yes_team: Some("Boston Celtics".into()), other_team: Some("Detroit Pistons".into()), event_date: Some("2026-12-05".into()), ..Default::default() }
         );
         assert_eq!(render::title_with(&m.rule, m.close_ts, 6, Some(&l)), "Will the Boston Celtics beat the Detroit Pistons (Dec 5)?");
         // The home side's team, from the NHL summary.
@@ -1161,6 +1369,207 @@ mod tests {
             check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/data/0/tot_pub_debt_out_amt".into() }, test: JsonTest::Number { cmp: Cmp::Gte, value: 1, decimals: 2, allow_string: true } },
         };
         assert_eq!(labels(&web_market(vec![src], 1, WebMode::FinalResult, 5).rule, &f), None);
+    }
+
+    fn metar_source(icao: &str, cmp: Cmp, celsius: i64) -> SourceSpec {
+        SourceSpec {
+            url: format!("https://aviationweather.gov/api/data/metar?ids={icao}&format=json"),
+            check: WebCheck::Json { guard: None, select: JsonSelect::Pointer { pointer: "/0/temp".into() }, test: JsonTest::Number { cmp, value: celsius, decimals: 0, allow_string: false } },
+        }
+    }
+
+    fn ecb_source(cur: &str, date: &str, cmp: Cmp, rate: i64) -> SourceSpec {
+        SourceSpec {
+            url: format!("https://data-api.ecb.europa.eu/service/data/EXR/D.{cur}.EUR.SP00.A?startPeriod={date}&endPeriod={date}&format=jsondata"),
+            check: WebCheck::Json {
+                guard: Some(JsonGuard { select: JsonSelect::Pointer { pointer: "/structure/dimensions/observation/0/values/0/id".into() }, value: format!("\"{date}\"") }),
+                select: JsonSelect::Pointer { pointer: "/dataSets/0/series/0:0:0:0:0/observations/0/0".into() },
+                test: JsonTest::Number { cmp, value: rate, decimals: 4, allow_string: false },
+            },
+        }
+    }
+
+    #[test]
+    fn world_weather_markets_name_their_airport() {
+        // A listed airport: named from the SDK's list, nothing to fetch.
+        let m = web_market(vec![metar_source("EGLL", Cmp::Gte, 12)], 1, WebMode::BeforeDeadline, 1_796_752_800);
+        assert_eq!(needs(&m), vec![Need::Metar { icao: "EGLL".into() }]);
+        let mut markets = HashMap::new();
+        markets.insert(Pubkey::new_unique(), m.clone());
+        assert!(due(&markets, &Facts::default(), &HashMap::new(), NOW).is_empty(), "a listed airport is never fetched");
+        assert_eq!(
+            build(&m, &Facts::default()),
+            json!({
+                "kind": "weather", "network": "metar", "station": "EGLL", "station_name": "London Heathrow", "place": "London Heathrow", "city": "London", "country": "United Kingdom",
+                "measure": "temperature", "unit": "celsius", "cmp": "gte", "threshold": "12", "threshold_f": "54",
+                "mode": "before_deadline", "deadline_ts": 1_796_752_800, "sources": [{"host": "aviationweather.gov", "name": "Aviation Weather Center"}], "sources_needed": 1,
+            })
+        );
+        let l = labels(&m.rule, &Facts::default()).unwrap();
+        assert_eq!(l, render::Labels { station_name: Some("London Heathrow".into()), ..Default::default() });
+        assert_eq!(render::title_with(&m.rule, m.close_ts, 6, Some(&l)), "Will it reach 12 °C (54 °F) at London Heathrow by 2026-12-08 18:00:00 UTC?");
+
+        // An airport the list doesn't have: its report's name, once fetched.
+        let m = web_market(vec![metar_source("EGLL", Cmp::Lt, -2)], 1, WebMode::BeforeDeadline, 1_796_752_800);
+        let mut lfll = m.clone();
+        lfll.rule = web_market(vec![metar_source("LFLL", Cmp::Lt, -2)], 1, WebMode::BeforeDeadline, 1_796_752_800).rule;
+        let n = needs(&lfll);
+        assert_eq!(n[0].url(), "https://aviationweather.gov/api/data/metar?ids=LFLL&format=json");
+        markets.insert(Pubkey::new_unique(), lfll.clone());
+        assert_eq!(due(&markets, &Facts::default(), &HashMap::new(), NOW), n);
+        assert_eq!(labels(&lfll.rule, &Facts::default()), None);
+        assert_eq!(build(&lfll, &Facts::default())["station_name"], Value::Null);
+        let report = json!([{"icaoId": "LFLL", "temp": 3, "name": "Lyon/Saint-Exupery Arpt, AR, FR"}]);
+        let mut f = Facts::default();
+        f.stations.insert(n[0].key(), parse_metar_station(&report, "LFLL", NOW).unwrap());
+        assert!(due(&markets, &f, &HashMap::new(), NOW).is_empty());
+        assert_eq!(render::title_with(&lfll.rule, lfll.close_ts, 6, labels(&lfll.rule, &f).as_ref()), "Will it drop below -2 °C (28 °F) at Lyon/Saint-Exupery Arpt, AR, FR by 2026-12-08 18:00:00 UTC?");
+        assert_eq!(build(&lfll, &f)["station_name"], "Lyon/Saint-Exupery Arpt, AR, FR");
+        assert_eq!(parse_metar_station(&json!([]), "LFLL", NOW), None);
+        let _ = m;
+
+        // Not the METAR shape: no airport context.
+        for bad in ["https://aviationweather.gov/api/data/metar?ids=EGLL,LFPG&format=json", "https://aviationweather.gov/api/data/metar?ids=EGLL&format=xml", "http://aviationweather.gov/api/data/metar?ids=EGLL&format=json"] {
+            assert_eq!(need_of(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn euro_rate_markets_say_which_rate_and_day() {
+        let m = web_market(vec![ecb_source("USD", "2026-12-15", Cmp::Gte, 10_900)], 1, WebMode::FinalResult, 1_797_346_800);
+        assert!(needs(&m).is_empty());
+        assert_eq!(
+            build(&m, &Facts::default()),
+            json!({
+                "kind": "fx", "source": "ecb", "base": "EUR", "currency": "USD", "currency_name": "US dollar", "date": "2026-12-15",
+                "cmp": "gte", "rate": "1.09", "rate_display": "$1.0900", "mode": "final_result", "deadline_ts": 1_797_346_800,
+                "sources": [{"host": "data-api.ecb.europa.eu", "name": "European Central Bank"}], "sources_needed": 1,
+            })
+        );
+        assert_eq!(labels(&m.rule, &Facts::default()), None, "the title needs no names");
+        assert_eq!(render::title_with(&m.rule, m.close_ts, 6, None), "Will the euro be worth at least $1.0900 on Tue 15 Dec? (ECB reference rate)");
+        // Read before the deadline, it isn't the template: just where it reads.
+        let m = web_market(vec![ecb_source("USD", "2026-12-15", Cmp::Gte, 10_900)], 1, WebMode::BeforeDeadline, 1_797_346_800);
+        assert_eq!(build(&m, &Facts::default())["kind"], "web");
+    }
+
+    #[test]
+    fn soccer_games_get_titles_and_dates_where_they_are_played() {
+        // The shape of a live market (Gte5Jas…): Barcelona host Manchester City, 20:00 UTC on 8 December.
+        let m = web_market(vec![espn_source("soccer/uefa.champions", "401915285", "BAR")], 1, WebMode::FinalResult, 1_796_760_000);
+        assert_eq!(needs(&m), vec![Need::Espn { sport: "soccer".into(), league: "uefa.champions".into(), event: "401915285".into() }]);
+        let f = facts_with(&needs(&m)[0], UCL);
+        let l = labels(&m.rule, &f).unwrap();
+        assert_eq!((l.yes_team.as_deref(), l.other_team.as_deref(), l.event_date.as_deref()), (Some("Barcelona"), Some("Manchester City"), Some("2026-12-08")));
+        assert_eq!(render::title_with(&m.rule, m.close_ts, 6, Some(&l)), "Will Barcelona beat Manchester City (Dec 8)?");
+        let c = build(&m, &f);
+        assert_eq!((c["sport"].as_str(), c["yes"].as_str(), c["home"]["name"].as_str()), (Some("soccer"), Some("home"), Some("Barcelona")));
+        assert!(render::market_rule_text(&m).contains("A draw counts as NO"));
+
+        // Codes with an underscore (the Copa del Rey) are fetched like any other.
+        assert_eq!(
+            need_of("https://site.api.espn.com/apis/site/v2/sports/soccer/esp.copa_del_rey/summary?event=401900001"),
+            Some(Need::Espn { sport: "soccer".into(), league: "esp.copa_del_rey".into(), event: "401900001".into() })
+        );
+        // A late kick-off in Sydney is the next day there, and in UTC; Eastern time would say the day before.
+        let ts = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp();
+        assert_eq!(game_date("soccer", "aus.1", ts("2026-12-12T04:00:00Z")).as_deref(), Some("2026-12-12"));
+        assert_eq!(game_date("cricket", "8044", ts("2026-12-12T04:00:00Z")).as_deref(), Some("2026-12-12"));
+        // The Americas keep Eastern dates (a 9 pm kick-off in Monterrey is after midnight UTC).
+        assert_eq!(game_date("soccer", "mex.1", ts("2026-12-12T03:00:00Z")).as_deref(), Some("2026-12-11"));
+        assert_eq!(game_date("basketball", "nba", ts("2026-12-12T03:00:00Z")).as_deref(), Some("2026-12-11"));
+    }
+
+    #[test]
+    fn cricket_matches_get_titles_with_their_class() {
+        let m = web_market(vec![cricket_source("24286", "1529235", "IND")], 1, WebMode::FinalResult, 1_797_150_600);
+        assert_eq!(needs(&m), vec![Need::Espn { sport: "cricket".into(), league: "24286".into(), event: "1529235".into() }]);
+        let f = facts_with(&needs(&m)[0], ODI);
+        let g = f.games.values().next().unwrap();
+        assert_eq!((g.home.name.as_str(), g.home.abbreviation.as_deref(), g.away.name.as_str()), ("India", Some("IND"), "Sri Lanka"));
+        assert_eq!((g.match_class.as_deref(), g.start_ts, g.state.as_deref()), (Some("ODI"), Some(1_797_150_600), Some("pre")));
+        assert_eq!(g.league_name.as_deref(), Some("Sri Lanka tour of India 2026/27"));
+        let l = labels(&m.rule, &f).unwrap();
+        assert_eq!(
+            l,
+            render::Labels { yes_team: Some("India".into()), other_team: Some("Sri Lanka".into()), event_date: Some("2026-12-13".into()), match_class: Some("ODI".into()), station_name: None }
+        );
+        assert_eq!(render::title_with(&m.rule, m.close_ts, 6, Some(&l)), "Will India beat Sri Lanka? (ODI, 13 Dec)");
+        let away = web_market(vec![cricket_source("24286", "1529235", "SL")], 1, WebMode::FinalResult, 1_797_150_600);
+        assert_eq!(render::title_with(&away.rule, away.close_ts, 6, labels(&away.rule, &f).as_ref()), "Will Sri Lanka beat India? (ODI, 13 Dec)");
+        let c = build(&m, &f);
+        assert_eq!((c["sport"].as_str(), c["match_class"].as_str(), c["yes"].as_str()), (Some("cricket"), Some("ODI"), Some("home")));
+        let text = render::market_rule_text(&m);
+        assert!(text.contains("A tie, draw or no result counts as NO, and so does a postponed or abandoned match"), "{text}");
+
+        // A side the summary doesn't list gets no names; nor does the boolean `true` (never what ESPN writes for cricket).
+        assert_eq!(labels(&web_market(vec![cricket_source("24286", "1529235", "AUS")], 1, WebMode::FinalResult, 1).rule, &f), None);
+        let mut boolean = cricket_source("24286", "1529235", "IND");
+        if let WebCheck::Json { test, .. } = &mut boolean.check {
+            *test = JsonTest::Equals { value: "true".into() };
+        }
+        assert_eq!(labels(&web_market(vec![boolean], 1, WebMode::FinalResult, 1).rule, &f), None);
+    }
+
+    #[test]
+    fn the_templates_checks_settle_real_espn_answers_as_their_titles_say() {
+        use predicant_sdk::{check::evaluate, web_result};
+        let run = |src: &SourceSpec, body: &str| evaluate(&src.check, 200, Some("application/json;charset=UTF-8"), body.as_bytes()).result;
+        // Cricket: the winner is marked with the string "true".
+        assert_eq!(run(&cricket_source("20921", "1557462", "MIE"), T20_DONE), web_result::HOLDS);
+        assert_eq!(run(&cricket_source("20921", "1557462", "SW"), T20_DONE), web_result::DOES_NOT_HOLD);
+        // An abandoned or postponed match is "post" with no winner: NO for both sides.
+        for team in ["SSC", "ACCC"] {
+            assert_eq!(run(&cricket_source("1560145", "1560155", team), ABANDONED), web_result::DOES_NOT_HOLD);
+        }
+        for team in ["NEP", "IND-A"] {
+            assert_eq!(run(&cricket_source("24580", "1545363", team), POSTPONED), web_result::DOES_NOT_HOLD);
+        }
+        // Before the match the guard holds it back: never evidence either way.
+        assert_eq!(run(&cricket_source("24286", "1529235", "IND"), ODI), web_result::MALFORMED);
+        // The boolean `true` would read the real winner as NO, which is why the template compares the string.
+        let mut boolean = cricket_source("20921", "1557462", "MIE");
+        if let WebCheck::Json { test, .. } = &mut boolean.check {
+            *test = JsonTest::Equals { value: "true".into() };
+        }
+        assert_eq!(run(&boolean, T20_DONE), web_result::DOES_NOT_HOLD);
+
+        // Soccer: a 1-1 draw (Monaco v Auxerre) is NO for both clubs; a game not played yet is not final.
+        for team in ["MON", "AUX"] {
+            assert_eq!(run(&espn_source("soccer/fra.1", "401876399", team), FRA_DRAW), web_result::DOES_NOT_HOLD);
+        }
+        assert_eq!(run(&espn_source("soccer/uefa.champions", "401915285", "BAR"), UCL), web_result::MALFORMED);
+    }
+
+    #[test]
+    fn games_kept_by_an_older_parser_are_fetched_again_once() {
+        // A game kept before this version (no `parser` or `match_class` in MongoDB) and long started.
+        let v: Value = serde_json::from_str(ODI).unwrap();
+        let fresh = parse_espn(&v, "cricket", "24286", "1529235", NOW).unwrap();
+        let mut old = serde_json::to_value(&fresh).unwrap();
+        old.as_object_mut().unwrap().remove("parser");
+        old.as_object_mut().unwrap().remove("match_class");
+        let old: Game = serde_json::from_value(old).unwrap();
+        assert_eq!((old.parser, old.match_class.as_deref()), (0, None));
+        let after_start = fresh.start_ts.unwrap() + 86_400;
+        assert!(game_due(&old, after_start), "an old record is fetched again, started or not");
+        assert!(!game_due(&fresh, after_start), "a current one only before the start");
+
+        let mut markets = HashMap::new();
+        markets.insert(Pubkey::new_unique(), web_market(vec![cricket_source("24286", "1529235", "IND")], 1, WebMode::FinalResult, 1_797_150_600));
+        let mut facts = Facts::default();
+        facts.games.insert("espn:cricket/24286/1529235".into(), old);
+        assert_eq!(due(&markets, &facts, &HashMap::new(), after_start).len(), 1);
+        // Until it is fetched again, the title has names but no class; after, both.
+        assert_eq!(labels(&markets.values().next().unwrap().rule, &facts).and_then(|l| l.match_class), None);
+        facts.games.insert("espn:cricket/24286/1529235".into(), merge_game(facts.games.get("espn:cricket/24286/1529235"), fresh, after_start));
+        assert!(due(&markets, &facts, &HashMap::new(), after_start).is_empty());
+        assert_eq!(labels(&markets.values().next().unwrap().rule, &facts).and_then(|l| l.match_class).as_deref(), Some("ODI"));
+
+        // Markets that exist with no context at all (never fetched) are due on the first pass.
+        let mut soccer = HashMap::new();
+        soccer.insert(Pubkey::new_unique(), web_market(vec![espn_source("soccer/uefa.champions", "401915285", "BAR")], 1, WebMode::FinalResult, 1_796_760_000));
+        assert_eq!(due(&soccer, &Facts::default(), &HashMap::new(), after_start).len(), 1);
     }
 
     #[test]

@@ -222,6 +222,8 @@ pub struct AppState {
     pub explainer: crate::explainer::Explainer,
     /// Per-client rate limits and WebSocket caps.
     pub limits: crate::limits::Limits,
+    /// The pickers' outside lookups (METAR reports), cached (lookup.rs).
+    pub lookup: crate::lookup::Lookup,
     /// The last /v1/stats answer and when it was computed.
     pub stats_memo: Mutex<Option<(Instant, serde_json::Value)>>,
     /// The last /v1/feeds answer and when it was read.
@@ -256,6 +258,7 @@ impl AppState {
             x402,
             explainer: Default::default(),
             limits: Default::default(),
+            lookup: Default::default(),
             stats_memo: Mutex::new(None),
             feeds_memo: Mutex::new(None),
             feed: Default::default(),
@@ -271,5 +274,13 @@ impl AppState {
     pub fn for_tests() -> Shared {
         let cfg = Config { cluster: "devnet".into(), collateral_mint: None, x402_pay_to: None, x402_price: 0, known: Default::default(), test_keys: Default::default() };
         Arc::new(AppState::new(cfg, Rpc::new("http://127.0.0.1:9"), None, 16, None, None))
+    }
+
+    /// `for_tests`, changed by `f` before it is shared.
+    #[cfg(test)]
+    pub fn for_tests_with(f: impl FnOnce(&mut AppState)) -> Shared {
+        let mut st = Arc::try_unwrap(AppState::for_tests()).ok().expect("not shared yet");
+        f(&mut st);
+        Arc::new(st)
     }
 }

@@ -12,7 +12,8 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { config } from "../lib/config";
 import { TOKEN_PROGRAM } from "../lib/constants";
 import { useData, useLoad } from "../lib/data";
-import { localDate, parseAmount, shortAddr, usd } from "../lib/format";
+import { parseAmount, shortAddr, usd } from "../lib/format";
+import { useTimes, When } from "../lib/timezone";
 import {
   addMandateIxs,
   approveAgentIxs,
@@ -56,8 +57,8 @@ const UNTIL: Array<[Until, string]> = [
   ["month", "30 days"],
 ];
 
-function untilDate(u: Until, now = new Date()): Date {
-  if (u === "friday") return nextFriday(now);
+function untilDate(u: Until, zone: string, now = new Date()): Date {
+  if (u === "friday") return nextFriday(now, zone);
   const days = u === "tomorrow" ? 1 : u === "week" ? 7 : 30;
   return new Date(now.getTime() + days * 86_400_000);
 }
@@ -513,7 +514,8 @@ function NewMandate({
   const [budgetText, setBudgetText] = useState("50");
   const [until, setUntil] = useState<Until>("friday");
   const budget = parseAmount(budgetText, DECIMALS);
-  const end = untilDate(until);
+  const times = useTimes();
+  const end = untilDate(until, times.zone);
   const agent = useMemo(() => {
     try {
       const k = new PublicKey(agentText.trim());
@@ -559,7 +561,7 @@ function NewMandate({
       <p className="flex items-start gap-2 text-[16px]">
         <ShieldCheck size={20} className="mt-0.5 shrink-0" style={{ color: "var(--yes)" }} aria-hidden />
         <span>
-          Your agent can spend up to <span className="num">{budget ? usd(budget) : "…"}</span> {CASH} on Predicant markets until {localDate(end.getTime() / 1000)}. You can stop it any time.
+          Your agent can spend up to <span className="num">{budget ? usd(budget) : "…"}</span> {CASH} on Predicant markets until <When ts={end.getTime() / 1000} weekday />. You can stop it any time.
         </span>
       </p>
       <p className="text-[14px] text-muted">
@@ -593,7 +595,8 @@ function MandateCard({
   onStop: () => void;
 }) {
   const active = !!m.agent && m.expirySlot > slot;
-  const endsAt = localDate(timeAt(m.expirySlot));
+  const times = useTimes();
+  const endsAt = times.dateTime(timeAt(m.expirySlot), { weekday: true });
   const sentence = !m.agent
     ? pending
       ? `Waiting for your passkey to approve ${shortAddr(pending.agent)}.`

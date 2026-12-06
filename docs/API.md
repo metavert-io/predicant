@@ -22,7 +22,7 @@ with a `Retry-After` header (seconds) and `{ error, retry_after }`.
 | Routes | Burst | Refill |
 |---|---|---|
 | Everything else (lists, history, explainer reads, trades, the stream, `/mcp`, `POST /v1/tx/status`, `GET /v1/blockhash`, `GET /v1/faucet/log`) | 240 | 8 a second |
-| Reads and builds that go to Solana RPC: `GET /v1/markets/{address}`, `/v1/quote`, `/v1/positions/{owner}`, `/v1/balances/{owner}`, `/v1/pnl/{owner}`, `/v1/feeds`, `/v1/stats`, `/v1/witnesses/{address}`, `/v1/sources/{host}`, `GET /v1/faucet/{owner}`, `POST /v1/tx/*` (including `/v1/tx/send`), the MCP tools that do the same, and `/v1/ops/events` and `/v1/ops/logs` (MongoDB reads) | 60 | 1 a second |
+| Reads and builds that go to Solana RPC: `GET /v1/markets/{address}`, `/v1/quote`, `/v1/positions/{owner}`, `/v1/balances/{owner}`, `/v1/pnl/{owner}`, `/v1/feeds`, `/v1/stats`, `/v1/witnesses/{address}`, `/v1/sources/{host}`, `/v1/lookup/metar`, `GET /v1/faucet/{owner}`, `POST /v1/tx/*` (including `/v1/tx/send`), the MCP tools that do the same, and `/v1/ops/events` and `/v1/ops/logs` (MongoDB reads) | 60 | 1 a second |
 | Requests that spend something: `POST /v1/faucet`, `/v1/tx/check-volume`, `/v1/tx/open-price`, `POST /v1/markets/{address}/explainer`, `/witness/{n}/attest`, `POST /v1/telemetry/client` | 20 | 1 every 5 s |
 | x402 payment attempts (`/v1/premium/*`) | 5 | 1 every 10 s |
 
@@ -64,7 +64,10 @@ sources (space-separated).
   "address": "base58",            // market account
   "event_id": "hex64",            // sha256 of the event spec; shared by all markets on the same event
   "creator": "base58",
-  "title": "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC",   // generated from the rule (with `labels` when present; see "Title labels")
+  "title": "SOL/USD ≥ 80.00 at 2026-12-05 21:00:00 UTC",   // generated from the rule (with `labels` when present; see "Title labels").
+                                  // A move market names its level once its opening price is recorded:
+                                  // "BTC/USD ≤ 57597.98 (open − 3.00%) at 2026-12-06 21:00:00 UTC" (to the cent, or four
+                                  // significant digits below 1, rounded up for ≥ and down for ≤, so it is exact at that precision)
   "rule_kind": "pyth_price" | "token_supply" | "token_balance" | "web_proof" | "question" (retired: settles INVALID),
   "rule": { ... },                // rule fields; for pyth_price:
   //   {"kind":"pyth_price","feed_id":"hex","feed_symbol":"SOL/USD","feed_account":"base58",
@@ -177,9 +180,11 @@ Every value comes from the market's own rule and fields or from the sources its 
 is AI-written and none of it decides anything: the question and the rule stay as they are.
 
 ```jsonc
-// A game (ESPN's game summary, or MLB's schedule), once the gateway has fetched it; null until then
+// A game (ESPN's game summary, or MLB's schedule), once the gateway has fetched it; null until then.
+// Soccer and cricket come from ESPN's summary too; a cricket match adds its class and has no records.
 { "kind": "sports", "source": "espn" | "mlb", "sport": "hockey", "league": "NHL", "league_name": "National Hockey League",
   "event_id": "401892859", "season_type": "regular season" | "preseason" | "postseason" | null,
+  "match_class": null | "Test" | "ODI" | "T20I" | "Twenty20" | "First-class",   // cricket only, as ESPN prints it
   "start_ts": 1796493600, "neutral_site": false,
   "venue": null | { "name": "TD Garden", "city": "Boston", "state": "MA" },
   "home": { "name": "Boston Bruins", "short_name": "Bruins", "abbreviation": "BOS", "record": "16-10-1" },
@@ -192,6 +197,16 @@ is AI-written and none of it decides anything: the question and the rule stay as
   "measure": "temperature", "unit": "celsius", "cmp": "gte", "threshold": "30", "threshold_f": "86",
   "mode": "before_deadline", "deadline_ts": 1796446800, "sources_needed": 2,
   "sources": [{ "host": "api.weather.gov", "name": "National Weather Service" }, { "host": "api.open-meteo.com", "name": "Open-Meteo" }] }
+// A temperature in an airport's METAR report (Aviation Weather Center) before a deadline: whole °C, °F rounded
+{ "kind": "weather", "network": "metar", "station": "EGLL", "station_name": "London Heathrow", "place": "London Heathrow",
+  "city": "London", "country": "United Kingdom",   // null for an airport not in the SDK's list (station_name then comes from its report, once fetched)
+  "measure": "temperature", "unit": "celsius", "cmp": "gte", "threshold": "12", "threshold_f": "54",
+  "mode": "before_deadline", "deadline_ts": 1796752800, "sources_needed": 1,
+  "sources": [{ "host": "aviationweather.gov", "name": "Aviation Weather Center" }] }
+// The ECB's euro reference rate for one currency on one day (from the rule; no fetch)
+{ "kind": "fx", "source": "ecb", "base": "EUR", "currency": "USD", "currency_name": "US dollar" | null, "date": "2026-12-15",
+  "cmp": "gte", "rate": "1.09", "rate_display": "$1.0900", "mode": "final_result", "deadline_ts": 1797346800, "sources_needed": 1,
+  "sources": [{ "host": "data-api.ecb.europa.eu", "name": "European Central Bank" }] }
 // A price market (from the rule and the market's fields; no fetch)
 { "kind": "price", "feed": "SOL/USD", "symbol": "SOL", "name": "Solana", "quote": "USD",
   "test": { "type": "move", "bps": 200 },  // as rule.test
@@ -203,9 +218,12 @@ is AI-written and none of it decides anything: the question and the rule stay as
 
 The gateway fetches in the background, never while answering a request, and keeps what it fetched
 in MongoDB (`market_context`): at most one outside request every 3 s, 10 s timeouts, 4 MB answers.
-A station's name is fetched once. A game is fetched once, then every 6 hours until it starts (start
+A station's name is fetched once, and so is the name of a METAR airport the SDK's list doesn't have
+(from its report on aviationweather.gov; listed airports and ECB markets need no fetch). A game is fetched once, then every 6 hours until it starts (start
 times and match-ups move); its teams' records are replaced at most once a day, and nothing is
-fetched after the game starts. A failed fetch waits an hour (a day for "not found"). Hosts that
+fetched after the game starts, except once when the gateway's parsers change (every kept game
+carries the parser version that read it, so markets that already exist get the newer facts, such as
+a cricket match's class, after an upgrade). A failed fetch waits an hour (a day for "not found"). Hosts that
 refuse the gateway's address are reached through `PREDICANT_CONTEXT_PROXY` (a `socks5://` URL; in
 the container, the witnesses' WARP tunnel). `PREDICANT_CONTEXT_FETCH=off` turns fetching off. Names
 from sources (teams, venues, stations) are third-party text: the MCP tools list them under
@@ -221,21 +239,40 @@ names for those ids, so the title can read as a plain question:
 | Template | Title without labels (as before) | With labels |
 |---|---|---|
 | ESPN game summary | Will BOS win ESPN NBA game 401705123? | Will the Boston Celtics beat the New York Knicks (Dec 7)? |
+| ESPN game summary, soccer | Will ARS win ESPN ENG.1 game 740001? | Will Arsenal beat Chelsea (Dec 13)? |
+| ESPN cricket summary | Will IND win ESPN cricket match 1529235? | Will India beat Sri Lanka? (ODI, 13 Dec) |
 | MLB Stats API schedule | Will the home team win MLB game 778412? | Will the New York Yankees beat the Boston Red Sox (Apr 3)? |
 | NWS latest observation | Will weather station KNYC report a temperature at or above 30.0 °C before …? | Will New York City, Central Park (KNYC) report 30 °C (86 °F) or more before …? |
+| METAR airport report (aviationweather.gov) | Will it reach 12 °C (54 °F) at London Heathrow by …? (airports in the SDK's list, `airports.rs`, are named without labels; others read "at airport LFLL") | Will it reach 3 °C (37 °F) at Lyon/Saint-Exupery Arpt, AR, FR by …? |
+| ECB euro reference rate | Will the euro be worth at least $1.0900 on Tue 15 Dec? (ECB reference rate) | (no labels: the title needs none) |
 
 ```jsonc
 { "yes_team": "Boston Celtics",       // the team YES backs: the one the rule's check names
   "other_team": "New York Knicks",    // its opponent in the same game
-  "event_date": "2026-12-07",         // scheduled date: MLB's official date; ESPN's start in US Eastern time
-  "station_name": "New York City, Central Park" }   // NWS's name for the station the rule reads
+  "event_date": "2026-12-07",         // scheduled date: MLB's official date; ESPN's start in US Eastern time for
+                                      // North American leagues (MLS, Liga MX, Libertadores too), in UTC for soccer
+                                      // elsewhere and for cricket (where the match is played, it's that date)
+  "match_class": "ODI",               // cricket only: the match's class as ESPN prints it
+  "station_name": "New York City, Central Park" }   // NWS's name for the station the rule reads, or the METAR airport's
+                                                     // (the SDK list's name, else the one in its report)
 ```
+
+The cricket template reads `https://site.api.espn.com/apis/site/v2/sports/cricket/{competition}/summary?event={id}`
+(`competition` is ESPN's number for it, such as 8044 for the Big Bash League) with the guard
+`/header/competitions/0/status/type/state` equal to `"post"` and the test `"true"` as a JSON
+string: cricket summaries have no `completed` field, and ESPN writes a cricket winner as the
+string `"true"` (other sports use the boolean). A tie, draw, no result, an abandoned or a
+postponed match marks no winner and settles NO; soccer's draw does the same. `rule_text` says so
+for these templates ("A draw counts as NO: …", "A tie, draw or no result counts as NO, and so
+does a postponed or abandoned match: …").
 
 Fields a market doesn't have are left out; `labels` is null for markets that aren't templates and
 until the names are fetched. They come from the facts behind `context` (the same background
 fetches from the host the rule reads, kept in MongoDB) and never claim more than the rule checks:
 an ESPN check whose team abbreviation isn't exactly one of the two competitors' gets no labels.
-Without labels the title stays as it was. Only `title` changes: `rule_text` and `rule_symbolic`
+Other sources listed after a template's (a second weather service, ESPN after MLB) don't change
+the title: it is the first source's question, and `rule_text` lists every source. Without labels
+the title stays as it was. Only `title` changes: `rule_text` and `rule_symbolic`
 keep the ids, because they say what the code checks. Titles elsewhere (search with `q`,
 positions, portfolio, trades, events, create-market and tag-market messages) use the same labels.
 Labels are third-party text: the MCP tools list them under `untrusted`.
@@ -262,6 +299,7 @@ Labels are third-party text: the MCP tools list them under `untrusted`.
 | GET | `/v1/sources/{host}` | `{ slot, source: WebSource }` |
 | GET | `/v1/stats` | Pilot metrics (below), split into `ours` and `others` |
 | GET | `/v1/feeds` | `{ feeds: [{ symbol, feed_id, account, price, publish_time }] }` live Pyth readings |
+| GET | `/v1/lookup/metar?ids=EGLL,RJTT` | `{ reports: [{ icao, name, temp_c, observed_ts, raw }], missing: [icao], source }`: the latest METAR report of up to 10 airports from the Aviation Weather Center (aviationweather.gov, US National Weather Service), for the create page's world-weather picker, which can't read that site from a browser (it sends no CORS header). `temp_c` is the field the METAR template reads (`/0/temp`, whole °C). Only that host is read, from codes checked against `^[A-Z0-9]{4}$` (lower case is upper-cased; 400 otherwise, or past 10); each airport's answer, a missing one included, is kept 5 minutes; one outside request runs at a time and at most 30 go out a minute (503 with `Retry-After` past that; 502 when the site doesn't answer). A preview only: witnesses fetch reports themselves |
 | GET | `/v1/trades?limit=&before=&market=` | `{ slot, now, trades: [Trade], next, summary }` recent trades, newest first (below) |
 | GET | `/openapi.json` | OpenAPI 3.1 document |
 

@@ -2,7 +2,8 @@ import { CheckCircle, Code, FileMagnifyingGlass, Globe, Robot, SealCheck, Shield
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useData, useLoad } from "../lib/data";
-import { duration, relative, shortAddr, slotsToSeconds, usd, utcDate } from "../lib/format";
+import { duration, relative, shortAddr, slotsToSeconds, usd } from "../lib/format";
+import { Rel, useTimes, When } from "../lib/timezone";
 import { ruleSymbolic, webRule } from "../lib/render";
 import { invalidPaysWords } from "../lib/invalid";
 import type { EvidenceView, MarketView, SightingView, SourceEvidenceView, SourceView, WebSourceView, WitnessView } from "../lib/types";
@@ -41,10 +42,11 @@ export function useClock(everyMs = 1000): number {
 /** A countdown to a unix time ("4 min"), or `done` once it has passed. */
 export function TsCountdown({ until, done = "now" }: { until: number; done?: string }) {
   const now = useClock();
+  const times = useTimes();
   const left = until - now;
   if (left <= 0) return <span className="num">{done}</span>;
   return (
-    <span className="num" title={utcDate(until)}>
+    <span className="num" title={times.abs(until)}>
       {left < 90 ? `${Math.ceil(left)} s` : duration(left)}
     </span>
   );
@@ -157,7 +159,7 @@ function SightingTable({ rows, witnesses, checks, label }: { rows: SightingView[
                   <span className="block text-[12px] text-muted">HTTP {s.http_status}</span>
                 </td>
                 <td className="py-2.5 pr-3 text-[13px]">
-                  <span className="block">{utcDate(s.fetched_at)}</span>
+                  <span className="block"><When ts={s.fetched_at} /></span>
                   <span className="text-muted">{relative(s.fetched_at)}</span>
                 </td>
                 <td className="num py-2.5 pr-3 text-[12px] text-soft" title={s.content_sha256}>
@@ -250,7 +252,7 @@ function phase(m: MarketView, e: EvidenceView, slot: number, now: number): { tit
     return {
       title: `${claim} shown on ${shown} of ${need} sources needed`,
       body: late ? (
-        `Too few sources showed the claim before the evidence deadline (${utcDate(deadline)}). Anyone can settle the market INVALID now: ${invalidPaysWords(m)}.`
+        <>Too few sources showed the claim before the evidence deadline (<When ts={deadline} />). Anyone can settle the market INVALID now: {invalidPaysWords(m)}.</>
       ) : (
         <>
           Trading has stopped. The challenge window starts once {need} sources have each shown {claim}; readings from the others can be posted for{" "}
@@ -483,9 +485,9 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
           {rule.mode === "final_result"
             ? `No evidence yet. Once ${where} publishes the final record, any keeper can collect ${rule.threshold} of ${rule.witnesses.length} witness signatures${perSource} and post them; the first evidence stops trading.`
             : closed
-              ? `No evidence yet. NO evidence can be posted from ${utcDate(m.close_ts + rule.max_age_secs)}; YES evidence must have been fetched before close.`
+              ? <>No evidence yet. NO evidence can be posted from <When ts={m.close_ts + rule.max_age_secs} />; YES evidence must have been fetched before close.</>
               : `No evidence yet. YES evidence is ${rule.threshold} signed readings${perSource} fetched before close showing the check holds.`}{" "}
-          {from > 0 && <>Readings fetched before {utcDate(from)} don't count. </>}
+          {from > 0 && <>Readings fetched before <When ts={from} /> don't count. </>}
           {now > grace ? "The grace period is over, so the market can be settled INVALID." : closed ? <>Evidence can be posted for <TsCountdown until={grace} /> more.</> : null}
         </p>
         <div className="mt-4">
@@ -562,7 +564,9 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
         <Fact k="Posted by">
           <ExplorerLink id={e.posted_by} />
         </Fact>
-        <Fact k="First posted">{relative(e.posted_ts)}</Fact>
+        <Fact k="First posted">
+          <Rel ts={e.posted_ts}>{relative(e.posted_ts)}</Rel>
+        </Fact>
         {multi ? (
           <Fact k="Sources shown">
             <span className="num">
@@ -624,7 +628,9 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
           {multi && sources[challengeSrc] && <p className="num mt-1 break-all text-[13px] text-muted">GET {sources[challengeSrc].url}</p>}
           <dl className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-4">
             <Fact k="Challenger">{e.challenger ? <ExplorerLink id={e.challenger} /> : "–"}</Fact>
-            <Fact k="Challenged">{relative(e.challenged_ts)}</Fact>
+            <Fact k="Challenged">
+              <Rel ts={e.challenged_ts}>{relative(e.challenged_ts)}</Rel>
+            </Fact>
             <Fact k="Readings">
               <span className="num">
                 {e.challenge_sightings.length} (needs f + 1 = {rule.challenge_threshold})
@@ -783,7 +789,7 @@ export function TrustPanel({ m }: { m: MarketView }) {
                 {m.witness_budget !== undefined && <> ({usd(m.witness_budget)} {CASH} left)</>}.{" "}
               </>
             )}
-            Unclaimed pay returns to the creator after {utcDate(payEnds)}.
+            Unclaimed pay returns to the creator after <When ts={payEnds} />.
           </>
         ) : (
           "This market funded no witness pay."

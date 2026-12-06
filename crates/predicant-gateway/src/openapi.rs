@@ -47,7 +47,7 @@ fn add_context(d: &mut Value) {
         "oneOf": [
             {"type": "object", "title": "sports", "properties": {
                 "kind": {"const": "sports"}, "source": {"type": "string", "enum": ["espn", "mlb"]}, "sport": ns, "league": ns, "league_name": ns, "event_id": s,
-                "season_type": ns, "start_ts": ni, "neutral_site": {"type": "boolean"},
+                "season_type": ns, "match_class": ns, "start_ts": ni, "neutral_site": {"type": "boolean"},
                 "venue": {"type": ["object", "null"], "properties": {"name": s, "city": ns, "state": ns}},
                 "home": team, "away": team,
                 "yes": {"type": ["string", "null"], "enum": ["home", "away", null], "description": "The team YES backs, from the rule's winner check"},
@@ -63,11 +63,12 @@ fn add_context(d: &mut Value) {
     });
     d["components"]["schemas"]["MarketLabels"] = json!({
         "type": ["object", "null"],
-        "description": "Display names the title uses for a market whose first source is exactly a create-page template (ESPN game summary, MLB schedule, NWS latest observation). null until fetched and for other markets; without labels the title is the rule-only one. Fields a market lacks are left out. Third-party text; never part of the rule.",
+        "description": "Display names the title uses for a market whose first source is exactly a create-page template (ESPN game summary, ESPN cricket summary, MLB schedule, NWS latest observation). null until fetched and for other markets; without labels the title is the rule-only one. Fields a market lacks are left out. Third-party text; never part of the rule.",
         "properties": {
             "yes_team": {"type": "string", "description": "The team YES backs: the one the rule's check names"},
             "other_team": {"type": "string", "description": "Its opponent in the same game"},
-            "event_date": {"type": "string", "format": "date", "description": "Scheduled date (MLB's official date; ESPN's start in US Eastern time)"},
+            "event_date": {"type": "string", "format": "date", "description": "Scheduled date (MLB's official date; ESPN's start in US Eastern time for North American leagues, in UTC for soccer elsewhere and cricket)"},
+            "match_class": {"type": "string", "description": "A cricket match's class as ESPN prints it (Test, ODI, T20I, Twenty20)"},
             "station_name": {"type": "string", "description": "NWS's name for the station the rule reads"}
         }
     });
@@ -248,6 +249,18 @@ fn base() -> Value {
             "/v1/witnesses/{address}": get("One witness by its 0x address", json!([path_param("address")])),
             "/v1/sources": get("Integrity records of web sources (one per host)", json!([])),
             "/v1/sources/{host}": get("One web source's integrity record", json!([path_param("host")])),
+            "/v1/lookup/metar": {"get": {
+                "summary": "The latest METAR report of up to 10 airports from the Aviation Weather Center (aviationweather.gov, US National Weather Service), for the create page's world-weather picker",
+                "description": "aviationweather.gov sends no CORS header, so browsers read it through here. Only that host is read; each airport's answer is kept 5 minutes and outside requests are capped. Witnesses fetch reports themselves: this is a preview and decides nothing.",
+                "parameters": [{"name": "ids", "in": "query", "required": true, "description": "Comma-separated ICAO codes (four letters or digits each, at most 10), like EGLL,RJTT", "schema": {"type": "string", "pattern": "^[A-Za-z0-9]{4}(,[A-Za-z0-9]{4}){0,9}$"}}],
+                "responses": {
+                    "200": {"description": "{reports: [{icao, name, temp_c (°C as reported, the field the METAR template reads), observed_ts, raw}], missing: [codes with no report], source}"},
+                    "400": {"description": "ids missing, not ICAO codes, or more than 10"},
+                    "429": {"description": "Rate limited; see Retry-After"},
+                    "502": {"description": "The Aviation Weather Center didn't answer"},
+                    "503": {"description": "Too many outside requests this minute; see Retry-After"}
+                }
+            }},
             "/v1/stats": {"get": {
                 "summary": "Pilot metrics, split into the gateway's known demo/bot/operator keys (ours) and everyone else (others)",
                 "description": "Market lifecycles and INVALID rate, close-to-settlement and close-to-first-payout times, challenges and disputes, batch fills and refunds by reason, execution cost against the price before each batch, witness readings, FETCH_FAILED share and reading-to-post latency, and per-host source success rates. Computed from indexed program events and cached accounts. Known keys come from PREDICANT_KNOWN_KEYS / PREDICANT_KNOWN_KEYS_FILE (default none).",

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { MAX_ORDER_SHARES, maxBuyLimit, minShares, quote, sharesForBudget } from "../lib/clearing";
 import { marketTradingEnd } from "../lib/constants";
 import { useSlot } from "../lib/data";
-import { cents, duration, parseAmount, shares as fmtShares, slotsToSeconds, usd, utcDate } from "../lib/format";
+import { cents, duration, parseAmount, shares as fmtShares, slotsToSeconds, usd } from "../lib/format";
+import { When } from "../lib/timezone";
 import { lmsrState, pendingOrders } from "../lib/orderplan";
 import type { BatchView, MarketView } from "../lib/types";
 import { WalletNetworkHint } from "./WalletNetworkHint";
@@ -140,7 +141,7 @@ export function OrderTicket({ m, batches, holdings, usdc, onPlaced }: { m: Marke
         <p className="text-[18px]">Orders have stopped</p>
         {m.trading_end_ts && m.trading_end_ts < m.close_ts ? (
           <p className="mt-2 text-[15px] text-soft">
-            Its creator stopped trading at {utcDate(m.trading_end_ts)}, before the event, so nobody trades on what they've already seen. The result is still read at close, in{" "}
+            Its creator stopped trading at <When ts={m.trading_end_ts} />, before the event, so nobody trades on what they've already seen. The result is still read at close, in{" "}
             <span className="num text-ink">{duration(Math.max(0, Math.ceil(m.close_ts - now)))}</span>.
           </p>
         ) : (

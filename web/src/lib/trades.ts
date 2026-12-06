@@ -123,7 +123,7 @@ export function shortList<T>(rows: T[], n = SHORT_TRADES, older = false): { show
  * (the same question its page asks), else the title the source sent, as is,
  * else null (the caller shows the address).
  */
-export function tradeTitle(t: Pick<TradeView, "market" | "title">, markets?: ReadonlyMap<string, MarketView>): string | null {
+export function tradeTitle(t: Pick<TradeView, "market" | "title">, markets?: ReadonlyMap<string, MarketView>, zone?: string): string | null {
   const m = markets?.get(t.market);
-  return m ? headline(m) : t.title;
+  return m ? headline(m, { timeZone: zone }) : t.title;
 }

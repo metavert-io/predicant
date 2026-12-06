@@ -12,7 +12,9 @@ import { WarningsPanel } from "../components/Warnings";
 import { EvidencePanel, RulesAsCode, SettleExamples, SourcesPanel, TrustPanel } from "../components/WebProof";
 import { marketTradingEnd } from "../lib/constants";
 import { useData, useLoad, useSlot } from "../lib/data";
-import { cents, duration, slotsToSeconds, usd, usdCompact, utcDate } from "../lib/format";
+import { cents, duration, slotsToSeconds, usd, usdCompact } from "../lib/format";
+import { UTC } from "../lib/time";
+import { useTimes, When } from "../lib/timezone";
 import { worstCaseLoss } from "../lib/lmsr";
 import { headline, KIND_LABEL } from "../lib/render";
 import { ContextLine } from "../components/ContextLine";
@@ -122,6 +124,7 @@ function RecentBatches({ batches }: { batches: BatchView[] }) {
 
 export function MarketPage() {
   const { address = "" } = useParams();
+  const times = useTimes();
   const slot = useSlot(1000);
   const actor = useActor();
   const detail = useLoad((s) => s.getMarket(address), [address], { market: address });
@@ -209,7 +212,7 @@ export function MarketPage() {
   // Pending and undelivered orders from every view the page has, less the ones followed step by step above them.
   const followed = new Set(progress.filter((p) => p.order).map((p) => `${p.t.batchId}:${p.order!.index}`));
   const mine = actor.address
-    ? myOrders({ owner: actor.address, market: m.address, title: headline(m), batches, portfolio: portfolio.data, placed: [], now: Date.now() })
+    ? myOrders({ owner: actor.address, market: m.address, title: headline(m, { timeZone: times.zone }), batches, portfolio: portfolio.data, placed: [], now: Date.now() })
     : null;
   const pendingOthers = (mine?.pending ?? []).filter((p) => !followed.has(`${p.batch_id}:${p.order.index}`));
   const unclaimedOthers = mine ? mine.unclaimed.filter((u) => !followed.has(`${u.batch_id}:${u.order?.index ?? u.index}`)) : null;
@@ -243,11 +246,13 @@ export function MarketPage() {
           <span className="label">{KIND_LABEL[m.rule_kind]} market</span>
           <StatusBadge m={m} />
           <span className="text-[13px] text-muted">
-            <ClosesLine m={m} /> · {utcDate(m.trading_end_ts && m.trading_end_ts < m.close_ts && m.trading_end_ts > Date.now() / 1000 ? m.trading_end_ts : m.close_ts)}
+            <ClosesLine m={m} /> · <When ts={m.trading_end_ts && m.trading_end_ts < m.close_ts && m.trading_end_ts > Date.now() / 1000 ? m.trading_end_ts : m.close_ts} />
           </span>
         </div>
         {m.schedule_text && <p className="mt-2 max-w-[70ch] text-[13px] text-muted">{m.schedule_text}</p>}
-        <h1 className="mt-3 text-[30px] leading-[1.12] sm:text-[44px]">{headline(m)}</h1>
+        <h1 className="mt-3 text-[30px] leading-[1.12] sm:text-[44px]" title={times.zone === UTC ? undefined : headline(m)}>
+          {headline(m, { timeZone: times.zone })}
+        </h1>
         <ContextLine m={m} className="mt-3 max-w-[64ch] text-[17px] leading-relaxed text-soft sm:text-[19px]" />
         <TagChips tags={m.tags} className="mt-4" />
       </header>
@@ -294,7 +299,7 @@ export function MarketPage() {
             </div>
           </section>
           {!wide && trade}
-          <RecentTrades market={m.address} title={headline(m)} />
+          <RecentTrades market={m.address} title={headline(m, { timeZone: times.zone })} />
           <OpenBatch m={m} batches={batches} />
           {m.rule_kind === "pyth_price" && m.opened === false && (
             <section className="card p-5 sm:p-6" aria-labelledby="opening">

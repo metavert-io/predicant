@@ -1,0 +1,79 @@
+[
+ {
+  "icaoId": "EGLL",
+  "obsTime": 1796568600,
+  "reportTime": "2026-12-06T15:00:00.000Z",
+  "temp": 9,
+  "dewp": 7,
+  "rawOb": "METAR EGLL 061450Z AUTO 09010KT 9999 OVC014 09/07 Q1040 TEMPO BKN016",
+  "lat": 51.477,
+  "lon": -0.461,
+  "name": "London/Heathrow Intl, EN, GB"
+ },
+ {
+  "icaoId": "RJTT",
+  "obsTime": 1796569200,
+  "reportTime": "2026-12-06T15:00:00.000Z",
+  "temp": 15,
+  "dewp": 12,
+  "rawOb": "METAR RJTT 061500Z 04007KT 9999 FEW008 BKN025 15/12 Q1017 NOSIG",
+  "lat": 35.553,
+  "lon": 139.781,
+  "name": "Tokyo/Haneda Intl, 13, JP"
+ },
+ {
+  "icaoId": "LFPG",
+  "obsTime": 1796569200,
+  "reportTime": "2026-12-06T15:00:00.000Z",
+  "temp": 4,
+  "dewp": 1,
+  "rawOb": "METAR LFPG 061500Z 06005KT 030V090 9999 FEW015 BKN260 04/01 Q1038 NOSIG",
+  "lat": 49.015,
+  "lon": 2.534,
+  "name": "Paris/De Gaulle Arpt, ID, FR"
+ },
+ {
+  "icaoId": "SBGR",
+  "obsTime": 1796569200,
+  "reportTime": "2026-12-06T15:00:00.000Z",
+  "temp": 18,
+  "dewp": 17,
+  "rawOb": "METAR SBGR 061500Z 07009KT 4000 -RA BR BKN006 BKN023 18/17 Q1015",
+  "lat": -23.432,
+  "lon": -46.469,
+  "name": "Sao Paulo Intl, PR, BR"
+ },
+ {
+  "icaoId": "FAOR",
+  "obsTime": 1796569200,
+  "reportTime": "2026-12-06T15:00:00.000Z",
+  "temp": 25,
+  "dewp": 11,
+  "rawOb": "METAR FAOR 061500Z 31007KT 270V350 CAVOK 25/11 Q1022 NOSIG",
+  "lat": -26.139,
+  "lon": 28.246,
+  "name": "Johannesburg/Tambo Intl, NP, ZA"
+ },
+ {
+  "icaoId": "YSSY",
+  "obsTime": 1796569200,
+  "reportTime": "2026-12-06T15:00:00.000Z",
+  "temp": 24,
+  "dewp": 21,
+  "rawOb": "METAR YSSY 061500Z AUTO 02003KT 9999 // NCD 24/21 Q1008",
+  "lat": -33.946,
+  "lon": 151.173,
+  "name": "Sydney Intl, NS, AU"
+ },
+ {
+  "icaoId": "ZBAA",
+  "obsTime": 1796569200,
+  "reportTime": "2026-12-06T15:00:00.000Z",
+  "temp": -1,
+  "dewp": -3,
+  "rawOb": "METAR ZBAA 061500Z 02005MPS 340V060 3100 R36L/P2000N R36R/0800N R01/P2000N -SN BR SCT010 OVC030 M01/M03 Q1026 NOSIG",
+  "lat": 40.082,
+  "lon": 116.603,
+  "name": "Beijing Intl, BJ, CN"
+ }
+]

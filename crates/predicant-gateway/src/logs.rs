@@ -108,10 +108,12 @@ fn mask_userinfo(s: &str) -> String {
 // ---------------------------------------------------------------- lines
 
 /// Lines not worth keeping: wireproxy's WireGuard chatter (keepalives,
-/// handshakes, every few seconds all day).
+/// handshakes, every few seconds all day; the WARP supervisor's own `warp: ...`
+/// lines say when the tunnel stops or starts working) and its note of each
+/// health request (the supervisor asks every minute).
 pub fn is_noise(line: &str) -> bool {
     let l = line.trim_start();
-    l.starts_with("DEBUG: ") && l.contains(" peer(")
+    (l.starts_with("DEBUG: ") && l.contains(" peer(")) || l.contains("Health metric request: /")
 }
 
 pub fn strip_ansi(s: &str) -> String {
@@ -703,6 +705,8 @@ mod tests {
         assert!(is_noise("DEBUG: 2026/12/04 14:15:27 peer(bmXO…fgyo) - Handshake did not complete after 5 seconds, retrying (try 7)"));
         assert!(!is_noise("2026-12-04T14:13:48.226538Z  INFO predicant_witness: attested witness=3"));
         assert!(!is_noise("ERROR: 2026/12/04 wireproxy failed to start"));
+        assert!(is_noise("2026/12/06 15:20:01 Health metric request: /metrics"));
+        assert!(!is_noise("warp: no handshake for 180 s via 162.159.192.1:2408 (no handshake yet), trying next endpoint 162.159.193.1:2408"));
     }
 
     #[test]

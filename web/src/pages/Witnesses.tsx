@@ -11,6 +11,7 @@ import { slotsToSeconds } from "../lib/format";
 import { cashValue, DEFAULT_WITNESS_FEE, ListingPace, listingPace, MIN_WITNESS_STAKE, UNBOND_SLOTS } from "../lib/payoff";
 import { headline } from "../lib/render";
 import type { MarketView, WitnessBoardView } from "../lib/types";
+import { useTimeZone } from "../lib/timezone";
 
 function PageHead({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
@@ -254,6 +255,7 @@ function sitesFromMarkets(markets: MarketView[]): Map<string, SiteUse> {
 }
 
 function MarketList({ label, markets }: { label: string; markets: MarketView[] }) {
+  const { zone } = useTimeZone();
   if (!markets.length) return null;
   const shown = markets.slice(0, 4);
   return (
@@ -265,7 +267,7 @@ function MarketList({ label, markets }: { label: string; markets: MarketView[] }
         {shown.map((m) => (
           <li key={m.address} className="truncate">
             <Link className="link" to={`/m/${m.address}`}>
-              {headline(m)}
+              {headline(m, { timeZone: zone })}
             </Link>
           </li>
         ))}

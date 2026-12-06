@@ -1,0 +1,102 @@
+{
+ "header": {
+  "id": "1560155",
+  "season": {
+   "year": 2026,
+   "current": true,
+   "type": 1560145
+  },
+  "league": {
+   "id": "1560145",
+   "name": "Major League 4-day Tournament 2026/27",
+   "abbreviation": "",
+   "slug": "",
+   "isTournament": false
+  },
+  "competitions": [
+   {
+    "id": "1560155",
+    "date": "2026-12-03T04:30Z",
+    "neutralSite": true,
+    "limitedOvers": false,
+    "class": {
+     "internationalClassId": "0",
+     "generalClassId": "4",
+     "generalClassCard": "First-class",
+     "name": "First-class matches",
+     "eventType": "Test"
+    },
+    "status": {
+     "displayClock": "0'",
+     "presentLocalTime": "",
+     "period": 0,
+     "summary": "Match abandoned without a ball bowled",
+     "type": {
+      "id": "6",
+      "description": "Abandoned",
+      "detail": "Final",
+      "shortDetail": "Final",
+      "state": "post"
+     },
+     "displayPeriod": "0th"
+    },
+    "competitors": [
+     {
+      "id": "3630",
+      "homeAway": "home",
+      "winner": "false",
+      "score": "",
+      "record": [
+       {
+        "type": "total",
+        "summary": "",
+        "displayValue": ""
+       }
+      ],
+      "team": {
+       "id": "3630",
+       "abbreviation": "SSC",
+       "displayName": "Sinhalese Sports Club",
+       "name": "Sinhalese Sports Club",
+       "location": "Sri Lanka",
+       "color": ""
+      }
+     },
+     {
+      "id": "3629",
+      "homeAway": "away",
+      "winner": "false",
+      "score": "",
+      "record": [
+       {
+        "type": "total",
+        "summary": "",
+        "displayValue": ""
+       }
+      ],
+      "team": {
+       "id": "3629",
+       "abbreviation": "ACCC",
+       "displayName": "Ace Capital Cricket Club",
+       "name": "Ace Capital Cricket Club",
+       "location": "Sri Lanka",
+       "color": ""
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "gameInfo": {
+  "venue": {
+   "id": "59340",
+   "fullName": "Welagedara Stadium, Kurunegala",
+   "address": {
+    "city": "Kurunegala",
+    "zipCode": "",
+    "country": "Sri Lanka",
+    "summary": ""
+   }
+  }
+ }
+}

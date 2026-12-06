@@ -627,8 +627,10 @@ export const PROCESS_NAMES: Record<string, string> = {
   gateway: "Gateway index",
   keeper: "Keeper",
   "market-maker": "Market maker",
+  seeder: "Price-market seeder",
   witness: "Witness",
   swarm: "Agent swarm",
+  warp: "WARP route",
 };
 
 export const processName = (name: string): string => PROCESS_NAMES[name] ?? name.charAt(0).toUpperCase() + name.slice(1).replace(/[-_]/g, " ");
@@ -699,6 +701,14 @@ const REASON_NAMES: Record<string, string> = {
   web: "Witnesses",
   helped: "Traded a quiet market",
   left_alone: "Left a quiet market alone",
+  exists: "Already there",
+  near_existing: "One close to it exists",
+  lopsided: "Price already past the level",
+  daily_limit: "Daily limit reached",
+  recent_pass: "Made some less than an hour ago",
+  low_sol: "At its SOL floor",
+  low_collateral: "Collateral running low",
+  stale_price: "Price feed stale",
 };
 
 /** Common failure causes (docs/OPS.md, Causes). Program error names stay as they are. */

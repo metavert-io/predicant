@@ -20,6 +20,7 @@ import {
   Station,
 } from "../lib/pickers";
 import { useJson } from "../lib/usejson";
+import { Rel } from "../lib/timezone";
 
 const CODE = /^[A-Za-z0-9]{3,5}$/;
 
@@ -145,9 +146,13 @@ export function StationPicker({ station, onStation }: { station: string; onStati
                 {latest.loading
                   ? "…"
                   : reading?.celsius != null
-                    ? `${reading.celsius.toFixed(1)} °C (${cToF(reading.celsius).toFixed(1)} °F), ${ago(now - reading.ts)}`
+                    ? <>
+                        {reading.celsius.toFixed(1)} °C ({cToF(reading.celsius).toFixed(1)} °F), <Rel ts={reading.ts}>{ago(now - reading.ts)}</Rel>
+                      </>
                     : reading
-                      ? `No temperature in its report of ${ago(now - reading.ts)}`
+                      ? <>
+                          No temperature in its report of <Rel ts={reading.ts}>{ago(now - reading.ts)}</Rel>
+                        </>
                       : "Unavailable"}
               </dd>
             </div>

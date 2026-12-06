@@ -1,6 +1,6 @@
 /**
- * Data for the create form's pickers: games from ESPN's scoreboard and MLB's
- * schedule, weather stations and readings from the National Weather Service,
+ * Data for the create form's pickers: games from ESPN's scoreboard (cricket
+ * matches from ESPN's day-by-day score panel) and MLB's schedule, weather stations and readings from the National Weather Service,
  * and the latest debt figure from the US Treasury. All four allow requests
  * from any site (Access-Control-Allow-Origin: *), so the browser asks them
  * directly. The pickers only fill in the template's fields: the rule a
@@ -24,18 +24,6 @@ export function getJson<T = unknown>(url: string): Promise<T> {
   data.catch(() => cache.delete(url));
   cache.set(url, { at: Date.now(), data });
   return data as Promise<T>;
-}
-
-// ---------------------------------------------------------------- dates
-
-/** A local calendar day as YYYY-MM-DD. */
-export function dayKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-/** The next `n` local days from `from`, as YYYY-MM-DD. */
-export function nextDays(from: Date, n: number): string[] {
-  return Array.from({ length: n }, (_, i) => dayKey(new Date(from.getFullYear(), from.getMonth(), from.getDate() + i)));
 }
 
 // ---------------------------------------------------------------- games
@@ -64,40 +52,96 @@ export interface Game {
   teams: [GameTeam, GameTeam];
   /** MLB only: spring training, regular season, postseason. */
   kind?: string;
+  /** Cricket only: the competition and the match's class. */
+  cricket?: CricketInfo;
 }
+
+export interface CricketInfo {
+  /** ESPN's numeric competition id (what the cricket template's URL names). */
+  leagueId: string;
+  /** "Big Bash League", "Sri Lanka tour of India 2026/27". */
+  leagueName: string;
+  /** ESPN's class: "Test", "ODI", "T20I", "Twenty20", "First-class". */
+  classCard: string;
+  /** A Test or other multi-day match (ESPN's eventType "Test"). */
+  multiDay: boolean;
+  /** A senior international (Test, ODI, T20I; men's or women's). */
+  international: boolean;
+  /** Under-19 and other youth matches. */
+  youth: boolean;
+}
+
+export type Region = "North America" | "Europe" | "Latin America" | "Asia & Oceania" | "Cricket";
+/** The league list's groups, in order. */
+export const REGIONS: Region[] = ["North America", "Europe", "Latin America", "Asia & Oceania", "Cricket"];
 
 export interface League {
   id: string;
   name: string;
-  sport: "basketball" | "football" | "hockey" | "baseball" | "soccer";
-  /** ESPN's league code in its URLs. */
+  sport: "basketball" | "football" | "hockey" | "baseball" | "soccer" | "cricket";
+  /** ESPN's league code in its URLs (cricket: the numeric competition id; "" for every cricket match of the day). */
   league: string;
   /** ESPN's division filter, so college scoreboards list every top-division game rather than the ranked few. */
   groups?: string;
   tag: string;
+  region: Region;
 }
 
-/** Leagues ESPN covers, in the order the picker lists them. */
+/**
+ * Leagues ESPN covers, grouped by region in the order the picker lists them.
+ * Every soccer code was checked against ESPN's live scoreboard (Dec 2026).
+ */
 export const LEAGUES: League[] = [
-  { id: "nba", name: "NBA", sport: "basketball", league: "nba", tag: "nba" },
-  { id: "nfl", name: "NFL", sport: "football", league: "nfl", tag: "nfl" },
-  { id: "nhl", name: "NHL", sport: "hockey", league: "nhl", tag: "nhl" },
-  { id: "mlb", name: "MLB", sport: "baseball", league: "mlb", tag: "mlb" },
-  { id: "wnba", name: "WNBA", sport: "basketball", league: "wnba", tag: "wnba" },
-  { id: "ncaaf", name: "College football", sport: "football", league: "college-football", groups: "80", tag: "college-football" },
-  { id: "ncaam", name: "Men's college basketball", sport: "basketball", league: "mens-college-basketball", groups: "50", tag: "college-basketball" },
-  { id: "ncaaw", name: "Women's college basketball", sport: "basketball", league: "womens-college-basketball", groups: "50", tag: "college-basketball" },
-  { id: "epl", name: "Premier League", sport: "soccer", league: "eng.1", tag: "premier-league" },
-  { id: "laliga", name: "La Liga", sport: "soccer", league: "esp.1", tag: "la-liga" },
-  { id: "bundesliga", name: "Bundesliga", sport: "soccer", league: "ger.1", tag: "bundesliga" },
-  { id: "seriea", name: "Serie A", sport: "soccer", league: "ita.1", tag: "serie-a" },
-  { id: "ucl", name: "Champions League", sport: "soccer", league: "uefa.champions", tag: "champions-league" },
-  { id: "mls", name: "MLS", sport: "soccer", league: "usa.1", tag: "mls" },
+  { id: "nba", name: "NBA", sport: "basketball", league: "nba", tag: "nba", region: "North America" },
+  { id: "nfl", name: "NFL", sport: "football", league: "nfl", tag: "nfl", region: "North America" },
+  { id: "nhl", name: "NHL", sport: "hockey", league: "nhl", tag: "nhl", region: "North America" },
+  { id: "mlb", name: "MLB", sport: "baseball", league: "mlb", tag: "mlb", region: "North America" },
+  { id: "wnba", name: "WNBA", sport: "basketball", league: "wnba", tag: "wnba", region: "North America" },
+  { id: "ncaaf", name: "College football", sport: "football", league: "college-football", groups: "80", tag: "college-football", region: "North America" },
+  { id: "ncaam", name: "Men's college basketball", sport: "basketball", league: "mens-college-basketball", groups: "50", tag: "college-basketball", region: "North America" },
+  { id: "ncaaw", name: "Women's college basketball", sport: "basketball", league: "womens-college-basketball", groups: "50", tag: "college-basketball", region: "North America" },
+  { id: "mls", name: "MLS", sport: "soccer", league: "usa.1", tag: "mls", region: "North America" },
+  { id: "epl", name: "Premier League", sport: "soccer", league: "eng.1", tag: "premier-league", region: "Europe" },
+  { id: "laliga", name: "La Liga", sport: "soccer", league: "esp.1", tag: "la-liga", region: "Europe" },
+  { id: "bundesliga", name: "Bundesliga", sport: "soccer", league: "ger.1", tag: "bundesliga", region: "Europe" },
+  { id: "seriea", name: "Serie A", sport: "soccer", league: "ita.1", tag: "serie-a", region: "Europe" },
+  { id: "ligue1", name: "Ligue 1", sport: "soccer", league: "fra.1", tag: "ligue-1", region: "Europe" },
+  { id: "ucl", name: "Champions League", sport: "soccer", league: "uefa.champions", tag: "champions-league", region: "Europe" },
+  { id: "uel", name: "Europa League", sport: "soccer", league: "uefa.europa", tag: "europa-league", region: "Europe" },
+  { id: "uecl", name: "Conference League", sport: "soccer", league: "uefa.europa.conf", tag: "conference-league", region: "Europe" },
+  { id: "eredivisie", name: "Eredivisie", sport: "soccer", league: "ned.1", tag: "eredivisie", region: "Europe" },
+  { id: "primeira", name: "Primeira Liga", sport: "soccer", league: "por.1", tag: "primeira-liga", region: "Europe" },
+  { id: "spfl", name: "Scottish Premiership", sport: "soccer", league: "sco.1", tag: "scottish-premiership", region: "Europe" },
+  { id: "superlig", name: "Süper Lig", sport: "soccer", league: "tur.1", tag: "super-lig", region: "Europe" },
+  { id: "facup", name: "FA Cup", sport: "soccer", league: "eng.fa", tag: "fa-cup", region: "Europe" },
+  { id: "copadelrey", name: "Copa del Rey", sport: "soccer", league: "esp.copa_del_rey", tag: "copa-del-rey", region: "Europe" },
+  { id: "ligamx", name: "Liga MX", sport: "soccer", league: "mex.1", tag: "liga-mx", region: "Latin America" },
+  { id: "libertadores", name: "Copa Libertadores", sport: "soccer", league: "conmebol.libertadores", tag: "copa-libertadores", region: "Latin America" },
+  { id: "saudi", name: "Saudi Pro League", sport: "soccer", league: "ksa.1", tag: "saudi-pro-league", region: "Asia & Oceania" },
+  { id: "aleague", name: "A-League Men", sport: "soccer", league: "aus.1", tag: "a-league", region: "Asia & Oceania" },
+  // Cricket: competitions come and go, so the finder lists each day's matches from
+  // ESPN's score panel; these well-known ones are pinned first (ESPN's ids).
+  { id: "cricket", name: "All cricket matches", sport: "cricket", league: "", tag: "cricket", region: "Cricket" },
+  { id: "bbl", name: "Big Bash League", sport: "cricket", league: "8044", tag: "big-bash", region: "Cricket" },
+  { id: "ilt20", name: "ILT20", sport: "cricket", league: "20921", tag: "ilt20", region: "Cricket" },
+  { id: "ind-sl", name: "India v Sri Lanka", sport: "cricket", league: "24286", tag: "india", region: "Cricket" },
+  { id: "aus-nz", name: "Australia v New Zealand", sport: "cricket", league: "24270", tag: "australia", region: "Cricket" },
+  { id: "sa-eng", name: "South Africa v England", sport: "cricket", league: "24198", tag: "south-africa", region: "Cricket" },
+  { id: "sa-ban", name: "South Africa v Bangladesh", sport: "cricket", league: "24484", tag: "south-africa", region: "Cricket" },
+  { id: "sa20", name: "SA20", sport: "cricket", league: "21275", tag: "sa20", region: "Cricket" },
+  { id: "supersmash", name: "Super Smash", sport: "cricket", league: "8654", tag: "super-smash", region: "Cricket" },
 ];
+
+/** The pinned cricket competitions, in the order the finder lists them first. */
+export const PINNED_CRICKET: League[] = LEAGUES.filter((l) => l.sport === "cricket" && l.league);
+export const ALL_CRICKET: League = LEAGUES.find((l) => l.id === "cricket")!;
 
 export function leagueOf(sport: string, league: string): League | undefined {
   return LEAGUES.find((l) => l.sport === sport && l.league === league);
 }
+
+/** Soccer clubs and cricket sides go without "the" ("Arsenal", "India"); US teams take it ("the Boston Celtics"). */
+export const theFor = (sport: string) => (sport === "soccer" || sport === "cricket" ? "" : "the ");
 
 /** ESPN's scoreboard for one day (ESPN no longer answers date ranges). */
 export function espnScoreboardUrl(l: Pick<League, "sport" | "league" | "groups">, day: string): string {
@@ -154,6 +198,109 @@ export function parseEspnScoreboard(json: unknown): Game[] {
 export function espnPickable(g: Game, t: GameTeam): boolean {
   const other = g.teams.find((x) => x !== t);
   return t.abbr === t.abbr.toUpperCase() && /^[A-Z0-9&.'-]{1,12}$/.test(t.abbr) && other?.abbr !== t.abbr;
+}
+
+// ---------------------------------------------------------------- cricket
+
+/** ESPN's cricket score panel for one day: every competition's matches (it allows any origin). */
+export function cricketScorepanelUrl(day: string): string {
+  return `https://site.web.api.espn.com/apis/site/v2/sports/cricket/scorepanel?dates=${day.replace(/-/g, "")}`;
+}
+
+/** ESPN's international class ids for senior Tests, ODIs and T20Is (men's 1–3, women's 8–10). */
+const SENIOR_INTERNATIONAL = new Set(["1", "2", "3", "8", "9", "10"]);
+const YOUTH = /under[- ]?19|\bu-?19\b|youth/i;
+
+/** Matches on ESPN's cricket score panel; events without two named sides are skipped. */
+export function parseCricketScorepanel(json: unknown): Game[] {
+  const out: Game[] = [];
+  for (const sc of arr(obj(json).scores)) {
+    const lg = obj(arr(obj(sc).leagues)[0]);
+    const leagueId = str(lg.id);
+    const leagueName = str(lg.name) || str(lg.abbreviation);
+    if (!/^\d+$/.test(leagueId)) continue;
+    for (const e of arr(obj(sc).events)) {
+      const ev = obj(e);
+      const comp = obj(arr(ev.competitions)[0]);
+      const cls = obj(comp.class);
+      const teams = arr(comp.competitors).map((c): GameTeam | null => {
+        const x = obj(c);
+        const t = obj(x.team);
+        const side = x.homeAway === "home" ? "home" : x.homeAway === "away" ? "away" : null;
+        if (!side || !str(t.abbreviation) || !str(t.displayName)) return null;
+        const logo = str(t.logo) || str(obj(arr(t.logos)[0]).href);
+        return {
+          side,
+          abbr: str(t.abbreviation),
+          name: str(t.displayName),
+          // ESPN's short name for a cricket side is often its abbreviation ("AUCK"): use the full name.
+          short: str(t.displayName),
+          logo: logo.startsWith("https://") ? logo : null,
+          color: /^#?[0-9a-fA-F]{6}$/.test(str(t.color)) ? str(t.color).replace(/^#/, "") : null,
+        };
+      });
+      const away = teams.find((t) => t?.side === "away");
+      const home = teams.find((t) => t?.side === "home");
+      const type = obj(obj(ev.status).type);
+      const state = type.state === "in" || type.state === "post" ? type.state : "pre";
+      const startTs = tsOf(str(comp.date) || str(ev.date));
+      if (!away || !home || !/^\d+$/.test(str(ev.id)) || !Number.isFinite(startTs)) continue;
+      const classCard = str(cls.generalClassCard) || str(cls.name);
+      out.push({
+        id: str(ev.id),
+        startTs,
+        state,
+        status: str(type.description) || str(type.shortDetail),
+        teams: [away, home],
+        cricket: {
+          leagueId,
+          leagueName,
+          classCard,
+          multiDay: str(cls.eventType) === "Test" || /test|first-class/i.test(classCard),
+          international: SENIOR_INTERNATIONAL.has(str(cls.internationalClassId)),
+          youth: YOUTH.test(`${classCard} ${leagueName} ${str(ev.name)}`),
+        },
+      });
+    }
+  }
+  return out;
+}
+
+/** Where a competition sits in the pinned list (Infinity when it isn't pinned). */
+export function cricketPin(leagueId: string): number {
+  const i = PINNED_CRICKET.findIndex((l) => l.league === leagueId);
+  return i < 0 ? Infinity : i;
+}
+
+/** Shown before "Show all": pinned competitions and senior internationals, never youth matches. */
+export function cricketShownByDefault(g: Game): boolean {
+  const c = g.cricket;
+  if (!c || c.youth) return false;
+  return cricketPin(c.leagueId) < Infinity || c.international;
+}
+
+/** Pinned competitions first (in pin order), then by start. */
+export function sortCricket(games: Game[]): Game[] {
+  return [...games].sort((a, b) => cricketPin(a.cricket?.leagueId ?? "") - cricketPin(b.cricket?.leagueId ?? "") || a.startTs - b.startTs || a.id.localeCompare(b.id));
+}
+
+/**
+ * Whether the cricket template can name this side: ESPN's abbreviation, matched
+ * exactly as ESPN writes it (some are mixed case, like "Mali"), must differ
+ * from the opponent's, and a side still to be decided ("TBA") can't be backed.
+ */
+export function cricketPickable(g: Game, t: GameTeam): boolean {
+  const other = g.teams.find((x) => x !== t);
+  const tbd = (x: GameTeam | undefined) => !x || /^(tba|tbc|tbd)$/i.test(x.abbr) || /^(tba|tbc|tbd)$/i.test(x.name);
+  return /^[A-Za-z0-9&.'-]{1,16}$/.test(t.abbr) && !tbd(t) && !tbd(other) && other!.abbr.toLowerCase() !== t.abbr.toLowerCase();
+}
+
+/** The League a picked match belongs to: its pinned entry, or one made from the score panel. */
+export function cricketLeagueOf(g: Game): League {
+  const c = g.cricket;
+  const pinned = c ? PINNED_CRICKET.find((l) => l.league === c.leagueId) : undefined;
+  if (pinned) return pinned;
+  return { id: `cricket-${c?.leagueId ?? ""}`, name: c?.leagueName ?? "Cricket", sport: "cricket", league: c?.leagueId ?? "", tag: "cricket", region: "Cricket" };
 }
 
 /** MLB's schedule for one day, with team names and abbreviations. */
@@ -326,6 +473,25 @@ export function parseDebt(json: unknown): { date: string; dollars: number } | nu
 }
 
 /** Round thresholds near the latest figure: the tenth of a trillion below it and the next three above. */
+/**
+ * Price levels to offer around a token's live price: six round numbers, three at
+ * or below it and three above, a step apart of about 2% of the price, rounded to
+ * 1, 2 or 5 times a power of ten ($70.82 → 68…73; $59,379 → 57,000…62,000). As
+ * decimal text, so they go into the form as typed. Empty without a positive price.
+ */
+export function priceSteps(price: number): string[] {
+  if (!Number.isFinite(price) || price <= 0) return [];
+  const target = price * 0.02;
+  const pow = 10 ** Math.floor(Math.log10(target));
+  const step = [5, 2, 1].map((x) => x * pow).find((x) => x <= target) ?? pow;
+  const digits = Math.max(0, -Math.floor(Math.log10(step)));
+  const base = Math.floor(price / step);
+  return [-2, -1, 0, 1, 2, 3]
+    .map((i) => (base + i) * step)
+    .filter((v) => v > 0)
+    .map((v) => v.toFixed(digits));
+}
+
 export function debtSteps(dollars: number): number[] {
   const step = 1e11;
   const base = Math.floor(dollars / step);

@@ -1,4 +1,5 @@
 import { SLOT_MS } from "./constants";
+import { fmtDateTime, UTC } from "./time";
 
 /** Collateral base units → dollars-style string ("1,234.50"). */
 export function usd(base: number | bigint, decimals = 6, digits = 2): string {
@@ -33,26 +34,21 @@ export function shortAddr(a: string): string {
   return a.length > 10 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a;
 }
 
-export function utcDate(ts: number): string {
-  const d = new Date(ts * 1000);
-  return d.toLocaleString("en-GB", {
-    timeZone: "UTC",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }) + " UTC";
+export interface WhenOptions {
+  /** IANA time zone. Default: UTC. */
+  timeZone?: string;
+  /** Unix seconds, for leaving out this year. Default: now. */
+  now?: number;
 }
 
-export function localDate(ts: number): string {
-  return new Date(ts * 1000).toLocaleString(undefined, {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+/**
+ * A market's moment with its zone written: "21:00 UTC, Sun 6 Dec", or in another
+ * zone "4:00 PM EST, Sun 6 Dec" (the year too when it isn't this year's there:
+ * "21:00 UTC, Wed 6 Jan 2027"). Market questions and the lines under them take
+ * their times from here; the formatting itself is time.ts's, like every time on screen.
+ */
+export function fmtWhen(ts: number, o: WhenOptions = {}): string {
+  return fmtDateTime(ts, o.timeZone ?? UTC, { now: o.now, weekday: true });
 }
 
 /** Under an hour: "12 min 05 s", "45 s" (whole seconds, rounded up so it never reads 0 early). */
