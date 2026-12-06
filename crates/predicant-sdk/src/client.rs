@@ -223,6 +223,8 @@ pub struct KeeperAction {
     /// (address, data size, whether someone else owns it). Token accounts
     /// created for an order's owner or a bounty's owner belong to them.
     pub creates: Vec<(Pubkey, usize, bool)>,
+    /// The batch it works on (clearing, delivering, closing), if any.
+    pub batch: Option<u64>,
 }
 
 /// Data size used to price a token account's rent (Token-2022 accounts with
@@ -256,44 +258,16 @@ pub async fn keeper_actions(
     // 1. Clear the next batch if its window has passed, then push its claims.
     for (_, b) in batches {
         if b.status == batch_status::OPEN && b.id == m.next_to_clear && slot >= b.close_slot {
-            let (_, c) = clearing::find_mask(&m.lmsr(), &b.orders, m.fee_rate_bps());
-            out.push(KeeperAction {
-                market: *market_key,
-                what: format!("clear batch {} ({} filled, {} left out)", b.id, c.filled, c.excluded),
-                ixs: vec![
-                    ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
-                    ix::clear_batch(&k, keeper, b.id),
-                ],
-                reward: clear_reward(m, &b, slot, c.filled, c.fees_total),
-                creates: vec![],
-            });
+            out.push(clear_action(keeper, market_key, m, b, slot));
         }
         if b.status == batch_status::CLEARED {
             for (i, o) in b.orders.iter().enumerate() {
                 if o.state == order_state::FILLED || o.state == order_state::EXCLUDED {
-                    let outcome_mint = if o.side == crate::side::YES { m.yes_mint } else { m.no_mint };
-                    out.push(KeeperAction {
-                        market: *market_key,
-                        what: format!("deliver order {} of batch {}", i, b.id),
-                        ixs: vec![ix::claim_order(&k, keeper, b.id, i as u8, &o.owner, o.side)],
-                        // Delivering earns nothing, and creates the owner's accounts if missing.
-                        reward: 0,
-                        creates: vec![
-                            (pda::ata(&o.owner, &k.collateral_mint, &k.collateral_program), TOKEN_ACCOUNT_SPACE, true),
-                            (pda::ata(&o.owner, &outcome_mint, &crate::TOKEN_2022_PROGRAM), TOKEN_ACCOUNT_SPACE, true),
-                        ],
-                    });
+                    out.push(deliver_action(keeper, market_key, m, b, i));
                 }
             }
             if b.claimed as usize == b.orders.len() {
-                out.push(KeeperAction {
-                    market: *market_key,
-                    what: format!("close batch {}", b.id),
-                    ixs: vec![ix::close_batch(&k, b.id, &b.opened_by)],
-                    // The batch's rent goes back to whoever opened it.
-                    reward: 0,
-                    creates: vec![],
-                });
+                out.push(close_batch_action(market_key, m, b));
             }
         }
     }
@@ -325,6 +299,7 @@ pub async fn keeper_actions(
                                     // The poster of the median reading earns the bounty.
                                     reward: bounty(m),
                                     creates: vec![(pda::price_readings(market_key), 8 + <crate::PriceReadings as anchor_lang::Space>::INIT_SPACE, false)],
+                                    batch: None,
                                 });
                             }
                         }
@@ -341,6 +316,7 @@ pub async fn keeper_actions(
                         ],
                         reward: if bounty_owner == *keeper { bounty(m) } else { 0 },
                         creates: bounty_account(keeper, &bounty_owner, &k),
+                        batch: None,
                     }),
                     crate::readings::PriceSettle::Invalid if all_cleared => out.push(KeeperAction {
                         market: *market_key,
@@ -351,6 +327,7 @@ pub async fn keeper_actions(
                         ],
                         reward: bounty(m),
                         creates: vec![],
+                        batch: None,
                     }),
                     _ => {}
                 }
@@ -364,6 +341,7 @@ pub async fn keeper_actions(
                         // The observer is paid the bounty at settlement.
                         reward: bounty(m),
                         creates: vec![],
+                        batch: None,
                     });
                 } else if m.next_to_clear == m.next_batch_id {
                     out.push(KeeperAction {
@@ -375,6 +353,7 @@ pub async fn keeper_actions(
                         ],
                         reward: if m.obs_by == *keeper { bounty(m) } else { 0 },
                         creates: bounty_account(keeper, &m.obs_by, &k),
+                        batch: None,
                     });
                 }
             }
@@ -405,6 +384,7 @@ pub async fn keeper_actions(
                                 ],
                                 reward: if owner == *keeper { bounty(m) } else { 0 },
                                 creates: bounty_account(keeper, &owner, &k),
+                                batch: None,
                             });
                         }
                     }
@@ -418,6 +398,7 @@ pub async fn keeper_actions(
                         ],
                         reward: bounty(m),
                         creates: vec![],
+                        batch: None,
                     });
                 }
             }
@@ -433,12 +414,84 @@ pub async fn keeper_actions(
                         ],
                         reward: bounty(m),
                         creates: vec![],
+                        batch: None,
                     });
                 }
             }
         }
     }
     Ok(out)
+}
+
+/// Clearing batch `b` of the market at `market_key` (it must be the next to
+/// clear and past its window): the transaction, and what it pays the sender.
+pub fn clear_action(keeper: &Pubkey, market_key: &Pubkey, m: &Market, b: &Batch, slot: u64) -> KeeperAction {
+    let k = MarketKeys::from_market(*market_key, m);
+    let (_, c) = clearing::find_mask(&m.lmsr(), &b.orders, m.fee_rate_bps());
+    KeeperAction {
+        market: *market_key,
+        what: format!("clear batch {} ({} filled, {} left out)", b.id, c.filled, c.excluded),
+        ixs: vec![
+            ix::create_ata_idempotent(keeper, keeper, &k.collateral_mint, &k.collateral_program),
+            ix::clear_batch(&k, keeper, b.id),
+        ],
+        reward: clear_reward(m, b, slot, c.filled, c.fees_total),
+        creates: vec![],
+        batch: Some(b.id),
+    }
+}
+
+/// Delivering order `i` of cleared batch `b`: its fill, or its refund.
+/// (The instruction is the same whichever it turns out to be, so it can be
+/// sent right after the batch is cleared, from the orders as they were.)
+pub fn deliver_action(keeper: &Pubkey, market_key: &Pubkey, m: &Market, b: &Batch, i: usize) -> KeeperAction {
+    let k = MarketKeys::from_market(*market_key, m);
+    let o = &b.orders[i];
+    let outcome_mint = if o.side == crate::side::YES { m.yes_mint } else { m.no_mint };
+    KeeperAction {
+        market: *market_key,
+        what: format!("deliver order {} of batch {}", i, b.id),
+        ixs: vec![ix::claim_order(&k, keeper, b.id, i as u8, &o.owner, o.side)],
+        // Delivering earns nothing, and creates the owner's accounts if missing.
+        reward: 0,
+        creates: vec![
+            (pda::ata(&o.owner, &k.collateral_mint, &k.collateral_program), TOKEN_ACCOUNT_SPACE, true),
+            (pda::ata(&o.owner, &outcome_mint, &crate::TOKEN_2022_PROGRAM), TOKEN_ACCOUNT_SPACE, true),
+        ],
+        batch: Some(b.id),
+    }
+}
+
+/// Closing batch `b` once every order in it has been delivered.
+pub fn close_batch_action(market_key: &Pubkey, m: &Market, b: &Batch) -> KeeperAction {
+    let k = MarketKeys::from_market(*market_key, m);
+    KeeperAction {
+        market: *market_key,
+        what: format!("close batch {}", b.id),
+        ixs: vec![ix::close_batch(&k, b.id, &b.opened_by)],
+        // The batch's rent goes back to whoever opened it.
+        reward: 0,
+        creates: vec![],
+        batch: Some(b.id),
+    }
+}
+
+/// Batches whose window has passed that wait behind the next one to clear:
+/// the open batches right after `m.next_to_clear`, in order, up to the first
+/// that is missing or still collecting orders, at most `max`. Batches clear
+/// strictly in order, so each can be cleared once the one before it is.
+/// (What clearing one pays is estimated from the market as scanned.)
+pub fn queued_clears<'a>(m: &Market, batches: &'a [(Pubkey, Batch)], slot: u64, max: usize) -> Vec<&'a Batch> {
+    let mut out = vec![];
+    let mut id = m.next_to_clear + 1;
+    while out.len() < max {
+        match batches.iter().find(|(_, b)| b.id == id) {
+            Some((_, b)) if b.status == batch_status::OPEN && slot >= b.close_slot => out.push(b),
+            _ => break,
+        }
+        id += 1;
+    }
+    out
 }
 
 /// The keeper bounty settlement pays (capped by what is still reserved for it).

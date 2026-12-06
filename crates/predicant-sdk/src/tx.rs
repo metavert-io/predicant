@@ -159,16 +159,25 @@ pub async fn send(
     extra: &[&Keypair],
     wait_finalized: bool,
 ) -> Result<Sent, SendError> {
-    let msg = message(ixs, &payer.pubkey(), blockhash(rpc).await?);
     let mut signers: Vec<&Keypair> = vec![payer];
     signers.extend_from_slice(extra);
-    let wire = sign(&msg, &signers).map_err(SendError::Sign)?;
-    let start = Instant::now();
-    let signature = match rpc.send_transaction(&wire).await {
-        Ok(s) => s,
-        Err(e) => {
-            forget_blockhash_if_refused(&e.to_string());
-            return Err(e.into());
+    let mut retried = false;
+    let (wire, start, signature) = loop {
+        let msg = message(ixs, &payer.pubkey(), blockhash(rpc).await?);
+        let wire = sign(&msg, &signers).map_err(SendError::Sign)?;
+        let start = Instant::now();
+        match rpc.send_transaction(&wire).await {
+            Ok(s) => break (wire, start, s),
+            Err(e) => {
+                // Refused for its blockhash at preflight, the transaction never ran: try
+                // once more with a fresh one (a bot sending several at once would otherwise
+                // lose all of them to one expired hash).
+                if forget_blockhash_if_refused(&e.to_string()) && !retried {
+                    retried = true;
+                    continue;
+                }
+                return Err(e.into());
+            }
         }
     };
     let mut sent = Sent { signature: signature.clone(), processed_ms: None, confirmed_ms: None, finalized_ms: None };

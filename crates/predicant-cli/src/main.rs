@@ -1944,6 +1944,11 @@ async fn main() -> Result<()> {
                 hermes: Default::default(),
                 pyth_open: Default::default(),
                 history: Default::default(),
+                history_backoff: Default::default(),
+                done: Default::default(),
+                in_flight: tokio::sync::Semaphore::new(bots::BATCH_CONCURRENCY),
+                batch_lane: Default::default(),
+                slow_lane: Default::default(),
             };
             let _ = KEEPER_STARTED.set(std::time::Instant::now());
             predicant_sdk::health::spawn_writer("keeper", Some(kp.pubkey().to_string()));
@@ -1951,47 +1956,92 @@ async fn main() -> Result<()> {
             // blockhash reused for 15 s: about 3 calls a transaction instead of 9.
             predicant_sdk::tx::set_economy(800, 400, 15);
             let gateway = cli.gateway.clone();
-            loop {
-                // What the gateway saw before this pass: a change after it means new work.
-                let seen = if idle_ms > interval_ms { gateway_version(&c, &gateway).await } else { None };
-                let busy = match keeper_pass(&c, &kp, &state).await {
-                    Ok(busy) => {
+            let (c, kp, state) = (&c, &kp, &state);
+            let view_failed = |e: &anyhow::Error| {
+                eprintln!("keeper pass failed: {e:#}");
+                predicant_sdk::health::pass_failed(&predicant_sdk::ops::scrub(&format!("{e:#}")));
+                botops::pass_failed(e);
+            };
+            if once {
+                // One pass of each lane, the slow one after the batch lane.
+                match keeper_view(c, 1).await {
+                    Ok(v) => {
+                        keeper_batches(c, kp, state, &v).await;
                         predicant_sdk::health::pass_ok();
                         botops::pass_ok();
-                        busy
+                        keeper_slow(c, kp, state, &v).await;
                     }
-                    Err(e) => {
-                        eprintln!("keeper pass failed: {e:#}");
-                        predicant_sdk::health::pass_failed(&predicant_sdk::ops::scrub(&format!("{e:#}")));
-                        botops::pass_failed(&e);
-                        true
+                    Err(e) => view_failed(&e),
+                }
+                return Ok(());
+            }
+            // The newest scan: the batch lane takes one each pass, the slow lane works
+            // from the newest when it is ready for another pass.
+            let latest: std::sync::Mutex<Option<std::sync::Arc<KeeperView>>> = Default::default();
+            let latest = &latest;
+            let batch_lane = async {
+                let mut seq = 0u64;
+                let mut summary_at = std::time::Instant::now();
+                loop {
+                    // What the gateway saw before this pass: a change after it means new work.
+                    let seen = if idle_ms > interval_ms { gateway_version(c, &gateway).await } else { None };
+                    seq += 1;
+                    let busy = match keeper_view(c, seq).await {
+                        Ok(v) => {
+                            let v = std::sync::Arc::new(v);
+                            *locked(latest) = Some(v.clone());
+                            let busy = keeper_batches(c, kp, state, &v).await;
+                            predicant_sdk::health::pass_ok();
+                            botops::pass_ok();
+                            busy
+                        }
+                        Err(e) => {
+                            view_failed(&e);
+                            true
+                        }
+                    };
+                    if summary_at.elapsed() >= Duration::from_secs(60) {
+                        eprintln!("{}", lane_summary(state));
+                        summary_at = std::time::Instant::now();
                     }
-                };
-                if once {
-                    break;
-                }
-                let fast = Duration::from_millis(interval_ms);
-                // Fast while work is near, or when the gateway can't say what changed
-                // (then every pass is a full one, as without a gateway).
-                if busy || seen.is_none() {
-                    tokio::time::sleep(fast).await;
-                    continue;
-                }
-                // Nothing due: look at the gateway's fingerprint each second (no RPC
-                // calls) and work as soon as anything on chain changes, or after idle_ms.
-                let idle_start = std::time::Instant::now();
-                tokio::time::sleep(fast.min(Duration::from_secs(1))).await;
-                while idle_start.elapsed() < Duration::from_millis(idle_ms) {
-                    match gateway_version(&c, &gateway).await {
-                        Some(v) if Some(&v) == seen.as_ref() => tokio::time::sleep(Duration::from_secs(1)).await,
-                        Some(_) => break,
-                        None => {
-                            tokio::time::sleep(fast.saturating_sub(idle_start.elapsed())).await;
-                            break;
+                    let fast = Duration::from_millis(interval_ms);
+                    // Fast while work is near, or when the gateway can't say what changed
+                    // (then every pass is a full one, as without a gateway).
+                    if busy || seen.is_none() {
+                        tokio::time::sleep(fast).await;
+                        continue;
+                    }
+                    // Nothing due: look at the gateway's fingerprint each second (no RPC
+                    // calls) and work as soon as anything on chain changes, or after idle_ms.
+                    let idle_start = std::time::Instant::now();
+                    tokio::time::sleep(fast.min(Duration::from_secs(1))).await;
+                    while idle_start.elapsed() < Duration::from_millis(idle_ms) {
+                        match gateway_version(c, &gateway).await {
+                            Some(v) if Some(&v) == seen.as_ref() => tokio::time::sleep(Duration::from_secs(1)).await,
+                            Some(_) => break,
+                            None => {
+                                tokio::time::sleep(fast.saturating_sub(idle_start.elapsed())).await;
+                                break;
+                            }
                         }
                     }
                 }
-            }
+            };
+            let slow_lane = async {
+                let mut used = 0u64;
+                loop {
+                    let v = locked(latest).clone();
+                    match v {
+                        Some(v) if v.seq != used => {
+                            used = v.seq;
+                            keeper_slow(c, kp, state, &v).await;
+                        }
+                        _ => tokio::time::sleep(Duration::from_millis(250)).await,
+                    }
+                }
+            };
+            // Both lanes in this task: neither waits for the other.
+            futures::future::join(batch_lane, slow_lane).await;
         }
         Cmd::Mm { vol, edge, max_spend, interval_ms, creators, max_order_fee, max_fee_bps, max_price_age_secs, max_exposure, once } => {
             let kp = c.signer()?;
@@ -2776,7 +2826,8 @@ struct WebMemo {
 const PAY_RETRY_SECS: i64 = 600;
 
 /// What the keeper keeps between passes. Markets are worked on concurrently,
-/// so each part has its own lock, held only briefly (never across a request).
+/// in two lanes, so each part has its own lock, held only briefly (never
+/// across a request).
 struct KeeperState {
     /// Work recently refused as unprofitable or paying others' rent, by what it
     /// would create, so a refusal isn't re-checked with an RPC read every pass.
@@ -2805,6 +2856,16 @@ struct KeeperState {
     pyth_open: predicant_sdk::pyth_post::OpenAccounts,
     /// Updates from the past rebuilt from the chain's history, and what it learned on the way.
     history: predicant_sdk::pyth_history::ChainHistory,
+    /// Price markets whose reading from the past keeps running out of time.
+    history_backoff: std::sync::Mutex<bots::Backoff>,
+    /// Work sent and confirmed moments ago, by (market, what): not sent again
+    /// while a scan might not show it yet (`bots::RESEND_AFTER`).
+    done: std::sync::Mutex<HashMap<(Pubkey, String), std::time::Instant>>,
+    /// Turns for the batch lane's transactions (`bots::BATCH_CONCURRENCY` at once).
+    in_flight: tokio::sync::Semaphore,
+    /// How each lane's passes go (the health report's `lanes`).
+    batch_lane: std::sync::Mutex<bots::LaneStats>,
+    slow_lane: std::sync::Mutex<bots::LaneStats>,
 }
 
 /// A Hermes answer the keeper keeps: the update, or when to ask again.
@@ -2944,7 +3005,8 @@ async fn keeper_web(
     if !terms.sponsored && terms.lamports(bounty) < bots::SIGNATURE_FEE {
         return Ok(());
     }
-    let every = if m.status == status::OBSERVED { 20 } else { 120 };
+    // Not before readings could count, nor once none can (see `bots::web_ask`).
+    let Some(bots::WebAsk::Every(every)) = web_clock(m).map(|w| bots::web_ask(&w, now)) else { return Ok(()) };
     {
         let mut memo = locked(&st.memo);
         if memo.asked.get(key).is_some_and(|t| now - t < every) {
@@ -3127,8 +3189,9 @@ fn watch_readings(st: &KeeperState, markets: &HashMap<Pubkey, Market>, known: &H
 }
 
 /// The keeper's own sections of the health report's `ops`: the witnesses it
-/// asked, markets backing off, and late readings.
-fn keeper_sections(st: &KeeperState, late: &[botops::LateReading]) {
+/// asked, markets backing off, late readings (from the batch lane's pass,
+/// when given) and how each lane's passes go.
+fn keeper_sections(st: &KeeperState, late: Option<&[botops::LateReading]>) {
     use predicant_sdk::health;
     let witnesses = locked(&st.witnesses_seen).json();
     health::section("witnesses", move |_| witnesses.clone());
@@ -3139,25 +3202,39 @@ fn keeper_sections(st: &KeeperState, late: &[botops::LateReading]) {
         "slowest": waiting.iter().take(5).map(|(k, n, at)| json!({"market": k.to_string(), "strikes": n, "next_try_ts": at})).collect::<Vec<_>>(),
     });
     health::section("backoff", move |_| backoff.clone());
-    let readings: Vec<Value> = late
-        .iter()
-        .take(10)
-        .map(|l| json!({"market": l.market.to_string(), "reading": l.reading, "due_ts": l.due_ts, "missed": l.missed, "why": l.why}))
-        .collect();
-    health::section("late_readings", move |_| json!(readings));
+    if let Some(late) = late {
+        let readings: Vec<Value> = late
+            .iter()
+            .take(10)
+            .map(|l| json!({"market": l.market.to_string(), "reading": l.reading, "due_ts": l.due_ts, "missed": l.missed, "why": l.why}))
+            .collect();
+        health::section("late_readings", move |_| json!(readings));
+    }
+    let now = health::unix_now();
+    let lanes = json!({"batch": locked(&st.batch_lane).json(now), "slow": locked(&st.slow_lane).json(now)});
+    health::section("lanes", move |_| lanes.clone());
 }
 
-/// One keeper pass. Markets are worked on a few at a time with a deadline
-/// each, in two rounds: first the on-chain work (clearing, delivering,
-/// readings, settling) for every market, which never waits on a witness; then
-/// web evidence, where witnesses can be slow. A market whose web work keeps
-/// running out of time waits longer before its next try and goes last.
-/// Returns whether work is due now or soon (see `bots::work_near`), or this
-/// pass sent anything: then the next pass should come at the fast cadence.
-async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<bool> {
-    // Two RPC calls for the whole pass: every market and batch in one scan, and
-    // the clock with the SOL price in one read. (A scan per market made a pass
-    // cost about as many calls as there were markets.)
+/// What one scan of the chain shows, shared by the keeper's two lanes.
+struct KeeperView {
+    /// Counts scans, so the slow lane can tell a new one from the last it used.
+    seq: u64,
+    slot: u64,
+    now: i64,
+    sol_usd: Option<f64>,
+    /// Every program account (price readings among them) and the Pyth feeds
+    /// unsettled price markets read, so per-market work reads nothing more.
+    known: HashMap<Pubkey, predicant_sdk::rpc::AccountData>,
+    /// Opened markets. One never opened (a price market that never qualified,
+    /// or one still being opened) has nothing to clear, observe, settle or pay.
+    markets: HashMap<Pubkey, Market>,
+    batches: HashMap<Pubkey, Vec<(Pubkey, predicant_sdk::Batch)>>,
+}
+
+/// Two RPC calls for the whole pass: every market and batch in one scan, and
+/// the clock with the SOL price and the price markets' feeds in one read. (A
+/// scan per market made a pass cost about as many calls as there were markets.)
+async fn keeper_view(c: &Ctx, seq: u64) -> Result<KeeperView> {
     let snap = client::snapshot(&c.rpc).await?;
     // The SOL feed first (rewards are paid in collateral and costs in SOL), then
     // every other Pyth feed an unsettled price market reads, all in one read.
@@ -3169,28 +3246,53 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<bool> {
     }
     let ((slot, now), extra) = client::clock_and(&c.rpc, &feed).await?;
     let sol_usd = client::sol_feed_account().and(extra.first().cloned().flatten()).and_then(|a| client::sol_price_from(&a.data));
-    // Every program account (price readings among them) and the SOL feed, so
-    // per-market work reads nothing more for them.
-    let mut known: HashMap<Pubkey, predicant_sdk::rpc::AccountData> = snap.accounts.iter().cloned().collect();
-    for (k, a) in feed.iter().zip(&extra) {
+    let client::Snapshot { markets, batches, accounts } = snap;
+    let mut known: HashMap<Pubkey, predicant_sdk::rpc::AccountData> = accounts.into_iter().collect();
+    for (k, a) in feed.iter().zip(extra) {
         if let Some(a) = a {
-            known.insert(*k, a.clone());
+            known.insert(*k, a);
         }
     }
-    let known = &known;
-    // Never opened (a price market that never qualified, or one still being
-    // opened): nothing to clear, observe, settle or pay.
-    let markets: HashMap<Pubkey, Market> = snap.markets.iter().filter(|(_, m)| m.opened).map(|(k, m)| (*k, m.clone())).collect();
-    let batches = &snap.batches;
+    let markets = markets.into_iter().filter(|(_, m)| m.opened).collect();
+    Ok(KeeperView { seq, slot, now, sol_usd, known, markets, batches })
+}
+
+/// Whether the keeper sent `what` on `market` and saw it confirmed moments
+/// ago: then a scan taken just before it landed still shows the work, and
+/// sending it again would only fail.
+fn recently_done(st: &KeeperState, market: &Pubkey, what: &str) -> bool {
+    locked(&st.done).get(&(*market, what.to_string())).is_some_and(|t| t.elapsed() < bots::RESEND_AFTER)
+}
+
+/// One pass of the batch lane: every market's on-chain work (clearing,
+/// delivering, closing batches, posting live price readings, settling),
+/// worked out from the scan without another call (a market with nothing to
+/// do costs nothing), then sent most urgent first (readings, clears,
+/// deliveries, closing batches, settling) and oldest first, at most
+/// `bots::BATCH_CONCURRENCY` transactions at a time. Independent transactions
+/// don't wait on each other, a market's queued batches are cleared one after
+/// another in the same pass, and nothing here waits on a witness or on the
+/// chain's history: that is the slow lane's work. Each job has
+/// `bots::CHAIN_DEADLINE`, and work not started within
+/// `bots::BATCH_START_BUDGET` waits for the next pass, seconds later.
+/// Returns whether work is due now or soon (see `bots::work_near`), or this
+/// pass sent anything: then the next pass should come at the fast cadence.
+async fn keeper_batches(c: &Ctx, kp: &Keypair, st: &KeeperState, v: &KeeperView) -> bool {
+    use predicant_sdk::health::{self, Level};
+    let started = std::time::Instant::now();
+    locked(&st.batch_lane).started(health::unix_now());
+    let (slot, now) = (v.slot, v.now);
     locked(&st.budget).start_pass();
     st.noted_budget.store(false, std::sync::atomic::Ordering::Relaxed);
     st.sent.store(0, std::sync::atomic::Ordering::Relaxed);
-    let clocks: Vec<bots::MarketClock> = markets
+    locked(&st.done).retain(|_, t| t.elapsed() < bots::RESEND_AFTER);
+    let clocks: Vec<bots::MarketClock> = v
+        .markets
         .iter()
         .filter(|(_, m)| m.status != status::SETTLED)
         .map(|(k, m)| bots::MarketClock {
             close_ts: m.close_ts,
-            orders_waiting: batches.get(k).is_some_and(|v| v.iter().any(|(_, b)| !b.orders.is_empty())),
+            orders_waiting: v.batches.get(k).is_some_and(|b| b.iter().any(|(_, b)| !b.orders.is_empty())),
             web_observed: matches!(m.rule, Rule::WebProof { .. }) && m.status == status::OBSERVED,
             readings_until: match &m.rule {
                 Rule::PythPrice { max_delay_secs, .. } => Some(m.close_ts + *max_delay_secs as i64),
@@ -3205,63 +3307,268 @@ async fn keeper_pass(c: &Ctx, kp: &Keypair, st: &KeeperState) -> Result<bool> {
         .collect();
     let near = bots::work_near(&clocks, now);
 
-    let keys: Vec<Pubkey> = markets.keys().copied().collect();
-    let chain = bots::bounded(keys, bots::KEEPER_CONCURRENCY, bots::CHAIN_DEADLINE, |key| {
-        let m = &markets[&key];
-        let b = batches.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-        async move { keeper_chain(c, kp, st, &key, m, b, slot, now, sol_usd, known).await }
-    })
-    .await;
-    for (key, finished) in chain {
-        if !finished {
-            eprintln!("{}  on-chain work took longer than {} s; left for the next pass", &key.to_string()[..8], bots::CHAIN_DEADLINE.as_secs());
-            predicant_sdk::health::count("timeouts", "chain");
-            predicant_sdk::health::event("chain_timeout", predicant_sdk::health::Level::Warn,
-                &format!("On-chain work took longer than {} s; left for the next pass.", bots::CHAIN_DEADLINE.as_secs()), Some(&key.to_string()), None);
+    let me = kp.pubkey();
+    let mut items = vec![];
+    for (key, m) in &v.markets {
+        let b = v.batches.get(key).map(Vec::as_slice).unwrap_or(&[]);
+        let actions = match client::keeper_actions(&c.rpc, &me, key, m, b, slot, now, Some(&v.known)).await {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("{}  reading the market: {e}", &key.to_string()[..8]);
+                let msg = e.to_string();
+                health::failed("read_market", &predicant_sdk::ops::classify(&msg), Some(&key.to_string()), &msg, None);
+                continue;
+            }
+        };
+        // Batches queued behind the one being cleared are cleared right after it.
+        let queued = if actions.iter().any(|a| bots::action_kind(&a.what) == "clear") {
+            client::queued_clears(m, b, slot, bots::MAX_CLEARS_PER_PASS - 1)
+        } else {
+            vec![]
+        };
+        let since = |id: Option<u64>| id.and_then(|id| b.iter().find(|(_, x)| x.id == id)).map_or(0, |(_, x)| x.close_slot);
+        for a in actions.into_iter().chain(queued.into_iter().map(|q| client::clear_action(&me, key, m, q, slot))) {
+            if !recently_done(st, key, &a.what) {
+                items.push((*key, bots::action_kind(&a.what), since(a.batch), a));
+            }
         }
     }
-    let late = watch_readings(st, &markets, known, now);
+    let jobs = bots::plan(items);
+    let mut counts: std::collections::BTreeMap<&'static str, usize> = Default::default();
+    counts.insert("markets", v.markets.len());
+    {
+        let mut by: HashMap<&'static str, std::collections::HashSet<Pubkey>> = HashMap::new();
+        for j in &jobs {
+            let lane = match j.urgency {
+                bots::Urgency::Clear | bots::Urgency::Deliver | bots::Urgency::CloseBatch => "batch_markets",
+                bots::Urgency::Reading => "reading_markets",
+                bots::Urgency::Settle => "settle_markets",
+            };
+            by.entry(lane).or_default().insert(j.market);
+            by.entry("work_markets").or_default().insert(j.market);
+        }
+        for (k, s) in by {
+            counts.insert(k, s.len());
+        }
+    }
+    counts.insert("transactions", jobs.iter().map(|j| j.steps.len()).sum());
+    let start_by = tokio::time::Instant::now() + bots::BATCH_START_BUDGET;
+    let jobs = &jobs;
+    let ran = bots::bounded_until((0..jobs.len()).collect(), bots::BATCH_JOBS, bots::CHAIN_DEADLINE, start_by, |i| async move {
+        let job = &jobs[i];
+        let Some(m) = v.markets.get(&job.market) else { return };
+        let terms = Terms::of(st, &job.market, m, v.sol_usd);
+        if job.urgency != bots::Urgency::Clear {
+            for a in &job.steps {
+                keeper_send(c, kp, st, &job.market, terms, a, now).await;
+            }
+            return;
+        }
+        // A market's clears, in order (one can't go before the one ahead of it); each
+        // cleared batch's orders are delivered at once, and the batch closed, while the
+        // next is cleared: a closed batch is done within the pass.
+        let batches = v.batches.get(&job.market).map(Vec::as_slice).unwrap_or(&[]);
+        let mut after = futures::stream::FuturesUnordered::new();
+        for a in &job.steps {
+            if !keeper_send(c, kp, st, &job.market, terms, a, now).await {
+                break;
+            }
+            if let Some((_, b)) = batches.iter().find(|(_, b)| Some(b.id) == a.batch) {
+                after.push(deliver_batch(c, kp, st, &job.market, m, b, terms, now));
+            }
+        }
+        while futures::StreamExt::next(&mut after).await.is_some() {}
+    })
+    .await;
+    let mut timed_out = std::collections::BTreeSet::new();
+    let mut deferred = 0;
+    for (i, r) in ran {
+        match r {
+            bots::Ran::Done => {}
+            bots::Ran::TimedOut => {
+                timed_out.insert(jobs[i].market);
+            }
+            bots::Ran::NotStarted => deferred += jobs[i].steps.len(),
+        }
+    }
+    for key in &timed_out {
+        eprintln!("{}  on-chain work took longer than {} s; left for the next pass", &key.to_string()[..8], bots::CHAIN_DEADLINE.as_secs());
+        health::count("timeouts", "chain");
+        health::event("chain_timeout", Level::Warn, &format!("On-chain work took longer than {} s; left for the next pass.", bots::CHAIN_DEADLINE.as_secs()), Some(&key.to_string()), None);
+    }
+    if deferred > 0 {
+        eprintln!("keeper: {deferred} transaction(s) left for the next pass (none started after {} s)", bots::BATCH_START_BUDGET.as_secs());
+        health::count("timeouts", "deferred");
+    }
+    counts.insert("timed_out", timed_out.len());
+    counts.insert("deferred", deferred);
+    let late = watch_readings(st, &v.markets, &v.known, now);
+    let ms = started.elapsed().as_millis() as u64;
+    if ms > 10_000 {
+        eprintln!("keeper: a batch-lane pass took {:.1} s ({} markets with work, {} transactions)", ms as f64 / 1e3,
+            counts.get("work_markets").copied().unwrap_or(0), counts.get("transactions").copied().unwrap_or(0));
+    }
+    locked(&st.batch_lane).finished(health::unix_now(), ms, counts);
+    keeper_sections(st, Some(&late));
+    near || st.sent.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
 
-    let mut web: Vec<Pubkey> = {
-        let backoff = locked(&st.backoff);
-        markets
-            .iter()
-            .filter(|(k, m)| matches!(m.rule, Rule::WebProof { .. }) && m.status != status::SETTLED && backoff.ready(k, now))
-            .map(|(k, _)| *k)
-            .collect()
-    };
-    locked(&st.backoff).order(&mut web);
-    let web = bots::bounded(web, bots::KEEPER_CONCURRENCY, st.web_deadline, |key| {
-        let m = &markets[&key];
-        async move {
-            if let Err(e) = keeper_web(c, kp, &key, m, now, st, sol_usd, known).await {
-                eprintln!("{}  web evidence: {e:#}", &key.to_string()[..8]);
-                // A failed send was counted where it happened; anything else is asking the witnesses.
-                if e.downcast_ref::<botops::SendFailure>().is_none() {
-                    let cause = botops::cause_of(&e);
-                    predicant_sdk::health::failed("ask_witnesses", &cause, Some(&key.to_string()), &format!("{e:#}"), None);
+/// Deliver every order of batch `b`, just cleared by this keeper (fills and
+/// refunds alike; each judged like any other work), then close it if all went.
+#[allow(clippy::too_many_arguments)]
+async fn deliver_batch(c: &Ctx, kp: &Keypair, st: &KeeperState, key: &Pubkey, m: &Market, b: &predicant_sdk::Batch, terms: Terms, now: i64) {
+    let me = kp.pubkey();
+    let deliveries: Vec<client::KeeperAction> = (0..b.orders.len()).map(|i| client::deliver_action(&me, key, m, b, i)).collect();
+    let sent = futures::future::join_all(deliveries.iter().map(|a| keeper_send(c, kp, st, key, terms, a, now))).await;
+    if sent.iter().all(|ok| *ok) {
+        keeper_send(c, kp, st, key, terms, &client::close_batch_action(key, m, b), now).await;
+    }
+}
+
+/// What decides how often a web market's witnesses are asked (see `bots::web_ask`).
+fn web_clock(m: &Market) -> Option<bots::WebClock> {
+    let Rule::WebProof { grace_secs, observe_after, .. } = &m.rule else { return None };
+    Some(bots::WebClock {
+        close_ts: m.close_ts,
+        grace_secs: *grace_secs as i64,
+        observe_after: *observe_after,
+        observed: m.status == status::OBSERVED,
+        has_observation: m.has_observation,
+    })
+}
+
+/// The readings a price market needs from the feed's past (see `readings::from_history`).
+fn history_need(kp: &Keypair, key: &Pubkey, m: &Market, v: &KeeperView) -> Vec<(u8, i64)> {
+    if !matches!(m.rule, Rule::PythPrice { .. }) || m.status == status::SETTLED || v.now < m.close_ts {
+        return vec![];
+    }
+    let rd = v.known.get(&pda::price_readings(key)).and_then(|a| predicant_sdk::decode_price_readings(&a.data));
+    let live = client::pyth_account_for(&m.rule)
+        .and_then(|a| v.known.get(&a))
+        .and_then(|a| predicant::pyth::parse_price_update(&a.data).ok())
+        .map(|r| (r.publish_time, r.prev_publish_time));
+    predicant_sdk::readings::from_history(m, rd.as_ref(), live, v.now, v.slot, Some(&kp.pubkey()))
+}
+
+/// One pass of the slow lane, beside the batch lane and never holding it up:
+/// web markets' witnesses (evidence, challenges, paying them; claims in
+/// their challenge window first) and price readings from the past, eight
+/// markets at a time with a deadline each. Markets whose witnesses can't
+/// give anything usable yet (before `observe_after`) or any more (the grace
+/// period ended without a claim) aren't asked; markets whose witnesses or
+/// history keep running out of time back off.
+async fn keeper_slow(c: &Ctx, kp: &Keypair, st: &KeeperState, v: &KeeperView) {
+    use predicant_sdk::health::{self, Level};
+    let started = std::time::Instant::now();
+    locked(&st.slow_lane).started(health::unix_now());
+    let now = v.now;
+    let mut counts: std::collections::BTreeMap<&'static str, usize> = Default::default();
+    // (market, is web, in a challenge window)
+    let mut work: Vec<(Pubkey, bool, bool)> = vec![];
+    {
+        let (web_backoff, history_backoff) = (locked(&st.backoff), locked(&st.history_backoff));
+        for (k, m) in &v.markets {
+            if m.status == status::SETTLED {
+                continue;
+            }
+            if let Some(clock) = web_clock(m) {
+                let key = match bots::web_ask(&clock, now) {
+                    bots::WebAsk::Wait => "web_waiting",
+                    bots::WebAsk::Over => "web_over",
+                    bots::WebAsk::Every(_) if !web_backoff.ready(k, now) => "web_backoff",
+                    bots::WebAsk::Every(_) => {
+                        work.push((*k, true, clock.observed));
+                        "web_markets"
+                    }
+                };
+                *counts.entry(key).or_default() += 1;
+            } else if !history_need(kp, k, m, v).is_empty() {
+                if history_backoff.ready(k, now) {
+                    work.push((*k, false, false));
+                    *counts.entry("history_markets").or_default() += 1;
+                } else {
+                    *counts.entry("history_backoff").or_default() += 1;
                 }
             }
         }
+        // Claims in their challenge window first, then readings from the past, then
+        // the other web markets; those that have run out of time before go last.
+        work.sort_by_key(|(k, web, observed)| {
+            let strikes = if *web { web_backoff.strikes(k) } else { history_backoff.strikes(k) };
+            (!*observed, *web, strikes, *k)
+        });
+    }
+    let results: std::sync::Mutex<Vec<(Pubkey, bool, bool)>> = Default::default();
+    let results_ref = &results;
+    bots::bounded(work, bots::KEEPER_CONCURRENCY, st.web_deadline.max(bots::HISTORY_DEADLINE) + Duration::from_secs(5), |(key, web, _)| async move {
+        let Some(m) = v.markets.get(&key) else { return };
+        let finished = if web {
+            tokio::time::timeout(st.web_deadline, async {
+                if let Err(e) = keeper_web(c, kp, &key, m, now, st, v.sol_usd, &v.known).await {
+                    eprintln!("{}  web evidence: {e:#}", &key.to_string()[..8]);
+                    // A failed send was counted where it happened; anything else is asking the witnesses.
+                    if e.downcast_ref::<botops::SendFailure>().is_none() {
+                        let cause = botops::cause_of(&e);
+                        health::failed("ask_witnesses", &cause, Some(&key.to_string()), &format!("{e:#}"), None);
+                    }
+                }
+            })
+            .await
+            .is_ok()
+        } else {
+            let terms = Terms::of(st, &key, m, v.sol_usd);
+            tokio::time::timeout(bots::HISTORY_DEADLINE, keeper_history(c, kp, st, &key, m, v.slot, now, terms, &v.known)).await.is_ok()
+        };
+        locked(results_ref).push((key, web, finished));
     })
     .await;
     {
-        let mut backoff = locked(&st.backoff);
-        for (key, finished) in web {
-            if finished {
-                backoff.finished(&key);
-            } else {
-                let wait = backoff.timed_out(key, now);
-                eprintln!("{}  witnesses took longer than {} s; trying again in {wait} s", &key.to_string()[..8], st.web_deadline.as_secs());
-                predicant_sdk::health::count("timeouts", "web");
-                predicant_sdk::health::event("witness_timeout", predicant_sdk::health::Level::Warn,
-                    &format!("The market's witnesses took longer than {} s; trying again in {wait} s.", st.web_deadline.as_secs()),
-                    Some(&key.to_string()), Some(json!({"wait_secs": wait, "strikes": backoff.strikes(&key)})));
+        let (mut web_backoff, mut history_backoff) = (locked(&st.backoff), locked(&st.history_backoff));
+        for (key, web, finished) in results.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            match (web, finished) {
+                (true, true) => web_backoff.finished(&key),
+                (false, true) => history_backoff.finished(&key),
+                (true, false) => {
+                    let wait = web_backoff.timed_out(key, now);
+                    eprintln!("{}  witnesses took longer than {} s; trying again in {wait} s", &key.to_string()[..8], st.web_deadline.as_secs());
+                    health::count("timeouts", "web");
+                    health::event("witness_timeout", Level::Warn,
+                        &format!("The market's witnesses took longer than {} s; trying again in {wait} s.", st.web_deadline.as_secs()),
+                        Some(&key.to_string()), Some(json!({"wait_secs": wait, "strikes": web_backoff.strikes(&key)})));
+                }
+                (false, false) => {
+                    let wait = history_backoff.timed_out(key, now);
+                    eprintln!("{}  a reading from the past took longer than {} s; trying again in {wait} s", &key.to_string()[..8], bots::HISTORY_DEADLINE.as_secs());
+                    health::count("timeouts", "history");
+                    health::event("history_timeout", Level::Warn,
+                        &format!("Taking a reading from the past took longer than {} s; trying again in {wait} s.", bots::HISTORY_DEADLINE.as_secs()),
+                        Some(&key.to_string()), Some(json!({"wait_secs": wait, "strikes": history_backoff.strikes(&key)})));
+                }
             }
         }
     }
-    keeper_sections(st, &late);
-    Ok(near || st.sent.load(std::sync::atomic::Ordering::Relaxed) > 0)
+    let ms = started.elapsed().as_millis() as u64;
+    if ms > 60_000 {
+        eprintln!("keeper: a slow-lane pass took {:.0} s ({} web markets asked, {} readings from the past)", ms as f64 / 1e3,
+            counts.get("web_markets").copied().unwrap_or(0), counts.get("history_markets").copied().unwrap_or(0));
+    }
+    locked(&st.slow_lane).finished(health::unix_now(), ms, counts);
+    keeper_sections(st, None);
+}
+
+/// A line for the log, once a minute: how the two lanes' passes went.
+fn lane_summary(st: &KeeperState) -> String {
+    let now = predicant_sdk::health::unix_now();
+    let (b, s) = (locked(&st.batch_lane).clone(), locked(&st.slow_lane).clone());
+    let (b_max, b_n) = b.window(now);
+    let (s_max, s_n) = s.window(now);
+    let n = |l: &bots::LaneStats, k: &str| l.counts.get(k).copied().unwrap_or(0);
+    format!(
+        "keeper: batch lane {b_n} passes in 10 min, last {:.1} s, slowest {:.1} s ({} markets, {} with batches to clear/deliver/close, {} transactions); slow lane {s_n} passes, last {:.1} s, slowest {:.1} s ({} web markets due, {} waiting for their result time, {} backing off, {} readings from the past){}",
+        b.last_ms as f64 / 1e3, b_max as f64 / 1e3, n(&b, "markets"), n(&b, "batch_markets"), n(&b, "transactions"),
+        s.last_ms as f64 / 1e3, s_max as f64 / 1e3, n(&s, "web_markets"), n(&s, "web_waiting"), n(&s, "web_backoff"), n(&s, "history_markets"),
+        s.running_since.map(|t| format!("; a slow pass running for {} s", now - t)).unwrap_or_default(),
+    )
 }
 
 /// The gateway's fingerprint of every program account (GET /v1/health), or
@@ -3275,77 +3582,58 @@ async fn gateway_version(c: &Ctx, gateway: &str) -> Option<String> {
     v["accounts_version"].as_str().map(String::from)
 }
 
-/// Everything a keeper can do for one market on chain right now, that pays
-/// for itself or is in a sponsored market, within the budget.
-#[allow(clippy::too_many_arguments)]
-async fn keeper_chain(
-    c: &Ctx,
-    kp: &Keypair,
-    st: &KeeperState,
-    key: &Pubkey,
-    m: &Market,
-    batches: &[(Pubkey, predicant_sdk::Batch)],
-    slot: u64,
-    now: i64,
-    sol_usd: Option<f64>,
-    known: &HashMap<Pubkey, predicant_sdk::rpc::AccountData>,
-) {
-    let terms = Terms::of(st, key, m, sol_usd);
-    let actions = match client::keeper_actions(&c.rpc, &kp.pubkey(), key, m, batches, slot, now, Some(known)).await {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("{}  reading the market: {e}", &key.to_string()[..8]);
-            let msg = e.to_string();
-            predicant_sdk::health::failed("read_market", &predicant_sdk::ops::classify(&msg), Some(&key.to_string()), &msg, None);
-            return;
-        }
-    };
+/// Send one piece of a market's on-chain work if it pays for itself or the
+/// market is sponsored, within the budget. Returns whether it went through.
+async fn keeper_send(c: &Ctx, kp: &Keypair, st: &KeeperState, key: &Pubkey, terms: Terms, a: &client::KeeperAction, now: i64) -> bool {
     use predicant_sdk::health::{self, Level};
-    for a in actions {
-        let kind = bots::action_kind(&a.what);
-        let v = may_send(c, st, terms, a.reward, &a.creates, now).await;
-        if v != bots::Verdict::Send {
-            tracing::debug!(market = %key, what = %a.what, verdict = ?v, "skipped");
-            // A refused reading or settlement holds the market up: say so (deliveries and
-            // clearing on strangers' unpaid markets are refused routinely, and only counted).
-            if matches!(kind, "reading" | "settle" | "observe") {
-                let reason = bots::verdict_key(v);
-                if kind == "reading" {
-                    locked(&st.readings).note(*key, format!("the keeper refused to post it ({reason})"), now);
-                }
-                // Expected on a stranger's market that pays too little; a problem on a sponsored one or over budget.
-                let level = if terms.sponsored || v == bots::Verdict::OverBudget { Level::Warn } else { Level::Info };
-                health::event("keeper_refused", level, &format!("The keeper won't {} ({reason}).", a.what), Some(&key.to_string()),
-                    Some(json!({"action": kind, "reason": reason})));
+    let kind = bots::action_kind(&a.what);
+    let v = may_send(c, st, terms, a.reward, &a.creates, now).await;
+    if v != bots::Verdict::Send {
+        tracing::debug!(market = %key, what = %a.what, verdict = ?v, "skipped");
+        // A refused reading or settlement holds the market up: say so (deliveries and
+        // clearing on strangers' unpaid markets are refused routinely, and only counted).
+        if matches!(kind, "reading" | "settle" | "observe") {
+            let reason = bots::verdict_key(v);
+            if kind == "reading" {
+                locked(&st.readings).note(*key, format!("the keeper refused to post it ({reason})"), now);
             }
-            continue;
+            // Expected on a stranger's market that pays too little; a problem on a sponsored one or over budget.
+            let level = if terms.sponsored || v == bots::Verdict::OverBudget { Level::Warn } else { Level::Info };
+            health::event("keeper_refused", level, &format!("The keeper won't {} ({reason}).", a.what), Some(&key.to_string()),
+                Some(json!({"action": kind, "reason": reason})));
         }
-        match c.send(a.ixs, kp, &[]).await {
-            Ok(s) => {
-                st.sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                botops::sent(kind, key);
-                match kind {
-                    "reading" => health::event("reading_posted", Level::Info, &format!("Posted {}.", a.what.trim_start_matches("post ")), Some(&key.to_string()), None),
-                    "settle" => health::event("settled", Level::Info, &format!("Settled: {}.", a.what.trim_start_matches("settle ")), Some(&key.to_string()), None),
-                    _ => {}
-                }
-                if c.json {
-                    println!("{}", json!({"market": key.to_string(), "action": a.what, "tx": sent_json(&s)}));
-                } else {
-                    println!("{}  {}  ({} ms)", &key.to_string()[..8], a.what, s.confirmed_ms.unwrap_or(0));
-                }
-            }
-            Err(e) => {
-                eprintln!("{}  {} failed: {e:#}", &key.to_string()[..8], a.what);
-                let cause = botops::send_failed(kind, key, &e);
-                if kind == "reading" {
-                    locked(&st.readings).note(*key, format!("posting it failed ({cause})"), now);
-                }
-            }
-        }
+        return false;
     }
-    if matches!(m.rule, Rule::PythPrice { .. }) && m.status != status::SETTLED && now >= m.close_ts {
-        keeper_history(c, kp, st, key, m, slot, now, terms, known).await;
+    // At most `bots::BATCH_CONCURRENCY` of the batch lane's transactions in flight.
+    let sent = {
+        let _turn = st.in_flight.acquire().await;
+        c.send(a.ixs.clone(), kp, &[]).await
+    };
+    match sent {
+        Ok(s) => {
+            locked(&st.done).insert((*key, a.what.clone()), std::time::Instant::now());
+            st.sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            botops::sent(kind, key);
+            match kind {
+                "reading" => health::event("reading_posted", Level::Info, &format!("Posted {}.", a.what.trim_start_matches("post ")), Some(&key.to_string()), None),
+                "settle" => health::event("settled", Level::Info, &format!("Settled: {}.", a.what.trim_start_matches("settle ")), Some(&key.to_string()), None),
+                _ => {}
+            }
+            if c.json {
+                println!("{}", json!({"market": key.to_string(), "action": a.what, "tx": sent_json(&s)}));
+            } else {
+                println!("{}  {}  ({} ms)", &key.to_string()[..8], a.what, s.confirmed_ms.unwrap_or(0));
+            }
+            true
+        }
+        Err(e) => {
+            eprintln!("{}  {} failed: {e:#}", &key.to_string()[..8], a.what);
+            let cause = botops::send_failed(kind, key, &e);
+            if kind == "reading" {
+                locked(&st.readings).note(*key, format!("posting it failed ({cause})"), now);
+            }
+            false
+        }
     }
 }
 

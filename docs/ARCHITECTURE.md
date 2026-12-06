@@ -367,13 +367,35 @@ challenging, paying witnesses and settling are all permissionless.
 
 Anyone can run a keeper. If nobody does, users can do every step themselves.
 
-Each pass of `predicant keeper` works on eight markets at a time, in two
-rounds. First the on-chain work for every market (clearing, delivering,
-posting Pyth readings, settling), at most 20 s each, which never waits on a
-witness. Then web evidence, at most 45 s a market. A market whose witnesses
-keep running out of time is tried again after 1, 2, 4… minutes (at most 30)
-and goes after the others, so slow or silent witnesses on one market can't
-hold up settlement anywhere else.
+`predicant keeper` works in two lanes that run side by side, so nothing slow
+can hold up an order:
+
+- **The batch lane** runs every few seconds (`--interval-ms`, 3 s while work is
+  near). Each pass reads every market and batch in one scan, works out each
+  market's on-chain work from it without another call (a market with nothing
+  to do costs nothing), and sends it most urgent first: Pyth readings (their
+  window is a minute or two), then clearing (the batch that closed earliest
+  first), delivering, closing batches and settling. Up to 16 transactions are
+  in flight at once across all markets; independent ones don't wait on each
+  other. A market's batches queued behind the one being cleared are cleared
+  one after another in the same pass (up to eight), and as each is cleared its
+  orders are delivered and the batch closed, so a closed batch is done within
+  the pass. Each job has 20 s; work not started 15 s into a pass waits for the
+  next pass, seconds later, most urgent first again.
+- **The slow lane** works beside it from the newest scan: web markets'
+  witnesses (evidence, challenges, paying witnesses; claims in their challenge
+  window first) and price readings from the past, eight markets at a time,
+  at most 45 s (witnesses) or 60 s (a reading from the past) each. A market's
+  witnesses are asked only when what they read could count: not before the
+  market's `observe_after` (a result market's readings before its result time
+  can't be evidence, a challenge or paid for), and not once the grace period
+  has ended without a claim. Otherwise every 2 minutes, every 20 s while a
+  claim is in its challenge window. A market whose witnesses (or reading from
+  the past) keep running out of time is tried again after 1, 2, 4… minutes (at
+  most 30) and goes after the others.
+
+The health report's `lanes` section (docs/OPS.md) shows how long each lane's
+passes take and how many markets each has work for.
 
 Price readings come from Pyth's sponsored feed account while it is still in a
 reading's window. When it has moved past (the keeper was down or late) the

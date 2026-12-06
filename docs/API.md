@@ -501,7 +501,9 @@ Besides `issues`, `rpc`, `processes`, `chain`, `markets` and `wallets`:
   critical), `rpc_fallback`, `rpc_fallback_limited` (the free fallback endpoint
   refused calls, as it does while the bots use it during a gateway restart:
   info), `rpc_plan`,
-  `process_missing`, `process_stale`, `process_stuck`, `index_lag`,
+  `process_missing`, `process_stale`, `process_stuck`, `keeper_slow_lane` (the
+  keeper's slow lane, web evidence and readings from the past, stuck for 15
+  minutes), `index_lag`,
   `client_errors`, `logs_over_cap`, `witness_stale` (the witness stopped
   reporting), `source_failing` (a source the witness keeps asking hasn't answered
   once in 15 minutes; direct fetches its fallback rescues don't count)); `id`
