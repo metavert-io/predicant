@@ -172,6 +172,7 @@ handing surplus SOL back, and one turn of the loop.
   shares for a budget (floats and BigInt; for display and limits, the program enforces the real numbers)
 - `src/lib/render.ts` the rule in plain words, generated from the rule, never typed by a creator
 - `src/lib/send.ts` sign, send and time transactions (processed, confirmed, finalized); `src/lib/relay.ts` the gateway's send relay
+- `src/lib/cardclick.ts` market cards that open on a plain click anywhere but keep their text selectable (a drag, a double click or an existing selection doesn't open the market)
 - `src/lib/marketlist.ts` the Markets page's sort and sections; `src/lib/faucet.ts` the faucet's pUSDC + one-time SOL wording
 - `src/lib/mandate.ts` agent mandates on Swig: permissions, owner actions, reading budgets, wrapping orders
 - `src/lib/passkey.ts` WebAuthn passkeys as the owner (make, find, sign)

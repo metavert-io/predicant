@@ -20,6 +20,7 @@ import { settledInvalidWords } from "../lib/invalid";
 import { CardPosition, SettledMine, useMyPositions } from "../components/MyPosition";
 import { holds, isMine, type MyPosition } from "../lib/mypositions";
 import { pollVisible } from "../lib/visible";
+import { useCardClick } from "../lib/cardclick";
 
 /** Settled markets listed before "Show all". */
 const SETTLED_FIRST = 6;
@@ -47,9 +48,11 @@ export { Seg };
 
 function MarketCard({ m, warnings, tag, mine }: { m: MarketView; warnings: WarningView[]; tag: string | null; mine?: MyPosition }) {
   const settled = m.status === "settled";
-  // The title is the card's link, stretched over the card, so the tag chips can be links of their own.
+  // The title is the card's link; a plain click elsewhere on the card opens the market too,
+  // unless it is selecting text (lib/cardclick.ts). Tag chips are links of their own.
+  const click = useCardClick(`/m/${m.address}`);
   return (
-    <article className={`card card--link relative flex h-full min-w-0 flex-col p-5${holds(mine) ? " card--mine" : ""}`}>
+    <article className={`card card--link card--click relative flex h-full min-w-0 flex-col p-5${holds(mine) ? " card--mine" : ""}`} data-testid="market-card" {...click}>
       <div className="flex items-center justify-between gap-3">
         <span className="label">{KIND_LABEL[m.rule_kind]}</span>
         <StatusBadge m={m} />
@@ -62,7 +65,7 @@ function MarketCard({ m, warnings, tag, mine }: { m: MarketView; warnings: Warni
       {/* The question and the line under it share one height across cards, so the tags line up. */}
       <div className="mt-3 min-h-[8.75rem]">
         <h3 className="line-clamp-3 text-[20px] leading-[1.3]" style={{ letterSpacing: "-0.01em" }}>
-          <Link to={`/m/${m.address}`} className="card__link text-inherit no-underline">
+          <Link to={`/m/${m.address}`} className="card__title" draggable={false}>
             {headline(m)}
           </Link>
         </h3>
@@ -131,13 +134,14 @@ const OUTCOME_COLOR = { YES: "var(--yes)", NO: "var(--no)", INVALID: "var(--p-ac
 /** A settled market as one row: its question, the outcome, when it closed and what traded. */
 function SettledRow({ m, first, mine }: { m: MarketView; first: boolean; mine?: MyPosition }) {
   const o = outcomeLabel(m);
+  const click = useCardClick(`/m/${m.address}`);
   return (
-    <li className={`relative flex flex-wrap items-center gap-x-5 gap-y-1.5 px-5 py-4 transition-colors hover:bg-white/[.03] sm:flex-nowrap sm:px-6${first ? "" : " border-t border-line"}`}>
+    <li className={`card--click relative flex flex-wrap items-center gap-x-5 gap-y-1.5 px-5 py-4 transition-colors hover:bg-white/[.03] sm:flex-nowrap sm:px-6${first ? "" : " border-t border-line"}`} {...click}>
       <span className="num inline-flex w-[88px] shrink-0 items-center gap-1.5 text-[14px] font-medium" style={{ color: OUTCOME_COLOR[o] }}>
         <span className="h-1.5 w-1.5 rounded-full" style={{ background: OUTCOME_COLOR[o] }} aria-hidden />
         {o}
       </span>
-      <Link to={`/m/${m.address}`} className="card__link min-w-0 flex-1 text-[16px] leading-snug text-inherit no-underline max-sm:basis-full max-sm:order-first">
+      <Link to={`/m/${m.address}`} className="card__title min-w-0 flex-1 text-[16px] leading-snug max-sm:basis-full max-sm:order-first" draggable={false}>
         <span className="line-clamp-2">{headline(m)}</span>
       </Link>
       {mine && isMine(mine) && <SettledMine p={mine} />}
@@ -153,20 +157,25 @@ function SettledRow({ m, first, mine }: { m: MarketView; first: boolean; mine?: 
 
 function Featured({ m }: { m: MarketView }) {
   const { data: history } = useLoad((s) => s.history(m.address), [m.address], { market: m.address });
+  const click = useCardClick(`/m/${m.address}`);
   return (
-    <Link to={`/m/${m.address}`} className="card block p-5 sm:p-6">
+    <div className="card card--link card--click block p-5 sm:p-6" data-testid="featured" {...click}>
       <div className="flex items-center justify-between gap-3">
         <span className="label">{KIND_LABEL[m.rule_kind]} market</span>
         <StatusBadge m={m} />
       </div>
-      <p className="mt-2 text-[18px] leading-snug">{headline(m)}</p>
+      <p className="mt-2 text-[18px] leading-snug">
+        <Link to={`/m/${m.address}`} className="card__title" draggable={false}>
+          {headline(m)}
+        </Link>
+      </p>
       <ContextLine m={m} className="mt-1.5 line-clamp-2 text-[14px] leading-snug text-soft" />
       <div className="mt-4 flex items-baseline gap-3">
         <span className="num text-[44px] leading-none">{cents(m.price_yes)}</span>
         <span className="text-muted">YES market price</span>
       </div>
       <div className="mt-2">{history ? <PriceChart points={history} current={m.price_yes} height={170} /> : <Skeleton className="h-[150px]" />}</div>
-    </Link>
+    </div>
   );
 }
 
