@@ -4,7 +4,7 @@
  * through useTimes(), so changing it redraws them all at once.
  */
 import { createContext, ReactNode, useCallback, useContext, useMemo, useState } from "react";
-import { absTitle, detectZone, fmtDate, fmtDateTime, fmtTime, fromZonedInput as fromInput, readTzCookie, TimeOptions, toZonedInput as toInput, tzCookie, UTC, utcTitle, zoneLabel } from "./time";
+import { absTitle, detectZone, fmtDate, fmtDateTime, fmtTime, fromZonedInput as fromInput, normalizeZone, readTzCookie, TimeOptions, toZonedInput as toInput, tzCookie, UTC, utcTitle, zoneLabel } from "./time";
 
 interface TzState {
   zone: string;
@@ -23,9 +23,10 @@ export function TimeZoneProvider({ children }: { children: ReactNode }) {
   const [zone, set] = useState(initialZone);
   const detected = useMemo(() => detectZone(), []);
   const setZone = useCallback((z: string) => {
-    if (typeof document !== "undefined") document.cookie = tzCookie(z, location.protocol === "https:");
-    // The cookie holds the checked, canonical name: read it back so both always agree.
-    set(typeof document === "undefined" ? z : readTzCookie(document.cookie));
+    // The checked name, in the page and the cookie alike (the page follows it even where cookies are off).
+    const zone = normalizeZone(z) ?? UTC;
+    if (typeof document !== "undefined") document.cookie = tzCookie(zone, location.protocol === "https:");
+    set(zone);
   }, []);
   const value = useMemo(() => ({ zone, setZone, detected }), [zone, setZone, detected]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
