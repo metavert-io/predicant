@@ -7,6 +7,8 @@ COPY . .
 # The commit being built, shown in /v1/health (deploy: --build-arg PREDICANT_COMMIT=$(git rev-parse HEAD)).
 ARG PREDICANT_COMMIT=""
 RUN cargo build --profile server -p predicant-gateway -p predicant-cli -p predicant-witness
+# The main docs in one file for LLMs, served at /llms-full.txt (web/public/llms.txt links to it).
+RUN sh scripts/build-llms-full.sh /src/llms-full.txt
 
 FROM node:22-bookworm-slim AS web
 WORKDIR /web
@@ -45,6 +47,7 @@ COPY --from=warp /warp/wgcf /warp/wireproxy /usr/local/bin/
 WORKDIR /app
 COPY --from=rust /src/target/server/predicant-gateway /src/target/server/predicant /src/target/server/predicant-witness /usr/local/bin/
 COPY --from=web /web/dist /app/web
+COPY --from=rust /src/llms-full.txt /app/web/llms-full.txt
 # Node (same Debian base) for the devnet agent swarm, and the swarm itself.
 COPY --from=web /usr/local/bin/node /usr/local/bin/node
 COPY --from=web /web/dist-swarm/swarm.cjs /app/swarm.cjs

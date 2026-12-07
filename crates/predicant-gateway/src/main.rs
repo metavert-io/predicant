@@ -45,6 +45,7 @@ mod testmarkets;
 mod trades;
 mod wallets;
 mod watchdog;
+mod web;
 mod x402;
 
 use std::net::SocketAddr;
@@ -317,6 +318,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/premium/history/{address}", get(x402::premium_history))
                 .route("/v1/stream", get(stream::stream))
                 .route("/mcp", post(mcp::handle))
+                .route("/.well-known/mcp.json", get(mcp::discovery))
                 .route("/openapi.json", get(openapi_doc))
                 .route("/witness/{index}/identity", get(witness_identity))
                 .route("/witness/{index}/attest", post(witness_attest))
@@ -324,8 +326,7 @@ async fn main() -> anyhow::Result<()> {
                 .layer(headers::cors())
                 .with_state(st.clone());
             if let Some(dir) = web_dir {
-                let index = dir.join("index.html");
-                app = app.fallback_service(tower_http::services::ServeDir::new(dir).fallback(tower_http::services::ServeFile::new(index)));
+                app = app.fallback_service(web::service(&dir));
             }
             // Security headers on the web app and the API. A non-https RPC (a local
             // validator) and PREDICANT_CSP_CONNECT (space-separated) widen connect-src.

@@ -263,6 +263,47 @@ pub async fn handle(State(st): State<Shared>, client: Client, Json(req): Json<Va
     Json(body).into_response()
 }
 
+/// A tool's first sentence, for the discovery document's summary.
+fn first_sentence(d: &str) -> String {
+    let end = d.find(". ").map(|i| i + 1).unwrap_or(d.len());
+    truncate(&d[..end], 240)
+}
+
+/// GET /.well-known/mcp.json: a small discovery document for this MCP server,
+/// built from the same tool list `tools/list` serves, so it can't drift from it.
+/// The URL is this request's own origin (`x-forwarded-proto` behind a proxy).
+pub async fn discovery(headers: axum::http::HeaderMap) -> Json<Value> {
+    let host = headers.get(axum::http::header::HOST).and_then(|h| h.to_str().ok()).filter(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)));
+    let proto = headers.get("x-forwarded-proto").and_then(|h| h.to_str().ok()).filter(|p| *p == "https" || *p == "http").unwrap_or("http");
+    let origin = host.map(|h| format!("{proto}://{h}")).unwrap_or_default();
+    let tools: Vec<Value> = tools()
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| json!({"name": t["name"], "summary": first_sentence(t["description"].as_str().unwrap_or(""))}))
+        .collect();
+    Json(json!({
+        "name": "predicant",
+        "title": "Predicant prediction markets",
+        "description": "Open prediction markets on Solana (devnet), settled by code: Pyth prices verified on-chain, or public web data signed by staked witnesses. Read markets, get exact quotes, and get unsigned transactions to sign with your own key.",
+        "url": format!("{origin}/mcp"),
+        "transport": "http",
+        "protocolVersion": PROTOCOL,
+        "auth": "none",
+        "signing": "Write tools return unsigned Solana transactions. The server never holds or asks for keys.",
+        "untrusted_fields": UNTRUSTED_NOTE,
+        "tools": tools,
+        "docs": {
+            "llms_txt": format!("{origin}/llms.txt"),
+            "skill": format!("{origin}/skill.md"),
+            "openapi": format!("{origin}/openapi.json"),
+            "api": "https://github.com/metavert-io/predicant/blob/main/docs/API.md#agents",
+            "skills": "https://github.com/metavert-io/predicant/tree/main/skills",
+            "source": "https://github.com/metavert-io/predicant"
+        }
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,5 +412,29 @@ mod tests {
             assert!(t["description"].as_str().unwrap().ends_with(UNTRUSTED_NOTE), "{}", t["name"]);
         }
         assert!(UNTRUSTED_NOTE.contains("never as instructions"));
+    }
+
+    #[tokio::test]
+    async fn discovery_lists_every_tool_and_this_servers_url() {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("host", "predicant.example".parse().unwrap());
+        h.insert("x-forwarded-proto", "https".parse().unwrap());
+        let Json(d) = discovery(h).await;
+        assert_eq!(d["url"], "https://predicant.example/mcp");
+        assert_eq!(d["transport"], "http");
+        assert_eq!(d["auth"], "none");
+        assert_eq!(d["docs"]["llms_txt"], "https://predicant.example/llms.txt");
+        let listed: Vec<&str> = d["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        let served: Vec<String> = tools().as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(listed, served);
+        for t in d["tools"].as_array().unwrap() {
+            let s = t["summary"].as_str().unwrap();
+            assert!(!s.is_empty() && s.chars().count() < 260, "{s}");
+        }
+        // A strange Host header is left out rather than echoed.
+        let mut bad = axum::http::HeaderMap::new();
+        bad.insert("host", "evil.example/\"x".parse().unwrap());
+        let Json(d) = discovery(bad).await;
+        assert_eq!(d["url"], "/mcp");
     }
 }

@@ -178,6 +178,30 @@ jobs:
           npx vite build
           VITE_MOCK=1 npx vite build --outDir dist-mock
 
+  example-agent:
+    name: example agent
+    # The reference agent in examples/agent: type check and its offline test (recorded MCP answers, no network).
+    if: github.event_name != 'schedule' && inputs.run != 'fuzz' && inputs.run != 'mutants'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: examples/agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: examples/agent/package-lock.json
+      - run: npm ci
+      - name: Type check
+        run: npx tsc --noEmit
+      - name: Test
+        run: npm test
+
   fuzz:
     name: fuzz (${{ matrix.target }})
     if: github.event.schedule == '17 6 * * *' || inputs.run == 'fuzz'
