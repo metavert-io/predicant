@@ -150,7 +150,8 @@ function SettledRow({ m, first, mine }: { m: MarketView; first: boolean; mine?: 
       </Link>
       {mine && isMine(mine) && <SettledMine p={mine} />}
       <span className="shrink-0 whitespace-nowrap text-[13px] text-muted" title={times.abs(m.close_ts)}>
-        Closed {relative(m.close_ts)}
+        {/* A "before the deadline" market can settle YES before its close: not "Closed in 3 h". */}
+        {m.close_ts > Date.now() / 1000 ? "Settled before its deadline" : `Closed ${relative(m.close_ts)}`}
       </span>
       <span className="num shrink-0 whitespace-nowrap text-[13px] text-muted sm:min-w-[150px] sm:text-right">
         {usdCompact(m.volume)} {CASH} traded

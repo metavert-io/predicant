@@ -5,7 +5,7 @@ import { useData, useLoad } from "../lib/data";
 import { duration, relative, shortAddr, slotsToSeconds, usd } from "../lib/format";
 import { Rel, useTimes, When } from "../lib/timezone";
 import { ruleSymbolic, webRule } from "../lib/render";
-import { invalidPaysWords } from "../lib/invalid";
+import { invalidPaysWords, settledInvalidWords } from "../lib/invalid";
 import type { EvidenceView, MarketView, SightingView, SourceEvidenceView, SourceView, WebSourceView, WitnessView } from "../lib/types";
 import { config } from "../lib/config";
 import { MAX_EXTRACTED_BYTES, STATEMENT_VERSION } from "../lib/eventspec";
@@ -226,7 +226,7 @@ function phase(m: MarketView, e: EvidenceView, slot: number, now: number): { tit
       body: e.challenged
         ? `${e.challenge_sightings.length} listed witnesses signed the opposite reading${challengedOn} ${challengeWhen(r.mode)}, so at least one honest witness disagreed. Nothing was forfeited.`
         : !complete
-          ? `Only ${shown} of the ${need} sources needed showed the claim before the evidence deadline, so nobody showed the outcome. Every token pays 0.50.`
+          ? `Only ${shown} of the ${need} sources needed showed the claim before the evidence deadline, so nobody showed the outcome: ${settledInvalidWords(m)}.`
           : "No f + 1 listed witnesses contradicted the claim in its window.",
     };
   }
@@ -499,7 +499,8 @@ export function EvidencePanel({ m, slot }: { m: MarketView; slot: number }) {
 
   const { claim: claimResult, challenge: challengeResult } = claimResults(e);
   const p = phase(m, e, slot, now);
-  const outcome = settlesAs(e);
+  // Too few sources by the evidence deadline: no longer waiting, it settles INVALID (as phase() says).
+  const outcome = settlesAs(e) === "waiting" && now > m.close_ts + rule.grace_secs ? "invalid" : settlesAs(e);
   const groups = evidenceBySource(e);
   const complete = evidenceComplete(e);
   const readings = groups.reduce((a, g) => a + g.sightings.length, 0);
@@ -813,7 +814,7 @@ export function TrustPanel({ m }: { m: MarketView }) {
 
 /** Three short cases (YES, NO, INVALID) generated from the market's own rule. */
 export function SettleExamples({ m }: { m: MarketView }) {
-  const examples = settleExamples(webRule(m.rule), m.close_ts);
+  const examples = settleExamples(webRule(m.rule), m.close_ts, m.invalid);
   return (
     <section className="card p-5 sm:p-6" aria-labelledby="examples">
       <h2 id="examples" className="text-[24px]">

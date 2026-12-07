@@ -221,3 +221,9 @@ test("a price market starts as a dollar level, with round levels near the live p
   await expect(steps).toBeVisible();
   expect(await overflowX(page)).toBe(0);
 });
+
+test("a web market's stake cap is a dollar figure at today's SOL price, not 0.00", async ({ page }) => {
+  await open(page, "/create");
+  const hint = page.getByText(/least-staked witnesses you list/);
+  await expect(hint).toContainText(/about \$[1-9][\d,]*\.\d{2} at today's price/);
+});

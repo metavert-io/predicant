@@ -151,13 +151,14 @@ pub fn rule_symbolic(rule: &Rule, close_ts: i64, created_ts: i64) -> String {
     let close = render::fmt_time(close_ts);
     match rule {
         Rule::PythPrice { feed_id, test, expo, mint, max_conf_bps, max_delay_secs, witnesses, threshold } => format!(
-            "rule        pyth_price\nfeed        {}\nmint        {mint}\nopen        {k} of {n} witnesses: 24h volume >= ${min} and price within {gap:.2}% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= {close}\n            and publish_time <= close + {max_delay_secs}s, verified by the Pyth receiver\n            conf <= {:.2}% of price; earliest valid reading replaces later ones\nYES  iff    price {}\nINVALID     if no valid reading is posted by close + {max_delay_secs}s + 600s",
+            "rule        pyth_price\nfeed        {}\nmint        {mint}\nopen        {k} of {n} witnesses: 24h volume >= ${min} and price within {gap:.2}% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= {close}\n            and publish_time <= close + {max_delay_secs}s, verified by the Pyth receiver\n            conf <= {:.2}% of price; earliest valid reading replaces later ones\nYES  iff    price {}\nINVALID     if no valid reading is posted by close + {max_delay_secs}s + {grace}s",
             crate::feeds::by_id(feed_id).map(|f| f.symbol.to_string()).unwrap_or_else(|| hex::encode(feed_id)),
             *max_conf_bps as f64 / 100.0,
             render::price_test_symbol(test, *expo),
             k = threshold,
             n = witnesses.len(),
             min = predicant::instructions::price::MIN_DAILY_VOLUME_USD,
+            grace = predicant::instructions::resolve::INVALID_GRACE_SECS,
             gap = predicant::instructions::price::MAX_PRICE_GAP_BPS as f64 / 100.0,
         ),
         Rule::TokenSupply { mint, cmp, threshold } => format!(

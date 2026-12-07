@@ -179,7 +179,7 @@ export function TradeTable({
             <th className="px-3 py-3 font-medium">Trader</th>
             <th className="px-3 py-3 font-medium">Order</th>
             <th className="px-3 py-3 font-medium">Price</th>
-            <th className="px-3 py-3 font-medium">Amount</th>
+            <th className="px-3 py-3 font-medium">Amount ({CASH})</th>
             <th className="px-5 py-3 text-right font-medium">Status</th>
           </tr>
         </thead>

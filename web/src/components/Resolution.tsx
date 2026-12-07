@@ -7,7 +7,7 @@ import { useTimes, When } from "../lib/timezone";
 import { durationWords, INVALID_GRACE_SECS, priceTestWords, testOf } from "../lib/price";
 import { CMP_WORDS, feedName, sourceLine, tokenAmount, webRule } from "../lib/render";
 import type { MarketView, PortfolioView } from "../lib/types";
-import { invalidPaysWords } from "../lib/invalid";
+import { invalidPaysWords, settledInvalidWords } from "../lib/invalid";
 import { neverOpened } from "../lib/marketlist";
 import { agreementLine, challengeWhen, evidenceBySource, evidenceComplete, fmtDuration, ruleSources, sourcesNeeded } from "../lib/webproof";
 import { ExplorerLink, Hint, SlotCountdown } from "./bits";
@@ -318,7 +318,11 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
           </p>
           <p className="mt-3 text-soft">
             {m.outcome === "invalid"
-              ? `The rule's conditions for a YES or NO result weren't met. Every YES and every NO token redeems for 0.50 ${CASH}.`
+              ? `The rule's conditions for a YES or NO result weren't met. ${
+                  m.invalid?.terms === "closing_average" && m.invalid.yes_pays != null
+                    ? `Nobody wins: ${settledInvalidWords(m)} ${CASH}, the market's averaged closing price.`
+                    : `Every YES and every NO token redeems for 0.50 ${CASH}.`
+                }`
               : `Each ${m.outcome.toUpperCase()} token redeems for 1 ${CASH}. ${m.outcome === "yes" ? "NO" : "YES"} tokens are worth nothing.`}
             {m.observation && m.rule_kind === "pyth_price" && m.outcome !== "invalid" && ` Decided on the median of three Pyth readings: ${m.observation.value_display ?? m.observation.value}, published ${times.dateTime(m.observation.publish_time)}.`}
             {m.rule_kind === "web_proof" &&

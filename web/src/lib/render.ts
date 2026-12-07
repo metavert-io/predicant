@@ -115,7 +115,7 @@ export function ruleSymbolic(kind: RuleKind, rule: RuleView, closeTs: number, cr
         `            and publish_time <= close + ${rule.max_delay_secs}s, verified by the Pyth receiver`,
         `            conf <= ${bpsPercent(Number(rule.max_conf_bps))}% of price; earliest valid reading replaces later ones`,
         `YES  iff    price ${priceTestSymbol(testOf(rule), expoOf(rule))}`,
-        `INVALID     if no valid reading is posted by close + ${rule.max_delay_secs}s + 600s`,
+        `INVALID     if no valid reading is posted by close + ${rule.max_delay_secs}s + ${INVALID_GRACE_SECS}s`,
       ].join("\n");
     }
     case "token_supply":

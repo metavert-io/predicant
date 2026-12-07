@@ -21,7 +21,7 @@ import { duration, parseAmount, pct, slotsToSeconds, usd } from "../lib/format";
 import { useTimes, When, ZonedInput } from "../lib/timezone";
 import { worstCaseLoss } from "../lib/lmsr";
 import { marketPda } from "../lib/pda";
-import { headline, ruleSymbolic, ruleText } from "../lib/render";
+import { fmtDollars, headline, ruleSymbolic, ruleText } from "../lib/render";
 import { ContextLine } from "../components/ContextLine";
 import type { MarketView, RuleKind, RuleView } from "../lib/types";
 import { MAX_FEE_RATE_BPS, MIN_PRICE_CHALLENGE_SLOTS, MIN_WEB_CHALLENGE_SLOTS, webRuleProblem, webRuleView } from "../lib/webproof";
@@ -221,7 +221,7 @@ export function CreatePage() {
   const stakeCapUsd = isWeb && web?.quorumStake != null && solPrice != null ? STAKE_CAP_MULTIPLE * (web.quorumStake / 1e9) * solPrice : null;
   const stakeCapError =
     stakeCapUsd != null && stakeCapUsd <= Number(subsidy) / 1e6
-      ? `At ${STAKE_CAP_MULTIPLE}× your witnesses' stake this market could hold about ${usd(stakeCapUsd)}, less than its liquidity needs up front: lower the liquidity or pick better-staked witnesses.`
+      ? `At ${STAKE_CAP_MULTIPLE}× your witnesses' stake this market could hold about ${fmtDollars(Math.round(stakeCapUsd * 100), 2)}, less than its liquidity needs up front: lower the liquidity or pick better-staked witnesses.`
       : null;
   const liquidityError = b < 1_000n ? `Liquidity must be at least 0.001 ${CASH}.` : b > 1_000_000_000_000_000n ? `Liquidity can be at most 1,000,000,000 ${CASH}.` : null;
   // create_market::MIN_TRADING_SECS: trading must still run a minute when the market is
@@ -354,7 +354,7 @@ export function CreatePage() {
                   <span className="field__hint">
                     A web market holds at most {STAKE_CAP_MULTIPLE}× the stake of the {web?.threshold ?? "k"} least-staked witnesses you list, valued at the SOL price when it
                     opens
-                    {stakeCapUsd != null ? `: about ${usd(stakeCapUsd)} at today's price` : ""}. The stake makes a false result costly for them; it isn't insurance.
+                    {stakeCapUsd != null ? `: about ${fmtDollars(Math.round(stakeCapUsd * 100), 2)} at today's price` : ""}. The stake makes a false result costly for them; it isn't insurance.
                   </span>
                 )}
               </div>

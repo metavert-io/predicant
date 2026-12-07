@@ -10,7 +10,7 @@ import { addressBytes, bytesToHex, hexToBytes, statementDigest, WebStatement } f
 import { fmtScaled } from "./format";
 import { airportName, ICAO } from "./airports";
 import { ecbCloseTs, fxAmount, validDate, weekdayDayMonth } from "./fx";
-import type { CheckJson, CmpName, EvidenceView, MarketLabels, SelectJson, SightingView, SourceEvidenceView, SourceView, TestJson, WebMode, WebRuleView } from "./types";
+import type { CheckJson, CmpName, EvidenceView, InvalidTerms, MarketLabels, SelectJson, SightingView, SourceEvidenceView, SourceView, TestJson, WebMode, WebRuleView } from "./types";
 
 export const CMP_SYMBOL: Record<CmpName, string> = { gte: "≥", gt: ">", lte: "≤", lt: "<", eq: "=", ne: "≠" };
 export const CMP_WORDS: Record<CmpName, string> = { gte: "at or above", gt: "above", lte: "at or below", lt: "below", eq: "exactly", ne: "anything but" };
@@ -1120,7 +1120,7 @@ const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
  * template-aware where the rule is exactly one of the templates, generic
  * otherwise. Illustrations only; the rule itself is what the program checks.
  */
-export function settleExamples(r: WebRuleView, closeTs: number): SettleExample[] {
+export function settleExamples(r: WebRuleView, closeTs: number, invalid?: Pick<InvalidTerms, "terms">): SettleExample[] {
   const n = r.witnesses.length;
   const k = r.threshold;
   const f = faultTolerance(n, k);
@@ -1216,7 +1216,12 @@ export function settleExamples(r: WebRuleView, closeTs: number): SettleExample[]
         r.mode === "before_deadline"
           ? `against a NO: the check held before ${when} (a YES can't be challenged)`
           : "from around the claim's readings"
-      }${f === 0 ? " (every witness must sign, so one dissent is enough)" : ""}. Every YES and NO token then pays 0.50.`,
+      }${f === 0 ? " (every witness must sign, so one dissent is enough)" : ""}. ${
+        // What INVALID pays depends on when the market opened (invalid.ts): the averaged closing price, or half.
+        invalid?.terms === "closing_average"
+          ? "Nobody wins: each YES token then pays the market's averaged closing price and each NO token the rest."
+          : "Every YES and NO token then pays 0.50."
+      }`,
     },
   ];
 }

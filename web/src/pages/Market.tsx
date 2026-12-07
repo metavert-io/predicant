@@ -11,6 +11,7 @@ import { ClaimList, CompleteSets, HowItSettles, SettlePanel } from "../component
 import { WarningsPanel } from "../components/Warnings";
 import { EvidencePanel, RulesAsCode, SettleExamples, SourcesPanel, TrustPanel } from "../components/WebProof";
 import { marketTradingEnd } from "../lib/constants";
+import { neverOpened } from "../lib/marketlist";
 import { useData, useLoad, useSlot } from "../lib/data";
 import { cents, duration, slotsToSeconds, usd, usdCompact } from "../lib/format";
 import { UTC } from "../lib/time";
@@ -282,7 +283,7 @@ export function MarketPage() {
                     {cents(m.price_yes)}
                   </span>
                   {history.data && history.data.length > 1 && (
-                    <span className="num text-[16px]" style={{ color: change >= 0 ? "var(--yes)" : "var(--no)" }}>
+                    <span className="num text-[16px]" style={{ color: change >= 0 ? "var(--yes)" : "var(--no)" }} title="Change since the start of the chart below">
                       {change >= 0 ? "+" : "−"}
                       {Math.abs(change * 100).toFixed(1)}¢
                     </span>
@@ -313,7 +314,7 @@ export function MarketPage() {
           {!wide && trade}
           <RecentTrades market={m.address} title={headline(m, { timeZone: times.zone })} />
           <OpenBatch m={m} batches={batches} />
-          {m.rule_kind === "pyth_price" && m.opened === false && (
+          {m.rule_kind === "pyth_price" && m.opened === false && !neverOpened(m, Date.now() / 1000) && (
             <section className="card p-5 sm:p-6" aria-labelledby="opening">
               <h2 id="opening" className="text-[24px]">
                 Not open yet
