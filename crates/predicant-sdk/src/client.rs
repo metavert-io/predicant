@@ -359,13 +359,19 @@ pub async fn keeper_actions(
             }
             Rule::WebProof { grace_secs, .. } => {
                 let all_cleared = m.next_to_clear == m.next_batch_id;
-                if all_cleared && m.has_observation && slot >= m.challenge_end_slot {
+                // A complete or challenged claim settles once its challenge window
+                // ends; one with too few sources has no window (its end slot is
+                // never) and settles INVALID after close + grace, as the program does.
+                if all_cleared && m.has_observation && (slot >= m.challenge_end_slot || now > m.close_ts + *grace_secs as i64) {
                     let proof = crate::pda::web_proof(market_key);
                     let rec = match known {
                         Some(k) => k.get(&proof).cloned(),
                         None => rpc.account(&proof).await?,
                     };
-                    if let Some(r) = rec.and_then(|a| crate::decode_web_proof(&a.data)) {
+                    let ready = |r: &predicant::state::WebProofRecord| {
+                        if !r.complete && !r.challenged { now > m.close_ts + *grace_secs as i64 } else { slot >= m.challenge_end_slot }
+                    };
+                    if let Some(r) = rec.and_then(|a| crate::decode_web_proof(&a.data)).filter(|r| ready(r)) {
                         {
                             let w = predicant::instructions::web::web_settlement(&r);
                             let (result, owner) = (w.outcome, w.bounty_owner);
@@ -373,7 +379,8 @@ pub async fn keeper_actions(
                             let what = match result {
                                 outcome::YES => "settle YES from the posted web evidence",
                                 outcome::NO => "settle NO from the posted web evidence",
-                                _ => "settle INVALID (the source contradicted itself)",
+                                _ if r.challenged => "settle INVALID (the claim was challenged)",
+                                _ => "settle INVALID (too few sources showed the claim in time)",
                             };
                             out.push(KeeperAction {
                                 market: *market_key,
@@ -690,5 +697,34 @@ mod tests {
         m.has_observation = false;
         m.rule = rule(crate::WebMode::FinalResult);
         assert_eq!(clear_not_before(&m, &b, 1_010), 0, "final-result markets don't wait");
+    }
+
+    #[tokio::test]
+    async fn a_claim_with_too_few_sources_is_settled_invalid_after_the_grace_period() {
+        use anchor_lang::AccountSerialize;
+        let (keeper, key) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let mut m: Market = zeroed();
+        m.rule = Rule::WebProof {
+            sources: vec![], sources_needed: 2, witnesses: vec![], threshold: 1, max_age_secs: 300, grace_secs: 3_600,
+            mode: crate::WebMode::FinalResult, observe_after: 0,
+        };
+        m.opened = true;
+        m.has_observation = true;
+        m.status = crate::status::OBSERVED;
+        m.close_ts = 10_000;
+        m.challenge_end_slot = u64::MAX; // an incomplete claim has no challenge window
+        let mut r: crate::WebProofRecord = zeroed();
+        r.complete = false;
+        let mut data = vec![];
+        r.try_serialize(&mut data).unwrap();
+        let known: std::collections::HashMap<Pubkey, crate::rpc::AccountData> =
+            [(crate::pda::web_proof(&key), crate::rpc::AccountData { lamports: 1, owner: crate::PROGRAM_ID, data })].into();
+        // Nothing reaches this address: everything the keeper reads is in `known`.
+        let rpc = Rpc::new("http://127.0.0.1:9");
+        let settles = |acts: &[KeeperAction]| acts.iter().any(|a| a.what.starts_with("settle INVALID"));
+        let before = keeper_actions(&rpc, &keeper, &key, &m, &[], 1_000, 10_000 + 3_600, Some(&known)).await.unwrap();
+        assert!(!settles(&before), "not before close + grace");
+        let after = keeper_actions(&rpc, &keeper, &key, &m, &[], 1_000, 10_000 + 3_601, Some(&known)).await.unwrap();
+        assert!(settles(&after), "INVALID once close + grace has passed: {:?}", after.iter().map(|a| &a.what).collect::<Vec<_>>());
     }
 }
