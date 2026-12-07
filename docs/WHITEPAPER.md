@@ -1,6 +1,6 @@
 ---
 title: "Predicant: Zero-Trust Settlement for Open Prediction Markets"
-subtitle: "A prediction market where nobody rules on what happened: code checks signed evidence, and the trust that remains is written into every market."
+subtitle: "Prediction markets settled by code, for people and agents who'd rather verify than trust: the program checks signed evidence, and the trust that remains is written into every market."
 byline: "Jon Radoff (Metavert LLC)"
 version: "Version 1.0, December 2026 (Solana devnet)"
 ---
@@ -17,7 +17,9 @@ Predicant is a decentralized prediction-market protocol on Solana built around a
 
 Prices come from Hanson's logarithmic market scoring rule, cleared in frequent batches at a single price per batch, so once your order is in a batch, arriving first buys you nothing. Outcomes come from two kinds of evidence. Price markets settle on the median of three verified Pyth readings taken over the minute after close—whether a price ends above a level, inside a range, or a set percentage away from where it opened—and only tokens the program pairs with their feed, and that trade at least $50 million a day, qualify. Everything else settles on an agreement of public sources the market lists—up to three, each with its own check—read and signed by a panel of n staked witnesses that tolerates f faulty members (n ≥ 3f + 1). People don't decide what happened; an agreement of verifiable online sources does. People still matter, though: the creator chooses the sources and the witnesses, and a panel that colludes or goes quiet can push a market to a false answer or to INVALID, which is why every market shows who they are. Each market pays out in a token its creator chooses; the reference app uses USDC.
 
-When the evidence is missing or in doubt, the market settles INVALID, rather than letting anyone pick an answer, and each token redeems for what the market said it was worth when trading ended. No key can override a market, and there is no protocol wallet, fee switch or pause. The devnet program itself can still be upgraded until it has been reviewed, and section 8 says what that means. The program, SDK, CLI, gateway and web app are open source and running on Solana devnet.
+The same design makes the markets usable by AI agents. The controls that make a market hard for a person to trust (a decider, rules in prose, access someone else grants) are the ones that make it unsafe to delegate, so every Predicant market can be read, verified and traded as code, by anyone, with no account or key, and an agent's authority can be limited on-chain.
+
+When the evidence is missing or in doubt, the market settles INVALID, rather than letting anyone pick an answer, and each token redeems for what the market said it was worth when trading ended. No key can override a market, and there is no protocol wallet, fee switch or pause. The devnet program itself can still be upgraded until it has been reviewed, and section 9 says what that means. The program, SDK, CLI, gateway and web app are open source and running on Solana devnet.
 
 ## 1. Who decides what happened?
 
@@ -52,11 +54,36 @@ To be precise about what zero-trust settlement is not: it is not "trustless." A 
 
 In this paper, I will cover:
 
+- **Who** it is for: people who would rather check than trust, and the agents they want to trade for them.
 - **What** Predicant is: the market model, the pricing, the batches and the two kinds of evidence.
 - **Why** it is designed this way: the threat model, the fault-tolerance bound, and what the measurements say about manipulation and front-running.
 - **How** it is built on Solana, how it compares with other prediction markets, and what it still can't do.
 
-## 2. Background
+## 2. Markets an agent can read
+
+Delegation is an old problem, and it has a known price. Jensen and Meckling described an agency relationship as one that "involves delegating some decision making authority to the agent," and showed that it always costs something: what the principal spends watching the agent, what the agent spends showing it can be trusted, and whatever is lost anyway [39]. Equity markets handed much of their trading to software long ago, and it helped. Hendershott, Jones and Menkveld found that as algorithmic trading grew on the New York Stock Exchange, spreads narrowed and quotes became more informative [40].
+
+Prediction markets will go the same way, and more and more of the agents trading them will be language models rather than hand-written strategies. The early results are mixed. In Prophet Arena, models showed "promising market returns," but aggregated information more slowly than the markets as resolution approached, and sometimes misread the data sources a market depended on [41]. That last finding is the interesting one, because it points at the market as much as at the model.
+
+Hand a prediction market to an agent and it inherits every problem from section 1, in a worse form:
+
+- **It can't follow a dispute.** A person can read an operator's "additional context," watch a token vote and decide whether to keep trusting the venue. An agent can't lobby a committee, and a rule clarified after the bet is a rule it priced wrong.
+- **It has to interpret prose, and interpretation is where it can be attacked.** Greshake and colleagues showed that instructions planted in content a language model retrieves can take control of it remotely [42], and OWASP now ranks prompt injection first among the risks of LLM applications [43]. A market's title, its description and the page it says it reads from are all content an agent retrieves. Even the Model Context Protocol, which most agents now use to reach tools, says tool descriptions "should be considered untrusted" unless they come from a trusted server [44].
+- **It needs bounded authority.** An agent holding the keys to a wallet is a liability. Delegating safely means limits the agent can't exceed—Jensen and Meckling's monitoring and bonding, which recent work on authorized AI agents frames as scoped, auditable permissions [45].
+
+So the things that make a market hard for a person to trust are the same things that make it unsafe to hand to an agent: a decider who can change the outcome, rules that live in prose, and access that somebody else grants and can take away. Agents need what sceptical people need, only more strictly, since they can't fall back on judgment.
+
+That is the second reason Predicant settles by code, and it changes what an agent can do on it:
+
+- **Read the rule as data.** Every market's rule is a typed structure, fixed at creation and hashed into the market's identity, and its English description is generated from it. An agent can call `verify_market`, which recomputes the market's identity from the rule stored on-chain and returns the rule, the evidence it requires and its trust assumption. The title, tags and description come back set apart as untrusted data, because a creator wrote them.
+- **Price its own order.** The clearing code is a pure module shared by the program, the SDK and the gateway, so an agent's quote comes from the same code that will clear its order.
+- **Act without anyone's permission.** The MCP server and the REST API need no key and no sign-up. Tools return unsigned transactions that the agent signs with its own key, and all of it also works straight against Solana if our server disappears.
+- **Stay inside its limits.** An agent budget is a Swig smart wallet owned by a passkey. It lets the agent's key trade on Predicant only, up to a budget and until a date, and the chain enforces it.
+- **Not lose a race it can't win.** Inside a batch, arrival order changes nothing, so a slower agent isn't picked off by a faster one.
+
+None of this makes an agent a good forecaster. It makes the market something an agent can be held to. Szabo wrote that in smart contract design "we want to get the most out of intermediaries and adjudicator, while minimizing exposure to them" [46], which is also a fair description of what an agent needs from a market: the most out of the data, and the least exposure to anyone's discretion. Agents find the tools through `/llms.txt`, `/skill.md` and `/.well-known/mcp.json`, and the repository includes agent skills and a short reference agent that finds, verifies, prices and trades (section 7).
+
+## 3. Background
 
 ### Prices and what they mean
 
@@ -72,17 +99,17 @@ Paradigm's pm-AMM is the best-known recent alternative, designed so that liquidi
 
 ### Batch auctions
 
-Continuous trading rewards speed. Budish, Cramton and Shim argued that clearing orders in frequent batches at one uniform price turns a race on speed into competition on price [20], and SPEEDEX showed a version of the idea on a blockchain, fixing valuations for every trade in a block so that trades commute [21]. Neither model covers a block producer who controls which transactions get in, or positions carried from one batch to the next. Section 5 measures those cases directly instead of assuming them away.
+Continuous trading rewards speed. Budish, Cramton and Shim argued that clearing orders in frequent batches at one uniform price turns a race on speed into competition on price [20], and SPEEDEX showed a version of the idea on a blockchain, fixing valuations for every trade in a block so that trades commute [21]. Neither model covers a block producer who controls which transactions get in, or positions carried from one batch to the next. Section 6 measures those cases directly instead of assuming them away.
 
 ### Settlement elsewhere
 
-Most decentralized prediction markets settle through some form of vote or bond. Augur pioneered reporter staking with escalating dispute bonds, plus an INVALID outcome that pays equal value to every outcome token [12]; Predicant borrows the INVALID outcome, but pays each token its closing price (section 4.9). Polymarket settles through UMA's optimistic oracle, where a proposed answer stands unless someone disputes it and disputes go to a vote of UMA token holders. Other markets settle automatically from a price oracle such as Chainlink or Pyth, which works well for prices and not at all for anything else.
+Most decentralized prediction markets settle through some form of vote or bond. Augur pioneered reporter staking with escalating dispute bonds, plus an INVALID outcome that pays equal value to every outcome token [12]; Predicant borrows the INVALID outcome, but pays each token its closing price (section 5.9). Polymarket settles through UMA's optimistic oracle, where a proposed answer stands unless someone disputes it and disputes go to a vote of UMA token holders. Other markets settle automatically from an oracle network. World, which launched inside the Phantom wallet in July 2026 and opened its own site in September [48], resolves every market from Chainlink data: crypto prices, match results, tournaments and other events. Results are posted on-chain through World's protocol authority, and sports and other event markets get a provisional result and a dispute window before they finalize [47]. It is the closest design to Predicant's. Like Predicant, it settles short price markets on a sustained price (a 60-second average) rather than one tick, and it pays both sides a fixed share when an event is cancelled. The differences are where the checking happens, who can create a market and which data a market can use. Predicant asks how much of settlement can move into code without handing outcomes to an oracle network: it still uses Pyth for prices, verified on-chain, and for everything else a small witness protocol that each market configures and the program checks.
 
 A recent paper by Liu and colleagues formalizes stake-backed settlement with escalation to a second tier that can identify and slash incorrect votes [22]. All of these either trust a decider at some level or stop at price data. Predicant tries to cover web data too, without a decider at any level.
 
 ### Byzantine fault tolerance
 
-The witness panel in section 4.6 draws on more than forty years of work on agreement among parties that may lie. Lamport, Shostak and Pease named the Byzantine generals problem [23].¹ Castro and Liskov's PBFT made it practical with 3f + 1 replicas: a decision needs n − f matching votes, and f + 1 matching replies guarantee that at least one came from an honest replica [24].
+The witness panel in section 5.6 draws on more than forty years of work on agreement among parties that may lie. Lamport, Shostak and Pease named the Byzantine generals problem [23].¹ Castro and Liskov's PBFT made it practical with 3f + 1 replicas: a decision needs n − f matching votes, and f + 1 matching replies guarantee that at least one came from an honest replica [24].
 
 Predicant uses the same quorum arithmetic for a different job—deciding whether a claim about a web page is in doubt. Douceur's warning about Sybil identities applies here too: "f faulty out of n" means nothing if one operator can run several of the n [25].
 
@@ -90,24 +117,37 @@ Predicant uses the same quorum arithmetic for a different job—deciding whether
 
 Solana orders transactions with a rotating leader and Proof of History [26]. Predicant relies on a few specific features: slots (200 ms since October 2026) to time batches and challenge windows, fast finality since Alpenglow, the Pyth receiver program for verified prices [27], [28], Token-2022 mints with on-chain metadata for outcome tokens, and the `secp256k1_recover` syscall for checking witness signatures [29].
 
-## 3. Design goals
+## 4. Design goals
 
 These are the rules I set before writing any code, and the ones the code still enforces:
 
 1. **Permissionless.** Anyone can create a market, trade, run a keeper, run a witness, run a gateway or build an interface. Nobody approves anything.
-2. **No override.** No key can change a market's rule or outcome, move its funds or pause it, and there is no protocol wallet or fee switch. Trading fees go to each market's liquidity provider; slashed stakes are half paid to the reporter and half burned. (The devnet program can still be upgraded until it has been reviewed; section 8 covers that.)
+2. **No override.** No key can change a market's rule or outcome, move its funds or pause it, and there is no protocol wallet or fee switch. Trading fees go to each market's liquidity provider; slashed stakes are half paid to the reporter and half burned. (The devnet program can still be upgraded until it has been reviewed; section 9 covers that.)
 3. **Rules fixed before trading.** A market's rule can't change after creation. Its plain-English description is generated from the rule, so the words can't say something the rule doesn't do.
 4. **Explicit trust.** Every market shows what it relies on—witnesses, operators, f, sources—and what happens if that fails.
-5. **Fair execution inside a batch.** Once a batch has admitted its orders, the order they arrived in changes nothing: everyone on a side pays one price, and the program, not the clock, decides who is left out. Getting into a batch is another matter. A batch admits at most 32 orders, first come first served, and an order is public once it lands, which section 5 measures.
+5. **Fair execution inside a batch.** Once a batch has admitted its orders, the order they arrived in changes nothing: everyone on a side pays one price, and the program, not the clock, decides who is left out. Getting into a batch is another matter. A batch admits at most 32 orders, first come first served, and an order is public once it lands, which section 6 measures.
 6. **Honest failure.** When evidence is missing or contradictory, the market settles INVALID instead of picking an answer.
-7. **API-first.** Every action is available to people and to software alike: a CLI with JSON output, a Rust SDK, a REST and WebSocket gateway, an MCP server for AI agents, and paid bulk data over x402.
+7. **API-first, and agent-ready.** Every action is available to people and to software alike: a CLI with JSON output, a Rust SDK, a REST and WebSocket gateway, an MCP server for AI agents with no key, a `verify_market` check of any market's rule, and paid bulk data over x402.
 
-## 4. The protocol
+Put together, this is what decentralization means here, role by role:
+
+| | Who can do it |
+|---|---|
+| Create a market, fund its liquidity | Anyone |
+| Trade | Any wallet, or an agent within its budget |
+| Clear batches, deliver fills, post Pyth readings, settle | Anyone (the reference keeper is one option) |
+| Read and sign web evidence | Any registered, staked witness the market lists |
+| Challenge a claim | Anyone holding the opposite readings |
+| Run a gateway or an interface | Anyone; the app also works without one |
+| Override a result, move a market's funds, pause the program, take a protocol fee | Nobody |
+| Upgrade the program | The devnet deployer, until review (section 9) |
+
+## 5. The protocol
 
 ![A timeline of a market: create (the creator funds the subsidy), opening checks (price markets only: a feed the program lists, daily volume and a plausible opening price), trading in batches, close (orders stop shortly before, or before a final result can count), evidence (the median of three Pyth readings, or n − f witness readings for each source), the challenge window, settlement as YES, NO or INVALID, and redemption.](figures/fig-lifecycle.svg)
 *Figure 2. A market's life. Every step after trading is open to anyone: posting the evidence, challenging it, settling and redeeming.*
 
-### 4.1 Markets and rules
+### 5.1 Markets and rules
 
 A market is made from an event (a rule plus a close time) and parameters chosen by its creator. The SHA-256 hash of the event is its event id, so two markets on the same question share an id no matter who created them.
 
@@ -122,7 +162,7 @@ Each market also names its collateral, the token it is funded and paid out in. A
 
 A creator can also give a market up to three tags—short lowercase words like `nba` or `playoffs`—in the same transaction or later, once. They live in a small account of their own beside the market, with fixed slots so any client can ask the chain for every market carrying a tag. They help people find markets and nothing more: no rule reads them, and the program only checks their form, not whether they fit the question.
 
-### 4.2 Pricing
+### 5.2 Pricing
 
 The market maker is Hanson's LMSR [17]:
 
@@ -132,7 +172,7 @@ Buying Δ shares costs C(q + Δ) − C(q). The creator funds the subsidy when th
 
 _Technical note: the math runs in Q64.64 fixed point with precomputed series coefficients, rounds every cost in the market's favor, and ends every clearing with a solvency check against the real token supplies—the vault must cover every YES share or every NO share that exists or is owed._
 
-### 4.3 Batches
+### 5.3 Batches
 
 Orders don't trade one by one. Each market collects orders for a batch of slots, and then anyone can clear the batch.
 
@@ -149,7 +189,7 @@ The search is bounded, too: at most 26 price evaluations and at most 10⁹ base 
 
 Why would a creator stop trading before the result is read? Because the market maker loses most of its money in the last stretch. Late in a market's life some traders know more than the price does: they're watching the game, or the price feed is a few seconds from its reading and already sitting on one side of the line. Every trade they make is a trade the creator's liquidity takes the wrong side of, and the subsidy that should have paid for the forecast pays for their head start instead. So the creator can set `trading_end_ts` anywhere between creation and close—for a game, its start time; for a price, some time before the reading. It's fixed before the market opens, so nobody trades under one schedule and settles under another. Only trading moves: the reading, the evidence, the grace period and settlement still run from close, and the INVALID price average stops where trading stops.
 
-### 4.4 Fees
+### 5.4 Fees
 
 The trading fee is rate × shares × p × (1 − p): largest at 50/50 and shrinking toward certainty, which is the shape prediction-market traders tend to expect, since an outcome that is nearly decided carries little risk to price. You pay the same fee whether you buy YES at p or NO at 1 − p. The creator sets the rate (2% by default, 7% at most). Eighty percent goes to the market's fee vault, which belongs to its liquidity provider, and twenty percent goes to whoever clears the batch.
 
@@ -160,7 +200,7 @@ I thought about one, and about a protocol wallet to fund future development, and
 ![Three lanes of payments. Traders: 80% of the trading fee to the market's liquidity provider, 20% to whoever clears the batch, and the placement fee burned. The creator: the subsidy to the market maker, n times the witness fee to the listed witnesses, the keeper bounty to whoever posts the deciding reading, and a clearing reserve for clearing rewards. A witness that signed two answers: half its stake to whoever reports it, half burned.](figures/fig-fees.svg)
 *Figure 4. Where the money goes. Every payment ends with a participant or is burned; none of it reaches the protocol.*
 
-### 4.5 Settlement by price
+### 5.5 Settlement by price
 
 A price market doesn't settle on one print. It takes three readings, at close, 30 seconds after and 60 seconds after, and settles on the median. Each reading is the first update the feed published at or after its own time, and anyone can post one as a Pyth `PriceUpdateV2` account. The program checks that the receiver program owns the account and fully verified it, that the feed id and exponent match, that the update was published at or after the reading's time and inside the allowed delay, and that its confidence band is narrow enough.
 
@@ -168,14 +208,14 @@ An update that is provably the first after its time settles that reading at once
 
 Which token a feed prices isn't up to the market's creator. The program keeps a short table that pairs each Pyth feed it accepts with the one token it prices (SOL/USD with wrapped SOL, BTC/USD with Coinbase's cbBTC, ETH/USD with Wormhole's ETH), and it refuses to create a market that names any other pairing. Adding a feed means upgrading the program, which is the point.
 
-Before a price market can open, it also has to show that its token is worth trading on. Thin assets are cheap to push around at the moment of settlement, so the program sets a minimum: the token must trade at least $50 million a day. That's an eligibility screen, not an estimate of what manipulation would cost, which depends on how deep the order books are at the moment of each reading. A Solana program can't see trading volume either, so this is the one place a price market borrows the witness machinery from section 4.6. The market lists its own panel of witnesses (n ≥ 3f + 1), and before opening, anyone posts n − f of their readings, fetched in the previous ten minutes, of the token's 24-hour volume from one of two public market-data sources the program fixes (CoinGecko's price endpoint for that Solana mint, or GeckoTerminal's, which counts volume in Solana's on-chain pools). Either one is enough, so a source that is down or rate-limiting the witnesses doesn't stop a market from opening. The program writes the source address and the check itself, so a creator can't point it at a friendlier one, and the minimum is a constant in the program, so nobody can lower it for one market.
+Before a price market can open, it also has to show that its token is worth trading on. Thin assets are cheap to push around at the moment of settlement, so the program sets a minimum: the token must trade at least $50 million a day. That's an eligibility screen, not an estimate of what manipulation would cost, which depends on how deep the order books are at the moment of each reading. A Solana program can't see trading volume either, so this is the one place a price market borrows the witness machinery from section 5.6. The market lists its own panel of witnesses (n ≥ 3f + 1), and before opening, anyone posts n − f of their readings, fetched in the previous ten minutes, of the token's 24-hour volume from one of two public market-data sources the program fixes (CoinGecko's price endpoint for that Solana mint, or GeckoTerminal's, which counts volume in Solana's on-chain pools). Either one is enough, so a source that is down or rate-limiting the witnesses doesn't stop a market from opening. The program writes the source address and the check itself, so a creator can't point it at a friendlier one, and the minimum is a constant in the program, so nobody can lower it for one market.
 
 The same witnesses then read the token's price from that source, and the program requires each reading to be within 2% of a verified Pyth price published in the last minute, which it records as the market's opening price. That's a plausibility check on the opening price: the feed table already decides which token the feed stands for. A move market ("SOL up 5% by Friday") is measured from that recorded price, so the starting point is on-chain evidence rather than anyone's screenshot.
 
 ![Two checks before a price market opens. First, n − f witnesses read 24-hour volume from CoinGecko or GeckoTerminal, at most ten minutes old, and it must be at least $50 million a day. Second, a verified Pyth price at most 60 seconds old and n − f witness price readings must agree within 2%, a plausibility check, and that price is recorded as the opening price. Then the market opens, and at close, +30 s and +60 s three Pyth readings are taken; the market settles on the median.](figures/fig-price-open.svg)
 *Figure 5. Before a price market opens. The volume floor keeps thin tokens out, the price check makes sure the opening price is plausible, and at close the median of three readings decides.*
 
-### 4.6 Settlement by web witnesses
+### 5.6 Settlement by web witnesses
 
 Most of the questions people want to trade on aren't prices—who won the game, or whether an agency published a number—and for those Predicant uses witnesses.
 
@@ -196,11 +236,11 @@ I learned this the hard way. An earlier version used a simple majority, and a de
 
 Witnesses are paid for showing up, not for agreeing. The creator funds n times the witness fee when the market opens, and each listed witness is paid once for any timely signed reading, including a failed fetch, submitted by anyone.
 
-A witness that signs two different statements about the same URL, check and second can be slashed by anyone holding the two signatures: half of its stake goes to the reporter and half is burned. That is the only offense the program can prove; section 5 covers what it leaves out.
+A witness that signs two different statements about the same URL, check and second can be slashed by anyone holding the two signatures: half of its stake goes to the reporter and half is burned. That is the only offense the program can prove; section 6 covers what it leaves out.
 
 Each source host also gets an on-chain record that counts its sightings, disagreements and retractions, moved only by evidence from markets whose panels tolerate a faulty witness, so one witness key can't build (or damage) a record by itself. An operator running several keys still can, which makes the counts a history of activity rather than proof of a source's integrity. Over time that becomes a public track record of which sources hold still.
 
-### 4.7 An agreement of sources
+### 5.7 An agreement of sources
 
 Witnesses protect against dishonest readers. They don't protect against a source that is wrong: if a sports site posts the wrong final score, every honest witness will faithfully sign it. So a web market can list up to three sources, each with its own address and its own check, and say how many of them have to agree.
 
@@ -213,7 +253,7 @@ The protocol can't tell whether two sources are really independent. A sports sit
 
 This is where zero-trust settlement ends up. People don't decide what happened. An agreement of verifiable online sources does, read by a panel of witnesses that tolerates some of its members lying, under rules anyone can read before the first trade.
 
-### 4.8 The Strategy market, replayed
+### 5.8 The Strategy market, replayed
 
 It's worth running one of the disputes from section 1 through these rules. The Strategy market asked whether the company would sell any bitcoin by May 31, and the trouble came from a filing published in June that disclosed a sale made in the last days of May [3]. Was the question about when the sale happened, or about when the world found out? The market's wording didn't say, and the operator answered after people had already bet.
 
@@ -227,7 +267,7 @@ Then the answer follows from which market the creator wrote. If the publication 
 
 There's a cost to this, and I want to be upfront about it. A check reads what a page shows; it can't read a filing the way a lawyer would, so it can confirm that a filing of a certain kind appeared, but not what its prose says about when the sale happened. A creator has to choose a record with something a machine can check, such as a form type on a filing list or a date in a structured field, and some questions won't have one. For those, Predicant's answer is INVALID rather than an argument.
 
-### 4.9 What INVALID pays
+### 5.9 What INVALID pays
 
 When a market settles INVALID, nobody wins. Each YES token redeems for the market's own YES price, averaged over the hours before trading ended, and each NO token for the rest, so a complete set still redeems for exactly 1.
 
@@ -242,7 +282,7 @@ Solvency doesn't change either. With Y YES and N NO tokens outstanding, p · Y +
 ![A bar split into P(YES) 0.60, P(INVALID) 0.10 and P(NO) 0.30. A bracket covers all of YES and two thirds of INVALID: when INVALID pays the price itself, a YES token is worth 0.60 ÷ 0.90 ≈ 0.667, the chance of YES if the market resolves.](figures/fig-invalid.svg)
 *Figure 8. What a price means here. INVALID pays each token about its closing price, so a YES price settles at the chance of YES if the market resolves.*
 
-## 5. Security and economic analysis
+## 6. Security and economic analysis
 
 ### The threat model
 
@@ -310,13 +350,13 @@ Some attacks don't profit; they just waste other people's time.
 
 Filling a batch's 32 places costs 32 placement fees, which are burned. Contradicting a claim requires f + 1 listed witnesses, so a single faulty witness can't void a market unless f = 0, and the app marks every market with f = 0 as serious. A witness can't be tied up beyond the horizon it chose.
 
-One griefing path remains in clearing, and it's documented. A batch built so that trimming one side keeps hurting the other can exhaust the search's 26 evaluations; the program then keeps the best valid set it has seen, and if it hasn't seen one, it refunds the whole batch, as section 4.3 describes. Building such a batch costs the attacker a placement fee per order, the same as stuffing it.
+One griefing path remains in clearing, and it's documented. A batch built so that trimming one side keeps hurting the other can exhaust the search's 26 evaluations; the program then keeps the best valid set it has seen, and if it hasn't seen one, it refunds the whole batch, as section 5.3 describes. Building such a batch costs the attacker a placement fee per order, the same as stuffing it.
 
 ### Timing
 
 To choose the length of the challenge window I measured the round trip it has to cover, on the real network this time rather than in LiteSVM. A witness on a home connection fetched, checked and signed real MLB, ESPN, Treasury and NOAA data in 43 to 303 ms at the median (2.2 seconds at worst), and a transaction on Solana devnet confirmed in about 1.4 seconds and was final about 150 ms later. A full challenge round trip is therefore on the order of five to ten seconds, while the minimum challenge window for web markets is 600 slots—about two minutes at 200 ms a slot. That margin was measured on a quiet network, and I'd like to remeasure it under congestion.
 
-## 6. Implementation
+## 7. Implementation
 
 Predicant is a Solana program plus optional, replaceable pieces around it. The program holds every rule and every token; everything else only reads the chain or builds transactions for people to sign.
 
@@ -326,10 +366,12 @@ Predicant is a Solana program plus optional, replaceable pieces around it. The p
 - The gateway indexes markets and events; serves REST, a WebSocket stream, an OpenAPI document and an MCP endpoint for AI agents; builds unsigned transactions; and reports pilot statistics that separate our own demo activity from everyone else's. MongoDB is only a cache, rebuilt from the chain.
 - The web app reads Solana directly when no gateway answers. Every market page shows who and what it trusts, the evidence (with a button that re-verifies every signature in your browser), worked examples of how it settles YES, NO and INVALID, and plain-language warnings.
 - Agent mandates let you give an AI agent a trading budget without handing over your wallet: a Swig smart wallet owned by a passkey limits the agent to Predicant, to a collateral budget and to a time window, all enforced on-chain.
+- For agents, `verify_market` (an MCP tool, a REST endpoint and `predicant verify`) recomputes a market's identity from its on-chain rule and separates authoritative fields from creator-written text. The site publishes `/llms.txt`, `/skill.md` and `/.well-known/mcp.json`, and the repository includes agent skills and a reference agent that finds, verifies, prices and trades within a budget.
+- The app is a complete product around the protocol: templates for creating markets, a Portfolio that charts gains and losses over time with win rate, best and worst markets, fees and redemptions, and fourteen non-transferable badges, minted by a separate program from what people did on-chain, that reward trying more of the platform.
 
-Testing runs against the compiled program in LiteSVM: lifecycle tests, web-proof tests, release-gate tests and an adversarial simulator that uses the program's own clearing code. Every number in section 5 can be reproduced from the repository. The LiteSVM figures (the sandwich grids, the 720 arrival orders and the compute budget of the worst batch) come from `crates/predicant-sdk/tests/gates.rs` at commit `06101d9`: run `anchor build`, then `cargo test -p predicant-sdk --test gates -- --nocapture`, which prints each table, with the grid's parameters at the top of the file. The timings are devnet measurements from the witness service and the web app's finality timer, and they'll vary with the network and the connection. The release gates found two clearing bugs that are now fixed—a full batch could run out of the program's heap memory before it cleared, and an oversized order could push a smaller one out of its group. The program is unaudited, and devnet is where it belongs until it has been reviewed and its upgrade authority removed.
+Testing runs against the compiled program in LiteSVM: lifecycle tests, web-proof tests, release-gate tests and an adversarial simulator that uses the program's own clearing code. Every number in section 6 can be reproduced from the repository. The LiteSVM figures (the sandwich grids, the 720 arrival orders and the compute budget of the worst batch) come from `crates/predicant-sdk/tests/gates.rs` at commit `06101d9`: run `anchor build`, then `cargo test -p predicant-sdk --test gates -- --nocapture`, which prints each table, with the grid's parameters at the top of the file. The timings are devnet measurements from the witness service and the web app's finality timer, and they'll vary with the network and the connection. The release gates found two clearing bugs that are now fixed—a full batch could run out of the program's heap memory before it cleared, and an oversized order could push a smaller one out of its group. The program is unaudited, and devnet is where it belongs until it has been reviewed and its upgrade authority removed.
 
-## 7. How it compares
+## 8. How it compares
 
 The table compares settlement and privileges, the parts this paper is about. Each row is a simplification, and the references have the details.
 
@@ -339,9 +381,10 @@ The table compares settlement and privileges, the parts this paper is about. Eac
 | **Polymarket** | UMA's optimistic oracle; disputes go to a vote of UMA token holders | Operated by a company that also posts rule clarifications [3] | Whatever the vote decides [2] |
 | **Augur** | REP reporters, escalating dispute bonds and forking [12] | REP holders, collectively | Invalid pays equal value to every outcome |
 | **PREDICT pm-AMM** | The market's authority, after expiry [36] | A single-key upgrade authority, per its guide | Vault markets can be voided after a grace period |
-| **Oracle-resolved markets** | A price feed, such as Chainlink or Pyth | Varies | Varies, and only prices can be settled |
+| **World** | Chainlink data, posted on-chain through World's protocol authority; event markets finalize after a dispute window [47] | World's protocol authority [47] | Cancelled events pay both sides a fixed share |
+| **Other oracle-resolved markets** | A price feed, such as Chainlink or Pyth | Varies | Varies |
 
-## 8. Limitations and what's next
+## 9. Limitations and what's next
 
 The biggest limitation is the one I've repeated throughout: the witness panel is only as independent as the people running it, and on devnet there's one operator. The same goes for sources, whose independence is the creator's claim rather than something the protocol can check; showing every source and its record is the protocol's whole answer to that. The most useful thing anyone could do for this project right now is run a witness of their own.
 
@@ -423,6 +466,16 @@ The reference implementation of Predicant is open source at [github.com/metavert
 36. sparkfun-labs. "pm-amm" repository (PREDICT Spark), commit d5b407b6, 15 October 2026. https://github.com/sparkfun-labs/pm-amm
 37. Siddarth Srinivasan, Ezra Karger and Yiling Chen. "Self-Resolving Prediction Markets for Unverifiable Outcomes." *EC '25*, pp. 547–573. https://doi.org/10.1145/3736252.3742593
 38. U.S. Commodity Futures Trading Commission. *In the Matter of Blockratize, Inc. d/b/a Polymarket.com*, CFTC Docket No. 22-09, settled order, 3 January 2022. https://www.cftc.gov/PressRoom/PressReleases/8478-22
+39. Michael C. Jensen and William H. Meckling. "Theory of the Firm: Managerial Behavior, Agency Costs and Ownership Structure." *Journal of Financial Economics* 3(4), 1976, pp. 305–360. https://doi.org/10.1016/0304-405X(76)90026-X
+40. Terrence Hendershott, Charles M. Jones and Albert J. Menkveld. "Does Algorithmic Trading Improve Liquidity?" *Journal of Finance* 66(1), 2011, pp. 1–33. https://doi.org/10.1111/j.1540-6261.2010.01624.x
+41. Qingchuan Yang, Simon Mahns, Sida Li, Anri Gu, Jibang Wu and Haifeng Xu. "LLM-as-a-Prophet: Understanding Predictive Intelligence with Prophet Arena." *ICLR 2026*; arXiv:2510.17638. https://arxiv.org/abs/2510.17638
+42. Kai Greshake, Sahar Abdelnabi, Shailesh Mishra, Christoph Endres, Thorsten Holz and Mario Fritz. "Not What You've Signed Up For: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection." *AISec '23*, pp. 79–90. https://doi.org/10.1145/3605764.3623985
+43. OWASP. "LLM01:2025 Prompt Injection." *OWASP Top 10 for LLM Applications 2025*. https://genai.owasp.org/llmrisk/llm01-prompt-injection/
+44. Model Context Protocol. *Specification*, revision 2026-07-28. https://modelcontextprotocol.io/specification/latest
+45. Tobin South, Samuele Marro, Thomas Hardjono, Robert Mahari, Cedric Deslandes Whitney, Dazza Greenwood, Alan Chan and Alex Pentland. "Authenticated Delegation and Authorized AI Agents." arXiv:2501.09674, 2025 (preprint). https://arxiv.org/abs/2501.09674
+46. Nick Szabo. "Formalizing and Securing Relationships on Public Networks." *First Monday* 2(9), 1997. https://firstmonday.org/ojs/index.php/fm/article/view/548
+47. World. "Market Resolution" and "Market Types." World developer documentation, accessed 7 December 2026. https://docs.world.xyz/concepts/market-resolution
+48. "World XYZ Opens Solana Prediction Market to 1M-Person Waitlist, With Chainlink Powering Resolution." *The Defiant*, September 2026. https://thedefiant.io/news/markets/world-xyz-opens-solana-prediction-market-to-1m-person-waitlist-with-chainlink-powering-resolution
 
 ## Notes
 

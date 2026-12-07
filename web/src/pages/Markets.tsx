@@ -315,10 +315,11 @@ export function MarketsPage() {
     <>
       <section className="wrap grid items-start gap-10 pb-14 pt-12 lg:grid-cols-12 lg:pt-16">
         <div className="enter lg:col-span-6">
-          <h1 className="text-[44px] leading-[1.05] sm:text-[60px]">Prediction markets on Solana, settled by code</h1>
+          <h1 className="text-[44px] leading-[1.05] sm:text-[60px]">Prediction markets settled by code, for people and agents</h1>
           <p className="mt-6 max-w-[54ch] text-[18px] leading-relaxed text-soft">
-            Buy YES or NO on prices and public web data like game results. Orders clear in batches every few seconds at one price for the batch, and
-            every outcome follows from a reading fixed in the market's rule: no admin key, no discretionary adjudication.
+            Buy YES or NO on prices and public web data like game results, or let an agent do it within a budget. Every rule is code you can check,
+            orders clear in batches every few seconds at one price, and every outcome follows from a reading fixed in the market's rule: no admin key,
+            no discretionary adjudication.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <a
