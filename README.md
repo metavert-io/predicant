@@ -1,17 +1,31 @@
 # Predicant
 
-**Prediction markets settled by code and signed evidence, with no discretionary adjudication.**
+**Prediction markets settled by code, for people and agents who'd rather verify than trust.**
 
 Predicant is a decentralized prediction-market protocol on Solana, built as a public
-good. It is permissionless: anyone can create a market, trade, settle or run
-the infrastructure, and nobody needs anyone's permission or account.
+good, for people who don't want to trust a central authority with the outcome, and for the
+AI agents they'd like to trade for them. The controls that make today's markets hard for a
+person to trust (a vote or a company that decides what happened, rules "clarified" after
+people have bet, admin keys) are the same ones that make them unsafe to hand to an agent.
+An agent can't lobby a committee, and a rule written in prose is something it has to
+interpret, which is also where it can be steered. Both need a rule they can check, an
+outcome nobody can overrule, and limits that hold.
 
-The protocol fixes three problems prediction markets keep having:
+Nobody gates Predicant. Anyone can create a market, trade from any wallet, run the keeper
+that clears and settles, run a witness or run a gateway, without an account, an API key or
+anyone's permission. No key can override a result or pause a market, there is no protocol
+wallet or fee switch, and the app keeps working against Solana directly if our server is
+down.
+
+> **Reviewing for the hackathon?** Start with the [guide for reviewers](docs/REVIEWERS.md).
+
+The protocol fixes four problems prediction markets keep having:
 
 | Problem | What happens elsewhere | What Predicant does |
 |---|---|---|
 | **Who decides the outcome** | Token-weighted oracle votes and admin keys decide disputed markets, and the voters often hold positions. | Every market has a typed rule, fixed at creation and hashed into its event id. Price markets on Solana tokens (SOL, BTC and any token trading at least $50M a day: above or below a level, a move from the opening price, or a range) settle from Pyth readings verified on-chain. Real-world markets settle from an **agreement of public sources** listed in the rule (up to three, each with its own check; the creator says how many must agree, and any source showing the opposite voids the market), read and signed by staked **witnesses**: n witnesses tolerate f faulty ones (n ≥ 3f + 1), a claim needs n − f signatures, and f + 1 dissenting witnesses settle the market INVALID (around the claim for a final result; for a before-deadline NO, the condition seen holding before close). Nobody votes or judges; the trust assumption is printed on every market. **The program has no admin key.** |
 | **Ambiguous wording** | Rules get "clarified" after people have traded. | The English description is generated from the rule, so it can't promise anything the rule doesn't do. If no reading arrives in time, the market settles INVALID and each token pays what the market said it was worth when trading ended. |
+| **Hard to delegate to agents** | Agents get prose rules to interpret, keys to an API that can be revoked, and text they read can steer them. | Every market can be read, verified and traded as code: `verify_market` recomputes a market's identity from its on-chain rule and returns the rule and its trust assumption, with creator-written text marked untrusted. An open MCP server and REST API need no key, tools return unsigned transactions the agent signs itself, and agent budgets limit an agent's key on-chain. |
 | **Unfair trading** | Speed races, sandwiching, off-chain matching that later fails on-chain. | **Fair batches.** Orders collect for a few seconds and clear together at one price: YES at p, NO at 1 − p. The program itself decides which orders can't fill, independent of arrival order. A batch still open when the result was fetched is refunded, and orders stop 15 s and one batch before trading ends (at close, or when a final result can first count). |
 
 Liquidity comes from an LMSR market maker funded by each market's creator.
@@ -20,6 +34,27 @@ The most the creator can lose is fixed before the market opens: b·ln(1/min(p, 1
 Markets pay out in a token their creator chooses (any classic SPL token). The reference
 app uses USDC (on devnet, a test dollar called pUSDC, from the app's faucet) and warns when a market is settled in anything
 that isn't a known dollar stablecoin.
+
+## What you can do today
+
+All of this runs on Solana devnet at https://predicant.metavert.io, with test money:
+
+- **Trade markets on** European football, international cricket and US leagues (from
+  public ESPN results), airport weather around the world (METAR), euro exchange rates (ECB
+  reference rates), and SOL and BTC prices (Pyth). Each market page shows the rule in plain
+  English and as code, its sources and witnesses, its trust assumption and the evidence.
+- **Create a market** from a template (a game result, an airport temperature, an exchange
+  rate, a token price) and see the generated rule and its warnings before you sign.
+- **Follow your predictions** in the Portfolio: gains and losses over time, win rate, best
+  and worst markets, fees paid and anything ready to redeem.
+- **Earn badges** for trying more of the platform: fourteen non-transferable badges, minted
+  from what you did on-chain.
+- **Hand it to an agent.** Connect any MCP client to `https://predicant.metavert.io/mcp` (no
+  key), verify a market with `verify_market`, trade with the [agent skills](skills) or the
+  [reference agent](examples/agent), and give the agent a budget it can't exceed on the
+  Agents page. Agents find all of this from `/llms.txt`, `/skill.md` and
+  `/.well-known/mcp.json`.
+- **Do everything from the CLI**, with `--json`, or run your own keeper, witness or gateway.
 
 ## Price markets
 
@@ -53,11 +88,17 @@ Checked against public documentation and reporting as of December 2026.
 
 | | Who decides the outcome | Who can create markets | How orders fill | Open API for bots and agents |
 |---|---|---|---|---|
-| **Predicant** | Code: Pyth readings verified on-chain, or public web data signed by the market's listed witnesses under a declared fault tolerance; disagreement settles INVALID. No votes, no admin key. | Anyone | Fair batches on-chain: one price per side per batch | REST, WebSocket, MCP, unsigned transactions; also works with no server at all |
+| **Predicant** | Code: Pyth readings verified on-chain, or public web data signed by the market's listed witnesses under a declared fault tolerance; disagreement settles INVALID. No votes, no admin key. | Anyone | Fair batches on-chain: one price per side per batch | REST, WebSocket and MCP with no key, `verify_market`, unsigned transactions; also works with no server at all |
 | Polymarket | UMA token-holder votes on disputes ([Oxford Business Law Blog, Nov 2026](https://blogs.law.ox.ac.uk/oblb/blog-post/2026/11/illusion-justice-dispute-resolution-polymarket)) | Its markets team | Off-chain order book, on-chain settlement | Yes, rate-limited |
 | Jupiter Predict | Defers to Polymarket or Kalshi ([docs](https://docs.jup.ag/user-docs/trade/predict/faq)) | No creation flow | Routed to those venues | REST (beta) |
-| World | Chainlink automation, no dispute window ([crypto.news, Sep 2026](https://crypto.news/world-prediction-market-third-resolution-model/)) | Not disclosed | Liquidity providers quote orders | None found |
+| World | Chainlink data, posted on-chain through World's protocol authority; sports and other event markets get a provisional result and a per-market dispute window ([docs](https://docs.world.xyz/concepts/market-resolution)) | World ([docs](https://docs.world.xyz/concepts/onchain-reference)) | Liquidity providers quote through World's order API ([docs](https://docs.world.xyz/concepts/flow-of-funds)) | REST, WebSocket, TypeScript SDK and a docs MCP server; API keys on request ([docs](https://docs.world.xyz/ai/introduction)) |
 | PREDICT pm-AMM | The market creator's key ([repo](https://github.com/sparkfun-labs/pm-amm)) | Anyone | One AMM swap at a time | SDK |
+
+World and Predicant both settle from data, with no vote or panel. Predicant differs in where
+the checking happens (the program verifies the Pyth proof or every witness signature
+itself, and enforces the challenge window), in who can create markets and trade (anyone,
+with no key), and in which data a market can use (any public source its creator names,
+with up to three sources required to agree).
 
 ## What's in the repository
 
@@ -144,11 +185,14 @@ Connect an AI agent over MCP, using an MCP client config like this:
 
 The MCP tools include `find_markets`, `describe_market`, `verify_market`, `quote`, `build_order`,
 `build_create_market`, `build_tag_market`, `build_settle`, `witnesses`, `web_sources`, `positions`,
-`recent_trades`, `live_prices`, `pilot_stats`, `badges` and `build_claim_badge`. Build tools return unsigned transactions, which the agent
-signs with its own key. `verify_market` (and `predicant verify`, which needs no gateway) checks from chain
-data that a market's typed rule is the one it was created with and says what settles it, so an agent
-decides from code rather than prose; every answer keeps titles, tags and descriptions apart under
-`untrusted`, as text that decides nothing.
+`recent_trades`, `live_prices`, `pilot_stats`, `badges`, `build_claim_badge` and `verify_market`. Build tools return unsigned transactions, which the agent
+signs with its own key. The live server is `https://predicant.metavert.io/mcp`, with no key.
+
+Agents should call `verify_market` before trading (or run `predicant verify`, which needs no
+gateway): it checks from chain data that a market's typed rule is the one it was created with,
+and returns the rule, its trust assumption and the checks, so an agent decides from code
+rather than prose. Every answer keeps titles, tags and descriptions apart under `untrusted`, as
+text that decides nothing.
 
 For agents that discover things on their own, the live site serves
 [`/llms.txt`](https://predicant.metavert.io/llms.txt) (a docs index),
@@ -156,7 +200,7 @@ For agents that discover things on their own, the live site serves
 [`/.well-known/mcp.json`](https://predicant.metavert.io/.well-known/mcp.json) (the MCP server and its
 tools). [`skills/`](skills) has Agent Skills for Claude Code and other agents
 (`npx skills add metavert-io/predicant`), and [`examples/agent`](examples/agent) is a short reference
-agent that verifies each market before it trades, dry run by default.
+agent that finds, verifies, quotes and trades, dry run by default.
 
 To let an agent trade for you, give it a budget on the web app's Agents page: a Swig smart
 wallet owned by your passkey lets the agent's key buy on Predicant only, up to the budget, until
@@ -169,6 +213,25 @@ agent path is always exercised. It runs only on devnet, its addresses are counte
 ([details](docs/ARCHITECTURE.md#devnet-test-apparatus-the-agent-swarm)).
 
 ## Testing
+
+Every claim Predicant makes about itself is meant to be checked by a test or a live check,
+at every level of the project:
+
+| Level | What runs | When |
+|---|---|---|
+| Math | Property tests of pricing and clearing; fuzzing; mutation testing | Every PR; fuzz nightly; mutants weekly |
+| Program | The compiled program in LiteSVM: lifecycles, web evidence, release gates (720 arrival orders, sandwich grids, worst-case compute), random-walk invariants | Every PR |
+| Bots | The real keeper, market maker and seeder binaries against the program | Every PR |
+| Contracts | Rust and TypeScript against the same vectors; gateway routes, OpenAPI and docs kept identical; snapshots | Every PR |
+| App | Browser tests with screenshot comparison at desktop and phone sizes; coverage floors | Every PR |
+| Wallets | Real Phantom, Solflare and Backpack extensions against the live site | Nightly |
+| Full stack | Both programs, CLI, witness, keeper and gateway on a local validator | Nightly |
+| Live | A real wallet through connect, faucet, create, trade, sell, redeem, badge and agent budget on the deployed site | After every deploy and nightly |
+
+**Live checks.** The Health page shows the indexer, keeper, witnesses, deadlines and money
+checks (every market's vault against what it owes), and stored logs back it up. A daily
+workflow rebuilds both programs and fails if devnet isn't running exactly this code
+([SECURITY.md](SECURITY.md) shows how to check it yourself).
 
 `cargo test --workspace` (after `anchor build`) and `cd web && npm test` run the unit,
 LiteSVM and web tests that every pull request must pass. The layers below sit on top.
@@ -269,6 +332,11 @@ health, the commit served, totals, markets and the web bundle, and
   delivery and observation is a Solana instruction. Nothing is matched off-chain.
 - **Token-2022.** YES/NO tokens carry their own metadata and can be traded,
   lent or used anywhere on Solana.
+- **The program does the hard parts itself.** It searches for the fill set of a batch within
+  Solana's compute budget (the worst batch uses about 1.24 million of 1.4 million compute
+  units) and checks every witness signature with `secp256k1_recover`.
+- **Bounded agents.** Agent budgets are Swig smart wallets owned by a passkey, so an
+  agent's limits are enforced by the chain, not by a server.
 
 ## Learned from, credited
 
