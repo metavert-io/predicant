@@ -97,6 +97,7 @@ Or build it from source (`cargo build --release -p predicant-cli`). Use it again
 predicant feeds                                   # live Pyth prices
 predicant markets                                 # every market, read from chain
 predicant show <market>                           # rule in words, price, and warnings about its design
+predicant verify <market> [--preview]             # check from chain that the rule shown is what settles it
 predicant create price --feed BTC/USD --move-up 5 --at +3d --liquidity 100 \
   --witness 0x… --witness 0x… --witness 0x… --witness 0x…   # volume check, opening price, open
 predicant buy <market> yes --budget 10
@@ -141,10 +142,13 @@ Connect an AI agent over MCP, using an MCP client config like this:
 { "mcpServers": { "predicant": { "type": "http", "url": "http://127.0.0.1:4881/mcp" } } }
 ```
 
-The MCP tools include `find_markets`, `describe_market`, `quote`, `build_order`,
+The MCP tools include `find_markets`, `describe_market`, `verify_market`, `quote`, `build_order`,
 `build_create_market`, `build_tag_market`, `build_settle`, `witnesses`, `web_sources`, `positions`,
 `recent_trades`, `live_prices`, `pilot_stats`, `badges` and `build_claim_badge`. Build tools return unsigned transactions, which the agent
-signs with its own key.
+signs with its own key. `verify_market` (and `predicant verify`, which needs no gateway) checks from chain
+data that a market's typed rule is the one it was created with and says what settles it, so an agent
+decides from code rather than prose; every answer keeps titles, tags and descriptions apart under
+`untrusted`, as text that decides nothing.
 
 To let an agent trade for you, give it a budget on the web app's Agents page: a Swig smart
 wallet owned by your passkey lets the agent's key buy on Predicant only, up to the budget, until

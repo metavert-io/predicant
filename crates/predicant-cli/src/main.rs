@@ -93,6 +93,16 @@ enum Cmd {
     },
     /// Show one market: rule in words, price, batch, observation.
     Show { market: String },
+    /// Verify a market from chain data before trading it: its rule hashes to its event id, its
+    /// address derives from that id, the program owns it, its collateral, and what settles it.
+    /// Exits 1 when a check fails.
+    Verify {
+        market: String,
+        /// Also ask the market's witnesses (web) or read the verified Pyth price (price) for what
+        /// they show now. A preview: not evidence, nothing is posted.
+        #[arg(long)]
+        preview: bool,
+    },
     /// Create a market.
     Create {
         #[command(subcommand)]
@@ -1439,6 +1449,19 @@ async fn main() -> Result<()> {
                     v
                 }).collect::<Vec<_>>()}),
             );
+        }
+        Cmd::Verify { market, preview } => {
+            let key = parse_pubkey(&market).map_err(|e| anyhow!(e))?;
+            let l = predicant_sdk::verify::load(&c.rpc, &key).await.map_err(|e| anyhow!("{e}"))?;
+            let mut v = predicant_sdk::verify::report(&l, &predicant_sdk::verify::Untrusted::of(&l));
+            if preview {
+                c.progress("Asking the market's witnesses (or reading the Pyth price) for a preview…");
+                v["preview"] = predicant_sdk::verify::preview(&c.rpc, &l.market, &c.witness_urls).await;
+            }
+            c.out(|| predicant_sdk::verify::human(&v), v.clone());
+            if v["verified"] != true {
+                std::process::exit(1);
+            }
         }
         Cmd::Show { market } => {
             let (key, m) = c.load(&market).await?;

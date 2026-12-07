@@ -70,6 +70,8 @@ pub fn classify(method: &Method, path: &str) -> Class {
         // Status polls follow every send (processed, confirmed, finalized): cheap reads.
         ["v1", "tx", "status"] => Class::General,
         ["v1", "markets", _, "explainer"] if post => Class::Costly,
+        // Reads the chain; with ?preview=1 the handler also charges the costly bucket (witness fetches).
+        ["v1", "markets", _, "verify"] => Class::Heavy,
         ["witness", _, "attest"] => Class::Costly,
         // Browser error reports: each may become a stored event.
         ["v1", "telemetry", ..] => Class::Costly,
@@ -468,6 +470,7 @@ mod tests {
         assert_eq!(classify(&Method::GET, "/v1/markets/abc"), Class::Heavy);
         assert_eq!(classify(&Method::GET, "/v1/markets/abc/history"), Class::General);
         assert_eq!(classify(&Method::GET, "/v1/markets/abc/explainer"), Class::General);
+        assert_eq!(classify(&Method::GET, "/v1/markets/abc/verify"), Class::Heavy);
         assert_eq!(classify(&Method::POST, "/v1/markets/abc/explainer"), Class::Costly);
         assert_eq!(classify(&Method::GET, "/v1/witnesses"), Class::General);
         assert_eq!(classify(&Method::GET, "/v1/witnesses/0xab"), Class::Heavy);

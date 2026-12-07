@@ -1185,3 +1185,129 @@ fn seeder_withdraws_from_its_settled_markets_and_keeps_its_floors() {
     assert_eq!(r["budget"]["limit"], "low_collateral");
     assert_eq!(rig.failed(), 0);
 }
+
+// ---------------------------------------------------------------- verify
+
+/// Witnesses 1–4 (`register_witnesses`) at `/{seed}/attest`: 1–3 sign that the
+/// check holds, 4 that the page isn't final yet.
+async fn verify_witness(axum::extract::Path(seed): axum::extract::Path<u8>, State(chain): State<Shared>, Json(req): Json<Value>) -> Json<Value> {
+    let check = predicant_sdk::view::check_from_json(&req["check"]).unwrap();
+    let (result, extracted, reason) = if seed == 4 {
+        (predicant_sdk::web_result::MALFORMED, "", "not final yet: guard is \"Live\"")
+    } else {
+        (predicant_sdk::web_result::HOLDS, "Final", "")
+    };
+    let st = predicant_sdk::WebStatement {
+        version: 2,
+        url: req["url"].as_str().unwrap().to_string(),
+        check,
+        fetched_at: lock(&chain).h.now() - 5,
+        http_status: 200,
+        content_sha256: [7; 32],
+        extracted: extracted.into(),
+        result,
+    };
+    let sig = predicant_sdk::witness::sign_statement(&SigningKey::from_slice(&[seed; 32]).unwrap(), &st);
+    Json(json!({
+        "statement": {"version": 2, "fetched_at": st.fetched_at, "http_status": 200, "content_sha256": hex::encode(st.content_sha256), "extracted": st.extracted, "result": st.result},
+        "signature": format!("0x{}", hex::encode(sig)),
+        "reason": reason,
+    }))
+}
+
+impl Rig {
+    /// `--witness-url` overrides pointing witnesses 1–4 at `verify_witness`.
+    fn verify_witnesses(&self, addrs: &[[u8; 20]]) -> Vec<String> {
+        let listener = self.rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new().route("/{seed}/attest", post(verify_witness)).with_state(self.chain.clone());
+        self.rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
+        addrs.iter().enumerate().map(|(i, a)| format!("{}={url}/{}", predicant_sdk::witness::address_hex(a), i + 1)).collect()
+    }
+
+    /// `verify --json` with these flags: (exit status, report).
+    fn verify(&self, signer: &Keypair, flags: &[&str]) -> (bool, Value) {
+        let mut args = vec!["--json", "verify"];
+        args.extend_from_slice(flags);
+        let out = self.command(signer, &args).output().unwrap();
+        let v = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)));
+        (out.status.success(), v)
+    }
+}
+
+#[test]
+fn verify_reads_the_chain_and_answers_in_the_shared_shape() {
+    let rig = Rig::new();
+    let (creator, reader) = rig.with(|h| (h.user(1_000 * USDC), h.user(0)));
+    let (web, addrs) = rig.with(|h| {
+        let addrs = register_witnesses(h);
+        let close = h.now() + 86_400;
+        (web_market(h, &creator, &addrs, "https://example.org/result", predicant_sdk::WebMode::FinalResult, close - 3_600, close), addrs)
+    });
+    let price = rig.with(|h| price_market(h, &creator, T0 + 3_600));
+
+    // A web market: every check passes, in the order and shape the spec fixes.
+    let (ok, v) = rig.verify(&reader, &[&web.market.to_string()]);
+    assert!(ok, "{v:#}");
+    assert_eq!(v["market"], web.market.to_string());
+    assert_eq!(v["verified"], true);
+    let names: Vec<&str> = v["checks"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["rule_matches_identity", "address_matches", "program_owner", "collateral", "settles_by"]);
+    assert!(v["checks"].as_array().unwrap().iter().all(|c| c["ok"] == true && c["detail"].as_str().is_some_and(|d| !d.is_empty())));
+    assert_eq!(v["rule"]["kind"], "web_proof");
+    assert!(v["rule_symbolic"].as_str().unwrap().contains("GET https://example.org/result"));
+    for k in ["kind", "close_ts", "trading_end_ts", "invalid_terms", "trust", "sources", "sources_needed", "mode", "witnesses", "threshold", "f", "max_age_secs", "grace_secs", "challenge_slots"] {
+        assert!(v["settlement"].get(k).is_some(), "settlement.{k}");
+    }
+    assert_eq!(v["authoritative"], json!(["rule", "rule_symbolic", "settlement", "checks"]));
+    assert_eq!(v["untrusted"]["note"], predicant_sdk::verify::UNTRUSTED_NOTE);
+    assert!(v["untrusted"]["title"].is_string() && v["untrusted"]["tags"].is_array());
+    assert!(v["preview"].is_null());
+
+    // Its preview: the four witnesses asked through --witness-url, each answer checked.
+    let urls = rig.verify_witnesses(&addrs);
+    let mut flags = vec![web.market.to_string(), "--preview".to_string()];
+    for u in &urls {
+        flags.extend(["--witness-url".to_string(), u.clone()]);
+    }
+    let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+    let (_, v) = rig.verify(&reader, &flags);
+    let p = &v["preview"];
+    assert_eq!(p["note"], predicant_sdk::verify::PREVIEW_NOTE);
+    let mut got: Vec<(String, String)> = p["results"].as_array().unwrap().iter().map(|r| (r["witness"].as_str().unwrap().to_string(), r["result"].as_str().unwrap().to_string())).collect();
+    got.sort();
+    let mut want: Vec<(String, String)> = addrs.iter().enumerate().map(|(i, a)| (predicant_sdk::witness::address_hex(a), if i == 3 { "not_final" } else { "holds" }.to_string())).collect();
+    want.sort();
+    assert_eq!(got, want);
+    assert!(p["results"].as_array().unwrap().iter().all(|r| r["source"] == "https://example.org/result"));
+    assert_eq!(rig.sent_by(&reader.pubkey()), 0, "a preview posts nothing");
+
+    // A price market, and its preview from the verified Pyth price (SOL $150 against >= $80).
+    let (ok, v) = rig.verify(&reader, &[&price.market.to_string(), "--preview"]);
+    assert!(ok, "{v:#}");
+    assert_eq!(v["settlement"]["kind"], "pyth_price");
+    assert_eq!(v["settlement"]["feed"]["in_program_table"], true);
+    assert_eq!(v["preview"]["results"][0]["result"], "holds");
+    assert_eq!(v["preview"]["results"][0]["extracted"], "150.00");
+
+    // A copy of the market's bytes in an account another program owns: not verified, and it says why.
+    let fake = rig.with(|h| {
+        let mut a = h.svm.get_account(&web.market).unwrap();
+        a.owner = Pubkey::new_unique();
+        let k = Pubkey::new_unique();
+        h.svm.set_account(k, a).unwrap();
+        k
+    });
+    let (ok, v) = rig.verify(&reader, &[&fake.to_string()]);
+    assert!(!ok, "exits 1 when a check fails");
+    assert_eq!(v["verified"], false);
+    let failed: Vec<&str> = v["checks"].as_array().unwrap().iter().filter(|c| c["ok"] == false).map(|c| c["name"].as_str().unwrap()).collect();
+    assert_eq!(failed, ["address_matches", "program_owner"]);
+
+    // People read a mark per check, the rule and the trust sentence.
+    let text = rig.run(&reader, &["verify", &web.market.to_string()]);
+    assert!(text.contains("VERIFIED"), "{text}");
+    assert!(text.contains("✔ rule_matches_identity"));
+    assert!(text.contains("rule        web_proof"));
+    assert!(text.contains("Trust: Code decides it from what its witnesses sign"));
+}

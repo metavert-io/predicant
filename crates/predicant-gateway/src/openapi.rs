@@ -31,7 +31,41 @@ pub fn document() -> Value {
     add_witnesses(&mut d);
     add_monitoring(&mut d);
     add_context(&mut d);
+    add_verify(&mut d);
     d
+}
+
+/// GET /v1/markets/{address}/verify (kept apart from `base` for the same reason as `add_tags`).
+fn add_verify(d: &mut Value) {
+    let s = json!({"type": "string"});
+    let b = json!({"type": "boolean"});
+    let check = json!({"type": "object", "required": ["name", "ok", "detail"], "properties": {
+        "name": {"type": "string", "enum": predicant_sdk::verify::CHECKS},
+        "ok": b, "detail": s}});
+    let result = json!({"type": "object", "properties": {
+        "source": s, "result": {"type": "string", "enum": ["holds", "does_not_hold", "unreadable", "not_final"]},
+        "extracted": s, "witness": {"type": ["string", "null"]}}});
+    d["components"]["schemas"]["MarketVerification"] = json!({
+        "type": "object",
+        "required": ["market", "verified", "checks", "rule", "rule_symbolic", "settlement", "authoritative", "untrusted", "preview"],
+        "properties": {
+            "market": s,
+            "verified": {"type": "boolean", "description": "Every check passed"},
+            "checks": {"type": "array", "items": check},
+            "rule": {"type": "object", "description": "The typed rule as the program stores it"},
+            "rule_symbolic": {"type": "string", "description": "The rule as code checks it (deterministic, never written by a model)"},
+            "settlement": {"type": "object", "description": "kind, close_ts, trading_end_ts, invalid_terms, trust (one deterministic sentence) and the kind's parameters"},
+            "authoritative": {"type": "array", "items": s},
+            "untrusted": {"type": "object", "description": "title, tags, description: written by the creator or generated; decide nothing", "properties": {"title": s, "tags": {"type": "array", "items": s}, "description": {"type": ["string", "null"]}, "note": s}},
+            "preview": {"type": ["object", "null"], "properties": {"as_of": {"type": "integer"}, "results": {"type": "array", "items": result}, "note": s}},
+        }
+    });
+    let mut op = get(
+        "Verify a market from chain data: its typed rule hashes to its event id, the address derives from that id and the creator, the Predicant program owns it, its collateral is a classic SPL token, and what settles it (Pyth feed in the program's table, or registered staked witnesses with n >= 3f + 1). Same JSON as `predicant verify --json` and the MCP tool verify_market",
+        json!([path_param("address"), {"name": "preview", "in": "query", "required": false, "schema": {"type": "string", "enum": ["0", "1"]}, "description": "1: also ask the market's witnesses (web) or read the verified Pyth price (price) for what they show now; not evidence, nothing is posted; rate limited like other witness requests"}]),
+    );
+    op["get"]["responses"]["200"]["content"]["application/json"] = json!({"schema": {"$ref": "#/components/schemas/MarketVerification"}});
+    d["paths"]["/v1/markets/{address}/verify"] = op;
 }
 
 /// A market view's `context` (context.rs), kept apart from `base` for the same reason as `add_tags`.

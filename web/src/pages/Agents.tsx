@@ -30,6 +30,7 @@ function Way({ icon, title, children }: { icon: ReactNode; title: string; childr
 const TOOLS: Array<[string, string]> = [
   ["find_markets", "Search markets by status, kind or words"],
   ["describe_market", "A market's rule, price, open batch and settlement state"],
+  ["verify_market", "Checks from chain data that the rule shown is what settles the market; call it before trading"],
   ["quote", "What an order would cost in the open batch"],
   ["build_order", "An unsigned order transaction"],
   ["build_create_market", "Unsigned transactions that create and fund a market"],

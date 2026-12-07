@@ -43,6 +43,7 @@ mod test_support;
 mod telemetry;
 mod testmarkets;
 mod trades;
+mod verify;
 mod wallets;
 mod watchdog;
 mod x402;
@@ -279,6 +280,7 @@ async fn main() -> anyhow::Result<()> {
                 .route("/v1/markets/{address}/history", get(api::history))
                 .route("/v1/markets/{address}/integrity", get(integrity::integrity))
                 .route("/v1/markets/{address}/explainer", get(explainer::get_note).post(explainer::request_note))
+                .route("/v1/markets/{address}/verify", get(verify::verify))
                 .route("/v1/events/{event_id}", get(api::event_markets))
                 .route("/v1/quote", get(api::get_quote))
                 .route("/v1/positions/{owner}", get(api::positions))

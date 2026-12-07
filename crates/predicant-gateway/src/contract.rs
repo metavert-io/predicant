@@ -455,3 +455,15 @@ fn the_faucet_log_matches_its_snapshot() {
     let f = Filter::parse(&Default::default(), now).unwrap();
     check_snapshot("faucet_log", &answer(&log, &known, &f, now, true, false, now - 7_200, Some(wallet)));
 }
+
+/// `GET /v1/markets/{address}/verify` (and `verify_market`, `predicant verify --json`) for a web
+/// market read from a mock chain: the shared verification JSON, field for field.
+#[tokio::test]
+async fn the_verify_answer_matches_its_snapshot() {
+    let (rpc, k) = crate::verify::tests::chain(PROGRAM_ID).await;
+    let st = crate::verify::tests::state(&rpc);
+    let mut v = crate::verify::report(&st, &k.to_string(), false).await.unwrap_or_else(|e| panic!("{}", e.message()));
+    // The one field that depends on when it ran.
+    v["checked_at"] = json!(0);
+    check_snapshot("market_verify", &v);
+}
