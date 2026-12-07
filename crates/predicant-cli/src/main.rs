@@ -1724,7 +1724,9 @@ async fn main() -> Result<()> {
             let ixs = if matches!(m.rule, Rule::WebProof { .. }) && m.has_observation {
                 let rec = c.rpc.account(&pda::web_proof(&key)).await?.and_then(|a| predicant_sdk::decode_web_proof(&a.data));
                 let rec = rec.ok_or_else(|| anyhow!("web evidence record not found"))?;
+                // Pubkey::default(): the bounty goes to whoever settles (too few sources in time).
                 let owner = predicant::instructions::web::web_settlement(&rec).bounty_owner;
+                let owner = if owner == Pubkey::default() { me } else { owner };
                 vec![ix::create_ata_idempotent(&me, &owner, &k.collateral_mint, &k.collateral_program), ix::settle_web(&k, &me, &owner)]
             } else if matches!(m.rule, Rule::PythPrice { .. }) {
                 client::price_settle_ixs(&c.rpc, &k, &m, &me)
