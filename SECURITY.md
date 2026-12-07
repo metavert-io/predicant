@@ -9,6 +9,31 @@ Please report vulnerabilities privately through
 The program has no admin key. Once its upgrade authority is removed, nobody,
 including its authors, can change it or move funds held by markets.
 
+## Check that devnet runs this code
+
+Both programs on devnet are reproducible builds of this repository: built in the pinned
+`solana-verifiable-build` image (the same build `solana-verify build` runs), so anyone can rebuild
+them and get the same bytes. The [Deployed program matches source](.github/workflows/deployed-program.yml)
+workflow does this every day and on every program change to `main`, and fails if they differ.
+
+To check it yourself (Docker and Python 3; nothing else):
+
+```sh
+git clone https://github.com/metavert-io/predicant && cd predicant
+docker run --rm -v "$PWD":/build -w /build/programs/predicant \
+  solanafoundation/solana-verifiable-build@sha256:2e0b78f44ee76612e9260c7c988570c5e14de6fbd93e0ab07115ec7054473b4f \
+  cargo build-sbf --tools-version v1.57 --arch v3 -- \
+  --config 'registries.crates-io.protocol="sparse"' --locked \
+  --manifest-path /build/programs/predicant/Cargo.toml
+python3 scripts/onchain-program-hash.py --file target/deploy/predicant.so
+python3 scripts/onchain-program-hash.py 9eStGuv98oXBk3oLQv3SAJ5JacNh5ET5NVLAWtWUBhjy
+```
+
+The two hashes should be equal. The second is the program on devnet, computed the way
+`solana-verify get-program-hash` does, so that command gives the same answer. For the badges
+program use `predicant-badges`, `predicant_badges.so` and `Cq5reR36nhGtJf1NX2DiUQhszozDLDNsmeoMerP9mdAq`.
+On an Apple-silicon Mac the image runs under emulation and takes a while.
+
 ## The public devnet deployment
 
 One container runs the gateway, the witnesses, the keeper and market-maker bots and the devnet
