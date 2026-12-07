@@ -1,0 +1,25 @@
+{
+  "name": "predicant-example-agent",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A reference AI agent for Predicant: finds markets over MCP, verifies them, prices them from the rule and trades within a fixed stake. Dry run by default.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "agent": "tsx src/cli.ts",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@solana/web3.js": "1.99.0"
+  },
+  "optionalDependencies": {
+    "@anthropic-ai/sdk": "1.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}

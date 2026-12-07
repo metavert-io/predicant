@@ -1,0 +1,1625 @@
+{
+ "recorded_from": "https://predicant.metavert.io/mcp",
+ "recorded_at": "2026-12-07T12:12:25.906Z",
+ "owner": "Fa1EAQT4CMqnFK3LNmL87ZDwzFRJRjpybba1Gp34W2LW",
+ "calls": [
+  {
+   "tool": "find_markets",
+   "args": {
+    "status": "open",
+    "limit": 50
+   },
+   "result": {
+    "slot": 530458268,
+    "markets": [
+     {
+      "address": "5edczzs8A8tY8fewJwMahgtXLNDSaYBBC6mCAXuWXgHq",
+      "event_id": "9a8955cf64b5613affef95b234bfe9d2b421b931ff222cd05a94bfd1d289fe15",
+      "creator": "FFAR7S8WVe4zYyMMVKutpecTcqVZ1FN1PqEErwdRh1X",
+      "title": "BTC/USD ≥ 47000.00 at 2026-12-11 21:00:00 UTC",
+      "rule_kind": "pyth_price",
+      "rule": {
+       "kind": "pyth_price",
+       "feed_id": "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+       "feed_symbol": "BTC/USD",
+       "feed_account": "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+       "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+       "expo": -8,
+       "test": {
+        "type": "level",
+        "cmp": "gte",
+        "level": "4700000000000",
+        "level_display": "47000.00"
+       },
+       "test_text": "at or above 47000.00",
+       "max_conf_bps": 100,
+       "max_delay_secs": 120,
+       "witnesses": [
+        "0x1d027cd42accab5c8ef52d344f59393279d654f2",
+        "0x6ae624cf9f50758e8c4860c756d7624015203b84",
+        "0x8ec0b8042e50878dbddd6dd367eb1a16609bdf2d",
+        "0xf5f2b539bbc9d369772d80fd3f565c321df89fb6"
+       ],
+       "threshold": 3,
+       "fault_tolerance": 1,
+       "volume_sources": [
+        "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij&vs_currencies=usd&include_24hr_vol=true",
+        "https://api.geckoterminal.com/api/v2/networks/solana/tokens/cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"
+       ],
+       "min_daily_volume_usd": 50000000,
+       "max_price_gap_bps": 200
+      },
+      "rule_text": "YES if the BTC/USD price is at or above 47000.00 at 2026-12-11 21:00:00 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 1.00% of the price. Anyone may post a reading; if all three haven't been posted 24 hours after that window, the market settles INVALID: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+      "rule_symbolic": "rule        pyth_price\nfeed        BTC/USD\nmint        cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-12-11 21:00:00 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 47000.00\nINVALID     if no valid reading is posted by close + 120s + 86400s",
+      "close_ts": 1797022800,
+      "trading_end": 1797019180,
+      "trading_end_ts": 1797019200,
+      "schedule_text": "Trading stops at 2026-12-11 20:00:00 UTC, before the result is read at 2026-12-11 21:00:00 UTC (orders close a few seconds earlier).",
+      "created_ts": 1796597352,
+      "status": "trading",
+      "outcome": "none",
+      "price_yes": 0.6083375888519775,
+      "invalid": {
+       "terms": "closing_average",
+       "price_avg": 0.603677,
+       "price_avg_ts": 1796645221,
+       "yes_pays": null,
+       "no_pays": null,
+       "text": "If it settles INVALID, nobody wins: each YES token redeems for the market's own YES price averaged over the hours before trading ended (a price has to hold for about an hour to count fully), and each NO token for the rest. The average so far is 0.6037."
+      },
+      "b": 100000000,
+      "subsidy": 69314721,
+      "initial_price_bps": 5000,
+      "fee_bps": 200,
+      "batch_slots": 10,
+      "challenge_slots": 600,
+      "keeper_bounty": 1000000,
+      "witness_fee": 0,
+      "witness_budget": 0,
+      "clear_reward": 10000,
+      "clear_budget": 390000,
+      "order_fee": 10000,
+      "obs_first_fetched": 0,
+      "volume": 533050140,
+      "trades": 61,
+      "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+      "collateral_decimals": 6,
+      "collateral_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "collateral_freezable": false,
+      "q_yes": "552662309",
+      "q_no": "508629339",
+      "max_vault": null,
+      "stake_cap": null,
+      "opened": true,
+      "yes_mint": "69PJV8YR31pX41zpwPcjJMMCkYV6KxtSHP988t5hAtfa",
+      "no_mint": "5XwjYcVRkQ8u8wgHdfVE5aZNXcsrTe9nfPoa2re4ouW1",
+      "vault_balance": 271746750,
+      "open_batch": null,
+      "next_batch_id": 61,
+      "next_to_clear": 61,
+      "observation": null,
+      "retired": false,
+      "tags": [
+       "crypto",
+       "bitcoin",
+       "weekly"
+      ],
+      "warnings": [
+       {
+        "code": "price_single_moment",
+        "severity": "info",
+        "text": "It is decided by one price reading at close. Heavy trading in the underlying asset around that moment can move it."
+       }
+      ],
+      "warnings_basis": {
+       "witness_records": true,
+       "stake_value": true
+      },
+      "slot": 530458268,
+      "volume_checked_ts": 1796606447,
+      "open_price": "4623414151999",
+      "open_price_display": "46234.14151999",
+      "open_publish_time": 1796606419,
+      "context": {
+       "kind": "price",
+       "feed": "BTC/USD",
+       "symbol": "BTC",
+       "name": "Bitcoin",
+       "quote": "USD",
+       "test": {
+        "type": "level",
+        "cmp": "gte",
+        "level": "4700000000000",
+        "level_display": "47000.00"
+       },
+       "open_price": "46234.14151999",
+       "close_ts": 1797022800
+      },
+      "labels": null
+     },
+     {
+      "address": "GbLMEoEmM5zCvvUarM8Y3is5XB152CJ1bS5LD4SCjxsZ",
+      "event_id": "9112de8454c677c56d3b4483dc4b5a95cf7264ea50da6c1ca09504eb9ba3e9fe",
+      "creator": "FFAR7S8WVe4zYyMMVKutpecTcqVZ1FN1PqEErwdRh1X",
+      "title": "SOL/USD ≥ 64.00 at 2026-12-31 21:00:00 UTC",
+      "rule_kind": "pyth_price",
+      "rule": {
+       "kind": "pyth_price",
+       "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+       "feed_symbol": "SOL/USD",
+       "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+       "mint": "So11111111111111111111111111111111111111112",
+       "expo": -8,
+       "test": {
+        "type": "level",
+        "cmp": "gte",
+        "level": "6400000000",
+        "level_display": "64.00"
+       },
+       "test_text": "at or above 64.00",
+       "max_conf_bps": 100,
+       "max_delay_secs": 120,
+       "witnesses": [
+        "0x1d027cd42accab5c8ef52d344f59393279d654f2",
+        "0x6ae624cf9f50758e8c4860c756d7624015203b84",
+        "0x8ec0b8042e50878dbddd6dd367eb1a16609bdf2d",
+        "0xf5f2b539bbc9d369772d80fd3f565c321df89fb6"
+       ],
+       "threshold": 3,
+       "fault_tolerance": 1,
+       "volume_sources": [
+        "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+        "https://api.geckoterminal.com/api/v2/networks/solana/tokens/So11111111111111111111111111111111111111112"
+       ],
+       "min_daily_volume_usd": 50000000,
+       "max_price_gap_bps": 200
+      },
+      "rule_text": "YES if the SOL/USD price is at or above 64.00 at 2026-12-31 21:00:00 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 1.00% of the price. Anyone may post a reading; if all three haven't been posted 24 hours after that window, the market settles INVALID: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+      "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        So11111111111111111111111111111111111111112\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-12-31 21:00:00 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 64.00\nINVALID     if no valid reading is posted by close + 120s + 86400s",
+      "close_ts": 1798750800,
+      "trading_end": 1798747180,
+      "trading_end_ts": 1798747200,
+      "schedule_text": "Trading stops at 2026-12-31 20:00:00 UTC, before the result is read at 2026-12-31 21:00:00 UTC (orders close a few seconds earlier).",
+      "created_ts": 1796591473,
+      "status": "trading",
+      "outcome": "none",
+      "price_yes": 0.36671596102931403,
+      "invalid": {
+       "terms": "closing_average",
+       "price_avg": 0.3933,
+       "price_avg_ts": 1796645273,
+       "yes_pays": null,
+       "no_pays": null,
+       "text": "If it settles INVALID, nobody wins: each YES token redeems for the market's own YES price averaged over the hours before trading ended (a price has to hold for about an hour to count fully), and each NO token for the rest. The average so far is 0.3933."
+      },
+      "b": 100000000,
+      "subsidy": 69314721,
+      "initial_price_bps": 5000,
+      "fee_bps": 200,
+      "batch_slots": 10,
+      "challenge_slots": 600,
+      "keeper_bounty": 1000000,
+      "witness_fee": 0,
+      "witness_budget": 0,
+      "clear_reward": 10000,
+      "clear_budget": 350000,
+      "order_fee": 10000,
+      "obs_first_fetched": 0,
+      "volume": 631678762,
+      "trades": 65,
+      "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+      "collateral_decimals": 6,
+      "collateral_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "collateral_freezable": false,
+      "q_yes": "600676694",
+      "q_no": "655309838",
+      "max_vault": null,
+      "stake_cap": null,
+      "opened": true,
+      "yes_mint": "4geJh5BMiMRP3oVvWuuPH1UWoDVDegd8i2qZKxXhsvUW",
+      "no_mint": "pJ27cPUs6M3fKVPALH18kssU4b6qCWS3n6RSrivJSVm",
+      "vault_balance": 174400788,
+      "open_batch": null,
+      "next_batch_id": 65,
+      "next_to_clear": 65,
+      "observation": null,
+      "retired": false,
+      "tags": [
+       "crypto",
+       "solana",
+       "monthly"
+      ],
+      "warnings": [
+       {
+        "code": "price_single_moment",
+        "severity": "info",
+        "text": "It is decided by one price reading at close. Heavy trading in the underlying asset around that moment can move it."
+       }
+      ],
+      "warnings_basis": {
+       "witness_records": true,
+       "stake_value": true
+      },
+      "slot": 530458268,
+      "volume_checked_ts": 1796591488,
+      "open_price": "6194750332",
+      "open_price_display": "61.94750332",
+      "open_publish_time": 1796591498,
+      "context": {
+       "kind": "price",
+       "feed": "SOL/USD",
+       "symbol": "SOL",
+       "name": "Solana",
+       "quote": "USD",
+       "test": {
+        "type": "level",
+        "cmp": "gte",
+        "level": "6400000000",
+        "level_display": "64.00"
+       },
+       "open_price": "61.94750332",
+       "close_ts": 1798750800
+      },
+      "labels": null
+     },
+     {
+      "address": "EvEK1K1agCweh3CXXprPvkMNgvFoZegLSyW5rCrh9va1",
+      "event_id": "ea4f2aeb41338582c6ced617ecb2006a94af7046d4a2dd1dee312c44d75d52bf",
+      "creator": "FFAR7S8WVe4zYyMMVKutpecTcqVZ1FN1PqEErwdRh1X",
+      "title": "BTC/USD < 45000.00 at 2026-12-11 21:00:00 UTC",
+      "rule_kind": "pyth_price",
+      "rule": {
+       "kind": "pyth_price",
+       "feed_id": "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+       "feed_symbol": "BTC/USD",
+       "feed_account": "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+       "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+       "expo": -8,
+       "test": {
+        "type": "level",
+        "cmp": "lt",
+        "level": "4500000000000",
+        "level_display": "45000.00"
+       },
+       "test_text": "below 45000.00",
+       "max_conf_bps": 100,
+       "max_delay_secs": 120,
+       "witnesses": [
+        "0x1d027cd42accab5c8ef52d344f59393279d654f2",
+        "0x6ae624cf9f50758e8c4860c756d7624015203b84",
+        "0x8ec0b8042e50878dbddd6dd367eb1a16609bdf2d",
+        "0xf5f2b539bbc9d369772d80fd3f565c321df89fb6"
+       ],
+       "threshold": 3,
+       "fault_tolerance": 1,
+       "volume_sources": [
+        "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij&vs_currencies=usd&include_24hr_vol=true",
+        "https://api.geckoterminal.com/api/v2/networks/solana/tokens/cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"
+       ],
+       "min_daily_volume_usd": 50000000,
+       "max_price_gap_bps": 200
+      },
+      "rule_text": "YES if the BTC/USD price is below 45000.00 at 2026-12-11 21:00:00 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 1.00% of the price. Anyone may post a reading; if all three haven't been posted 24 hours after that window, the market settles INVALID: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+      "rule_symbolic": "rule        pyth_price\nfeed        BTC/USD\nmint        cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-12-11 21:00:00 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price < 45000.00\nINVALID     if no valid reading is posted by close + 120s + 86400s",
+      "close_ts": 1797022800,
+      "trading_end": 1797019180,
+      "trading_end_ts": 1797019200,
+      "schedule_text": "Trading stops at 2026-12-11 20:00:00 UTC, before the result is read at 2026-12-11 21:00:00 UTC (orders close a few seconds earlier).",
+      "created_ts": 1796591419,
+      "status": "trading",
+      "outcome": "none",
+      "price_yes": 0.1752618660007741,
+      "invalid": {
+       "terms": "closing_average",
+       "price_avg": 0.181892,
+       "price_avg_ts": 1796643043,
+       "yes_pays": null,
+       "no_pays": null,
+       "text": "If it settles INVALID, nobody wins: each YES token redeems for the market's own YES price averaged over the hours before trading ended (a price has to hold for about an hour to count fully), and each NO token for the rest. The average so far is 0.1819."
+      },
+      "b": 100000000,
+      "subsidy": 69314721,
+      "initial_price_bps": 5000,
+      "fee_bps": 200,
+      "batch_slots": 10,
+      "challenge_slots": 600,
+      "keeper_bounty": 1000000,
+      "witness_fee": 0,
+      "witness_budget": 0,
+      "clear_reward": 10000,
+      "clear_budget": 60000,
+      "order_fee": 10000,
+      "obs_first_fetched": 0,
+      "volume": 1031230022,
+      "trades": 95,
+      "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+      "collateral_decimals": 6,
+      "collateral_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "collateral_freezable": false,
+      "q_yes": "926397304",
+      "q_no": "1081275773",
+      "max_vault": null,
+      "stake_cap": null,
+      "opened": true,
+      "yes_mint": "96tW3Tvt6GSfCpHUFzmviQa9ys9AgPato6xBBP8AhApT",
+      "no_mint": "DrEJiPj28e7ZTTiLxgsWKnTgrWZi6U341k8pjxWY24AP",
+      "vault_balance": 258144301,
+      "open_batch": null,
+      "next_batch_id": 94,
+      "next_to_clear": 94,
+      "observation": null,
+      "retired": false,
+      "tags": [
+       "crypto",
+       "bitcoin",
+       "weekly"
+      ],
+      "warnings": [
+       {
+        "code": "price_single_moment",
+        "severity": "info",
+        "text": "It is decided by one price reading at close. Heavy trading in the underlying asset around that moment can move it."
+       }
+      ],
+      "warnings_basis": {
+       "witness_records": true,
+       "stake_value": true
+      },
+      "slot": 530458268,
+      "volume_checked_ts": 1796591436,
+      "open_price": "4657333092870",
+      "open_price_display": "46573.3309287",
+      "open_publish_time": 1796591457,
+      "context": {
+       "kind": "price",
+       "feed": "BTC/USD",
+       "symbol": "BTC",
+       "name": "Bitcoin",
+       "quote": "USD",
+       "test": {
+        "type": "level",
+        "cmp": "lt",
+        "level": "4500000000000",
+        "level_display": "45000.00"
+       },
+       "open_price": "46573.3309287",
+       "close_ts": 1797022800
+      },
+      "labels": null
+     },
+     {
+      "address": "9uaxiY6SErnnFQtRgMvoBhTcYejmAEAuoMcHpzeF7Ynq",
+      "event_id": "bfdc89d1e19418c7813d7710d995e47d3b87c1ede65ce22eb35ad128da809e94",
+      "creator": "7gGionzTZkFLCwjYXaNZuqRUMFK9LgZqQJPemvLLFLZ6",
+      "title": "Will the euro be worth at least 7.2500 Chinese yuan on Wed 30 Dec? (ECB reference rate)",
+      "rule_kind": "web_proof",
+      "rule": {
+       "kind": "web_proof",
+       "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.CNY.EUR.SP00.A?startPeriod=2026-12-30&endPeriod=2026-12-30&format=jsondata",
+       "host": "data-api.ecb.europa.eu",
+       "check": {
+        "type": "json",
+        "guard": {
+         "select": {
+          "type": "pointer",
+          "pointer": "/structure/dimensions/observation/0/values/0/id"
+         },
+         "equals": "\"2026-12-30\""
+        },
+        "select": {
+         "type": "pointer",
+         "pointer": "/dataSets/0/series/0:0:0:0:0/observations/0/0"
+        },
+        "test": {
+         "type": "number",
+         "cmp": "gte",
+         "value": 72500,
+         "decimals": 4,
+         "allow_string": false
+        }
+       },
+       "check_text": "the response is strict JSON and the value at /dataSets/0/series/0:0:0:0:0/observations/0/0 is a number at or above 7.25 (the page only counts once the value at /structure/dimensions/observation/0/values/0/id is \"2026-12-30\")",
+       "sources": [
+        {
+         "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.CNY.EUR.SP00.A?startPeriod=2026-12-30&endPeriod=2026-12-30&format=jsondata",
+         "host": "data-api.ecb.europa.eu",
+         "check": {
+          "type": "json",
+          "guard": {
+           "select": {
+            "type": "pointer",
+            "pointer": "/structure/dimensions/observation/0/values/0/id"
+           },
+           "equals": "\"2026-12-30\""
+          },
+          "select": {
+           "type": "pointer",
+           "pointer": "/dataSets/0/series/0:0:0:0:0/observations/0/0"
+          },
+          "test": {
+           "type": "number",
+           "cmp": "gte",
+           "value": 72500,
+           "decimals": 4,
+           "allow_string": false
+          }
+         },
+         "check_text": "the response is strict JSON and the value at /dataSets/0/series/0:0:0:0:0/observations/0/0 is a number at or above 7.25 (the page only counts once the value at /structure/dimensions/observation/0/values/0/id is \"2026-12-30\")"
+        }
+       ],
+       "sources_needed": 1,
+       "witnesses": [
+        "0xf5f2b539bbc9d369772d80fd3f565c321df89fb6",
+        "0x1d027cd42accab5c8ef52d344f59393279d654f2",
+        "0x8ec0b8042e50878dbddd6dd367eb1a16609bdf2d",
+        "0x6ae624cf9f50758e8c4860c756d7624015203b84"
+       ],
+       "threshold": 3,
+       "max_age_secs": 300,
+       "grace_secs": 259200,
+       "mode": "final_result",
+       "observe_after": 1798642800,
+       "fault_tolerance": 1,
+       "challenge_threshold": 2
+      },
+      "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching https://data-api.ecb.europa.eu/service/data/EXR/D.CNY.EUR.SP00.A?startPeriod=2026-12-30&endPeriod=2026-12-30&format=jsondata (plain GET, no login) returned a successful response where the response is strict JSON and the value at /dataSets/0/series/0:0:0:0:0/observations/0/0 is a number at or above 7.25 (the page only counts once the value at /structure/dimensions/observation/0/values/0/id is \"2026-12-30\"); NO if 3 sign that it did not. Either can be posted until 3 days after 2026-12-30 15:00:00 UTC; the first reading posted stops trading. Readings fetched before 2026-12-30 15:00:00 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0xf5f2b539bbc9d369772d80fd3f565c321df89fb6, 0x1d027cd42accab5c8ef52d344f59393279d654f2, 0x8ec0b8042e50878dbddd6dd367eb1a16609bdf2d, 0x6ae624cf9f50758e8c4860c756d7624015203b84.",
+      "rule_symbolic": "rule        web_proof\nsource 1    GET https://data-api.ecb.europa.eu/service/data/EXR/D.CNY.EUR.SP00.A?startPeriod=2026-12-30&endPeriod=2026-12-30&format=jsondata  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/structure/dimensions/observation/0/values/0/id\") == \"2026-12-30\"\ncheck       fixed_point(number(json_pointer(\"/dataSets/0/series/0:0:0:0:0/observations/0/0\")), 4) ≥ 72500\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0xf5f2b539bbc9d369772d80fd3f565c321df89fb6\n              0x1d027cd42accab5c8ef52d344f59393279d654f2\n              0x8ec0b8042e50878dbddd6dd367eb1a16609bdf2d\n              0x6ae624cf9f50758e8c4860c756d7624015203b84\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2026-12-30 15:00:00 UTC, posted by close + 259200s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2026-12-30 15:00:00 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 259200s",
+      "close_ts": 1798642800,
+      "trading_end": 1798642780,
+      "trading_end_ts": null,
+      "schedule_text": null,
+      "created_ts": 1796570767,
+      "status": "trading",
+      "outcome": "none",
+      "price_yes": 0.43255457842353096,
+      "invalid": {
+       "terms": "closing_average",
+       "price_avg": 0.445794,
+       "price_avg_ts": 1796644750,
+       "yes_pays": null,
+       "no_pays": null,
+       "text": "If it settles INVALID, nobody wins: each YES token redeems for the market's own YES price averaged over the hours before trading ended (a price has to hold for about an hour to count fully), and each NO token for the rest. The average so far is 0.4458."
+      },
+      "b": 100000000,
+      "subsidy": 69314721,
+      "initial_price_bps": 5000,
+      "fee_bps": 200,
+      "batch_slots": 10,
+      "challenge_slots": 600,
+      "keeper_bounty": 1000000,
+      "witness_fee": 250000,
+      "witness_budget": 1000000,
+      "clear_reward": 10000,
+      "clear_budget": 750000,
+      "order_fee": 10000,
+      "obs_first_fetched": 0,
+      "volume": 22180745,
+      "trades": 25,
+      "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+      "collateral_decimals": 6,
+      "collateral_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "collateral_freezable": false,
+      "q_yes": "3827077",
+      "q_no": "30970683",
+      "max_vault": 739247292,
+      "stake_cap": {
+       "multiple": 20,
+       "quorum_stake_lamports": 600000000,
+       "cap": 739247292,
+       "text": "This market can hold at most $739.24: 20× its witnesses' stake (the 3 least-staked who can settle it put up 0.6 SOL, valued when it opened). The stake makes a false result costly for them; it isn't insurance and doesn't repay traders."
+      },
+      "opened": true,
+      "yes_mint": "FAsagGvzNGgGmyxsuES4tNy9ksmfH13mBMJfJUqinXyt",
+      "no_mint": "C3owV5aSSc4JHpcRhmDG1oMWeXG4JwL3NxzgfeZzBCNH",
+      "vault_balance": 87631764,
+      "open_batch": null,
+      "next_batch_id": 25,
+      "next_to_clear": 25,
+      "observation": null,
+      "retired": false,
+      "tags": [
+       "fx",
+       "euro",
+       "yuan"
+      ],
+      "warnings": [
+       {
+        "code": "one_controller_decides",
+        "severity": "serious",
+        "text": "4 of the 4 witnesses share one operator or one server, enough to settle this market on their own."
+       },
+       {
+        "code": "small_witness_stake",
+        "severity": "caution",
+        "text": "The witnesses needed to settle this market have staked less than the market holds. Stake is only lost for signing contradictory readings, so treat it as a small deterrent, not insurance."
+       },
+       {
+        "code": "short_challenge_window",
+        "severity": "caution",
+        "text": "After evidence is posted there are only about 2 minutes to contradict it, so witnesses who disagree have to act fast."
+       },
+       {
+        "code": "single_source",
+        "severity": "info",
+        "text": "It reads one source. If that source publishes something wrong, the witnesses will report it faithfully; a market that lists more sources can catch it."
+       }
+      ],
+      "warnings_basis": {
+       "witness_records": true,
+       "stake_value": true
+      },
+      "slot": 530458268,
+      "context": {
+       "kind": "fx",
+       "source": "ecb",
+       "base": "EUR",
+       "currency": "CNY",
+       "currency_name": "Chinese yuan",
+       "date": "2026-12-30",
+       "cmp": "gte",
+       "rate": "7.25",
+       "rate_display": "7.2500 Chinese yuan",
+       "mode": "final_result",
+       "deadline_ts": 1798642800,
+       "sources": [
+        {
+         "host": "data-api.ecb.europa.eu",
+         "name": "European Central Bank"
+        }
+       ],
+       "sources_needed": 1
+      },
+      "labels": null
+     }
+    ]
+   }
+  },
+  {
+   "tool": "live_prices",
+   "args": {},
+   "result": {
+    "feeds": [
+     {
+      "symbol": "SOL/USD",
+      "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+      "account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+      "price": "61.73842822",
+      "price_raw": 6173842822,
+      "expo": -8,
+      "conf": 1298835,
+      "publish_time": 1796645541
+     },
+     {
+      "symbol": "BTC/USD",
+      "feed_id": "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+      "account": "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+      "price": "47272.94048696",
+      "price_raw": 4727294048696,
+      "expo": -8,
+      "conf": 2575951304,
+      "publish_time": 1796645537
+     },
+     {
+      "symbol": "ETH/USD",
+      "feed_id": "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
+      "account": "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC",
+      "price": "1471.65350349",
+      "price_raw": 147165350349,
+      "expo": -8,
+      "conf": 64599651,
+      "publish_time": 1796645537
+     }
+    ]
+   }
+  },
+  {
+   "tool": "describe_market",
+   "args": {
+    "market": "5edczzs8A8tY8fewJwMahgtXLNDSaYBBC6mCAXuWXgHq"
+   },
+   "result": {
+    "slot": 530458268,
+    "market": {
+     "address": "5edczzs8A8tY8fewJwMahgtXLNDSaYBBC6mCAXuWXgHq",
+     "event_id": "9a8955cf64b5613affef95b234bfe9d2b421b931ff222cd05a94bfd1d289fe15",
+     "creator": "FFAR7S8WVe4zYyMMVKutpecTcqVZ1FN1PqEErwdRh1X",
+     "title": "BTC/USD ≥ 47000.00 at 2026-12-11 21:00:00 UTC",
+     "rule_kind": "pyth_price",
+     "rule": {
+      "kind": "pyth_price",
+      "feed_id": "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+      "feed_symbol": "BTC/USD",
+      "feed_account": "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+      "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+      "expo": -8,
+      "test": {
+       "type": "level",
+       "cmp": "gte",
+       "level": "4700000000000",
+       "level_display": "47000.00"
+      },
+      "test_text": "at or above 47000.00",
+      "max_conf_bps": 100,
+      "max_delay_secs": 120,
+      "witnesses": [
+       "0x1d027cd42accab5c8ef52d344f59393279d654f2",
+       "0x6ae624cf9f50758e8c4860c756d7624015203b84",
+       "0x8ec0b8042e50878dbddd6dd367eb1a16609bdf2d",
+       "0xf5f2b539bbc9d369772d80fd3f565c321df89fb6"
+      ],
+      "threshold": 3,
+      "fault_tolerance": 1,
+      "volume_sources": [
+       "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij&vs_currencies=usd&include_24hr_vol=true",
+       "https://api.geckoterminal.com/api/v2/networks/solana/tokens/cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"
+      ],
+      "min_daily_volume_usd": 50000000,
+      "max_price_gap_bps": 200
+     },
+     "rule_text": "YES if the BTC/USD price is at or above 47000.00 at 2026-12-11 21:00:00 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 1.00% of the price. Anyone may post a reading; if all three haven't been posted 24 hours after that window, the market settles INVALID: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+     "rule_symbolic": "rule        pyth_price\nfeed        BTC/USD\nmint        cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-12-11 21:00:00 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 47000.00\nINVALID     if no valid reading is posted by close + 120s + 86400s",
+     "close_ts": 1797022800,
+     "trading_end": 1797019180,
+     "trading_end_ts": 1797019200,
+     "schedule_text": "Trading stops at 2026-12-11 20:00:00 UTC, before the result is read at 2026-12-11 21:00:00 UTC (orders close a few seconds earlier).",
+     "created_ts": 1796597352,
+     "status": "trading",
+     "outcome": "none",
+     "price_yes": 0.6083375888519775,
+     "invalid": {
+      "terms": "closing_average",
+      "price_avg": 0.603677,
+      "price_avg_ts": 1796645221,
+      "yes_pays": null,
+      "no_pays": null,
+      "text": "If it settles INVALID, nobody wins: each YES token redeems for the market's own YES price averaged over the hours before trading ended (a price has to hold for about an hour to count fully), and each NO token for the rest. The average so far is 0.6037."
+     },
+     "b": 100000000,
+     "subsidy": 69314721,
+     "initial_price_bps": 5000,
+     "fee_bps": 200,
+     "batch_slots": 10,
+     "challenge_slots": 600,
+     "keeper_bounty": 1000000,
+     "witness_fee": 0,
+     "witness_budget": 0,
+     "clear_reward": 10000,
+     "clear_budget": 390000,
+     "order_fee": 10000,
+     "obs_first_fetched": 0,
+     "volume": 533050140,
+     "trades": 61,
+     "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+     "collateral_decimals": 6,
+     "collateral_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "collateral_freezable": false,
+     "q_yes": "552662309",
+     "q_no": "508629339",
+     "max_vault": null,
+     "stake_cap": null,
+     "opened": true,
+     "yes_mint": "69PJV8YR31pX41zpwPcjJMMCkYV6KxtSHP988t5hAtfa",
+     "no_mint": "5XwjYcVRkQ8u8wgHdfVE5aZNXcsrTe9nfPoa2re4ouW1",
+     "vault_balance": 271746750,
+     "open_batch": null,
+     "next_batch_id": 61,
+     "next_to_clear": 61,
+     "observation": null,
+     "retired": false,
+     "tags": [
+      "crypto",
+      "bitcoin",
+      "weekly"
+     ],
+     "warnings": [
+      {
+       "code": "price_single_moment",
+       "severity": "info",
+       "text": "It is decided by one price reading at close. Heavy trading in the underlying asset around that moment can move it."
+      }
+     ],
+     "warnings_basis": {
+      "witness_records": true,
+      "stake_value": true
+     },
+     "slot": 530458268,
+     "volume_checked_ts": 1796606447,
+     "open_price": "4623414151999",
+     "open_price_display": "46234.14151999",
+     "open_publish_time": 1796606419,
+     "context": {
+      "kind": "price",
+      "feed": "BTC/USD",
+      "symbol": "BTC",
+      "name": "Bitcoin",
+      "quote": "USD",
+      "test": {
+       "type": "level",
+       "cmp": "gte",
+       "level": "4700000000000",
+       "level_display": "47000.00"
+      },
+      "open_price": "46234.14151999",
+      "close_ts": 1797022800
+     },
+     "labels": null,
+     "price_readings": null
+    },
+    "batches": []
+   }
+  },
+  {
+   "tool": "describe_market",
+   "args": {
+    "market": "GbLMEoEmM5zCvvUarM8Y3is5XB152CJ1bS5LD4SCjxsZ"
+   },
+   "result": {
+    "slot": 530458268,
+    "market": {
+     "address": "GbLMEoEmM5zCvvUarM8Y3is5XB152CJ1bS5LD4SCjxsZ",
+     "event_id": "9112de8454c677c56d3b4483dc4b5a95cf7264ea50da6c1ca09504eb9ba3e9fe",
+     "creator": "FFAR7S8WVe4zYyMMVKutpecTcqVZ1FN1PqEErwdRh1X",
+     "title": "SOL/USD ≥ 64.00 at 2026-12-31 21:00:00 UTC",
+     "rule_kind": "pyth_price",
+     "rule": {
+      "kind": "pyth_price",
+      "feed_id": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+      "feed_symbol": "SOL/USD",
+      "feed_account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+      "mint": "So11111111111111111111111111111111111111112",
+      "expo": -8,
+      "test": {
+       "type": "level",
+       "cmp": "gte",
+       "level": "6400000000",
+       "level_display": "64.00"
+      },
+      "test_text": "at or above 64.00",
+      "max_conf_bps": 100,
+      "max_delay_secs": 120,
+      "witnesses": [
+       "0x1d027cd42accab5c8ef52d344f59393279d654f2",
+       "0x6ae624cf9f50758e8c4860c756d7624015203b84",
+       "0x8ec0b8042e50878dbddd6dd367eb1a16609bdf2d",
+       "0xf5f2b539bbc9d369772d80fd3f565c321df89fb6"
+      ],
+      "threshold": 3,
+      "fault_tolerance": 1,
+      "volume_sources": [
+       "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=So11111111111111111111111111111111111111112&vs_currencies=usd&include_24hr_vol=true",
+       "https://api.geckoterminal.com/api/v2/networks/solana/tokens/So11111111111111111111111111111111111111112"
+      ],
+      "min_daily_volume_usd": 50000000,
+      "max_price_gap_bps": 200
+     },
+     "rule_text": "YES if the SOL/USD price is at or above 64.00 at 2026-12-31 21:00:00 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 1.00% of the price. Anyone may post a reading; if all three haven't been posted 24 hours after that window, the market settles INVALID: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint So11111111111111111111111111111111111111112) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+     "rule_symbolic": "rule        pyth_price\nfeed        SOL/USD\nmint        So11111111111111111111111111111111111111112\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-12-31 21:00:00 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price ≥ 64.00\nINVALID     if no valid reading is posted by close + 120s + 86400s",
+     "close_ts": 1798750800,
+     "trading_end": 1798747180,
+     "trading_end_ts": 1798747200,
+     "schedule_text": "Trading stops at 2026-12-31 20:00:00 UTC, before the result is read at 2026-12-31 21:00:00 UTC (orders close a few seconds earlier).",
+     "created_ts": 1796591473,
+     "status": "trading",
+     "outcome": "none",
+     "price_yes": 0.36671596102931403,
+     "invalid": {
+      "terms": "closing_average",
+      "price_avg": 0.3933,
+      "price_avg_ts": 1796645273,
+      "yes_pays": null,
+      "no_pays": null,
+      "text": "If it settles INVALID, nobody wins: each YES token redeems for the market's own YES price averaged over the hours before trading ended (a price has to hold for about an hour to count fully), and each NO token for the rest. The average so far is 0.3933."
+     },
+     "b": 100000000,
+     "subsidy": 69314721,
+     "initial_price_bps": 5000,
+     "fee_bps": 200,
+     "batch_slots": 10,
+     "challenge_slots": 600,
+     "keeper_bounty": 1000000,
+     "witness_fee": 0,
+     "witness_budget": 0,
+     "clear_reward": 10000,
+     "clear_budget": 350000,
+     "order_fee": 10000,
+     "obs_first_fetched": 0,
+     "volume": 631678762,
+     "trades": 65,
+     "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+     "collateral_decimals": 6,
+     "collateral_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "collateral_freezable": false,
+     "q_yes": "600676694",
+     "q_no": "655309838",
+     "max_vault": null,
+     "stake_cap": null,
+     "opened": true,
+     "yes_mint": "4geJh5BMiMRP3oVvWuuPH1UWoDVDegd8i2qZKxXhsvUW",
+     "no_mint": "pJ27cPUs6M3fKVPALH18kssU4b6qCWS3n6RSrivJSVm",
+     "vault_balance": 174400788,
+     "open_batch": null,
+     "next_batch_id": 65,
+     "next_to_clear": 65,
+     "observation": null,
+     "retired": false,
+     "tags": [
+      "crypto",
+      "solana",
+      "monthly"
+     ],
+     "warnings": [
+      {
+       "code": "price_single_moment",
+       "severity": "info",
+       "text": "It is decided by one price reading at close. Heavy trading in the underlying asset around that moment can move it."
+      }
+     ],
+     "warnings_basis": {
+      "witness_records": true,
+      "stake_value": true
+     },
+     "slot": 530458268,
+     "volume_checked_ts": 1796591488,
+     "open_price": "6194750332",
+     "open_price_display": "61.94750332",
+     "open_publish_time": 1796591498,
+     "context": {
+      "kind": "price",
+      "feed": "SOL/USD",
+      "symbol": "SOL",
+      "name": "Solana",
+      "quote": "USD",
+      "test": {
+       "type": "level",
+       "cmp": "gte",
+       "level": "6400000000",
+       "level_display": "64.00"
+      },
+      "open_price": "61.94750332",
+      "close_ts": 1798750800
+     },
+     "labels": null,
+     "price_readings": null
+    },
+    "batches": []
+   }
+  },
+  {
+   "tool": "describe_market",
+   "args": {
+    "market": "EvEK1K1agCweh3CXXprPvkMNgvFoZegLSyW5rCrh9va1"
+   },
+   "result": {
+    "slot": 530458268,
+    "market": {
+     "address": "EvEK1K1agCweh3CXXprPvkMNgvFoZegLSyW5rCrh9va1",
+     "event_id": "ea4f2aeb41338582c6ced617ecb2006a94af7046d4a2dd1dee312c44d75d52bf",
+     "creator": "FFAR7S8WVe4zYyMMVKutpecTcqVZ1FN1PqEErwdRh1X",
+     "title": "BTC/USD < 45000.00 at 2026-12-11 21:00:00 UTC",
+     "rule_kind": "pyth_price",
+     "rule": {
+      "kind": "pyth_price",
+      "feed_id": "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+      "feed_symbol": "BTC/USD",
+      "feed_account": "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+      "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+      "expo": -8,
+      "test": {
+       "type": "level",
+       "cmp": "lt",
+       "level": "4500000000000",
+       "level_display": "45000.00"
+      },
+      "test_text": "below 45000.00",
+      "max_conf_bps": 100,
+      "max_delay_secs": 120,
+      "witnesses": [
+       "0x1d027cd42accab5c8ef52d344f59393279d654f2",
+       "0x6ae624cf9f50758e8c4860c756d7624015203b84",
+       "0x8ec0b8042e50878dbddd6dd367eb1a16609bdf2d",
+       "0xf5f2b539bbc9d369772d80fd3f565c321df89fb6"
+      ],
+      "threshold": 3,
+      "fault_tolerance": 1,
+      "volume_sources": [
+       "https://api.coingecko.com/api/v3/simple/token_price/solana?contract_addresses=cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij&vs_currencies=usd&include_24hr_vol=true",
+       "https://api.geckoterminal.com/api/v2/networks/solana/tokens/cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"
+      ],
+      "min_daily_volume_usd": 50000000,
+      "max_price_gap_bps": 200
+     },
+     "rule_text": "YES if the BTC/USD price is below 45000.00 at 2026-12-11 21:00:00 UTC, judged by the median of three Pyth readings: the feed's first update published at or after close, 30 seconds after and 60 seconds after. Each must be verified on-chain by the Pyth receiver program, published no later than 120 seconds after close, and have a confidence interval no wider than 1.00% of the price. Anyone may post a reading; if all three haven't been posted 24 hours after that window, the market settles INVALID: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. Before it opened, 3 of its 4 listed witnesses showed that the token (Solana mint cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij) traded at least $50000000 in the previous day and that its price agreed with the feed to within 2%; the opening price is the verified Pyth reading recorded then.",
+     "rule_symbolic": "rule        pyth_price\nfeed        BTC/USD\nmint        cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij\nopen        3 of 4 witnesses: 24h volume >= $50000000 and price within 2.00% of\n            a verified Pyth reading (<= 60s old), recorded as the opening price\nreading     first PriceUpdateV2 with publish_time >= 2026-12-11 21:00:00 UTC\n            and publish_time <= close + 120s, verified by the Pyth receiver\n            conf <= 1.00% of price; earliest valid reading replaces later ones\nYES  iff    price < 45000.00\nINVALID     if no valid reading is posted by close + 120s + 86400s",
+     "close_ts": 1797022800,
+     "trading_end": 1797019180,
+     "trading_end_ts": 1797019200,
+     "schedule_text": "Trading stops at 2026-12-11 20:00:00 UTC, before the result is read at 2026-12-11 21:00:00 UTC (orders close a few seconds earlier).",
+     "created_ts": 1796591419,
+     "status": "trading",
+     "outcome": "none",
+     "price_yes": 0.1752618660007741,
+     "invalid": {
+      "terms": "closing_average",
+      "price_avg": 0.181892,
+      "price_avg_ts": 1796643043,
+      "yes_pays": null,
+      "no_pays": null,
+      "text": "If it settles INVALID, nobody wins: each YES token redeems for the market's own YES price averaged over the hours before trading ended (a price has to hold for about an hour to count fully), and each NO token for the rest. The average so far is 0.1819."
+     },
+     "b": 100000000,
+     "subsidy": 69314721,
+     "initial_price_bps": 5000,
+     "fee_bps": 200,
+     "batch_slots": 10,
+     "challenge_slots": 600,
+     "keeper_bounty": 1000000,
+     "witness_fee": 0,
+     "witness_budget": 0,
+     "clear_reward": 10000,
+     "clear_budget": 60000,
+     "order_fee": 10000,
+     "obs_first_fetched": 0,
+     "volume": 1031230022,
+     "trades": 95,
+     "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+     "collateral_decimals": 6,
+     "collateral_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "collateral_freezable": false,
+     "q_yes": "926397304",
+     "q_no": "1081275773",
+     "max_vault": null,
+     "stake_cap": null,
+     "opened": true,
+     "yes_mint": "96tW3Tvt6GSfCpHUFzmviQa9ys9AgPato6xBBP8AhApT",
+     "no_mint": "DrEJiPj28e7ZTTiLxgsWKnTgrWZi6U341k8pjxWY24AP",
+     "vault_balance": 258144301,
+     "open_batch": null,
+     "next_batch_id": 94,
+     "next_to_clear": 94,
+     "observation": null,
+     "retired": false,
+     "tags": [
+      "crypto",
+      "bitcoin",
+      "weekly"
+     ],
+     "warnings": [
+      {
+       "code": "price_single_moment",
+       "severity": "info",
+       "text": "It is decided by one price reading at close. Heavy trading in the underlying asset around that moment can move it."
+      }
+     ],
+     "warnings_basis": {
+      "witness_records": true,
+      "stake_value": true
+     },
+     "slot": 530458268,
+     "volume_checked_ts": 1796591436,
+     "open_price": "4657333092870",
+     "open_price_display": "46573.3309287",
+     "open_publish_time": 1796591457,
+     "context": {
+      "kind": "price",
+      "feed": "BTC/USD",
+      "symbol": "BTC",
+      "name": "Bitcoin",
+      "quote": "USD",
+      "test": {
+       "type": "level",
+       "cmp": "lt",
+       "level": "4500000000000",
+       "level_display": "45000.00"
+      },
+      "open_price": "46573.3309287",
+      "close_ts": 1797022800
+     },
+     "labels": null,
+     "price_readings": null
+    },
+    "batches": []
+   }
+  },
+  {
+   "tool": "describe_market",
+   "args": {
+    "market": "9uaxiY6SErnnFQtRgMvoBhTcYejmAEAuoMcHpzeF7Ynq"
+   },
+   "result": {
+    "slot": 530458268,
+    "market": {
+     "address": "9uaxiY6SErnnFQtRgMvoBhTcYejmAEAuoMcHpzeF7Ynq",
+     "event_id": "bfdc89d1e19418c7813d7710d995e47d3b87c1ede65ce22eb35ad128da809e94",
+     "creator": "7gGionzTZkFLCwjYXaNZuqRUMFK9LgZqQJPemvLLFLZ6",
+     "title": "Will the euro be worth at least 7.2500 Chinese yuan on Wed 30 Dec? (ECB reference rate)",
+     "rule_kind": "web_proof",
+     "rule": {
+      "kind": "web_proof",
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.CNY.EUR.SP00.A?startPeriod=2026-12-30&endPeriod=2026-12-30&format=jsondata",
+      "host": "data-api.ecb.europa.eu",
+      "check": {
+       "type": "json",
+       "guard": {
+        "select": {
+         "type": "pointer",
+         "pointer": "/structure/dimensions/observation/0/values/0/id"
+        },
+        "equals": "\"2026-12-30\""
+       },
+       "select": {
+        "type": "pointer",
+        "pointer": "/dataSets/0/series/0:0:0:0:0/observations/0/0"
+       },
+       "test": {
+        "type": "number",
+        "cmp": "gte",
+        "value": 72500,
+        "decimals": 4,
+        "allow_string": false
+       }
+      },
+      "check_text": "the response is strict JSON and the value at /dataSets/0/series/0:0:0:0:0/observations/0/0 is a number at or above 7.25 (the page only counts once the value at /structure/dimensions/observation/0/values/0/id is \"2026-12-30\")",
+      "sources": [
+       {
+        "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.CNY.EUR.SP00.A?startPeriod=2026-12-30&endPeriod=2026-12-30&format=jsondata",
+        "host": "data-api.ecb.europa.eu",
+        "check": {
+         "type": "json",
+         "guard": {
+          "select": {
+           "type": "pointer",
+           "pointer": "/structure/dimensions/observation/0/values/0/id"
+          },
+          "equals": "\"2026-12-30\""
+         },
+         "select": {
+          "type": "pointer",
+          "pointer": "/dataSets/0/series/0:0:0:0:0/observations/0/0"
+         },
+         "test": {
+          "type": "number",
+          "cmp": "gte",
+          "value": 72500,
+          "decimals": 4,
+          "allow_string": false
+         }
+        },
+        "check_text": "the response is strict JSON and the value at /dataSets/0/series/0:0:0:0:0/observations/0/0 is a number at or above 7.25 (the page only counts once the value at /structure/dimensions/observation/0/values/0/id is \"2026-12-30\")"
+       }
+      ],
+      "sources_needed": 1,
+      "witnesses": [
+       "0xf5f2b539bbc9d369772d80fd3f565c321df89fb6",
+       "0x1d027cd42accab5c8ef52d344f59393279d654f2",
+       "0x8ec0b8042e50878dbddd6dd367eb1a16609bdf2d",
+       "0x6ae624cf9f50758e8c4860c756d7624015203b84"
+      ],
+      "threshold": 3,
+      "max_age_secs": 300,
+      "grace_secs": 259200,
+      "mode": "final_result",
+      "observe_after": 1798642800,
+      "fault_tolerance": 1,
+      "challenge_threshold": 2
+     },
+     "rule_text": "This market reads a final record. YES if 3 of these 4 registered witnesses sign that fetching https://data-api.ecb.europa.eu/service/data/EXR/D.CNY.EUR.SP00.A?startPeriod=2026-12-30&endPeriod=2026-12-30&format=jsondata (plain GET, no login) returned a successful response where the response is strict JSON and the value at /dataSets/0/series/0:0:0:0:0/observations/0/0 is a number at or above 7.25 (the page only counts once the value at /structure/dimensions/observation/0/values/0/id is \"2026-12-30\"); NO if 3 sign that it did not. Either can be posted until 3 days after 2026-12-30 15:00:00 UTC; the first reading posted stops trading. Readings fetched before 2026-12-30 15:00:00 UTC don't count, a challenge's included. Readings must be posted within 300 seconds of being fetched. It stays correct if at most 1 of the 4 witnesses are faulty or dishonest. During the challenge window, 2 listed witnesses who saw the opposite on any listed source, from 60 seconds before the claim's readings until 60 seconds after it was posted, settle the market INVALID; nothing is forfeited. If no readable evidence arrives in time (for example the site was down), the market settles INVALID too: nobody wins, each YES token redeems for the market's own YES price averaged over the hours before trading ended, and each NO token for the rest. No one adjudicates: the outcome follows from the listed witnesses' signatures. Witnesses: 0xf5f2b539bbc9d369772d80fd3f565c321df89fb6, 0x1d027cd42accab5c8ef52d344f59393279d654f2, 0x8ec0b8042e50878dbddd6dd367eb1a16609bdf2d, 0x6ae624cf9f50758e8c4860c756d7624015203b84.",
+     "rule_symbolic": "rule        web_proof\nsource 1    GET https://data-api.ecb.europa.eu/service/data/EXR/D.CNY.EUR.SP00.A?startPeriod=2026-12-30&endPeriod=2026-12-30&format=jsondata  (no cookies, no redirects)\nreadable    http_status in 200..299 and strict_json(body) and json_pointer(\"/structure/dimensions/observation/0/values/0/id\") == \"2026-12-30\"\ncheck       fixed_point(number(json_pointer(\"/dataSets/0/series/0:0:0:0:0/observations/0/0\")), 4) ≥ 72500\n            (unreadable or failed fetches are never evidence either way)\nwitnesses   n = 4, tolerates f = 1 faulty (n >= 3f + 1):\n              0xf5f2b539bbc9d369772d80fd3f565c321df89fb6\n              0x1d027cd42accab5c8ef52d344f59393279d654f2\n              0x8ec0b8042e50878dbddd6dd367eb1a16609bdf2d\n              0x6ae624cf9f50758e8c4860c756d7624015203b84\nfreshness   posted_at - fetched_at <= 300s\nmode        final_result\nYES  iff    >= 3 witnesses sign check == true\nNO   iff    >= 3 witnesses sign check == false\n            fetched >= 2026-12-30 15:00:00 UTC, posted by close + 259200s; first evidence stops trading\nchallenge   >= 2 (f + 1) witnesses sign check == opposite on any listed source, fetched >= 2026-12-30 15:00:00 UTC and in\n            [claim's first reading - 60s, max(its last reading, completion) + 60s],\n            during the challenge window -> INVALID (nothing forfeited)\nINVALID     no evidence by close + 259200s",
+     "close_ts": 1798642800,
+     "trading_end": 1798642780,
+     "trading_end_ts": null,
+     "schedule_text": null,
+     "created_ts": 1796570767,
+     "status": "trading",
+     "outcome": "none",
+     "price_yes": 0.43255457842353096,
+     "invalid": {
+      "terms": "closing_average",
+      "price_avg": 0.445794,
+      "price_avg_ts": 1796644750,
+      "yes_pays": null,
+      "no_pays": null,
+      "text": "If it settles INVALID, nobody wins: each YES token redeems for the market's own YES price averaged over the hours before trading ended (a price has to hold for about an hour to count fully), and each NO token for the rest. The average so far is 0.4458."
+     },
+     "b": 100000000,
+     "subsidy": 69314721,
+     "initial_price_bps": 5000,
+     "fee_bps": 200,
+     "batch_slots": 10,
+     "challenge_slots": 600,
+     "keeper_bounty": 1000000,
+     "witness_fee": 250000,
+     "witness_budget": 1000000,
+     "clear_reward": 10000,
+     "clear_budget": 750000,
+     "order_fee": 10000,
+     "obs_first_fetched": 0,
+     "volume": 22180745,
+     "trades": 25,
+     "collateral_mint": "RD11Y2hL8rJNQVz4FcY7vcvJu2WPQQ4Q7hiJixJHKcv",
+     "collateral_decimals": 6,
+     "collateral_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+     "collateral_freezable": false,
+     "q_yes": "3827077",
+     "q_no": "30970683",
+     "max_vault": 739247292,
+     "stake_cap": {
+      "multiple": 20,
+      "quorum_stake_lamports": 600000000,
+      "cap": 739247292,
+      "text": "This market can hold at most $739.24: 20× its witnesses' stake (the 3 least-staked who can settle it put up 0.6 SOL, valued when it opened). The stake makes a false result costly for them; it isn't insurance and doesn't repay traders."
+     },
+     "opened": true,
+     "yes_mint": "FAsagGvzNGgGmyxsuES4tNy9ksmfH13mBMJfJUqinXyt",
+     "no_mint": "C3owV5aSSc4JHpcRhmDG1oMWeXG4JwL3NxzgfeZzBCNH",
+     "vault_balance": 87631764,
+     "open_batch": null,
+     "next_batch_id": 25,
+     "next_to_clear": 25,
+     "observation": null,
+     "retired": false,
+     "tags": [
+      "fx",
+      "euro",
+      "yuan"
+     ],
+     "warnings": [
+      {
+       "code": "one_controller_decides",
+       "severity": "serious",
+       "text": "4 of the 4 witnesses share one operator or one server, enough to settle this market on their own."
+      },
+      {
+       "code": "small_witness_stake",
+       "severity": "caution",
+       "text": "The witnesses needed to settle this market have staked less than the market holds. Stake is only lost for signing contradictory readings, so treat it as a small deterrent, not insurance."
+      },
+      {
+       "code": "short_challenge_window",
+       "severity": "caution",
+       "text": "After evidence is posted there are only about 2 minutes to contradict it, so witnesses who disagree have to act fast."
+      },
+      {
+       "code": "single_source",
+       "severity": "info",
+       "text": "It reads one source. If that source publishes something wrong, the witnesses will report it faithfully; a market that lists more sources can catch it."
+      }
+     ],
+     "warnings_basis": {
+      "witness_records": true,
+      "stake_value": true
+     },
+     "slot": 530458268,
+     "context": {
+      "kind": "fx",
+      "source": "ecb",
+      "base": "EUR",
+      "currency": "CNY",
+      "currency_name": "Chinese yuan",
+      "date": "2026-12-30",
+      "cmp": "gte",
+      "rate": "7.25",
+      "rate_display": "7.2500 Chinese yuan",
+      "mode": "final_result",
+      "deadline_ts": 1798642800,
+      "sources": [
+       {
+        "host": "data-api.ecb.europa.eu",
+        "name": "European Central Bank"
+       }
+      ],
+      "sources_needed": 1
+     },
+     "labels": null,
+     "evidence": null
+    },
+    "batches": []
+   }
+  },
+  {
+   "tool": "quote",
+   "args": {
+    "market": "5edczzs8A8tY8fewJwMahgtXLNDSaYBBC6mCAXuWXgHq",
+    "side": "yes",
+    "action": "buy",
+    "budget": 2000000
+   },
+   "result": {
+    "slot": 530458283,
+    "quote": {
+     "side": "yes",
+     "action": "buy",
+     "shares": 3132309,
+     "amount": 1917163,
+     "fee": 14875,
+     "avg_price": 0.6120606236485608,
+     "price_yes_after": 0.6157748749408753,
+     "batch_orders": 0,
+     "suggested_limit": 1990000
+    },
+    "order_fee": 10000
+   }
+  },
+  {
+   "tool": "build_order",
+   "args": {
+    "owner": "Fa1EAQT4CMqnFK3LNmL87ZDwzFRJRjpybba1Gp34W2LW",
+    "market": "5edczzs8A8tY8fewJwMahgtXLNDSaYBBC6mCAXuWXgHq",
+    "side": "yes",
+    "action": "buy",
+    "budget": 2000000,
+    "slippage_bps": 300
+   },
+   "result": {
+    "transactions": [
+     "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgN2HgKTqv+IBtqAeEJePpjv4yXLQ435j5q40eUnXnoD8cwxPjnManXaefkTSQmgVf4pldvOI/bod6oR9M/Me9Px0USpRC1Wwq/DwugEZOW8t9nKfGGcN2iqicK6tpvXz1MVoTFkxZKYy4sDL3VRsZcCpTUnGJcuBz94W/aWQXyfkCsMV8XE5w6MvfryBiErJ94gBpivHEYUvO2aMF7bW6U8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAGM4IO94em+Z6+dBzyX6PKF4keQ+VROHs2Fqm6QJWmWwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBt324e51j94YQl285GzN2rYa/E2DuQ0n/r35KNihi/x7e16/1B4w4JKE+ZQZ4ggL26F0ZOcwlwmp/j6GOqnmAYB1QKVylZJBW0dKNj9IP9sSuapDz1jGxIXVWJ2FOM78jJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fk+wxRZ4wwU7nVIgSBWmQkBO+b8Qqr/XVGWaKjcmE4ddwMGAAUCkNADAAwGAAQABwUIAQELDQACAQcKAwQLCwsICQUiM8Kbr22CYGo9AAAAAAAAAAEBlcsvAAAAAABwXR4AAAAAAA=="
+    ],
+    "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgN2HgKTqv+IBtqAeEJePpjv4yXLQ435j5q40eUnXnoD8cwxPjnManXaefkTSQmgVf4pldvOI/bod6oR9M/Me9Px0USpRC1Wwq/DwugEZOW8t9nKfGGcN2iqicK6tpvXz1MVoTFkxZKYy4sDL3VRsZcCpTUnGJcuBz94W/aWQXyfkCsMV8XE5w6MvfryBiErJ94gBpivHEYUvO2aMF7bW6U8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAGM4IO94em+Z6+dBzyX6PKF4keQ+VROHs2Fqm6QJWmWwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBt324e51j94YQl285GzN2rYa/E2DuQ0n/r35KNihi/x7e16/1B4w4JKE+ZQZ4ggL26F0ZOcwlwmp/j6GOqnmAYB1QKVylZJBW0dKNj9IP9sSuapDz1jGxIXVWJ2FOM78jJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fk+wxRZ4wwU7nVIgSBWmQkBO+b8Qqr/XVGWaKjcmE4ddwMGAAUCkNADAAwGAAQABwUIAQELDQACAQcKAwQLCwsICQUiM8Kbr22CYGo9AAAAAAAAAAEBlcsvAAAAAABwXR4AAAAAAA==",
+    "message": "Buy 3132309 YES share units in batch 61; pay at most 1990000 collateral units. Placing it costs a non-refundable fee of 10000 collateral units. Everyone in the batch gets the same price.",
+    "blockhash": "5DzonFvqiabPr45vMyFPpPk7A1dB98R6gqs2bnq9aE8e",
+    "batch_id": 61,
+    "quote": {
+     "side": "yes",
+     "action": "buy",
+     "shares": 3132309,
+     "amount": 1917163,
+     "fee": 14875,
+     "avg_price": 0.6120606236485608,
+     "price_yes_after": 0.6157748749408753,
+     "batch_orders": 0,
+     "suggested_limit": 1990000
+    },
+    "limit": 1990000,
+    "order_fee": 10000,
+    "max_spend": 2000000
+   }
+  },
+  {
+   "tool": "quote",
+   "args": {
+    "market": "5edczzs8A8tY8fewJwMahgtXLNDSaYBBC6mCAXuWXgHq",
+    "side": "no",
+    "action": "buy",
+    "budget": 2000000
+   },
+   "result": {
+    "slot": 530458283,
+    "quote": {
+     "side": "no",
+     "action": "buy",
+     "shares": 4803744,
+     "amount": 1909030,
+     "fee": 23008,
+     "avg_price": 0.3974046077392967,
+     "price_yes_after": 0.5968343922225898,
+     "batch_orders": 0,
+     "suggested_limit": 1990000
+    },
+    "order_fee": 10000
+   }
+  },
+  {
+   "tool": "build_order",
+   "args": {
+    "owner": "Fa1EAQT4CMqnFK3LNmL87ZDwzFRJRjpybba1Gp34W2LW",
+    "market": "5edczzs8A8tY8fewJwMahgtXLNDSaYBBC6mCAXuWXgHq",
+    "side": "no",
+    "action": "buy",
+    "budget": 2000000,
+    "slippage_bps": 300
+   },
+   "result": {
+    "transactions": [
+     "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgN2HgKTqv+IBtqAeEJePpjv4yXLQ435j5q40eUnXnoD8cwxPjnManXaefkTSQmgVf4pldvOI/bod6oR9M/Me9Px0USpRC1Wwq/DwugEZOW8t9nKfGGcN2iqicK6tpvXz1MVoTFkxZKYy4sDL3VRsZcCpTUnGJcuBz94W/aWQXyfkCsMV8XE5w6MvfryBiErJ94gBpivHEYUvO2aMF7bW6U8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAGM4IO94em+Z6+dBzyX6PKF4keQ+VROHs2Fqm6QJWmWwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBt324e51j94YQl285GzN2rYa/E2DuQ0n/r35KNihi/x7e16/1B4w4JKE+ZQZ4ggL26F0ZOcwlwmp/j6GOqnmAYB1QKVylZJBW0dKNj9IP9sSuapDz1jGxIXVWJ2FOM78jJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fk+wxRZ4wwU7nVIgSBWmQkBO+b8Qqr/XVGWaKjcmE4ddwMGAAUCkNADAAwGAAQABwUIAQELDQACAQcKAwQLCwsICQUiM8Kbr22CYGo9AAAAAAAAAAIBoExJAAAAAABwXR4AAAAAAA=="
+    ],
+    "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgN2HgKTqv+IBtqAeEJePpjv4yXLQ435j5q40eUnXnoD8cwxPjnManXaefkTSQmgVf4pldvOI/bod6oR9M/Me9Px0USpRC1Wwq/DwugEZOW8t9nKfGGcN2iqicK6tpvXz1MVoTFkxZKYy4sDL3VRsZcCpTUnGJcuBz94W/aWQXyfkCsMV8XE5w6MvfryBiErJ94gBpivHEYUvO2aMF7bW6U8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAGM4IO94em+Z6+dBzyX6PKF4keQ+VROHs2Fqm6QJWmWwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBt324e51j94YQl285GzN2rYa/E2DuQ0n/r35KNihi/x7e16/1B4w4JKE+ZQZ4ggL26F0ZOcwlwmp/j6GOqnmAYB1QKVylZJBW0dKNj9IP9sSuapDz1jGxIXVWJ2FOM78jJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fk+wxRZ4wwU7nVIgSBWmQkBO+b8Qqr/XVGWaKjcmE4ddwMGAAUCkNADAAwGAAQABwUIAQELDQACAQcKAwQLCwsICQUiM8Kbr22CYGo9AAAAAAAAAAIBoExJAAAAAABwXR4AAAAAAA==",
+    "message": "Buy 4803744 NO share units in batch 61; pay at most 1990000 collateral units. Placing it costs a non-refundable fee of 10000 collateral units. Everyone in the batch gets the same price.",
+    "blockhash": "5DzonFvqiabPr45vMyFPpPk7A1dB98R6gqs2bnq9aE8e",
+    "batch_id": 61,
+    "quote": {
+     "side": "no",
+     "action": "buy",
+     "shares": 4803744,
+     "amount": 1909030,
+     "fee": 23008,
+     "avg_price": 0.3974046077392967,
+     "price_yes_after": 0.5968343922225898,
+     "batch_orders": 0,
+     "suggested_limit": 1990000
+    },
+    "limit": 1990000,
+    "order_fee": 10000,
+    "max_spend": 2000000
+   }
+  },
+  {
+   "tool": "quote",
+   "args": {
+    "market": "GbLMEoEmM5zCvvUarM8Y3is5XB152CJ1bS5LD4SCjxsZ",
+    "side": "yes",
+    "action": "buy",
+    "budget": 2000000
+   },
+   "result": {
+    "slot": 530458283,
+    "quote": {
+     "side": "yes",
+     "action": "buy",
+     "shares": 5119833,
+     "amount": 1908098,
+     "fee": 23940,
+     "avg_price": 0.3726875466445878,
+     "price_yes_after": 0.37868508582415217,
+     "batch_orders": 0,
+     "suggested_limit": 1990000
+    },
+    "order_fee": 10000
+   }
+  },
+  {
+   "tool": "build_order",
+   "args": {
+    "owner": "Fa1EAQT4CMqnFK3LNmL87ZDwzFRJRjpybba1Gp34W2LW",
+    "market": "GbLMEoEmM5zCvvUarM8Y3is5XB152CJ1bS5LD4SCjxsZ",
+    "side": "yes",
+    "action": "buy",
+    "budget": 2000000,
+    "slippage_bps": 300
+   },
+   "result": {
+    "transactions": [
+     "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgN2HgKTqv+IBtqAeEJePpjv4yXLQ435j5q40eUnXnoD8cGjG6U3Q2tpMI1V+Y/zs+aMPfqHa1+fD+eOJ+Q5NdPDKwxXxcTnDoy9+vIGISsn3iAGmK8cRhS87ZowXttbpTwy/9o088wyzgPfvijU0F2MTszN1mVlxQuS61xkJ6zgbHnqu3nGqTz5UNdKpWBD7TS1XMBN1duVJKGrwN/bfMU0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAGM4IO94em+Z6+dBzyX6PKF4keQ+VROHs2Fqm6QJWmWwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBt324e51j94YQl285GzN2rYa/E2DuQ0n/r35KNihi/xYzoD3m2isWJnw96x3TvREShQhT1BT2TXrVECRETW6poB1QKVylZJBW0dKNj9IP9sSuapDz1jGxIXVWJ2FOM78jJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fk+wxRZ4wwU7nVIgSBWmQkBO+b8Qqr/XVGWaKjcmE4ddwMGAAUCkNADAAwGAAIABwUIAQELDQAEAwcKAQILCwsICQUiM8Kbr22CYGpBAAAAAAAAAAEBWR9OAAAAAABwXR4AAAAAAA=="
+    ],
+    "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgN2HgKTqv+IBtqAeEJePpjv4yXLQ435j5q40eUnXnoD8cGjG6U3Q2tpMI1V+Y/zs+aMPfqHa1+fD+eOJ+Q5NdPDKwxXxcTnDoy9+vIGISsn3iAGmK8cRhS87ZowXttbpTwy/9o088wyzgPfvijU0F2MTszN1mVlxQuS61xkJ6zgbHnqu3nGqTz5UNdKpWBD7TS1XMBN1duVJKGrwN/bfMU0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAGM4IO94em+Z6+dBzyX6PKF4keQ+VROHs2Fqm6QJWmWwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBt324e51j94YQl285GzN2rYa/E2DuQ0n/r35KNihi/xYzoD3m2isWJnw96x3TvREShQhT1BT2TXrVECRETW6poB1QKVylZJBW0dKNj9IP9sSuapDz1jGxIXVWJ2FOM78jJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fk+wxRZ4wwU7nVIgSBWmQkBO+b8Qqr/XVGWaKjcmE4ddwMGAAUCkNADAAwGAAIABwUIAQELDQAEAwcKAQILCwsICQUiM8Kbr22CYGpBAAAAAAAAAAEBWR9OAAAAAABwXR4AAAAAAA==",
+    "message": "Buy 5119833 YES share units in batch 65; pay at most 1990000 collateral units. Placing it costs a non-refundable fee of 10000 collateral units. Everyone in the batch gets the same price.",
+    "blockhash": "5DzonFvqiabPr45vMyFPpPk7A1dB98R6gqs2bnq9aE8e",
+    "batch_id": 65,
+    "quote": {
+     "side": "yes",
+     "action": "buy",
+     "shares": 5119833,
+     "amount": 1908098,
+     "fee": 23940,
+     "avg_price": 0.3726875466445878,
+     "price_yes_after": 0.37868508582415217,
+     "batch_orders": 0,
+     "suggested_limit": 1990000
+    },
+    "limit": 1990000,
+    "order_fee": 10000,
+    "max_spend": 2000000
+   }
+  },
+  {
+   "tool": "quote",
+   "args": {
+    "market": "GbLMEoEmM5zCvvUarM8Y3is5XB152CJ1bS5LD4SCjxsZ",
+    "side": "no",
+    "action": "buy",
+    "budget": 2000000
+   },
+   "result": {
+    "slot": 530458283,
+    "quote": {
+     "side": "no",
+     "action": "buy",
+     "shares": 3012227,
+     "amount": 1918103,
+     "fee": 13935,
+     "avg_price": 0.6367723946435644,
+     "price_yes_after": 0.3597490025135457,
+     "batch_orders": 0,
+     "suggested_limit": 1990000
+    },
+    "order_fee": 10000
+   }
+  },
+  {
+   "tool": "build_order",
+   "args": {
+    "owner": "Fa1EAQT4CMqnFK3LNmL87ZDwzFRJRjpybba1Gp34W2LW",
+    "market": "GbLMEoEmM5zCvvUarM8Y3is5XB152CJ1bS5LD4SCjxsZ",
+    "side": "no",
+    "action": "buy",
+    "budget": 2000000,
+    "slippage_bps": 300
+   },
+   "result": {
+    "transactions": [
+     "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgN2HgKTqv+IBtqAeEJePpjv4yXLQ435j5q40eUnXnoD8cGjG6U3Q2tpMI1V+Y/zs+aMPfqHa1+fD+eOJ+Q5NdPDKwxXxcTnDoy9+vIGISsn3iAGmK8cRhS87ZowXttbpTwy/9o088wyzgPfvijU0F2MTszN1mVlxQuS61xkJ6zgbHnqu3nGqTz5UNdKpWBD7TS1XMBN1duVJKGrwN/bfMU0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAGM4IO94em+Z6+dBzyX6PKF4keQ+VROHs2Fqm6QJWmWwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBt324e51j94YQl285GzN2rYa/E2DuQ0n/r35KNihi/xYzoD3m2isWJnw96x3TvREShQhT1BT2TXrVECRETW6poB1QKVylZJBW0dKNj9IP9sSuapDz1jGxIXVWJ2FOM78jJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fk+wxRZ4wwU7nVIgSBWmQkBO+b8Qqr/XVGWaKjcmE4ddwMGAAUCkNADAAwGAAIABwUIAQELDQAEAwcKAQILCwsICQUiM8Kbr22CYGpBAAAAAAAAAAIBg/YtAAAAAABwXR4AAAAAAA=="
+    ],
+    "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgN2HgKTqv+IBtqAeEJePpjv4yXLQ435j5q40eUnXnoD8cGjG6U3Q2tpMI1V+Y/zs+aMPfqHa1+fD+eOJ+Q5NdPDKwxXxcTnDoy9+vIGISsn3iAGmK8cRhS87ZowXttbpTwy/9o088wyzgPfvijU0F2MTszN1mVlxQuS61xkJ6zgbHnqu3nGqTz5UNdKpWBD7TS1XMBN1duVJKGrwN/bfMU0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAGM4IO94em+Z6+dBzyX6PKF4keQ+VROHs2Fqm6QJWmWwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBt324e51j94YQl285GzN2rYa/E2DuQ0n/r35KNihi/xYzoD3m2isWJnw96x3TvREShQhT1BT2TXrVECRETW6poB1QKVylZJBW0dKNj9IP9sSuapDz1jGxIXVWJ2FOM78jJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fk+wxRZ4wwU7nVIgSBWmQkBO+b8Qqr/XVGWaKjcmE4ddwMGAAUCkNADAAwGAAIABwUIAQELDQAEAwcKAQILCwsICQUiM8Kbr22CYGpBAAAAAAAAAAIBg/YtAAAAAABwXR4AAAAAAA==",
+    "message": "Buy 3012227 NO share units in batch 65; pay at most 1990000 collateral units. Placing it costs a non-refundable fee of 10000 collateral units. Everyone in the batch gets the same price.",
+    "blockhash": "5DzonFvqiabPr45vMyFPpPk7A1dB98R6gqs2bnq9aE8e",
+    "batch_id": 65,
+    "quote": {
+     "side": "no",
+     "action": "buy",
+     "shares": 3012227,
+     "amount": 1918103,
+     "fee": 13935,
+     "avg_price": 0.6367723946435644,
+     "price_yes_after": 0.3597490025135457,
+     "batch_orders": 0,
+     "suggested_limit": 1990000
+    },
+    "limit": 1990000,
+    "order_fee": 10000,
+    "max_spend": 2000000
+   }
+  },
+  {
+   "tool": "quote",
+   "args": {
+    "market": "EvEK1K1agCweh3CXXprPvkMNgvFoZegLSyW5rCrh9va1",
+    "side": "yes",
+    "action": "buy",
+    "budget": 2000000
+   },
+   "result": {
+    "slot": 530458283,
+    "quote": {
+     "side": "yes",
+     "action": "buy",
+     "shares": 10391147,
+     "amount": 1900973,
+     "fee": 31065,
+     "avg_price": 0.18294159441686275,
+     "price_yes_after": 0.1907918366763326,
+     "batch_orders": 0,
+     "suggested_limit": 1990000
+    },
+    "order_fee": 10000
+   }
+  },
+  {
+   "tool": "build_order",
+   "args": {
+    "owner": "Fa1EAQT4CMqnFK3LNmL87ZDwzFRJRjpybba1Gp34W2LW",
+    "market": "EvEK1K1agCweh3CXXprPvkMNgvFoZegLSyW5rCrh9va1",
+    "side": "yes",
+    "action": "buy",
+    "budget": 2000000,
+    "slippage_bps": 300
+   },
+   "result": {
+    "transactions": [
+     "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgN2HgKTqv+IBtqAeEJePpjv4yXLQ435j5q40eUnXnoD8cfH4bk8iCIoU/hvRHIYWFAlL+GBZl1DQIFnATWvD354XCiAX0vcwYPaJmbuSIooHBb0K7M05gQ0p4SYQIDPI7VrDFfFxOcOjL368gYhKyfeIAaYrxxGFLztmjBe21ulPDOysNZZQ6rVWCdI91AirWvgyn14A/gB9lNlvVj/RkUjgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAGM4IO94em+Z6+dBzyX6PKF4keQ+VROHs2Fqm6QJWmWwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBt324e51j94YQl285GzN2rYa/E2DuQ0n/r35KNihi/yAdUClcpWSQVtHSjY/SD/bErmqQ89YxsSF1VidhTjO/Iol0Ec0QCzv6ZFx2Qo/8R7acsIE9OTjOj3F3m0+aaNtjJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fk+wxRZ4wwU7nVIgSBWmQkBO+b8Qqr/XVGWaKjcmE4ddwMGAAUCkNADAAwGAAMABwUIAQEKDQAEAQcLAgMKCgoICQUiM8Kbr22CYGpeAAAAAAAAAAEBa46eAAAAAABwXR4AAAAAAA=="
+    ],
+    "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgN2HgKTqv+IBtqAeEJePpjv4yXLQ435j5q40eUnXnoD8cfH4bk8iCIoU/hvRHIYWFAlL+GBZl1DQIFnATWvD354XCiAX0vcwYPaJmbuSIooHBb0K7M05gQ0p4SYQIDPI7VrDFfFxOcOjL368gYhKyfeIAaYrxxGFLztmjBe21ulPDOysNZZQ6rVWCdI91AirWvgyn14A/gB9lNlvVj/RkUjgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAGM4IO94em+Z6+dBzyX6PKF4keQ+VROHs2Fqm6QJWmWwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBt324e51j94YQl285GzN2rYa/E2DuQ0n/r35KNihi/yAdUClcpWSQVtHSjY/SD/bErmqQ89YxsSF1VidhTjO/Iol0Ec0QCzv6ZFx2Qo/8R7acsIE9OTjOj3F3m0+aaNtjJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fk+wxRZ4wwU7nVIgSBWmQkBO+b8Qqr/XVGWaKjcmE4ddwMGAAUCkNADAAwGAAMABwUIAQEKDQAEAQcLAgMKCgoICQUiM8Kbr22CYGpeAAAAAAAAAAEBa46eAAAAAABwXR4AAAAAAA==",
+    "message": "Buy 10391147 YES share units in batch 94; pay at most 1990000 collateral units. Placing it costs a non-refundable fee of 10000 collateral units. Everyone in the batch gets the same price.",
+    "blockhash": "5DzonFvqiabPr45vMyFPpPk7A1dB98R6gqs2bnq9aE8e",
+    "batch_id": 94,
+    "quote": {
+     "side": "yes",
+     "action": "buy",
+     "shares": 10391147,
+     "amount": 1900973,
+     "fee": 31065,
+     "avg_price": 0.18294159441686275,
+     "price_yes_after": 0.1907918366763326,
+     "batch_orders": 0,
+     "suggested_limit": 1990000
+    },
+    "limit": 1990000,
+    "order_fee": 10000,
+    "max_spend": 2000000
+   }
+  },
+  {
+   "tool": "quote",
+   "args": {
+    "market": "EvEK1K1agCweh3CXXprPvkMNgvFoZegLSyW5rCrh9va1",
+    "side": "no",
+    "action": "buy",
+    "budget": 2000000
+   },
+   "result": {
+    "slot": 530458283,
+    "quote": {
+     "side": "no",
+     "action": "buy",
+     "shares": 2329769,
+     "amount": 1925353,
+     "fee": 6685,
+     "avg_price": 0.8264136916578425,
+     "price_yes_after": 0.1719197345977328,
+     "batch_orders": 0,
+     "suggested_limit": 1990000
+    },
+    "order_fee": 10000
+   }
+  },
+  {
+   "tool": "build_order",
+   "args": {
+    "owner": "Fa1EAQT4CMqnFK3LNmL87ZDwzFRJRjpybba1Gp34W2LW",
+    "market": "EvEK1K1agCweh3CXXprPvkMNgvFoZegLSyW5rCrh9va1",
+    "side": "no",
+    "action": "buy",
+    "budget": 2000000,
+    "slippage_bps": 300
+   },
+   "result": {
+    "transactions": [
+     "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgN2HgKTqv+IBtqAeEJePpjv4yXLQ435j5q40eUnXnoD8cfH4bk8iCIoU/hvRHIYWFAlL+GBZl1DQIFnATWvD354XCiAX0vcwYPaJmbuSIooHBb0K7M05gQ0p4SYQIDPI7VrDFfFxOcOjL368gYhKyfeIAaYrxxGFLztmjBe21ulPDOysNZZQ6rVWCdI91AirWvgyn14A/gB9lNlvVj/RkUjgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAGM4IO94em+Z6+dBzyX6PKF4keQ+VROHs2Fqm6QJWmWwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBt324e51j94YQl285GzN2rYa/E2DuQ0n/r35KNihi/yAdUClcpWSQVtHSjY/SD/bErmqQ89YxsSF1VidhTjO/Iol0Ec0QCzv6ZFx2Qo/8R7acsIE9OTjOj3F3m0+aaNtjJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fk+wxRZ4wwU7nVIgSBWmQkBO+b8Qqr/XVGWaKjcmE4ddwMGAAUCkNADAAwGAAMABwUIAQEKDQAEAQcLAgMKCgoICQUiM8Kbr22CYGpeAAAAAAAAAAIBqYwjAAAAAABwXR4AAAAAAA=="
+    ],
+    "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgN2HgKTqv+IBtqAeEJePpjv4yXLQ435j5q40eUnXnoD8cfH4bk8iCIoU/hvRHIYWFAlL+GBZl1DQIFnATWvD354XCiAX0vcwYPaJmbuSIooHBb0K7M05gQ0p4SYQIDPI7VrDFfFxOcOjL368gYhKyfeIAaYrxxGFLztmjBe21ulPDOysNZZQ6rVWCdI91AirWvgyn14A/gB9lNlvVj/RkUjgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAAAGM4IO94em+Z6+dBzyX6PKF4keQ+VROHs2Fqm6QJWmWwbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpBt324e51j94YQl285GzN2rYa/E2DuQ0n/r35KNihi/yAdUClcpWSQVtHSjY/SD/bErmqQ89YxsSF1VidhTjO/Iol0Ec0QCzv6ZFx2Qo/8R7acsIE9OTjOj3F3m0+aaNtjJclj04kifG7PRApFI4NgwtaE5na/xCEBI572Nvp+Fk+wxRZ4wwU7nVIgSBWmQkBO+b8Qqr/XVGWaKjcmE4ddwMGAAUCkNADAAwGAAMABwUIAQEKDQAEAQcLAgMKCgoICQUiM8Kbr22CYGpeAAAAAAAAAAIBqYwjAAAAAABwXR4AAAAAAA==",
+    "message": "Buy 2329769 NO share units in batch 94; pay at most 1990000 collateral units. Placing it costs a non-refundable fee of 10000 collateral units. Everyone in the batch gets the same price.",
+    "blockhash": "5DzonFvqiabPr45vMyFPpPk7A1dB98R6gqs2bnq9aE8e",
+    "batch_id": 94,
+    "quote": {
+     "side": "no",
+     "action": "buy",
+     "shares": 2329769,
+     "amount": 1925353,
+     "fee": 6685,
+     "avg_price": 0.8264136916578425,
+     "price_yes_after": 0.1719197345977328,
+     "batch_orders": 0,
+     "suggested_limit": 1990000
+    },
+    "limit": 1990000,
+    "order_fee": 10000,
+    "max_spend": 2000000
+   }
+  }
+ ],
+ "tools_list": {
+  "tools": [
+   {
+    "name": "find_markets"
+   },
+   {
+    "name": "describe_market"
+   },
+   {
+    "name": "quote"
+   },
+   {
+    "name": "build_order"
+   },
+   {
+    "name": "build_create_market"
+   },
+   {
+    "name": "build_tag_market"
+   },
+   {
+    "name": "build_check_volume"
+   },
+   {
+    "name": "build_record_open_price"
+   },
+   {
+    "name": "build_open_market"
+   },
+   {
+    "name": "build_settle"
+   },
+   {
+    "name": "witnesses"
+   },
+   {
+    "name": "web_sources"
+   },
+   {
+    "name": "positions"
+   },
+   {
+    "name": "recent_trades"
+   },
+   {
+    "name": "badges"
+   },
+   {
+    "name": "build_claim_badge"
+   },
+   {
+    "name": "live_prices"
+   },
+   {
+    "name": "pilot_stats"
+   }
+  ]
+ }
+}

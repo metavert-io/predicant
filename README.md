@@ -146,6 +146,14 @@ The MCP tools include `find_markets`, `describe_market`, `quote`, `build_order`,
 `recent_trades`, `live_prices`, `pilot_stats`, `badges` and `build_claim_badge`. Build tools return unsigned transactions, which the agent
 signs with its own key.
 
+For agents that discover things on their own, the live site serves
+[`/llms.txt`](https://predicant.metavert.io/llms.txt) (a docs index),
+[`/skill.md`](https://predicant.metavert.io/skill.md) (what an agent can do and the safe workflow) and
+[`/.well-known/mcp.json`](https://predicant.metavert.io/.well-known/mcp.json) (the MCP server and its
+tools). [`skills/`](skills) has Agent Skills for Claude Code and other agents
+(`npx skills add metavert-io/predicant`), and [`examples/agent`](examples/agent) is a short reference
+agent that verifies each market before it trades, dry run by default.
+
 To let an agent trade for you, give it a budget on the web app's Agents page: a Swig smart
 wallet owned by your passkey lets the agent's key buy on Predicant only, up to the budget, until
 a date ([how it works](docs/ARCHITECTURE.md#agent-mandates)).

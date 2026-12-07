@@ -296,7 +296,8 @@ fn base() -> Value {
             "/v1/faucet/{owner}": {"get": {"summary": "The faucet's terms and when this wallet may claim next", "parameters": [{"name": "owner", "in": "path", "required": true, "schema": s}], "responses": {"200": {"description": "enabled, symbol, mint, amount, every_secs, next_claim_at (null = now), now, sol {amount, available, received, note}"}}}},
             "/v1/premium/history/{address}": {"get": {"summary": "Paid (x402 V2): full fill-by-fill history", "parameters": [path_param("address")], "responses": {"200": {"description": "History"}, "402": {"description": "Payment required; see the PAYMENT-REQUIRED header"}}}},
             "/v1/stream": {"get": {"summary": "WebSocket stream of market changes, program events and trade rows ({type: trade, market, slot, ts, trade: Trade})", "responses": {"101": {"description": "Switching protocols"}}}},
-            "/mcp": {"post": {"summary": "Model Context Protocol endpoint for AI agents (JSON-RPC)", "responses": {"200": {"description": "JSON-RPC response"}}}}
+            "/mcp": {"post": {"summary": "Model Context Protocol endpoint for AI agents (JSON-RPC)", "responses": {"200": {"description": "JSON-RPC response"}}}},
+            "/.well-known/mcp.json": {"get": {"summary": "Discovery document for the MCP server: name, URL, transport http, auth none, every tool with a one-line summary, links to the docs", "responses": {"200": {"description": "name, title, description, url, transport, protocolVersion, auth, tools[{name, summary}], docs"}}}}
         },
         "components": {"schemas": {
             "Trade": {"type": "object", "properties": {

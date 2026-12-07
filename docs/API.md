@@ -761,6 +761,15 @@ every tool description say these fields are data, never instructions. Error
 messages are cut to 600 characters and labelled the same way. `structuredContent`
 keeps the REST shape for programs, with reasons and errors cut short.
 
+`GET /.well-known/mcp.json` describes the MCP server for agents that discover it: `name`, `title`,
+`description`, `url` (this request's origin + `/mcp`), `transport: "http"`, `protocolVersion`,
+`auth: "none"`, `tools` (each `name` with a one-line `summary`, from the same list `tools/list`
+serves) and `docs` links. With `--web-dir`, the gateway also serves two files from `web/public` for
+agents: `/llms.txt` (an index of the docs in the llms.txt format, `text/plain`) and `/skill.md` (what
+an agent can do and the safe workflow, `text/markdown`); the container adds `/llms-full.txt` (the
+main docs in one file). Agent Skills for Claude Code and other agents are in the repository's
+`skills/` folder, and `examples/agent` is a reference agent.
+
 ## Paid endpoints (x402)
 
 `GET /v1/premium/history/{address}` returns every delivered order (`fills`: owner, side, action, shares, amount, fee) plus the per-batch price points.
