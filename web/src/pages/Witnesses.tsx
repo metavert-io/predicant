@@ -331,7 +331,7 @@ export function SourcesPage() {
                     <>
                       <div className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-5">
                         <Stat label="Settled YES" value={s.proofs} />
-                        <Stat label="Disagreements" value={s.disagreements} sub="Claims challenged: f + 1 witnesses saw the opposite within a minute" />
+                        <Stat label="Disagreements" value={s.disagreements} sub="Claims challenged: f + 1 witnesses saw the opposite within the market's challenge window" />
                         <Stat label="Retractions" value={s.retractions} sub="Later fetches no longer showed a claim" />
                       </div>
                       <div className="mt-5">

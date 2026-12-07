@@ -110,7 +110,7 @@ export function PilotPage() {
           </p>
           <section className="card mt-4 p-5 sm:p-6" aria-label="Pilot figures">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[560px] text-[15px]">
+              <table className="w-full text-[15px] sm:min-w-[560px]">
                 <thead>
                   <tr className="text-[13px] text-muted">
                     <th className="pb-2 text-left font-medium">Measure</th>

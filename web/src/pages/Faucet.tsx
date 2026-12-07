@@ -97,7 +97,7 @@ export function FaucetPage() {
         </div>
       ) : (
         <div className="mt-8 grid gap-5 md:grid-cols-2">
-          <section className="card flex flex-col p-6" aria-labelledby="cash-h" style={noCash ? { borderColor: "var(--p-accent)" } : undefined}>
+          <section className="card flex min-w-0 flex-col p-6" aria-labelledby="cash-h" style={noCash ? { borderColor: "var(--p-accent)" } : undefined}>
             <h2 id="cash-h" className="flex items-center gap-2 text-[22px]">
               <Coins size={22} aria-hidden /> {CASH}
             </h2>
@@ -127,7 +127,7 @@ export function FaucetPage() {
             </div>
           </section>
 
-          <section className="card flex flex-col p-6" aria-labelledby="sol-h" style={noSol ? { borderColor: "var(--p-accent)" } : undefined}>
+          <section className="card flex min-w-0 flex-col p-6" aria-labelledby="sol-h" style={noSol ? { borderColor: "var(--p-accent)" } : undefined}>
             <h2 id="sol-h" className="flex items-center gap-2 text-[22px]">
               <GasPump size={22} aria-hidden /> Devnet SOL
             </h2>
@@ -163,7 +163,7 @@ export function FaucetPage() {
                 </p>
                 <div className="mt-auto pt-5">
                   <a className={`btn btn--block ${noSol ? "btn--primary" : "btn--secondary"}`} href={SOL_FAUCET_URL} {...EXT}>
-                    Get devnet SOL at faucet.solana.com <ArrowSquareOut size={16} aria-hidden />
+                    Get devnet SOL<span className="max-sm:hidden"> at faucet.solana.com</span> <ArrowSquareOut size={16} aria-hidden />
                   </a>
                   <p className="mt-3 text-[13px] text-muted">There, choose devnet and paste your address:</p>
                   <div className="mt-1 flex items-center gap-2">

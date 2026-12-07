@@ -458,6 +458,10 @@ describe("rules in words and as code (render.rs, view.rs)", () => {
     expect(yes.body).toContain("3 of the 4");
     expect(no.body).toContain("2 witnesses");
     expect(invalid.body).toContain("0.50");
+    // A market that pays its averaged closing price on INVALID says so, not 0.50.
+    const [, , avg] = settleExamples(rule as never, specs.web_espn.closeTs, { terms: "closing_average" });
+    expect(avg.body).toContain("averaged closing price");
+    expect(avg.body).not.toContain("0.50");
   });
 
   it("settle examples say a before-deadline YES can't be challenged", () => {
