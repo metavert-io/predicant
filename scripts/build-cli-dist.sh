@@ -20,8 +20,10 @@ for t in aarch64-apple-darwin x86_64-apple-darwin; do
   rustup target add $t >/dev/null
   MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --profile server -p predicant-cli --target $t
 done
-pack target/aarch64-apple-darwin/server/predicant macos-arm64
-pack target/x86_64-apple-darwin/server/predicant macos-x86_64
+# Cargo puts the builds under CARGO_TARGET_DIR when it is set; packing ./target would ship an old binary.
+tdir="${CARGO_TARGET_DIR:-target}"
+pack "$tdir/aarch64-apple-darwin/server/predicant" macos-arm64
+pack "$tdir/x86_64-apple-darwin/server/predicant" macos-x86_64
 
 # Linux arm64, in the same Rust image the Dockerfile uses (glibc of Debian bookworm). The source goes in
 # as a build context, so this works without sharing folders with the Docker VM.
