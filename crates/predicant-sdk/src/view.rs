@@ -368,6 +368,8 @@ pub fn market_view_with(
         "collateral_mint": m.collateral_mint.to_string(),
         "collateral_decimals": m.collateral_decimals,
         "collateral_program": m.collateral_program.to_string(),
+        // Whether the collateral's issuer can freeze accounts (null = not read).
+        "collateral_freezable": ctx.collateral_freeze_authority,
         "q_yes": m.q_yes.to_string(),
         "q_no": m.q_no.to_string(),
         "max_vault": if m.max_vault == u64::MAX { Value::Null } else { json!(m.max_vault) },

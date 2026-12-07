@@ -83,6 +83,7 @@
     "collateral_mint": "EahQmXc3rwhY3CH1g3ZgUx8L4vHTNmzpK1xtiQ1RAxq6",
     "collateral_decimals": 6,
     "collateral_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+    "collateral_freezable": null,
     "q_yes": "0",
     "q_no": "0",
     "max_vault": 0,

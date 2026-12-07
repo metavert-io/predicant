@@ -87,6 +87,9 @@ pub struct Cache {
     pub sources: Vec<WebSource>,
     /// SOL/USD from Pyth's sponsored account, for the witness-stake warning.
     pub sol_price: Option<f64>,
+    /// Whether each market's collateral mint has a freeze authority (the
+    /// `collateral_freezable` warning), read with the registry.
+    pub collateral_freeze: HashMap<Pubkey, bool>,
     /// Operators' wallets and their SOL, for the health page (read with the registry).
     pub wallets: Vec<crate::health::Wallet>,
     pub registry_loaded: bool,
@@ -186,6 +189,7 @@ impl Cache {
             witnesses: self.registry_loaded.then_some(self.witnesses.as_slice()),
             vault_balance: vault,
             sol_price: self.sol_price,
+            collateral_freeze_authority: self.collateral_freeze.get(&m.collateral_mint).copied(),
         };
         let mut v = view::market_view_with(k, m, vault, self.open_batch(k), slot, &ctx);
         add_price_opening(&mut v, m);

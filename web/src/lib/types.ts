@@ -367,6 +367,8 @@ export interface MarketView {
   stake_cap?: StakeCapView | null;
   /** The collateral's token program (classic SPL Token). */
   collateral_program?: string;
+  /** Whether the collateral's issuer can freeze accounts holding it (null/absent: not read). */
+  collateral_freezable?: boolean | null;
   /** False while create_market has run but open_market has not. */
   opened?: boolean;
   /**

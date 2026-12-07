@@ -572,7 +572,11 @@ async fn registry_from(state: &Shared, snap: &client::Snapshot, sol_price: Optio
         .with_discriminator(WebSource::DISCRIMINATOR)
         .filter_map(|(_, a)| WebSource::try_deserialize(&mut a.data.as_slice()).ok())
         .collect();
+    // The collateral mints' freeze authorities (usually one or two mints).
+    let mints: Vec<Pubkey> = state.cache.read().await.markets.values().map(|m| m.collateral_mint).collect();
+    let freeze = client::mint_freeze_authorities(&state.rpc, &mints).await;
     let mut c = state.cache.write().await;
+    c.collateral_freeze.extend(freeze);
     c.witnesses = witnesses;
     c.web_records = web_records;
     c.sources = sources;

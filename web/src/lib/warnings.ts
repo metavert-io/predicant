@@ -271,10 +271,11 @@ export function marketWarnings(m: MarketView, ctx: WarningContext = {}): Warning
     add("price_single_moment", "info", "It is decided by one price reading at close. Heavy trading in the underlying asset around that moment can move it.");
   }
 
-  if (m.fee_bps >= HIGH_FEE_BPS) add("high_fee", "info", "Trading fees in this market are on the high side.");
   if (m.collateral_mint && m.collateral_mint !== DEFAULT_PUBKEY && !STABLECOINS.includes(m.collateral_mint)) {
     add("collateral_not_stablecoin", "caution", "It is settled in a token this app doesn't know as a dollar stablecoin, so payouts can gain or lose value on their own.");
   }
+  if (m.collateral_freezable === true) add("collateral_freezable", "info", FREEZABLE_TEXT);
+  if (m.fee_bps >= HIGH_FEE_BPS) add("high_fee", "info", "Trading fees in this market are on the high side.");
   if (m.b < THIN_LIQUIDITY_UNITS * Math.pow(10, m.collateral_decimals)) add("thin_liquidity", "info", "Liquidity is thin, so even small orders move the price a lot.");
 
   return out.map((w, i) => [w, i] as const).sort((a, b) => RANK[a[0].severity] - RANK[b[0].severity] || a[1] - b[1]).map(([w]) => w);
@@ -290,6 +291,20 @@ export function worst(ws: WarningView[]): Severity | null {
 /** The listing policy: a market with a serious warning is listed only under "Show all". */
 export function listedByDefault(ws: WarningView[]): boolean {
   return worst(ws) !== "serious";
+}
+
+/** Text of the collateral_freezable warning (warnings::FREEZABLE_TEXT). */
+export const FREEZABLE_TEXT =
+  "The token this market is settled in has an issuer who can freeze accounts holding it. If they froze this market's accounts, payouts would stop until they unfroze them.";
+
+/**
+ * Whether a token mint account has a freeze authority: the COption tag at
+ * bytes 46..50 of the classic SPL Token layout (Token-2022 shares the first
+ * 82 bytes). Null when the data is missing or too short to be a mint.
+ */
+export function mintFreezeAuthority(data: Uint8Array | null | undefined): boolean | null {
+  if (!data || data.length < 82) return null;
+  return (data[46] | (data[47] << 8) | (data[48] << 16) | (data[49] << 24)) === 1;
 }
 
 /** SOL/USD from a feeds list, if present. */

@@ -43,6 +43,14 @@ pub const CONTRADICTION_WINDOW_SECS: i64 = 60;
 /// After close + grace, how long witnesses may still be paid before the
 /// creator can take back the unspent witness budget.
 pub const WITNESS_PAY_WINDOW_SECS: i64 = 86_400;
+/// Before-deadline markets: a reading fetched while orders could still be
+/// placed must be posted within this many seconds of its fetch, and a batch
+/// that fills may clear only once this long has passed since its last order
+/// (`clear_batch`). Together they make the refund rule hold for every
+/// batch: evidence posted after a batch cleared was fetched after that
+/// batch's last order, so nobody can fetch a YES reading, buy, let the batch
+/// clear and only then post it.
+pub const LIVE_POST_SECS: i64 = 30;
 
 /// Faults a market with `n` witnesses and claim threshold `k` tolerates (f = n − k).
 pub fn fault_tolerance(n: usize, k: u8) -> usize {
@@ -130,6 +138,25 @@ pub fn evidence_window(r: &WebRule, claim: u8, created_ts: i64, close_ts: i64, n
         }
         _ => err!(PredicantError::StatementMismatch),
     }
+}
+
+/// Before-deadline markets: the moment from which no order can have been
+/// placed, as seen by an evidence post. Orders need `now < trading_end`; the
+/// first post stops trading, so for a later post no order came after the
+/// second of the first post (`first_posted_ts`, None for the first post).
+pub fn orders_end(trading_end: i64, first_posted_ts: Option<i64>) -> i64 {
+    match first_posted_ts {
+        Some(t) => trading_end.min(t.saturating_add(1)),
+        None => trading_end,
+    }
+}
+
+/// Before-deadline markets: whether a reading fetched at `fetched_at` may be
+/// posted at `now`. One fetched while orders could still be placed (before
+/// `orders_end`) must be at most `LIVE_POST_SECS` old; one fetched after
+/// keeps the rule's usual `max_age` (checked by `evidence_window`).
+pub fn live_post_ok(fetched_at: i64, orders_end: i64, now: i64) -> bool {
+    fetched_at >= orders_end || fetched_at >= now - LIVE_POST_SECS
 }
 
 /// When readings that contradict a posted claim may have been fetched (see
@@ -276,14 +303,14 @@ pub fn observe_web<'info>(
     let market_key = ctx.accounts.market.key();
     let rule = web_rule(&ctx.accounts.market)?.with_source(source)?;
     let first_post = !ctx.accounts.market.has_observation;
-    let (created_ts, close_ts, challenge_slots) = {
+    let (created_ts, close_ts, challenge_slots, trading_end) = {
         let m = &ctx.accounts.market;
         if first_post {
             require!(m.opened && m.status == status::TRADING, PredicantError::AlreadySettled);
         } else {
             require!(m.status == status::OBSERVED, PredicantError::AlreadySettled);
         }
-        (m.created_ts, m.close_ts, m.challenge_slots)
+        (m.created_ts, m.close_ts, m.challenge_slots, m.trading_end())
     };
     if !first_post {
         let r = &ctx.accounts.record;
@@ -298,6 +325,17 @@ pub fn observe_web<'info>(
     let recorded = verify_sightings(
         ctx.remaining_accounts, ctx.program_id, &rule, &sightings, claim, fetched_min, fetched_max, clock.slot,
     )?;
+    if rule.mode == WebMode::BeforeDeadline {
+        // Readings from while orders could still be placed are posted live,
+        // so no batch can clear between their fetch and their post (see
+        // LIVE_POST_SECS and clear_batch).
+        let first_posted = if first_post { None } else { Some(ctx.accounts.record.posted_ts) };
+        let end = orders_end(trading_end, first_posted);
+        require!(
+            sightings.iter().all(|s| live_post_ok(s.fetched_at, end, now)),
+            PredicantError::EvidenceTooOldWhileTrading
+        );
+    }
 
     let src = &mut ctx.accounts.source;
     if src.first_seen_slot == 0 {
@@ -314,7 +352,12 @@ pub fn observe_web<'info>(
     }
 
     let latest = recorded.iter().map(|r| r.sighting.fetched_at).max().unwrap_or(now);
-    // Orders at or after this are refunded (see clear_batch).
+    // Orders placed at or after this are refunded (see clear_batch): a batch
+    // still uncleared now is judged against it when it clears, and in a
+    // before-deadline market no batch with an order at or after it has
+    // cleared yet (LIVE_POST_SECS). In a final-result market with
+    // observe_after (required since it was added) trading has ended before
+    // any reading can count (state::trading_end).
     let cutoff = supported_fetch_time(&rule, &recorded).max(1);
     let r = &mut ctx.accounts.record;
     if first_post {
@@ -623,6 +666,26 @@ mod tests {
         // n = 7, k = 5: f = 2, the third earliest.
         let r = rule(WebMode::FinalResult, 7, 5, 0);
         assert_eq!(supported_fetch_time(&r, &[at(1), at(2), at(300), at(301), at(302)]), 300);
+    }
+
+    #[test]
+    fn readings_from_while_trading_must_be_posted_live() {
+        let trading_end = 9_980;
+        // First post while trading: at most LIVE_POST_SECS old.
+        let end = orders_end(trading_end, None);
+        assert!(live_post_ok(5_000 - LIVE_POST_SECS, end, 5_000));
+        assert!(!live_post_ok(5_000 - LIVE_POST_SECS - 1, end, 5_000));
+        // After trading ended: a reading fetched while it was open is still
+        // held to LIVE_POST_SECS; one fetched after keeps max_age.
+        assert!(!live_post_ok(trading_end - 1, end, trading_end + 100));
+        assert!(live_post_ok(trading_end, end, trading_end + 250));
+        // A later source: the first post (at 5_000) stopped trading.
+        let end = orders_end(trading_end, Some(5_000));
+        assert_eq!(end, 5_001);
+        assert!(!live_post_ok(5_000, end, 5_200));
+        assert!(live_post_ok(5_001, end, 5_200));
+        // A first post after trading_end can't move it later.
+        assert_eq!(orders_end(trading_end, Some(9_999)), trading_end);
     }
 
     #[test]

@@ -80,6 +80,7 @@ pub const CODES: &[&str] = &[
     "price_single_moment",
     "high_fee",
     "collateral_not_stablecoin",
+    "collateral_freezable",
     "thin_liquidity",
 ];
 
@@ -167,7 +168,20 @@ pub struct Context<'a> {
     pub vault_balance: Option<u64>,
     /// Price of 1 SOL in whole collateral units (USD for a dollar stablecoin). Enables the stake comparison.
     pub sol_price: Option<f64>,
+    /// Whether the collateral mint has a freeze authority (see `mint_freeze_authority`); None = not read.
+    pub collateral_freeze_authority: Option<bool>,
 }
+
+/// Whether a token mint account (classic SPL Token layout, which Token-2022
+/// shares for its first 82 bytes) has a freeze authority: the COption tag at
+/// bytes 46..50. None when the data is too short to be a mint.
+pub fn mint_freeze_authority(data: &[u8]) -> Option<bool> {
+    let tag = u32::from_le_bytes(data.get(46..50)?.try_into().ok()?);
+    (data.len() >= 82).then_some(tag == 1)
+}
+
+/// Text of the `collateral_freezable` warning.
+pub const FREEZABLE_TEXT: &str = "The token this market is settled in has an issuer who can freeze accounts holding it. If they froze this market's accounts, payouts would stop until they unfroze them.";
 
 impl Context<'_> {
     /// Which optional inputs were available, so a reader knows what was checked.
@@ -478,6 +492,9 @@ pub fn warnings(s: &Subject, ctx: &Context) -> Vec<Warning> {
             "It is settled in a token this app doesn't know as a dollar stablecoin, so payouts can gain or lose value on their own.".into(),
         );
     }
+    if ctx.collateral_freeze_authority == Some(true) {
+        add("collateral_freezable", Severity::Info, FREEZABLE_TEXT.into());
+    }
     if s.fee_bps >= HIGH_FEE_BPS {
         add("high_fee", Severity::Info, "Trading fees in this market are on the high side.".into());
     }
@@ -611,7 +628,7 @@ mod tests {
     fn a_well_built_web_market_has_no_warnings() {
         let m = good_web();
         let ws = independent();
-        let ctx = Context { witnesses: Some(&ws), vault_balance: Some(50_000_000), sol_price: Some(150.0) };
+        let ctx = Context { witnesses: Some(&ws), vault_balance: Some(50_000_000), sol_price: Some(150.0), collateral_freeze_authority: None };
         assert!(market_warnings(&m, &ctx).is_empty(), "{:?}", market_warnings(&m, &ctx));
     }
 
@@ -657,16 +674,16 @@ mod tests {
         ws[0].operator = m.creator;
         ws[1].slashed = true;
         ws.remove(3);
-        let ctx = Context { witnesses: Some(&ws), vault_balance: Some(10_000_000_000), sol_price: Some(100.0) };
+        let ctx = Context { witnesses: Some(&ws), vault_balance: Some(10_000_000_000), sol_price: Some(100.0), collateral_freeze_authority: None };
         let got = market_warnings(&m, &ctx);
         assert_eq!(codes(&got), vec!["witness_slashed", "creator_runs_witness", "witness_unregistered", "small_witness_stake"]);
         assert_eq!(got[1].severity, Severity::Caution);
         assert!(got[0].text.starts_with("A listed witness was caught"));
         // Stake worth more than the vault: no stake warning.
-        let ctx = Context { witnesses: Some(&ws), vault_balance: Some(10_000_000), sol_price: Some(100.0) };
+        let ctx = Context { witnesses: Some(&ws), vault_balance: Some(10_000_000), sol_price: Some(100.0), collateral_freeze_authority: None };
         assert!(!codes(&market_warnings(&m, &ctx)).contains(&"small_witness_stake"));
         // No price: the comparison is skipped.
-        let ctx = Context { witnesses: Some(&ws), vault_balance: Some(10_000_000_000), sol_price: None };
+        let ctx = Context { witnesses: Some(&ws), vault_balance: Some(10_000_000_000), sol_price: None, collateral_freeze_authority: None };
         assert!(!codes(&market_warnings(&m, &ctx)).contains(&"small_witness_stake"));
     }
 
@@ -742,8 +759,12 @@ mod tests {
     }
 
     fn vector(name: &str, m: &Market, records: Option<&[Witness]>, vault: Option<u64>, sol_price: Option<f64>) -> Value {
-        let ctx = Context { witnesses: records, vault_balance: vault, sol_price };
-        let mut view = crate::view::market_view(&pk(1), m, vault, None, 1);
+        vector_frozen(name, m, records, vault, sol_price, None)
+    }
+
+    fn vector_frozen(name: &str, m: &Market, records: Option<&[Witness]>, vault: Option<u64>, sol_price: Option<f64>, freeze: Option<bool>) -> Value {
+        let ctx = Context { witnesses: records, vault_balance: vault, sol_price, collateral_freeze_authority: freeze };
+        let mut view = crate::view::market_view_with(&pk(1), m, vault, None, 1, &ctx);
         if let Some(o) = view.as_object_mut() {
             o.remove("warnings");
             o.remove("warnings_basis");
@@ -768,7 +789,7 @@ mod tests {
         }
         shared[0].operator = pk(9); // the creator
         shared[2].slashed = true;
-        out.push(vector("devnet-style shared operator", &good_web(), Some(&shared), Some(900_000_000), Some(150.0)));
+        out.push(vector_frozen("devnet-style shared operator", &good_web(), Some(&shared), Some(900_000_000), Some(150.0), Some(true)));
         let mut pair = independent();
         pair[1].endpoint = "https://W1.example.net:443/witness/2".into();
         pair.remove(3);
@@ -790,7 +811,7 @@ mod tests {
         m.b = 5_000_000;
         out.push(vector("loose price market", &m, None, Some(1_000_000), None));
         out.push(vector("unknown feed", &market(pyth(100, 60, &"ab".repeat(32))), None, None, None));
-        out.push(vector("plain price market", &market(pyth(50, 120, SOL_FEED)), None, None, None));
+        out.push(vector_frozen("plain price market", &market(pyth(50, 120, SOL_FEED)), None, None, None, Some(false)));
         out.push(vector("token balance", &market(Rule::TokenBalance { account: pk(3), cmp: Cmp::Gte, threshold: 1 }), None, None, None));
         out.push(vector("token supply", &market(Rule::TokenSupply { mint: pk(3), cmp: Cmp::Gt, threshold: 1 }), None, None, None));
         out.push(vector("retired question", &market(Rule::Question { text: "Will it rain?".into(), source: "".into(), proposal_bond: 0 }), None, None, None));
@@ -816,6 +837,34 @@ mod tests {
         assert!(!codes(&market_warnings(&m, &Context::default())).contains(&"collateral_not_stablecoin"));
         m.collateral_mint = pk(7);
         assert!(codes(&market_warnings(&m, &Context::default())).contains(&"collateral_not_stablecoin"));
+    }
+
+    #[test]
+    fn collateral_with_a_freeze_authority_is_noted() {
+        let m = good_web();
+        let with = |f: Option<bool>| codes(&market_warnings(&m, &Context { collateral_freeze_authority: f, ..Default::default() }));
+        assert!(with(Some(true)).contains(&"collateral_freezable"));
+        assert!(!with(Some(false)).contains(&"collateral_freezable"));
+        assert!(!with(None).contains(&"collateral_freezable"), "unknown: skipped");
+        let w = market_warnings(&m, &Context { collateral_freeze_authority: Some(true), ..Default::default() });
+        let w = w.iter().find(|w| w.code == "collateral_freezable").unwrap();
+        assert_eq!(w.severity, Severity::Info);
+        assert_eq!(w.text, FREEZABLE_TEXT);
+    }
+
+    #[test]
+    fn a_mints_freeze_authority_is_read_from_its_coption() {
+        let mut mint = vec![0u8; 82];
+        assert_eq!(mint_freeze_authority(&mint), Some(false));
+        mint[46] = 1;
+        mint[50..82].copy_from_slice(&[7u8; 32]);
+        assert_eq!(mint_freeze_authority(&mint), Some(true));
+        // Token-2022 mints share the first 82 bytes.
+        let mut t22 = mint.clone();
+        t22.resize(170, 0);
+        assert_eq!(mint_freeze_authority(&t22), Some(true));
+        assert_eq!(mint_freeze_authority(&mint[..81]), None);
+        assert_eq!(mint_freeze_authority(&[]), None);
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub const KEEPER_SHARE_BPS: u64 = 2_000;
 pub const STALE_BATCH_SLOTS: u64 = 1_500;
 pub use crate::state::PRE_CLOSE_HALT_SECS;
 use crate::clearing::E12;
+use crate::instructions::web::LIVE_POST_SECS;
 
 // ---------------------------------------------------------------- place_order
 
@@ -290,6 +291,23 @@ pub fn clear_batch(ctx: Context<ClearBatch>) -> Result<()> {
             && (b.close_slot > m.obs_slot || (m.obs_first_fetched > 0 && b.last_order_ts >= m.obs_first_fetched))
     };
     let stale = caught_by_result || clock.slot > ctx.accounts.batch.close_slot + STALE_BATCH_SLOTS;
+    if !stale {
+        // Before-deadline web markets: a batch that fills waits until
+        // LIVE_POST_SECS have passed since its last order. A reading fetched
+        // while orders could be placed must be posted within LIVE_POST_SECS
+        // of its fetch (observe_web), so evidence posted after this batch
+        // clears was fetched after its last order (or after trading ended),
+        // and evidence posted before is judged here by `caught_by_result`.
+        // Either way an order placed at or after a reading's fetch is
+        // refunded. STALE_BATCH_SLOTS (≥ 300 s) is far longer than the wait.
+        let m = &ctx.accounts.market;
+        let b = &ctx.accounts.batch;
+        let before_deadline = matches!(m.rule, Rule::WebProof { mode: WebMode::BeforeDeadline, .. });
+        require!(
+            !before_deadline || b.orders.is_empty() || clock.unix_timestamp > b.last_order_ts + LIVE_POST_SECS,
+            PredicantError::BatchWaitingForEvidenceWindow
+        );
+    }
     let c = if stale {
         // A batch nobody could clear in time (say its search ran out of
         // compute) is cleared with every order left out and refunded, so a

@@ -96,7 +96,7 @@ import type {
 import { addressHex, DEFAULT_MAX_OBLIGATION_SECS, WEB_RESULT_NAMES, webRuleView } from "./webproof";
 import { CASH } from "./cash";
 import { payoffsFromAccounts } from "./payoff";
-import { solPriceFrom } from "./warnings";
+import { mintFreezeAuthority, solPriceFrom } from "./warnings";
 
 const STATUS_NAMES: MarketStatus[] = ["trading", "observed", "proposed", "voting", "settled"];
 const OUTCOME_NAMES: Outcome[] = ["none", "yes", "no", "invalid"];
@@ -319,6 +319,22 @@ export class ChainSource implements DataSource {
   readonly connection: Connection;
   readonly program: Program<Predicant>;
   private metaCache = new Map<string, TokenMeta | null>();
+  /** Whether each collateral mint has a freeze authority (null: unreadable), read once per mint. */
+  private freezeCache = new Map<string, boolean | null>();
+
+  private async collateralFreeze(mints: PublicKey[]): Promise<Map<string, boolean | null>> {
+    const missing = [...new Set(mints.map((k) => k.toBase58()))].filter((k) => !this.freezeCache.has(k));
+    try {
+      for (let i = 0; i < missing.length; i += 100) {
+        const chunk = missing.slice(i, i + 100);
+        const infos = await this.connection.getMultipleAccountsInfo(chunk.map((k) => new PublicKey(k)));
+        chunk.forEach((k, j) => this.freezeCache.set(k, mintFreezeAuthority(infos[j]?.data)));
+      }
+    } catch {
+      /* unknown: the warning is skipped */
+    }
+    return this.freezeCache;
+  }
   private marketCache = new Map<string, MarketView>();
 
   constructor(connection?: Connection) {
@@ -329,7 +345,12 @@ export class ChainSource implements DataSource {
 
   // ------------------------------------------------------------------ decoding
 
-  decodeMarket(address: PublicKey, data: Buffer, slot: number, extra: { vault?: number; openBatchOrders?: number; meta?: TokenMeta | null } = {}): MarketView {
+  decodeMarket(
+    address: PublicKey,
+    data: Buffer,
+    slot: number,
+    extra: { vault?: number; openBatchOrders?: number; meta?: TokenMeta | null; freezable?: boolean | null } = {},
+  ): MarketView {
     const m: Decoded = this.program.coder.accounts.decode("market", data);
     const key = Object.keys(m.rule)[0];
     const r = m.rule[key];
@@ -435,6 +456,7 @@ export class ChainSource implements DataSource {
       collateral_mint: m.collateralMint.toBase58(),
       collateral_decimals: m.collateralDecimals,
       collateral_program: m.collateralProgram.toBase58(),
+      collateral_freezable: extra.freezable ?? null,
       yes_mint: m.yesMint.toBase58(),
       no_mint: m.noMint.toBase58(),
       vault_balance: extra.vault ?? 0,
@@ -574,13 +596,15 @@ export class ChainSource implements DataSource {
     const tagsOf = await this.tagsFor(accounts.map((a) => a.pubkey));
     const accMeta = await this.tokenMeta(balanceTargets.filter(Boolean) as PublicKey[], "account").catch(() => []);
     const mintMeta = await this.tokenMeta(supplyTargets.filter(Boolean) as PublicKey[], "mint").catch(() => []);
+    const freeze = await this.collateralFreeze(decoded.map((d) => d.collateralMint as PublicKey));
     let ai = 0;
     let mi = 0;
     const views: MarketView[] = [];
     accounts.forEach((a, i) => {
       const meta = balanceTargets[i] ? accMeta[ai++] : supplyTargets[i] ? mintMeta[mi++] : undefined;
       try {
-        const view = this.decodeMarket(a.pubkey, a.account.data, slot, { vault: vaultAmounts[i], openBatchOrders: openCounts[i], meta });
+        const freezable = freeze.get((decoded[i].collateralMint as PublicKey).toBase58()) ?? null;
+        const view = this.decodeMarket(a.pubkey, a.account.data, slot, { vault: vaultAmounts[i], openBatchOrders: openCounts[i], meta, freezable });
         view.tags = tagsOf.get(view.address) ?? [];
         this.marketCache.set(view.address, view);
         views.push(view);

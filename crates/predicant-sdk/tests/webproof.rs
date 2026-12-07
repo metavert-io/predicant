@@ -8,6 +8,7 @@ use predicant_sdk::{
     outcome, pda, status, web_result, EventSpec, JsonGuard, JsonSelect, JsonTest, MarketParams, Rule, Sighting,
     WebCheck, WebMode, WebStatement,
 };
+use predicant::instructions::web::LIVE_POST_SECS;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
@@ -549,12 +550,13 @@ fn one_backdated_reading_does_not_move_the_refund_cutoff() {
     let keeper = h.user(0);
     let ws = witnesses(&mut h, 4);
     let k = create(&mut h, &creator, spec(&refs(&ws), 3, NOW + 3_600, WebMode::BeforeDeadline));
-    h.set_time(NOW + 200);
+    h.set_time(NOW + 205);
     h.ok(&[ix::place_order(&k, &trader.pubkey(), 0, predicant_sdk::side::YES, true, 10 * USDC, 10 * USDC)], &trader, &[]);
     h.warp(10);
     h.set_time(NOW + 230);
-    h.ok(&[claim(&k, &keeper, web_result::HOLDS, vec![(&ws[0], NOW + 100), (&ws[1], NOW + 225), (&ws[2], NOW + 226)])], &keeper, &[]);
+    h.ok(&[claim(&k, &keeper, web_result::HOLDS, vec![(&ws[0], NOW + 200), (&ws[1], NOW + 225), (&ws[2], NOW + 226)])], &keeper, &[]);
     assert_eq!(h.market(&k.market).obs_first_fetched, NOW + 225);
+    h.set_time(NOW + 205 + LIVE_POST_SECS + 1);
     let usdc = h.usdc;
     h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), ix::clear_batch(&k, &keeper.pubkey(), 0)], &keeper, &[]);
     assert_eq!(h.batch(&k.market, 0).orders[0].state, predicant_sdk::order_state::FILLED, "placed before the supported fetch time");
@@ -685,8 +687,8 @@ fn a_before_deadline_yes_cant_be_voided_by_readings_after_close() {
     let (_, ixs) = ix::create_and_open(&creator.pubkey(), &bad, &params(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
     h.fails_with(&ixs, &creator, &[], "BadRule");
     let k = create(&mut h, &creator, spec(&refs(&ws), 3, close, WebMode::BeforeDeadline));
-    h.set_time(close + 10);
-    h.ok(&[claim(&k, &claimant, web_result::HOLDS, vec![(&ws[0], close - 30), (&ws[1], close - 29), (&ws[2], close - 28)])], &claimant, &[]);
+    h.set_time(close + 5);
+    h.ok(&[claim(&k, &claimant, web_result::HOLDS, vec![(&ws[0], close - 25), (&ws[1], close - 24), (&ws[2], close - 23)])], &claimant, &[]);
     // The question was whether it held at some point before the deadline: a
     // page that later stops showing it (or a source that lags) contradicts
     // nothing, before or after close. The claim settles at once.
@@ -739,8 +741,8 @@ fn a_before_deadline_market_records_no_retractions() {
     let ws = witnesses(&mut h, 4);
     let close = NOW + 600;
     let k = create(&mut h, &creator, spec(&refs(&ws), 3, close, WebMode::BeforeDeadline));
-    h.set_time(close + 10);
-    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], close - 30), (&ws[1], close - 29), (&ws[2], close - 28)])], &poster, &[]);
+    h.set_time(close + 5);
+    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], close - 25), (&ws[1], close - 24), (&ws[2], close - 23)])], &poster, &[]);
     settle_web(&mut h, &k, &poster, &poster.pubkey());
     assert_eq!(h.market(&k.market).outcome, outcome::YES);
     h.set_time(close + 600);
@@ -947,4 +949,145 @@ fn opening_a_web_market_needs_a_fresh_sol_price_and_its_witnesses() {
     h.sol_usd = Some(SOL_USD_E8);
     h.refresh_sol_usd();
     h.ok(&ixs[1..], &creator, &[]);
+}
+
+// ---------------------------------------------------------------- trading on a known result
+
+fn clear(k: &MarketKeys, keeper: &Keypair, id: u64) -> anchor_lang::solana_program::instruction::Instruction {
+    ix::clear_batch(k, &keeper.pubkey(), id)
+}
+
+#[test]
+fn a_reading_from_while_trading_is_open_must_be_posted_within_30_seconds() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let poster = h.user(0);
+    let ws = witnesses(&mut h, 4);
+    let k = create(&mut h, &creator, spec(&refs(&ws), 3, NOW + 3_600, WebMode::BeforeDeadline));
+    let t = NOW + 500;
+    // Well within max_age (300 s), but trading is open: refused.
+    h.set_time(t + LIVE_POST_SECS + 1);
+    h.fails_with(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], t + 5), (&ws[1], t + 5), (&ws[2], t)])], &poster, &[], "EvidenceTooOldWhileTrading");
+    h.set_time(t + LIVE_POST_SECS);
+    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], t + 5), (&ws[1], t + 5), (&ws[2], t)])], &poster, &[]);
+    assert_eq!(h.market(&k.market).status, status::OBSERVED);
+}
+
+#[test]
+fn nobody_can_buy_on_a_fetched_yes_let_the_batch_clear_and_post_later() {
+    // The attack: fetch YES readings at T, buy YES at T + 1, let the batch
+    // clear, then post the readings (while trading, or just after it ends).
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let trader = h.user(100 * USDC);
+    let keeper = h.user(0);
+    let ws = witnesses(&mut h, 4);
+    let close = NOW + 600;
+    let k = create(&mut h, &creator, spec(&refs(&ws), 3, close, WebMode::BeforeDeadline));
+    let end = h.market(&k.market).trading_end();
+    let t = end - 120;
+    h.set_time(t + 1);
+    h.ok(&[ix::place_order(&k, &trader.pubkey(), 0, predicant_sdk::side::YES, true, 10 * USDC, 10 * USDC)], &trader, &[]);
+    h.warp(6);
+    let usdc = h.usdc;
+    let ata = ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM);
+    // The batch has closed, but it fills only LIVE_POST_SECS after its last order.
+    h.set_time(t + 1 + LIVE_POST_SECS);
+    let c = clear(&k, &keeper, 0);
+    h.fails_with(&[ata.clone(), c.clone()], &keeper, &[], "BatchWaitingForEvidenceWindow");
+    h.set_time(t + 2 + LIVE_POST_SECS);
+    h.ok(&[ata, c], &keeper, &[]);
+    assert_eq!(h.batch(&k.market, 0).orders[0].state, predicant_sdk::order_state::FILLED);
+    // By now the readings fetched at T are too old to post while trading...
+    h.fails_with(&[claim(&k, &keeper, web_result::HOLDS, vec![(&ws[0], t), (&ws[1], t), (&ws[2], t)])], &keeper, &[], "EvidenceTooOldWhileTrading");
+    // ...and after trading ends, though they are within max_age (300 s).
+    h.set_time(end + 5);
+    h.fails_with(&[claim(&k, &keeper, web_result::HOLDS, vec![(&ws[0], t), (&ws[1], t), (&ws[2], t)])], &keeper, &[], "EvidenceTooOldWhileTrading");
+    // Readings fetched once no order can come keep max_age.
+    h.set_time(end + 200);
+    h.ok(&[claim(&k, &keeper, web_result::HOLDS, vec![(&ws[0], end), (&ws[1], end + 1), (&ws[2], end + 2)])], &keeper, &[]);
+}
+
+#[test]
+fn a_batch_still_waiting_when_the_evidence_lands_is_refunded_at_once() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let trader = h.user(100 * USDC);
+    let keeper = h.user(0);
+    let ws = witnesses(&mut h, 1);
+    let k = create(&mut h, &creator, spec(&[&ws[0]], 1, NOW + 3_600, WebMode::BeforeDeadline));
+    h.set_time(NOW + 100);
+    h.ok(&[ix::place_order(&k, &trader.pubkey(), 0, predicant_sdk::side::YES, true, 10 * USDC, 10 * USDC)], &trader, &[]);
+    h.warp(6);
+    h.set_time(NOW + 110);
+    h.ok(&[claim(&k, &keeper, web_result::HOLDS, vec![(&ws[0], NOW + 100)])], &keeper, &[]);
+    // Caught by the result: the refund needs no wait.
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), clear(&k, &keeper, 0)], &keeper, &[]);
+    assert_eq!(h.batch(&k.market, 0).orders[0].state, predicant_sdk::order_state::EXCLUDED);
+}
+
+#[test]
+fn final_result_batches_clear_without_the_wait() {
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let trader = h.user(100 * USDC);
+    let keeper = h.user(0);
+    let ws = witnesses(&mut h, 1);
+    let k = create(&mut h, &creator, spec(&[&ws[0]], 1, NOW + 3_600, WebMode::FinalResult));
+    h.set_time(NOW + 10);
+    h.ok(&[ix::place_order(&k, &trader.pubkey(), 0, predicant_sdk::side::YES, true, 10 * USDC, 10 * USDC)], &trader, &[]);
+    h.warp(6);
+    let usdc = h.usdc;
+    h.ok(&[ix::create_ata_idempotent(&keeper.pubkey(), &keeper.pubkey(), &usdc, &predicant_sdk::TOKEN_PROGRAM), clear(&k, &keeper, 0)], &keeper, &[]);
+    assert_eq!(h.batch(&k.market, 0).orders[0].state, predicant_sdk::order_state::FILLED);
+}
+
+#[test]
+fn a_later_source_read_before_the_first_post_must_be_live_too() {
+    // Two sources must agree. Source 1 is posted at P (stopping trading);
+    // source 2's readings from before P are held to LIVE_POST_SECS, ones from
+    // after P keep max_age.
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let poster = h.user(0);
+    let ws = witnesses(&mut h, 4);
+    let mut s = spec(&refs(&ws), 3, NOW + 3_600, WebMode::BeforeDeadline);
+    if let Rule::WebProof { sources, sources_needed, .. } = &mut s.rule {
+        sources.push(predicant_sdk::SourceSpec { url: URL2.into(), check: check() });
+        *sources_needed = 2;
+    }
+    let k = create(&mut h, &creator, s);
+    let p = NOW + 500;
+    h.set_time(p);
+    h.ok(&[claim(&k, &poster, web_result::HOLDS, vec![(&ws[0], p - 5), (&ws[1], p - 4), (&ws[2], p - 3)])], &poster, &[]);
+    h.set_time(p + 100);
+    h.fails_with(&[post2(&k, &poster, web_result::HOLDS, vec![(&ws[0], p - 10), (&ws[1], p - 9), (&ws[2], p - 8)], false)], &poster, &[], "EvidenceTooOldWhileTrading");
+    h.ok(&[post2(&k, &poster, web_result::HOLDS, vec![(&ws[0], p + 1), (&ws[1], p + 2), (&ws[2], p + 3)], false)], &poster, &[]);
+    assert!(record(&h, &k).complete);
+}
+
+#[test]
+fn token_2022_collateral_is_refused_even_with_a_permanent_delegate() {
+    use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
+    let mut h = H::new();
+    let creator = h.user(1_000 * USDC);
+    let ws = witnesses(&mut h, 1);
+    // A Token-2022 mint with a permanent delegate (extension 12), who could
+    // move tokens out of any account, the market's vault included.
+    let mint = Keypair::new();
+    let space = 165 + 1 + 4 + 32;
+    let lamports = h.svm.minimum_balance_for_rent_exemption(space);
+    let t22 = predicant_sdk::TOKEN_2022_PROGRAM;
+    let create_acct = system_create_account(&creator.pubkey(), &mint.pubkey(), lamports, space as u64, &t22);
+    let mut d = vec![35u8];
+    d.extend_from_slice(creator.pubkey().as_ref());
+    let delegate = Instruction { program_id: t22, accounts: vec![AccountMeta::new(mint.pubkey(), false)], data: d };
+    let mut d = vec![20u8, 6];
+    d.extend_from_slice(creator.pubkey().as_ref());
+    d.push(0);
+    let init = Instruction { program_id: t22, accounts: vec![AccountMeta::new(mint.pubkey(), false)], data: d };
+    h.ok(&[create_acct, delegate, init], &creator, &[&mint]);
+    let (_, ixs) = ix::create_and_open(&creator.pubkey(), &spec(&[&ws[0]], 1, NOW + 3_600, WebMode::FinalResult), &params(), &mint.pubkey(), &t22);
+    h.fails_with(&ixs, &creator, &[], "UnsupportedCollateral");
 }
