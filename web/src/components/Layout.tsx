@@ -308,6 +308,7 @@ function WalletButton({ compact = false }: { compact?: boolean }) {
 }
 
 export function Layout() {
+  const actor = useActor();
   const [menu, setMenu] = useState(false);
   const loc = useLocation();
   const toggle = useRef<HTMLButtonElement>(null);
@@ -350,11 +351,12 @@ export function Layout() {
         {/*
           One row that never wraps. The menu button and everything on the right
           never shrink; only the logo's name may (it truncates before anything
-          is pushed off screen). The page links take the room left over: those
+          is pushed off screen). On a phone with a wallet connected, the time
+          zone switch shows just its clock, so the name keeps its room. The page links take the room left over: those
           that don't fit drop off from the right, and the menu button (shown
           whenever one is hidden) has them all.
         */}
-        <div className="wrap flex h-full items-center gap-3 sm:gap-6">
+        <div className="wrap flex h-full items-center gap-3 max-[399px]:gap-2 sm:gap-6">
           <a
             href="#/"
             onClick={(e) => {
@@ -378,8 +380,8 @@ export function Layout() {
               <ProtocolMenu />
             </div>
           </nav>
-          <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-            <TimeZoneSwitch />
+          <div className="ml-auto flex shrink-0 items-center gap-2 max-[399px]:gap-1.5 sm:gap-3">
+            <TimeZoneSwitch compact={!!actor.address} />
             <div className="hidden md:block">
               <SourceSwitch compact />
             </div>

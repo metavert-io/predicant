@@ -382,8 +382,11 @@ execution by the trader; witnesses by the witness's operator (or its listed 0x a
   "witnesses":  { "readings_paid", "by_result": { "holds", "does_not_hold", "malformed", "fetch_failed" }, "fetch_failed_share",
                   "claim_signatures", "challenge_signatures", "reading_to_post_secs": Dist,
                   "per_witness": [{ "address", "name", "readings_paid", "fetch_failed", "claim_signatures", "challenge_signatures", "reading_to_post_secs": Dist }] },
-  "sources":    [{ "host", "readings", "readable", "malformed", "fetch_failed", "success_rate" }]
+  "sources":    [{ "host", "readings", "readable", "not_final", "malformed", "fetch_failed", "success_rate" }]
 }
+// sources.not_final: readings of a market that waits for a final result, taken before its check's
+// guard or marker held (the chain records them as MALFORMED, like a page that couldn't be read).
+// malformed counts the rest; success_rate = readable / (readings - not_final).
 
 // Dist (null figures when n = 0)
 { "n": 12, "mean": 41.5, "median": 30, "p90": 95, "max": 120 }

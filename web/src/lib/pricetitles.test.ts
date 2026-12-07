@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { headline, marketTitle } from "./render";
+import { feedPrice, headline, marketTitle } from "./render";
 import { displayDecimals, moveLevel, movePercent, priceForPeople, pythRuleView, roundTo } from "./price";
 import { priceSteps } from "./pickers";
 import { fmtWhen } from "./format";
@@ -86,5 +86,15 @@ describe("prices for people", () => {
   it("writes times in UTC with the zone, or in a zone given", () => {
     expect(fmtWhen(1_796_590_800, NOW)).toBe("21:00 UTC, Sun 6 Dec");
     expect(fmtWhen(1_796_590_800, { ...NOW, timeZone: "America/New_York" })).toBe("4:00 PM EST, Sun 6 Dec");
+  });
+});
+
+describe("a feed's recorded prices on a market page", () => {
+  const rule = (feed: typeof BTC) => market(feed, { type: "move", bps: 200 }, 0).rule;
+  it("groups thousands and keeps cents (the exact value stays in the title)", () => {
+    // Devnet's 78KmYsnn…: the settling median and the opening price, as the chain recorded them.
+    expect(feedPrice(rule(BTC), "46273.70692015")).toBe("$46,273.71");
+    expect(feedPrice(rule(BTC), "58619.90259999")).toBe("$58,619.90");
+    expect(feedPrice(rule(SOL), "61.66814347")).toBe("$61.67");
   });
 });

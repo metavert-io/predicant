@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { describe, expect, it } from "vitest";
-import { parseFrontMatter, remarkPaper, slugify } from "./paper";
+import { figureSize, parseFrontMatter, remarkPaper, slugify } from "./paper";
 
 const render = (md: string) => renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, remarkPaper] }, md));
 
@@ -83,5 +83,64 @@ describe("remarkPaper", () => {
     const { meta, body } = parseFrontMatter(readFileSync(new URL("../../../docs/WHITEPAPER.md", import.meta.url), "utf8"));
     expect(meta.title).toBeTruthy();
     expect(render(body)).toMatch(/<h2 id="[a-z0-9-]+">/);
+  });
+});
+
+describe("footnotes", () => {
+  const html = render(
+    [
+      "## Text",
+      "",
+      "A claim [1].¹ A power of ten, 10⁹, and a marker with no note².",
+      "",
+      "Said again¹.",
+      "",
+      "## References",
+      "",
+      "1. One",
+      "",
+      "## Notes",
+      "",
+      "¹ The story behind it.",
+      "",
+      "Another note line.",
+      "",
+      "## Legal Notices",
+      "",
+      "Words¹.",
+    ].join("\n"),
+  );
+
+  it("links a marker to its note, and the note back to the first marker", () => {
+    expect(html).toContain('.<a href="#note-1" class="note-mark" aria-label="Note 1" id="note-ref-1">¹</a> A power');
+    expect(html).toContain('<p class="paper-note" id="note-1"><a href="#note-ref-1" class="note-mark" aria-label="Note 1: back to the text">¹</a> The story behind it.</p>');
+    // A second marker links to the note but doesn't take the id.
+    expect(html).toContain('Said again<a href="#note-1" class="note-mark" aria-label="Note 1">¹</a>.');
+  });
+
+  it("leaves powers, markers without a note and text after the notes alone", () => {
+    expect(html).toContain("10⁹");
+    expect(html).toContain("no note².");
+    expect(html).toContain("Words¹.");
+  });
+
+  it("sets the notes in the references' smaller type", () => {
+    expect(html).toContain('<p class="paper-note">Another note line.</p>');
+  });
+
+  it("links the real white paper's note both ways", () => {
+    const { body } = parseFrontMatter(readFileSync(new URL("../../../docs/WHITEPAPER.md", import.meta.url), "utf8"));
+    const real = render(body);
+    if (!/^## Notes$/m.test(body)) return;
+    expect(real).toContain('id="note-ref-1"');
+    expect(real).toContain('id="note-1"');
+    expect(real).toContain("10⁹");
+  });
+});
+
+describe("figureSize", () => {
+  it("reads the size from the viewBox", () => {
+    expect(figureSize('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 352" width="720">')).toEqual({ width: 720, height: 352 });
+    expect(figureSize("<svg>")).toBeNull();
   });
 });

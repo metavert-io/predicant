@@ -25,6 +25,17 @@ export function feedName(rule: RuleView): string {
   return f ? f.symbol : `Pyth feed ${String(rule.feed_id ?? "").slice(0, 12)}…`;
 }
 
+/**
+ * A price of this market's feed for people ("$46,273.71"), from the exact
+ * decimal the chain recorded ("46273.70692015"). The quote comes from the feed's
+ * name (BTC/USD: dollars); an unknown feed is shown in dollars as before.
+ */
+export function feedPrice(rule: RuleView, text: string): string {
+  const feed = feedName(rule);
+  const quote = /^[A-Z0-9]+\/[A-Z0-9]+$/.test(feed) ? feed.split("/")[1] : "USD";
+  return priceForPeople(text, quote);
+}
+
 /** Threshold of a token rule in whole tokens when the decimals are known. */
 export function tokenAmount(rule: RuleView, value: number): string {
   const dec = typeof rule.token_decimals === "number" ? rule.token_decimals : undefined;

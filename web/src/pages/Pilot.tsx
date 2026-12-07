@@ -20,7 +20,8 @@ interface Section {
   orders: { placed: number; filled: number; refunded: number; refunds_by_reason: { limit: number; result: number; stale: number }; unique_traders: number; volume: number };
   execution: { cost_vs_pre_batch_price_bps: Dist; fee_bps: Dist };
   witnesses: { readings_paid: number; fetch_failed_share: number | null; reading_to_post_secs: Dist };
-  sources: Array<{ host: string; readings: number; success_rate: number | null }>;
+  /** not_final is missing from gateways older than the split. */
+  sources: Array<{ host: string; readings: number; readable: number; not_final?: number; malformed: number; fetch_failed: number; success_rate: number | null }>;
 }
 
 export interface Stats {
@@ -38,6 +39,15 @@ const secs = (d: Dist) => {
   const t = m >= 3600 ? `${(m / 3600).toFixed(1)} h` : m >= 60 ? `${(m / 60).toFixed(1)} min` : `${Math.round(m)} s`;
   return `${t} (n=${d.n})`;
 };
+/** What a source's paid readings found, in words: "12 before the result was final, 4 failed to load". */
+export function sourceBreakdown(s: Section["sources"][number]): string {
+  const parts: string[] = [];
+  if (s.readable) parts.push(`${s.readable} read`);
+  if (s.not_final) parts.push(`${s.not_final} before the result was final`);
+  if (s.malformed) parts.push(`${s.malformed} unreadable`);
+  if (s.fetch_failed) parts.push(`${s.fetch_failed} failed to load`);
+  return parts.join(", ");
+}
 const bps = (d: Dist) => (d.median == null ? "–" : `${d.median.toFixed(0)} bps (n=${d.n})`);
 
 function Row({ label, ours, others }: { label: string; ours: ReactNode; others: ReactNode }) {
@@ -148,11 +158,16 @@ export function PilotPage() {
                   <li key={`${s.who}:${s.host}`} className="flex flex-wrap justify-between gap-3 border-t border-line pt-2">
                     <span className="num">{s.host}</span>
                     <span className="text-soft">
-                      {s.readings} readings, {pct(s.success_rate)} readable <span className="text-muted">({s.who})</span>
+                      {s.readings} readings: {sourceBreakdown(s)}
+                      {s.success_rate != null && `; ${pct(s.success_rate)} ${s.not_final ? "of the rest " : ""}readable`} <span className="text-muted">({s.who})</span>
                     </span>
                   </li>
                 ))}
               </ul>
+              <p className="mt-3 text-[13px] text-muted">
+                Each witness is paid for one reading per market. A reading taken before a game or report was final doesn't count for or against its source; the chain
+                records it the same way as a page that couldn't be read.
+              </p>
             </section>
           )}
           <p className="mt-4 text-[13px] text-muted">Slot {stats.slot.toLocaleString("en-US")}. Refreshes every 30 seconds.</p>

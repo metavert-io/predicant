@@ -5,9 +5,16 @@ import { useData } from "../lib/data";
 import { relative, shortAddr } from "../lib/format";
 import { When } from "../lib/timezone";
 import { marketDataUrl, MAX_PRICE_GAP_BPS, MIN_DAILY_VOLUME_USD, PRICE_SOURCES, pythRule, usdWhole, VOLUME_MAX_AGE_SECS } from "../lib/price";
+import { feedPrice } from "../lib/render";
 import type { MarketView } from "../lib/types";
 import { ExplorerLink } from "./bits";
 import { FinalityTimer, useTx } from "./tx";
+
+/** The opening price for people; the exact recorded value on hover. */
+function OpenPrice({ m }: { m: MarketView }) {
+  const exact = m.open_price_display;
+  return exact ? <span className="num" title={exact}>{feedPrice(m.rule, exact)}</span> : <span className="num">${m.open_price}</span>;
+}
 
 function Fact({ k, children }: { k: string; children: ReactNode }) {
   return (
@@ -62,7 +69,7 @@ export function PriceFacts({ m }: { m: MarketView }) {
         <Fact k="Opening price">
           {opened > 0 ? (
             <>
-              <span className="num">${m.open_price_display ?? m.open_price}</span>, Pyth's verified price published <When ts={opened} />. Witnesses' prices agreed with it to within{" "}
+              <OpenPrice m={m} />, Pyth's verified price published <When ts={opened} />. Witnesses' prices agreed with it to within{" "}
               {MAX_PRICE_GAP_BPS / 100}%.
             </>
           ) : (
@@ -181,7 +188,7 @@ export function PriceOpening({ address, autoStart = false, onOpened }: { address
             <span>
               <span className="block text-[15px]">{title}</span>
               <span className="block text-[13px] text-muted">
-                {id === "check_volume" && done[id] && m.volume_checked_ts ? <>Passed <When ts={m.volume_checked_ts} />.</> : id === "open_price" && done[id] && m.open_publish_time ? <>${m.open_price_display ?? m.open_price}, published <When ts={m.open_publish_time} />.</> : hint}
+                {id === "check_volume" && done[id] && m.volume_checked_ts ? <>Passed <When ts={m.volume_checked_ts} />.</> : id === "open_price" && done[id] && m.open_publish_time ? <><OpenPrice m={m} />, published <When ts={m.open_publish_time} />.</> : hint}
                 {failed === id && " Didn't go through; you can try again."}
               </span>
             </span>

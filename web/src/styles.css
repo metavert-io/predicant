@@ -280,6 +280,10 @@ input[type="range"] { width: 100%; accent-color: var(--p-accent); height: 28px; 
 
 /* the reference list: numbered, smaller, long URLs wrap */
 .paper h2#references + ol { font-size: 15px; line-height: 1.6; }
+/* Notes read like the reference list above them; their markers link to the note and back. */
+.paper p.paper-note { font-size: 15px; line-height: 1.6; }
+.paper a.note-mark { color: var(--p-accent); text-decoration: none; padding: 0 0.1em; border-radius: var(--r-sm); transition: background-color 150ms var(--ease); }
+@media (hover: hover) and (pointer: fine) { .paper a.note-mark:hover { background: color-mix(in oklab, var(--p-accent) 16%, transparent); } }
 
 /* the closing legal notices: small print */
 .paper-legal { max-width: 84ch; margin-top: 4em; padding-top: 2em; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.65; color: var(--p-muted); }

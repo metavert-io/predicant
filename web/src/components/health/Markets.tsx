@@ -146,7 +146,7 @@ function MoneyChecks({ h }: { h: HealthDetail }) {
     <Panel
       id="h-money"
       title="Money checks"
-      note="On live chain data, every market's vault must hold at least what it owes, and before settlement its balance must match the market's own books. A check has to fail twice in a row before it shows here."
+      note="On live chain data, every market's vault must hold at least what it owes, and before settlement its balance must match the market's own books. Each pass (about every 75 seconds) checks as many markets as fit in one spare request, unsettled ones first, moving on to the next ones each pass. A check has to fail twice in a row before it shows here."
       aside={m?.checked_ts ? <span className="text-[13px] text-muted">Checked <Since now={h.now} ts={m.checked_ts} /></span> : undefined}
     >
       {!m ? (
@@ -154,7 +154,11 @@ function MoneyChecks({ h }: { h: HealthDetail }) {
       ) : (
         <>
           <Stats>
-            <Stat label="Markets checked" value={n(m.markets_checked)} sub={m.markets_unchecked ? `${n(m.markets_unchecked)} not checked yet` : "all of them"} />
+            <Stat
+              label="Markets checked, last pass"
+              value={n(m.markets_checked)}
+              sub={m.markets_unchecked ? `of ${n(m.markets_checked + m.markets_unchecked)}; the next pass takes the next ones` : "all of them"}
+            />
             <Stat label="Checks run" value={n(m.checks_total)} sub="each pass" />
             <Stat label="Failing" value={<span className={m.failures.length ? "text-no" : ""}>{m.failures.length}</span>} sub="twice in a row" />
             <Stat label="Waiting for a second look" value={m.pending} sub="failed once" />

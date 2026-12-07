@@ -1046,7 +1046,9 @@ fn stats_human(v: &Value) -> String {
             w["readings_paid"], pct(&w["fetch_failed_share"]), secs_text(&w["reading_to_post_secs"]),
         );
         for src in s["sources"].as_array().cloned().unwrap_or_default() {
-            out += &format!("  source       {}: {} readings, {} readable\n", src["host"].as_str().unwrap_or("?"), src["readings"], pct(&src["success_rate"]));
+            let not_final = src["not_final"].as_u64().unwrap_or(0);
+            let early = if not_final > 0 { format!(" ({not_final} taken before the result was final, left out)") } else { String::new() };
+            out += &format!("  source       {}: {} readings, {} readable{early}\n", src["host"].as_str().unwrap_or("?"), src["readings"], pct(&src["success_rate"]));
         }
     }
     out

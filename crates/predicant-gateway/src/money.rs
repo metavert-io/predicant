@@ -57,8 +57,10 @@ pub fn keys_per_market(with_vault: bool) -> usize {
 
 /// The markets whose accounts fit in the room the last chunk of a read of
 /// `used` keys leaves: opened, unsettled markets first, then settled ones,
-/// each list taken from a point that moves with `rotation` so every market is
-/// checked in turn when they don't all fit. (market, YES mint, NO mint).
+/// each list taken from a point that moves on by a whole pass's worth with
+/// `rotation` (the registry pass number), so when they don't all fit every
+/// unsettled market is checked once every ceil(unsettled / fit) passes.
+/// (market, YES mint, NO mint).
 pub fn mint_markets(markets: &[(Pubkey, Market)], used: usize, rotation: usize, with_vault: bool) -> Vec<(Pubkey, Pubkey, Pubkey)> {
     let room = (CHUNK - used % CHUNK) % CHUNK;
     let fit = room / keys_per_market(with_vault);
@@ -71,7 +73,7 @@ pub fn mint_markets(markets: &[(Pubkey, Market)], used: usize, rotation: usize, 
     settled.sort_by_key(|(k, _)| *k);
     let rotate = |v: &mut Vec<&(Pubkey, Market)>| {
         if !v.is_empty() {
-            let n = rotation % v.len();
+            let n = rotation.wrapping_mul(fit) % v.len();
             v.rotate_left(n);
         }
     };
@@ -405,8 +407,11 @@ mod tests {
         let some = mint_markets(&markets, 70, 0, false);
         assert_eq!(some.len(), 10);
         assert!(some.iter().all(|(k, _, _)| markets.iter().any(|(k2, m)| k2 == k && m.status != status::SETTLED)));
-        // ...and the next pass moves on to others.
-        assert_ne!(mint_markets(&markets, 70, 1, false)[0].0, some[0].0);
+        // ...and the next pass moves on to others: the 20 unsettled markets take two passes of 10.
+        let next = mint_markets(&markets, 70, 1, false);
+        assert!(next.iter().all(|(k, _, _)| !some.iter().any(|(k2, _, _)| k2 == k)), "a pass moves on by a whole pass");
+        let covered: std::collections::HashSet<Pubkey> = some.iter().chain(&next).map(|(k, _, _)| *k).collect();
+        assert_eq!(covered.len(), 20, "every unsettled market within ceil(20 / 10) passes");
         // Over one call: the vault is read again with the rest, four keys a market.
         assert_eq!(mint_markets(&markets, 160, 0, true).len(), 10);
         // Exactly full: nothing rides along.

@@ -129,6 +129,21 @@ function RecentBatches({ batches }: { batches: BatchView[] }) {
   );
 }
 
+/**
+ * For a market whose trading stopped before the result is read, once it has:
+ * when it stopped, in the viewer's zone. (Until then the line above counts down
+ * to it, and the question says when the result is read.)
+ */
+function EarlyStopLine({ m }: { m: Pick<MarketView, "trading_end_ts" | "close_ts"> }) {
+  const end = m.trading_end_ts;
+  if (!end || end <= 0 || end >= m.close_ts || end > Date.now() / 1000) return null;
+  return (
+    <p className="mt-2 max-w-[70ch] text-[13px] text-muted" data-testid="early-stop">
+      Trading stopped at <When ts={end} />, before the result is read.
+    </p>
+  );
+}
+
 export function MarketPage() {
   const { address = "" } = useParams();
   const times = useTimes();
@@ -257,7 +272,7 @@ export function MarketPage() {
             <ClosesLine m={m} /> · <When ts={m.trading_end_ts && m.trading_end_ts < m.close_ts && m.trading_end_ts > Date.now() / 1000 ? m.trading_end_ts : m.close_ts} />
           </span>
         </div>
-        {m.schedule_text && <p className="mt-2 max-w-[70ch] text-[13px] text-muted">{m.schedule_text}</p>}
+        <EarlyStopLine m={m} />
         <h1 className="mt-3 text-[30px] leading-[1.12] sm:text-[44px]" title={times.zone === UTC ? undefined : headline(m)}>
           {headline(m, { timeZone: times.zone })}
         </h1>

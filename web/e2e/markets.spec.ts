@@ -13,9 +13,12 @@ test.describe("the market list", () => {
   test("shows the protocol totals and groups markets by stage", async ({ page }) => {
     await open(page, "/");
     const main = page.locator("main");
-    await expect(main.locator("dt")).toHaveText(["Open markets", "Open positions", "In the markets"]);
+    await expect(main.locator("dt")).toHaveText(["Trading", "Open positions", "In the markets"]);
     await expect(main.locator("dd").nth(2)).toHaveText(/^\$[\d,.]+/);
     await expect(page.getByRole("heading", { name: /^Trading \d+$/ })).toBeVisible();
+    // The total up top counts what the Trading list counts.
+    const listed = /\d+/.exec((await page.getByRole("heading", { name: /^Trading \d+$/ }).textContent()) ?? "")?.[0];
+    await expect(page.getByTestId("trading-count")).toHaveText(listed ?? "?");
     await expect(page.getByRole("heading", { name: /^Closed, awaiting the result \d+$/ })).toBeVisible();
     await expect(page.getByTestId("group-trading").locator("article").first()).toContainText(/Closes in/);
   });

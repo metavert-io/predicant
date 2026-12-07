@@ -311,7 +311,7 @@ export function BuildPage() {
               <dd className="mt-1 text-ink">Solana {config.cluster}</dd>
             </div>
             <div>
-              <dt className="label">License</dt>
+              <dt className="label">Licence</dt>
               <dd className="mt-1 text-ink">MIT</dd>
             </div>
           </dl>

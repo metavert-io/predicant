@@ -10,7 +10,7 @@ import { useData, useLoad } from "../lib/data";
 import { cents, relative, usdCompact } from "../lib/format";
 import { UTC } from "../lib/time";
 import { useTimes } from "../lib/timezone";
-import { DEFAULT_SORT, marketSections, outcomeLabel, parseSort, SortKey, SORTS } from "../lib/marketlist";
+import { DEFAULT_SORT, isTrading, marketSections, outcomeLabel, parseSort, SortKey, SORTS } from "../lib/marketlist";
 import { headline, KIND_LABEL, sourcesLabel, sourcesOf } from "../lib/render";
 import { ContextLine } from "../components/ContextLine";
 import type { MarketFilter, MarketView, RuleKind } from "../lib/types";
@@ -295,7 +295,8 @@ export function MarketsPage() {
     const list = (all.data?.markets ?? []).filter((m) => config.cluster !== "mainnet-beta" || listedByDefault(warningsOf(m)));
     return list.filter((m) => m.status === "trading" && marketTradingEnd(m) > Date.now() / 1000).sort((a, b) => (b.open_batch ? 1 : 0) - (a.open_batch ? 1 : 0) || b.volume - a.volume)[0];
   }, [all.data, warningsOf]);
-  const openCount = (all.data?.markets ?? []).filter((m) => m.status !== "settled").length;
+  // Counted the way the Trading list below counts (closed markets awaiting a result aren't trading).
+  const tradingCount = (all.data?.markets ?? []).filter((m) => listed(m) && isTrading(m, Date.now() / 1000)).length;
   // Tags in use, most markets first: the tag filter's choices.
   const tagsInUse = useMemo(() => {
     const n = new Map<string, number>();
@@ -340,8 +341,10 @@ export function MarketsPage() {
           </div>
           <dl className="mt-10 grid max-w-[520px] grid-cols-3 gap-6 border-t border-line pt-6">
             <div>
-              <dt className="label">Open markets</dt>
-              <dd className="num m-0 mt-1 text-[24px]">{all.data ? openCount : "…"}</dd>
+              <dt className="label">Trading</dt>
+              <dd className="num m-0 mt-1 text-[24px]" data-testid="trading-count">
+                {all.data ? tradingCount : "…"}
+              </dd>
             </div>
             <div>
               <dt className="label">Open positions</dt>
