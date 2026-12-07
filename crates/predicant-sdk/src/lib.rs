@@ -24,6 +24,7 @@ pub mod health;
 pub mod ops;
 pub mod rpc;
 pub mod tx;
+pub mod verify;
 pub mod view;
 pub mod warnings;
 pub mod witness;

@@ -565,6 +565,14 @@ fn servable(mut n: Note, mv: &Value) -> Option<Note> {
     Some(n)
 }
 
+/// The stored AI-written description of a market, when one passes the same
+/// checks `get_note` serves it under (never written here, so never paid for).
+/// Advisory: callers put it under `untrusted` with [`LABEL`].
+pub async fn stored_description(st: &Shared, addr: &str, mv: &Value) -> Option<String> {
+    let n = load_note(st, addr).await?;
+    servable(n, mv).map(|n| n.description)
+}
+
 /// GET: the latest description (if any) and whether it was written from an older prompt.
 pub async fn get_note(State(st): State<Shared>, Path(addr): Path<String>) -> Result<Json<Value>, ApiError> {
     let k = key(&addr)?;

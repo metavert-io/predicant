@@ -33,6 +33,11 @@ impl ApiError {
     pub fn bad_request(msg: impl Into<String>) -> ApiError {
         bad(msg)
     }
+
+    /// 503: busy right now; try again shortly.
+    pub fn unavailable(msg: impl Into<String>) -> ApiError {
+        ApiError(StatusCode::SERVICE_UNAVAILABLE, msg.into())
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -1235,7 +1240,7 @@ async fn unopened_price_market(st: &Shared, mk: &Pubkey) -> Result<Market, ApiEr
 /// Witnesses this gateway reaches at an operator-given address rather than
 /// their registered endpoint (`PREDICANT_WITNESS_URLS`, `0xADDRESS=URL,...`;
 /// for witnesses on the same machine).
-fn witness_overrides() -> std::collections::HashMap<String, String> {
+pub(crate) fn witness_overrides() -> std::collections::HashMap<String, String> {
     let raw = std::env::var("PREDICANT_WITNESS_URLS").unwrap_or_default();
     predicant_sdk::attest::parse_overrides(raw.split(',')).unwrap_or_else(|e| {
         tracing::warn!("PREDICANT_WITNESS_URLS ignored: {e}");
