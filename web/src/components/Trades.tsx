@@ -193,10 +193,7 @@ export function TradeTable({
                 </td>
                 {showMarket && (
                   <td className="max-w-[340px] px-3 py-3">
-                    <Link className="link line-clamp-1" to={`/m/${t.market}`} title={name ?? t.market}>
-                      {name ?? shortAddr(t.market)}
-                    </Link>
-                    {t.kind && <p className="mt-0.5 text-[12px] text-muted">{KIND_LABEL[t.kind]}</p>}
+                    <TradeMarket t={t} name={name} />
                   </td>
                 )}
                 <td className="whitespace-nowrap px-3 py-3 text-[14px]">
@@ -224,14 +221,18 @@ function when(t: TradeView, now: number): string {
   return t.ts ? (now - t.ts < 5 ? "just now" : relative(t.ts, now)) : "–";
 }
 
-/** One market's trades as stacked rows, for phone widths (no sideways scrolling). */
-function TradeRows({ rows, fresh }: { rows: TradeView[]; fresh: Set<string> }) {
+/**
+ * Trades as stacked rows, for narrow screens (no sideways scrolling). With
+ * `markets` (the Live feed), each row starts with its market's headline.
+ */
+function TradeRows({ rows, fresh, markets }: { rows: TradeView[]; fresh: Set<string>; markets?: ReadonlyMap<string, MarketView> }) {
   const now = useNow();
   const times = useTimes();
   return (
     <ul>
       {rows.map((t) => (
         <li key={t.id} className={`border-t border-line px-5 py-3${fresh.has(t.id) ? " row-in" : ""}`}>
+          {markets && <TradeMarket t={t} name={tradeTitle(t, markets, times.zone)} className="mb-1.5" />}
           <div className="flex items-baseline justify-between gap-3 text-[15px]">
             <span className="min-w-0">
               <span className="text-soft">{t.action === "buy" ? "Buy" : "Sell"}</span> <span className="num">{shares(t.shares)}</span>{" "}
@@ -260,6 +261,32 @@ function TradeRows({ rows, fresh }: { rows: TradeView[]; fresh: Set<string> }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** A trade's market: its headline (or address) as a link, and its kind. */
+function TradeMarket({ t, name, className = "" }: { t: TradeView; name: string | null; className?: string }) {
+  return (
+    <div className={`min-w-0 ${className}`}>
+      <Link className="link line-clamp-1" to={`/m/${t.market}`} title={name ?? t.market}>
+        {name ?? shortAddr(t.market)}
+      </Link>
+      {t.kind && <p className="mt-0.5 text-[12px] text-muted">{KIND_LABEL[t.kind]}</p>}
+    </div>
+  );
+}
+
+/** Every market's trades (the Live page): the table on wide screens, stacked rows below 1024px. */
+export function FeedTrades({ rows, fresh, markets }: { rows: TradeView[]; fresh: Set<string>; markets: ReadonlyMap<string, MarketView> }) {
+  return (
+    <>
+      <div className="max-lg:hidden">
+        <TradeTable rows={rows} fresh={fresh} markets={markets} />
+      </div>
+      <div className="lg:hidden" data-testid="trade-rows">
+        <TradeRows rows={rows} fresh={fresh} markets={markets} />
+      </div>
+    </>
   );
 }
 

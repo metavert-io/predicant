@@ -9,9 +9,11 @@ const SHOWN = 60;
 /**
  * The header's "Times" setting: every time in the app is shown in UTC unless
  * the viewer picks their own zone or any other. A small pill (a clock and the
- * zone's short name) that opens a panel with a searchable list.
+ * zone's short name) that opens a panel with a searchable list. `compact`:
+ * below 400px only the clock shows (the header's wallet buttons need the room);
+ * its label still names the zone.
  */
-export function TimeZoneSwitch() {
+export function TimeZoneSwitch({ compact = false }: { compact?: boolean }) {
   const { zone, setZone, detected } = useTimeZone();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -65,7 +67,7 @@ export function TimeZoneSwitch() {
     <div className="relative" ref={ref}>
       <button
         type="button"
-        className="flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-line px-2.5 text-[14px] max-[399px]:px-2 text-soft transition-colors hover:border-white/25 hover:text-ink"
+        className={`flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-line px-2.5 text-[14px] max-[399px]:px-2 text-soft transition-colors hover:border-white/25 hover:text-ink ${compact ? "max-[399px]:w-9 max-[399px]:justify-center" : ""}`}
         aria-expanded={open}
         aria-label={`Times shown in ${zone === UTC ? "UTC" : `${zone} (${label})`}. Change`}
         title={zone === UTC ? "Times are in UTC" : `Times are in ${zone}`}
@@ -78,7 +80,7 @@ export function TimeZoneSwitch() {
       >
         <Clock size={16} aria-hidden />
         <span className="hidden text-muted xl:inline">Times:</span>
-        <span className="num whitespace-nowrap">{label}</span>
+        <span className={`num whitespace-nowrap ${compact ? "max-[399px]:hidden" : ""}`}>{label}</span>
         <CaretDown size={12} className="max-[399px]:hidden" aria-hidden />
       </button>
       {open && (

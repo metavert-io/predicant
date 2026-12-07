@@ -11,9 +11,9 @@ beforeAll(() => openPage("/", (t) => t.includes("Closed, awaiting the result")))
 afterAll(closePage);
 
 describe("the markets page", () => {
-  it("shows open markets, open positions and the money in the markets, not admin keys or all-time trades", () => {
+  it("shows the markets trading, open positions and the money in the markets, not admin keys or all-time trades", () => {
     const tiles = [...main().querySelectorAll("dt")].map((d) => d.textContent?.trim());
-    expect(tiles).toEqual(["Open markets", "Open positions", "In the markets"]);
+    expect(tiles).toEqual(["Trading", "Open positions", "In the markets"]);
     const values = [...main().querySelectorAll("dd")].map((d) => d.textContent?.trim() ?? "");
     expect(values[0]).toMatch(/^\d+$/);
     expect(values[1]).toMatch(/^\d+$/);

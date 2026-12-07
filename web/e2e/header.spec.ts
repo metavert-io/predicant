@@ -52,3 +52,18 @@ test.describe("the header as the window narrows", () => {
     await expect(sheet).toBeHidden();
   });
 });
+
+test.describe("the header on a phone with a wallet connected", () => {
+  for (const w of [390, 360]) {
+    test(`keeps the whole name at ${w} px`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: 844 });
+      await open(page, "/faucet");
+      const name = page.getByRole("banner").getByRole("link", { name: "Predicant home" }).locator("span.truncate");
+      await expect(name).toHaveText("Predicant");
+      expect(await name.evaluate((e) => e.scrollWidth - e.clientWidth), "pixels of the name cut off").toBeLessThanOrEqual(0);
+      // The time zone switch shows just its clock, and still names the zone.
+      await expect(page.getByTestId("tz-switch")).toHaveAttribute("aria-label", /UTC/);
+      expect(await overflowX(page)).toBeLessThanOrEqual(0);
+    });
+  }
+});

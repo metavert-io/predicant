@@ -5,7 +5,7 @@ import { useLoad, useSlot } from "../lib/data";
 import { cents, duration, fmtScaled, parseAmount, shares as fmtShares, slotsToSeconds, usd } from "../lib/format";
 import { useTimes, When } from "../lib/timezone";
 import { durationWords, INVALID_GRACE_SECS, priceTestWords, testOf } from "../lib/price";
-import { CMP_WORDS, feedName, sourceLine, tokenAmount, webRule } from "../lib/render";
+import { CMP_WORDS, feedName, feedPrice, sourceLine, tokenAmount, webRule } from "../lib/render";
 import type { MarketView, PortfolioView } from "../lib/types";
 import { invalidPaysWords, settledInvalidWords } from "../lib/invalid";
 import { neverOpened } from "../lib/marketlist";
@@ -112,7 +112,15 @@ export function HowItSettles({ m }: { m: MarketView }) {
           <Row k="The readings that count">
             The median of three {feedName(m.rule)} readings: the feed's first update at or after <When ts={m.close_ts} />, 30 seconds after and 60 seconds after. YES if
             the median is {priceTestWords(testOf(m.rule), Number(m.rule.expo ?? 0))}
-            {testOf(m.rule).type === "move" && m.open_price_display ? ` (the opening price was $${m.open_price_display})` : ""}. A reading that isn't provably the first
+            {testOf(m.rule).type === "move" && m.open_price_display ? (
+              <>
+                {" "}
+                (the opening price was <span title={m.open_price_display}>{feedPrice(m.rule, m.open_price_display)}</span>)
+              </>
+            ) : (
+              ""
+            )}
+            . A reading that isn't provably the first
             after its time can be replaced by an earlier one for {duration(challengeSecs)}. Readings with a confidence band wider than{" "}
             {(Number(m.rule.max_conf_bps) / 100).toFixed(2)}% are refused.
           </Row>
@@ -324,7 +332,16 @@ export function SettlePanel({ m, position, onDone }: { m: MarketView; position: 
                     : `Every YES and every NO token redeems for 0.50 ${CASH}.`
                 }`
               : `Each ${m.outcome.toUpperCase()} token redeems for 1 ${CASH}. ${m.outcome === "yes" ? "NO" : "YES"} tokens are worth nothing.`}
-            {m.observation && m.rule_kind === "pyth_price" && m.outcome !== "invalid" && ` Decided on the median of three Pyth readings: ${m.observation.value_display ?? m.observation.value}, published ${times.dateTime(m.observation.publish_time)}.`}
+            {m.observation && m.rule_kind === "pyth_price" && m.outcome !== "invalid" && (
+              <>
+                {" "}
+                Decided on the median of three Pyth readings:{" "}
+                <span title={m.observation.value_display ?? String(m.observation.value)}>
+                  {m.observation.value_display ? feedPrice(m.rule, m.observation.value_display) : m.observation.value}
+                </span>
+                , published {times.dateTime(m.observation.publish_time)}.
+              </>
+            )}
             {m.rule_kind === "web_proof" &&
               m.evidence &&
               (m.evidence.challenged

@@ -252,6 +252,7 @@
         "host": "api.example.org",
         "readings": 1,
         "readable": 1,
+        "not_final": 0,
         "malformed": 0,
         "fetch_failed": 0,
         "success_rate": 1.0
@@ -389,6 +390,7 @@
         "host": "api.example.org",
         "readings": 1,
         "readable": 1,
+        "not_final": 0,
         "malformed": 0,
         "fetch_failed": 0,
         "success_rate": 1.0
@@ -406,6 +408,7 @@
     "Orders count when delivered (claimed); refunds_by_reason: limit = the batch price passed the order's limit, result = the batch was still collecting when the result arrived, stale = nobody cleared the batch in time. Orders over a vault cap fail when placed, so they are never refunds and aren't counted (cap is null).",
     "cost_vs_pre_batch_price_bps compares each fill's price per share with the market price before its batch (where a quote starts), fees excluded; fee_bps is the fee as a share of the fill; limit_headroom_bps is how much of the order's price protection was left unused. Quotes themselves are off-chain and not recorded.",
     "reading_to_post_secs is from a witness fetching the page to the evidence (or challenge) carrying its reading being posted. Witness readings are those paid with pay_witness; FETCH_FAILED readings are paid too but are never outcome evidence.",
+    "sources counts paid readings by the host of the market's first source. not_final: a reading of a market that waits for a final result whose check's guard or marker didn't hold yet (the chain records it as MALFORMED, like a page that couldn't be read, so the two can't be told apart there); malformed counts the rest. success_rate leaves not_final readings out.",
     "Source records in network are the on-chain per-host counters and are not split."
   ]
 }

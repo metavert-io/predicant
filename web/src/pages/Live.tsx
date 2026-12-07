@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useLoad } from "../lib/data";
 import { ErrorNote, Skeleton, Stat } from "../components/bits";
-import { TradeTable, useTradeFeed } from "../components/Trades";
+import { FeedTrades, useTradeFeed } from "../components/Trades";
 import { CASH } from "../lib/cash";
 import { usdCompact } from "../lib/format";
 import { feedRows, isListed } from "../lib/listing";
@@ -80,7 +80,7 @@ export function LivePage() {
               </div>
             ) : (
               <div className="card" aria-live="off">
-                <TradeTable rows={rows} fresh={feed.fresh} markets={markets} />
+                <FeedTrades rows={rows} fresh={feed.fresh} markets={markets} />
               </div>
             )}
           </div>

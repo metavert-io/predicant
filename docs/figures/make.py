@@ -307,12 +307,12 @@ def fig_quorum():
     b = [text(24, 40, "Why n ≥ 3f + 1", 18, INK, weight=600)]
     b.append(text(696, 40, "example: n = 4 witnesses, f = 1 may be faulty", 13, MUTED, "end"))
     panels = [
-        ("Claim: n − f = 3 readings", [True, True, False, True], "At least 2 of the 3 are honest,", "even if the faulty one is among them.", YES),
-        ("Challenge: f + 1 = 2 readings", [True, False, False, True], "At least 1 of the 2 is honest, so", "the claim is in doubt: INVALID.", ACCENT),
-        ("One faulty witness alone", [False, False, False, True], "Can't reach 3 to claim", "or 2 to challenge.", NO),
+        ("Claim: n − f = 3 readings", [True, True, False, True], ("At least 2 of the 3 are honest,", "even if the faulty one", "is among them."), YES),
+        ("Challenge: f + 1 = 2 readings", [True, False, False, True], ("At least 1 of the 2 is honest,", "so the claim is in doubt:", "INVALID."), ACCENT),
+        ("One faulty witness alone", [False, False, False, True], ("Can't reach 3 to claim", "or 2 to challenge."), NO),
     ]
     pw = 216
-    for i, (head, picked, l1, l2, col) in enumerate(panels):
+    for i, (head, picked, caption, col) in enumerate(panels):
         x = 24 + i * (pw + 12)
         b.append(box(x, 62, pw, 214))
         b.append(text(x + pw / 2, 90, head, 14, col, "middle", 600))
@@ -327,8 +327,8 @@ def fig_quorum():
             b.append(text(cx, cy + 5, f"W{j + 1}", 12.5, INK if on else MUTED, "middle", 600))
             if faulty:
                 b.append(text(cx, cy + 36, "faulty", 11.5, NO, "middle"))
-        b.append(text(x + pw / 2, 224, l1, 13, SOFT, "middle"))
-        b.append(text(x + pw / 2, 243, l2, 13, SOFT, "middle"))
+        # Each caption line fits the panel (about 26 characters at 13 px).
+        b += lines(x + pw / 2, 220, caption, 13, SOFT, "middle", gap=19)
     b.append(text(360, 310, "In general: a claim needs n − f ≥ 2f + 1 readings, so it always includes f + 1 honest witnesses,", 13, MUTED, "middle"))
     b.append(text(360, 330, "and the f + 1 needed to challenge can never be reached by the faulty witnesses alone.", 13, MUTED, "middle"))
     svg("fig-quorum", 352, "Why n ≥ 3f + 1: claim and challenge thresholds with four witnesses", b)

@@ -191,6 +191,10 @@ struct ReadingItem {
     result: u8,
     market_class: Class,
     host: Option<String>,
+    /// The market waits for a final result, so its check has a guard (JSON) or
+    /// marker (text): a reading taken before the result was final is recorded
+    /// on chain as MALFORMED, the same as a page that couldn't be read.
+    final_result: bool,
 }
 
 struct LatencyItem {
@@ -269,11 +273,11 @@ fn derive(s: &Snapshot) -> Derived {
                 placed.push((class(s.known.has(&x.owner) || s.test_markets.contains(&x.market)), x.owner));
             }
             Event::WitnessPaid(x) => {
-                let host = s.markets.get(&x.market).and_then(|m| match &m.rule {
-                    Rule::WebProof { sources, .. } => sources.first().map(|s| render::host_of(&s.url)),
-                    _ => None,
-                });
-                readings.push(ReadingItem { class: witness_class(&x.address), witness: x.address, result: x.result, market_class: market_class(&x.market), host });
+                let (host, final_result) = match s.markets.get(&x.market).map(|m| &m.rule) {
+                    Some(Rule::WebProof { sources, mode, .. }) => (sources.first().map(|s| render::host_of(&s.url)), *mode == predicant_sdk::WebMode::FinalResult),
+                    _ => (None, false),
+                };
+                readings.push(ReadingItem { class: witness_class(&x.address), witness: x.address, result: x.result, market_class: market_class(&x.market), host, final_result });
             }
             _ => {}
         }
@@ -442,10 +446,14 @@ fn section(s: &Snapshot, d: &Derived, only: Option<Class>) -> Value {
         })
         .collect();
 
+    // Per host: counts by result, with slot 0 (no result byte uses it) for
+    // MALFORMED readings of final-result markets: not final yet when read.
+    const NOT_FINAL: usize = 0;
     let mut hosts: BTreeMap<String, [u64; 5]> = BTreeMap::new();
     for r in d.readings.iter().filter(|r| keep(r.market_class)) {
         if let Some(h) = &r.host {
-            hosts.entry(h.clone()).or_default()[(r.result as usize).min(4)] += 1;
+            let slot = if r.final_result && r.result == web_result::MALFORMED { NOT_FINAL } else { (r.result as usize).min(4) };
+            hosts.entry(h.clone()).or_default()[slot] += 1;
         }
     }
     let sources: Vec<Value> = hosts
@@ -453,8 +461,9 @@ fn section(s: &Snapshot, d: &Derived, only: Option<Class>) -> Value {
         .map(|(host, c)| {
             let total: u64 = c.iter().sum();
             let readable = c[web_result::HOLDS as usize] + c[web_result::DOES_NOT_HOLD as usize];
-            json!({"host": host, "readings": total, "readable": readable, "malformed": c[web_result::MALFORMED as usize],
-                   "fetch_failed": c[web_result::FETCH_FAILED as usize], "success_rate": ratio(readable, total)})
+            // A reading taken before the result was final says nothing about the source.
+            json!({"host": host, "readings": total, "readable": readable, "not_final": c[NOT_FINAL], "malformed": c[web_result::MALFORMED as usize],
+                   "fetch_failed": c[web_result::FETCH_FAILED as usize], "success_rate": ratio(readable, total - c[NOT_FINAL])})
         })
         .collect();
 
@@ -561,6 +570,7 @@ pub fn compute(s: &Snapshot) -> Value {
             "Orders count when delivered (claimed); refunds_by_reason: limit = the batch price passed the order's limit, result = the batch was still collecting when the result arrived, stale = nobody cleared the batch in time. Orders over a vault cap fail when placed, so they are never refunds and aren't counted (cap is null).",
             "cost_vs_pre_batch_price_bps compares each fill's price per share with the market price before its batch (where a quote starts), fees excluded; fee_bps is the fee as a share of the fill; limit_headroom_bps is how much of the order's price protection was left unused. Quotes themselves are off-chain and not recorded.",
             "reading_to_post_secs is from a witness fetching the page to the evidence (or challenge) carrying its reading being posted. Witness readings are those paid with pay_witness; FETCH_FAILED readings are paid too but are never outcome evidence.",
+            "sources counts paid readings by the host of the market's first source. not_final: a reading of a market that waits for a final result whose check's guard or marker didn't hold yet (the chain records it as MALFORMED, like a page that couldn't be read, so the two can't be told apart there); malformed counts the rest. success_rate leaves not_final readings out.",
             "Source records in network are the on-chain per-host counters and are not split.",
         ],
     })
@@ -759,6 +769,47 @@ mod tests {
         assert_eq!(v["others"]["sources"][0]["host"], "statsapi.example.org");
         assert_eq!(v["others"]["sources"][0]["success_rate"], 0.5);
         assert_eq!(v["ours"]["sources"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn readings_before_a_final_result_are_not_final_not_unreadable() {
+        let (fin, live) = (pk(10), pk(11));
+        let mut markets = HashMap::new();
+        markets.insert(fin, market(pk(2), 1_000));
+        let mut b = market(pk(2), 1_000);
+        if let Rule::WebProof { mode, sources, .. } = &mut b.rule {
+            *mode = predicant_sdk::WebMode::BeforeDeadline;
+            sources[0].url = "https://other.example.org/y".into();
+        }
+        markets.insert(live, b);
+        let paid = |slot: u64, m: Pubkey, a: u8, result: u8| ev(slot, 1_100, Event::WitnessPaid(ev::WitnessPaid { market: m, address: [a; 20], result, amount: 1 }));
+        let events = vec![
+            // A final-result market: two read before the game ended, one failed, one read the result.
+            paid(10, fin, 1, web_result::MALFORMED),
+            paid(11, fin, 2, web_result::MALFORMED),
+            paid(12, fin, 3, web_result::FETCH_FAILED),
+            paid(13, fin, 4, web_result::HOLDS),
+            // A before-deadline market has no guard: MALFORMED means the page couldn't be read.
+            paid(14, live, 1, web_result::MALFORMED),
+        ];
+        let known = KnownKeys::default();
+        let history = HashMap::new();
+        let snap = Snapshot { slot: 20, now: 2_000, markets: &markets, events: &events, history: &history, witnesses: &[], web_records: &[], sources: &[], known: &known, test_markets: &HashSet::new() };
+        let v = compute(&snap);
+        let src = &v["others"]["sources"];
+        assert_eq!(src[0]["host"], "other.example.org");
+        assert_eq!(src[0]["not_final"], 0);
+        assert_eq!(src[0]["malformed"], 1);
+        assert_eq!(src[0]["success_rate"], 0.0);
+        assert_eq!(src[1]["host"], "statsapi.example.org");
+        assert_eq!(src[1]["readings"], 4);
+        assert_eq!(src[1]["not_final"], 2);
+        assert_eq!(src[1]["malformed"], 0);
+        assert_eq!(src[1]["fetch_failed"], 1);
+        assert_eq!(src[1]["readable"], 1);
+        assert_eq!(src[1]["success_rate"], 0.5, "the two not-final readings are left out");
+        // The witnesses' own counts keep the on-chain result.
+        assert_eq!(v["others"]["witnesses"]["by_result"]["malformed"], 3);
     }
 
     #[test]

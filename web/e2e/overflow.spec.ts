@@ -13,3 +13,17 @@ test.describe("on a phone (390 px)", () => {
     });
   }
 });
+
+test.describe("the live feed on a phone (390 px)", () => {
+  test("shows each trade as a stacked row, with nothing cut off at the side", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "/live");
+    const rows = page.getByTestId("trade-rows");
+    await expect(rows.locator("li").first()).toBeVisible();
+    // Each row names its market, and nothing in the list scrolls sideways.
+    await expect(rows.locator("li").first().getByRole("link").first()).toBeVisible();
+    await expect(page.locator("main table")).toBeHidden();
+    const wide = await page.locator("main").evaluate((m) => [...m.querySelectorAll("*")].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== "visible").length);
+    expect(wide).toBe(0);
+  });
+});

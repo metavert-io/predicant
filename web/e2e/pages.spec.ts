@@ -42,3 +42,23 @@ test.describe("faucet, protocol menu and the build page", () => {
     await expect(page).toHaveURL(/#\/witnesses$/);
   });
 });
+
+test.describe("the white paper", () => {
+  test("a footnote marker jumps to its note and back", async ({ page }) => {
+    await open(page, "/whitepaper");
+    const marker = page.locator("#note-ref-1");
+    await marker.click();
+    await page.clock.runFor(1_000);
+    await expect(page.locator("#note-1")).toBeInViewport();
+    await page.locator("#note-1").getByRole("link", { name: /back to the text/ }).click();
+    await page.clock.runFor(1_000);
+    await expect(marker).toBeInViewport();
+  });
+
+  test("every figure keeps its height before it loads", async ({ page }) => {
+    await open(page, "/whitepaper");
+    const sized = await page.locator(".paper-figure img").evaluateAll((imgs) => imgs.map((i) => Number(i.getAttribute("width")) > 0 && Number(i.getAttribute("height")) > 0));
+    expect(sized.length).toBeGreaterThan(0);
+    expect(sized.every(Boolean)).toBe(true);
+  });
+});

@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router";
 import remarkGfm from "remark-gfm";
 // The paper's source of truth lives in docs/; it is read at build time, so edits there need no code change.
 import source from "../../../docs/WHITEPAPER.md?raw";
-import { parseFrontMatter, remarkPaper } from "../lib/paper";
+import { figureSize, parseFrontMatter, remarkPaper } from "../lib/paper";
 import { scrollToSection } from "../lib/scroll";
 
 const { meta, body } = parseFrontMatter(source);
@@ -41,6 +41,12 @@ function PaperLink({ href = "", children, className, ...rest }: AnchorHTMLAttrib
 // Figures live next to the paper (docs/figures) so they also show on GitHub; Vite bundles them here.
 const FIGURES = import.meta.glob("../../../docs/figures/*.svg", { query: "?url", import: "default", eager: true }) as Record<string, string>;
 const figureUrl = (src = "") => FIGURES[`../../../docs/figures/${src.replace(/^\.?\/?figures\//, "")}`] ?? src;
+// Each figure's size from its viewBox, so the page keeps its room before a lazy figure loads (no jump).
+const FIGURE_SOURCES = import.meta.glob("../../../docs/figures/*.svg", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const figureDims = (src = "") => {
+  const svg = FIGURE_SOURCES[`../../../docs/figures/${src.replace(/^\.?\/?figures\//, "")}`];
+  return svg ? figureSize(svg) : null;
+};
 
 const components: Components = {
   a: ({ node: _node, ...props }) => <PaperLink {...props} />,
@@ -52,9 +58,10 @@ const components: Components = {
   },
   img: ({ node: _node, src, alt, ...props }) => {
     const url = figureUrl(typeof src === "string" ? src : "");
+    const size = figureDims(typeof src === "string" ? src : "");
     return (
       <a href={url} target="_blank" rel="noopener noreferrer" className="paper-figure__img" aria-label={`${alt ?? "Figure"} (opens full size)`}>
-        <img {...props} src={url} alt={alt ?? ""} loading="lazy" decoding="async" />
+        <img {...props} src={url} alt={alt ?? ""} loading="lazy" decoding="async" {...(size ?? {})} />
       </a>
     );
   },
