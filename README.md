@@ -17,6 +17,13 @@ anyone's permission. No key can override a result or pause a market, there is no
 wallet or fee switch, and the app keeps working against Solana directly if our server is
 down.
 
+We built it to see how much settlement could move into code without handing outcomes to an
+oracle network. For prices, Predicant uses Pyth and verifies every reading on-chain. For
+everything else, it uses its own small witness protocol: each market names its sources and
+its panel, anyone can run a witness, and the program checks every signature, threshold and
+deadline itself. The trust that remains, in the sources and the panel, is written into the
+market.
+
 > **Reviewing for the hackathon?** Start with the [guide for reviewers](docs/REVIEWERS.md).
 
 The protocol fixes four problems prediction markets keep having:

@@ -20,6 +20,13 @@ to interpret, which is also where it can be tricked: text placed where an agent 
 can steer what it does. Delegating money to an agent needs what a sceptical person needs:
 a rule it can check, an outcome nobody can overrule, and limits it can't exceed.
 
+The question we set ourselves for this hackathon was how much settlement could move into
+code without handing outcomes to an oracle network. For prices, Predicant uses Pyth and
+verifies every reading on-chain. For everything else, it uses its own small witness
+protocol: each market names its sources and its panel, anyone can run a witness, and the
+program checks every signature, threshold and deadline itself. The trust that remains, in
+the sources and the panel, is written into the market.
+
 Predicant is a prediction market built on that idea, on Solana, with four parts:
 
 - **Settlement you can check before you bet.** Each market's rule is typed code, fixed at
