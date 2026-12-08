@@ -2,6 +2,81 @@
 
 **Prediction markets settled by code, for people and agents who'd rather verify than trust.**
 
+Predicant is a whole prediction-market ecosystem on Solana, built from scratch during the
+Solana Foundation *Perps and Prediction Markets* hackathon. It rests on three principles:
+**anyone can open a market, no key can settle one, and the program checks the evidence
+itself.** Everything around those principles is built and running on devnet: creating
+markets, trading, settlement, tools for agents, a portfolio, badges, a developer portal,
+and the tests that check all of it against the live chain.
+
+https://github.com/user-attachments/assets/04a55ad5-c7c9-472a-8035-9dcd807941ba
+
+**[Live site](https://predicant.metavert.io)** · **[Watch on YouTube](https://youtu.be/zFYBJDPXHG4)** ·
+**[Guide for reviewers](docs/REVIEWERS.md)** · **[White paper](docs/WHITEPAPER.md)**
+
+> **Status:** built for the Solana Foundation *Perps and Prediction Markets*
+> hackathon (December 2026). Unaudited research prototype. Devnet only. On
+> devnet the demo witnesses are run by one operator on one server; a real
+> deployment needs independent witness operators.
+
+## What we built
+
+Not one feature: every part a prediction market needs, each one live on devnet and open
+in this repository.
+
+| Part | What it does | Live | Code |
+|---|---|---|---|
+| **Create a market** | Pick a template, see the generated rule and its warnings, fund it. No permission needed. | [Create](https://predicant.metavert.io/#/create) | [`programs/predicant`](programs/predicant), [`web`](web) |
+| **Trade** | Orders collect for about two seconds and clear together at one price, on-chain. | [Markets](https://predicant.metavert.io) · [Live](https://predicant.metavert.io/#/live) | [`programs/predicant`](programs/predicant) |
+| **Settle** | The rule is code, fixed at creation. Evidence is signed and the program checks every signature. No key can override it. | [Witnesses](https://predicant.metavert.io/#/witnesses) · [Sources](https://predicant.metavert.io/#/sources) | [`programs/predicant`](programs/predicant), [`crates/predicant-witness`](crates/predicant-witness) |
+| **Agents** | An open MCP server and REST API with no key, `verify_market`, unsigned transactions, and budgets the chain enforces. | [Agents](https://predicant.metavert.io/#/agents) | [`crates/predicant-gateway`](crates/predicant-gateway), [`skills`](skills), [`examples/agent`](examples/agent) |
+| **Portfolio** | Gains and losses over time, win rate, fees paid, anything ready to redeem. | [Portfolio](https://predicant.metavert.io/#/portfolio) | [`web`](web) |
+| **Badges** | Fourteen non-transferable badges, minted by a second program from what you did on-chain. | [Rewards](https://predicant.metavert.io/#/rewards) | [`programs/predicant-badges`](programs/predicant-badges) |
+| **Developer portal** | Eight ways to take part, and what you can build on the program. | [Get involved](https://predicant.metavert.io/#/get-involved) · [Build](https://predicant.metavert.io/#/build) | [Building on Predicant](docs/BUILDING-ON-PREDICANT.md) |
+| **CLI and SDK** | Every action from the command line with `--json`, and a Rust SDK. | | [`crates/predicant-cli`](crates/predicant-cli), [`crates/predicant-sdk`](crates/predicant-sdk) |
+| **Services anyone can run** | Keeper, market maker, witness and gateway. Nobody has to run ours. | [Health](https://predicant.metavert.io/#/health) | [`crates`](crates) |
+| **Test harness** | Tests from the math to the live site, and a swarm of thirty-four test agents trading on devnet. | [Health](https://predicant.metavert.io/#/health) | [Testing](#testing) |
+| **White paper** | The design, its trust assumptions and its limits. | [White paper](https://predicant.metavert.io/#/whitepaper) | [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md) |
+
+## What it settles
+
+Football, cricket and North American leagues. Airport weather around the world. Public
+debt. Exchange rates. Token prices. More generally, anything a public web page can show:
+a market's rule names its sources (a URL and a check on the page's JSON or text) and how
+many of them must agree.
+
+Fallbacks are part of the rule. A market can list up to three sources, so a second can
+stand in while the first is down, and its witnesses tolerate a stated number of faults
+(n ≥ 3f + 1). A quorum of witnesses reads each source and signs what it saw, and the
+program verifies every signature, threshold and deadline on-chain before anything
+settles. Token prices come from Pyth readings the program verifies the same way. Nobody
+votes and nobody posts the result. When the evidence fails or contradicts itself, the
+market settles INVALID and everyone is paid what their position was worth
+([details](#price-markets), [white paper](docs/WHITEPAPER.md)).
+
+## Quality of execution
+
+- **Tested at every level:** property tests, fuzzing and mutation testing of the math; the
+  compiled program in LiteSVM; the real keeper, market-maker and seeder binaries; browser
+  tests with screenshot comparison; real wallet extensions; a full local stack
+  ([Testing](#testing)).
+- **Tested live:** after every deploy and every night, a real wallet goes through connect,
+  faucet, create, trade, sell, redeem, badge and agent budget on the deployed site.
+- **Watched live:** the [Health page](https://predicant.metavert.io/#/health) checks every
+  market's vault against what it owes, and a daily workflow fails if devnet isn't running
+  exactly this code.
+- **No admin key:** no pause, no fee switch, no protocol wallet.
+
+## How it was built
+
+Predicant was built with agentic engineering: AI coding agents wrote, tested and reviewed
+the code under human direction. That is what made it possible to go past one part of the
+problem (a settlement mechanism, say) and build the ecosystem around it in the time a
+hackathon allows: two on-chain programs, the services, the app, the agent tools and the
+tests.
+
+## Why it exists
+
 Predicant is a decentralized prediction-market protocol on Solana, built as a public
 good, for people who don't want to trust a central authority with the outcome, and for the
 AI agents they'd like to trade for them. The controls that make today's markets hard for a
@@ -23,8 +98,6 @@ everything else, it uses its own small witness protocol: each market names its s
 its panel, anyone can run a witness, and the program checks every signature, threshold and
 deadline itself. The trust that remains, in the sources and the panel, is written into the
 market.
-
-> **Reviewing for the hackathon?** Start with the [guide for reviewers](docs/REVIEWERS.md).
 
 The protocol fixes four problems prediction markets keep having:
 
@@ -83,11 +156,6 @@ reading, which is recorded on-chain as the opening price. The minimum is a const
 the program; nobody can lower it for one market. Each feed is paired with its token in a
 table in the program, and at close the market settles on the median of three Pyth
 readings (close, +30 s, +60 s), so one print can't decide it.
-
-> **Status:** built for the Solana Foundation *Perps and Prediction Markets*
-> hackathon (December 2026). Unaudited research prototype. Devnet only. On
-> devnet the demo witnesses are run by one operator on one server; a real
-> deployment needs independent witness operators.
 
 ## How it compares
 
