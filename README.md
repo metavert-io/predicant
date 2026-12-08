@@ -128,6 +128,10 @@ that isn't a known dollar stablecoin.
 
 All of this runs on Solana devnet at https://predicant.metavert.io, with test money:
 
+- **Watch a market settle in about ten minutes.** A SOL/USD market opens every five minutes
+  and closes five minutes later; about six minutes after that the program settles it from
+  verified Pyth readings. The home page shows the one open now, and the **Start here**
+  checklist in the header walks a first-time visitor from no wallet to a settled position.
 - **Trade markets on** European football, international cricket and US leagues (from
   public ESPN results), airport weather around the world (METAR), euro exchange rates (ECB
   reference rates), and SOL and BTC prices (Pyth). Each market page shows the rule in plain

@@ -115,6 +115,12 @@ budget.
 
 ## Five minutes on the live site
 
+**Shortest path: watch a market settle.** A new SOL/USD market opens every five minutes
+and closes five minutes later (the "five-minute market" strip on the home page). Take a
+position, and about six minutes after it closes the program settles it from three verified
+Pyth readings; then redeem on your Portfolio. The **Start here** checklist in the header
+(also for visitors with no wallet yet) walks through this and the steps below.
+
 1. **Browse.** Markets on European football, international cricket, airport weather around
    the world, euro exchange rates and SOL and BTC prices. Open one, for example
    [Arsenal v Fulham](https://predicant.metavert.io/#/m/DUcwoD2eaUXRtkSiW6T68FqBnmaJ3tPWkjh6CygxVKwH)
