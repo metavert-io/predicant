@@ -3,7 +3,9 @@
  * settles next) and Past (finished markets, newest settlement first). The
  * grouping and order come from lib/positiongroups; the page owns the actions.
  */
-import { KeyboardEvent, ReactNode, useState } from "react";
+import { KeyboardEvent, ReactNode, useEffect, useState } from "react";
+import { Timer } from "@phosphor-icons/react";
+import { countdown } from "../lib/onboarding";
 import { Link } from "react-router";
 import { marketTradingEnd } from "../lib/constants";
 import { cents, shares, signedUsd, usd } from "../lib/format";
@@ -79,6 +81,25 @@ export function settlesText(r: OpenRow, now: number, zone: string = UTC): { main
   if (m.status !== "trading") return { main: "Result posted, settling soon" };
   if (r.at > now) return { main: `Trading over, result due ${times.dateTime(r.at)}` };
   return { main: `Closed ${times.dateTime(m.close_ts)}, awaiting result` };
+}
+
+/** Less than an hour to go: a countdown to `at` (unix seconds), ticking every second. */
+export function ClosingSoon({ at }: { at: number }) {
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  const left = at - now;
+  const soon = left > 0 && left < 3600;
+  useEffect(() => {
+    if (at - Date.now() / 1000 <= 0) return;
+    // Every second inside the last hour; until then, a look every half minute.
+    const t = setInterval(() => setNow(Date.now() / 1000), soon ? 1000 : 30_000);
+    return () => clearInterval(t);
+  }, [at, soon]);
+  if (!soon) return null;
+  return (
+    <span className="num mt-0.5 flex items-center gap-1.5 text-[14px] font-medium" style={{ color: "var(--p-accent)" }} data-testid="closing-soon" role="timer">
+      <Timer size={15} aria-hidden /> {countdown(left)} left
+    </span>
+  );
 }
 
 const PAST_PAGE = 20;
@@ -236,6 +257,7 @@ function OpenTable({ groups, sort, onSort, pnl, fresh, action }: { groups: Posit
               )}
               <td className="px-3 py-3.5 text-[14px] text-soft">
                 {s.main}
+                {r.at !== null && <ClosingSoon at={r.at} />}
                 {s.sub && <span className="block text-[13px] text-muted">{s.sub}</span>}
               </td>
               <td className="px-5 py-3.5 text-right">{action(r)}</td>
