@@ -20,8 +20,14 @@ test("connect the test wallet from the header", async ({ page, wallet, watch }) 
   const welcome = page.getByRole("dialog").filter({ hasText: "Thanks for trying Predicant" });
   await expect(welcome).toBeVisible({ timeout: 30_000 });
   await expect(welcome).toContainText("Solana devnet only");
-  await welcome.getByRole("button", { name: "Start exploring" }).click();
+  // Its button closes it and opens the Start here checklist, with this wallet's first step done.
+  await welcome.getByRole("button", { name: "What to try next" }).click();
   await expect(welcome).toHaveCount(0);
+  const checklist = page.getByTestId("checklist-panel");
+  await expect(checklist).toBeVisible();
+  await expect(checklist.locator("[data-step='connect']")).toHaveAttribute("data-done", "true");
+  await page.keyboard.press("Escape");
+  await expect(checklist).toHaveCount(0);
 
   // The header shows the wallet's balances once they're read.
   await expect(page.getByRole("banner")).toContainText(/SOL/);
