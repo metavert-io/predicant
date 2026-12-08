@@ -16,7 +16,8 @@
 import { version } from "../../package.json";
 
 /** The commit this build came from (VITE_COMMIT at build time), shortened; empty in local builds. */
-const BUILD = String(import.meta.env.VITE_COMMIT ?? "").slice(0, 7);
+// Outside Vite (the agent tool under tsx) there is no import.meta.env, as in config.ts.
+const BUILD = String((import.meta.env as Partial<ImportMetaEnv> | undefined)?.VITE_COMMIT ?? "").slice(0, 7);
 import idl from "../idl/predicant.json";
 
 export type TelemetryAction =
