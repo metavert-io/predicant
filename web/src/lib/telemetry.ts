@@ -136,7 +136,7 @@ function messageOf(err: unknown): string {
 }
 
 /** The person said no in their wallet: not a failure worth reporting. */
-const DECLINED = /User rejected|rejected the request|declined the request|user denied|cancell?ed by (the )?user/i;
+const DECLINED = /User rejected|rejected the request|declined the request|user denied|cancell?ed by (the )?user|^Cancelled: nothing was sent/i;
 
 /**
  * Report a failed send or simulation. Never throws, never waits: the request

@@ -96,6 +96,24 @@ describe("before the first transaction", () => {
     expect(q("network-guide")).toBeNull();
   });
 
+  it("Phantom: closing the guide without an answer calls the transaction off", async () => {
+    walletName = "Phantom";
+    await mount();
+    let err: Error | null = null;
+    await act(async () => {
+      void api!.ensure().catch((e) => (err = e));
+    });
+    await flush();
+    // The visitor is told the transaction waits and where the wallet will ask.
+    expect(q("network-guide-waiting")?.textContent).toContain("nothing has been sent");
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await flush();
+    expect(q("network-guide")).toBeNull();
+    expect(err!.message).toBe("Cancelled: nothing was sent.");
+    // Not remembered as an answer: the guide shows again next time.
+    expect(readChoice("phantom")).toBeNull();
+  });
+
   it("other wallets: nothing to show", async () => {
     walletName = "Glow";
     await mount();
