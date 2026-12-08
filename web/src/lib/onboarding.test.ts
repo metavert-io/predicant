@@ -110,3 +110,20 @@ describe("opening by itself", () => {
     expect(shouldAutoOpen(home, mem())).toBe(true);
   });
 });
+
+describe("going on after a step", () => {
+  it("opens on the next step when the same wallet finishes one, not while its facts load", async () => {
+    const { steppedForward, SETTLE_MS } = await import("./onboarding");
+    const prev = { owner: "A", count: 2, since: 0 };
+    const now = { owner: "A", count: 3, at: SETTLE_MS + 1, width: 1440 };
+    expect(steppedForward(prev, now)).toBe(true);
+    // Right after connecting, steps tick from what the wallet already did.
+    expect(steppedForward(prev, { ...now, at: 1000 })).toBe(false);
+    // Another wallet, no progress, everything done, a phone.
+    expect(steppedForward(prev, { ...now, owner: "B" })).toBe(false);
+    expect(steppedForward({ ...prev, owner: null }, { ...now, owner: null })).toBe(false);
+    expect(steppedForward(prev, { ...now, count: 2 })).toBe(false);
+    expect(steppedForward(prev, { ...now, count: 6 })).toBe(false);
+    expect(steppedForward(prev, { ...now, width: 390 })).toBe(false);
+  });
+});

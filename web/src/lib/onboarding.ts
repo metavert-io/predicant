@@ -202,6 +202,21 @@ export function markAutoOpened(s: Store | null = session()): void {
   }
 }
 
+/** After a wallet connects, steps tick as its balances and positions load: that isn't progress made just now. */
+export const SETTLE_MS = 5_000;
+
+/**
+ * Whether a change in the number of steps done is the visitor finishing one
+ * just now (the checklist then opens on the next step): same wallet, more
+ * steps than before, steps still left, and not while the wallet's facts load.
+ */
+export function steppedForward(prev: { owner: string | null; count: number; since: number }, now: { owner: string | null; count: number; at: number; width: number }): boolean {
+  if (!now.owner || now.owner !== prev.owner) return false;
+  if (now.count <= prev.count || now.count >= STEPS.length) return false;
+  if (now.at - prev.since < SETTLE_MS) return false;
+  return now.width >= 640;
+}
+
 /** Ask the header's checklist to open (from the home page, the welcome dialog, the faucet page). */
 export const OPEN_EVENT = "predicant:start-here";
 export function openChecklist(): void {
