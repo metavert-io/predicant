@@ -2,6 +2,18 @@
 
 **Prediction markets settled by code, for people and agents who'd rather verify than trust.**
 
+<p align="center">
+  <a href="https://predicant.metavert.io"><img alt="Live demo: predicant.metavert.io" src="https://img.shields.io/badge/%E2%96%B6%20Live%20demo-predicant.metavert.io-c9a45a?style=for-the-badge&labelColor=181512"></a>
+</p>
+
+> [!TIP]
+> ### ▶ Try the live demo: [predicant.metavert.io](https://predicant.metavert.io)
+> It runs on Solana **devnet**, so nothing costs real money. Bring any Solana wallet set to devnet
+> (Phantom: *Settings → Developer Settings → Testnet Mode*; the site walks you through it), take free
+> test SOL and pUSDC from the [faucet](https://predicant.metavert.io/#/faucet), and follow
+> **Start here**. A new five-minute SOL/USD market opens every five minutes, so you can trade one
+> and watch the program settle it in a single visit. You can browse everything without a wallet.
+
 Predicant is a whole prediction-market ecosystem on Solana, built from scratch during the
 Solana Foundation *Perps and Prediction Markets* hackathon. It rests on three principles:
 **anyone can open a market, no key can settle one, and the program checks the evidence
@@ -11,7 +23,7 @@ and the tests that check all of it against the live chain.
 
 https://github.com/user-attachments/assets/04a55ad5-c7c9-472a-8035-9dcd807941ba
 
-**[Live site](https://predicant.metavert.io)** · **[Watch on YouTube](https://youtu.be/zFYBJDPXHG4)** ·
+**[Live demo](https://predicant.metavert.io)** · **[Watch on YouTube](https://youtu.be/zFYBJDPXHG4)** ·
 **[Technical walkthrough](https://youtu.be/bqRCBxoaEgQ)** ·
 **[Guide for reviewers](docs/REVIEWERS.md)** · **[White paper](docs/WHITEPAPER.md)**
 
@@ -45,7 +57,7 @@ How it works, from the product down to the program: the architecture, the rule a
 trading, settlement by signed evidence, fault tolerance, price markets, agents, data and badges, testing, and
 why it needs Solana. Also [on YouTube](https://youtu.be/bqRCBxoaEgQ).
 
-https://github.com/user-attachments/assets/ddaf0480-6891-45cf-bd42-f5c0bf5a9b76
+https://github.com/user-attachments/assets/66335f58-687f-41ea-8611-01fded3c0886
 
 ## What it settles
 
