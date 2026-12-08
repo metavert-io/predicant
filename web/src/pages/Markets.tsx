@@ -234,7 +234,7 @@ function useOpenPositions(): number | null | undefined {
   return n;
 }
 
-export function MarketsPage() {
+export function MarketsPage({ listOnly = false }: { listOnly?: boolean } = {}) {
   const [kind, setKind] = useState<RuleKind | "">("");
   const [q, setQ] = useState("");
   // The tag filter lives in the URL (?tag=nba), so a chip anywhere in the app links here.
@@ -332,7 +332,8 @@ export function MarketsPage() {
 
   return (
     <>
-      <section className="wrap grid items-start gap-10 pb-14 pt-12 lg:grid-cols-12 lg:pt-16">
+      {listOnly && <div className="pt-10" />}
+      <section className="wrap grid items-start gap-10 pb-14 pt-12 lg:grid-cols-12 lg:pt-16" style={listOnly ? { display: "none" } : undefined}>
         <div className="enter lg:col-span-6">
           <h1 className="text-[44px] leading-[1.05] sm:text-[60px]">Prediction markets settled by code, for people and agents</h1>
           <p className="mt-6 max-w-[54ch] text-[18px] leading-relaxed text-soft">
@@ -412,7 +413,7 @@ export function MarketsPage() {
 
       <StartHereStrip />
 
-      <section className="wrap pb-12" aria-labelledby="ecosystem-title">
+      <section className="wrap pb-12" aria-labelledby="ecosystem-title" style={listOnly ? { display: "none" } : undefined}>
         <h2 id="ecosystem-title" className="text-[22px] sm:text-[26px]">
           One ecosystem, all of it live on {config.cluster === "mainnet-beta" ? "Solana" : config.cluster}
         </h2>
@@ -582,7 +583,7 @@ export function MarketsPage() {
                   ))}
                 </MarketGroup>
               )}
-              {sections.settled.length > 0 && (
+              {!listOnly && sections.settled.length > 0 && (
                 <section className="mt-14" aria-labelledby="settled-h" data-testid="settled">
                   <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                     <h3 id="settled-h" className="flex items-baseline gap-3 text-[26px]">

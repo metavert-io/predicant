@@ -23,7 +23,7 @@ import { scrollToSection } from "../lib/scroll";
 
 /** The header's own links, in order. */
 const NAV = [
-  ["/", "Markets"],
+  ["/markets", "Markets"],
   ["/live", "Live"],
   ["/create", "Create"],
   ["/portfolio", "Portfolio"],
@@ -374,7 +374,7 @@ export function Layout() {
           <ClusterPill className="max-[359px]:hidden" />
           <nav ref={navRef} className="relative hidden min-w-0 flex-1 basis-0 items-center gap-6 sm:flex" aria-label="Main">
             {NAV.map(([to, label], i) => (
-              <NavLink key={to} to={to} end={to === "/"} className={`navlink shrink-0 whitespace-nowrap ${i < fit ? "" : offRow}`} aria-hidden={i < fit ? undefined : true} tabIndex={i < fit ? undefined : -1}>
+              <NavLink key={to} to={to} className={`navlink shrink-0 whitespace-nowrap ${i < fit ? "" : offRow}`} aria-hidden={i < fit ? undefined : true} tabIndex={i < fit ? undefined : -1}>
                 <NavLabel to={to} label={label} />
               </NavLink>
             ))}
@@ -415,7 +415,7 @@ export function Layout() {
         <div id="menu-sheet" className="fixed inset-0 top-[56px] z-20 overflow-y-auto overscroll-contain sm:top-[72px]" style={{ background: "var(--p-bg)" }}>
           <nav className="wrap grid py-4" aria-label="Main">
             {NAV.map(([to, label]) => (
-              <NavLink key={to} to={to} end={to === "/"} className="sheet-link">
+              <NavLink key={to} to={to} className="sheet-link">
                 <NavLabel to={to} label={label} />
               </NavLink>
             ))}

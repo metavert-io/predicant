@@ -379,3 +379,10 @@ input[type="range"] { width: 100%; accent-color: var(--p-accent); height: 28px; 
 .onb-bar > span { display: block; height: 100%; border-radius: 99px; background: var(--p-accent); transition: width .4s var(--ease); }
 .onb-btn--fresh { box-shadow: 0 0 0 1px color-mix(in oklab, var(--p-accent) 60%, transparent), 0 0 18px color-mix(in oklab, var(--p-accent) 35%, transparent); }
 @media (prefers-reduced-motion: no-preference) { .onb-btn--fresh { animation: gift-peek 3.2s var(--ease) infinite; } }
+/* The checklist button while steps remain: a light running round its border. */
+@property --onb-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes onb-spin { to { --onb-a: 360deg; } }
+.onb-btn--fresh::before { content: ""; position: absolute; inset: -2px; border-radius: inherit; padding: 2px; pointer-events: none;
+  background: conic-gradient(from var(--onb-a), transparent 0 55%, color-mix(in oklab, var(--p-accent) 70%, transparent) 72%, #fff3cf 82%, var(--p-accent) 90%, transparent 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+@media (prefers-reduced-motion: no-preference) { .onb-btn--fresh::before { animation: onb-spin 2.6s linear infinite; } }

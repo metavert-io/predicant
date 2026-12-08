@@ -68,6 +68,7 @@ const router = createHashRouter([
     errorElement: <RouteError />,
     children: [
       { path: "/", element: <MarketsPage /> },
+      { path: "/markets", element: <MarketsPage listOnly /> },
       { path: "/m/:address", element: <MarketPage /> },
       { path: "/live", element: <LivePage /> },
       { path: "/create", element: <CreatePage /> },

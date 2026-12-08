@@ -6,7 +6,7 @@ import { useBalances } from "../lib/balances";
 import { HAS_FAUCET } from "../lib/cash";
 import { config } from "../lib/config";
 import { useLoad } from "../lib/data";
-import { countdown, doneCount, Done, everOpened, EXTRAS, FAST_TAG, fastMarkets, FastMarkets, markAutoOpened, markOpened, markVisited, mergeDone, nextStep, OPEN_EVENT, openChecklist, shouldAutoOpen, Step, STEPS, stepsFromFacts, visitedExtras } from "../lib/onboarding";
+import { countdown, doneCount, Done, EXTRAS, FAST_TAG, fastMarkets, FastMarkets, markAutoOpened, markOpened, markVisited, mergeDone, nextStep, OPEN_EVENT, openChecklist, shouldAutoOpen, Step, STEPS, steppedForward, stepsFromFacts, visitedExtras } from "../lib/onboarding";
 import { outcomeLabel } from "../lib/marketlist";
 import { headline } from "../lib/render";
 import { useBadges } from "../lib/useBadges";
@@ -39,7 +39,7 @@ export function useFastMarkets(): { fast: FastMarkets; ready: boolean } {
 }
 
 /** What this wallet has done so far, and the five-minute market to send it to. */
-export function useOnboarding(): { done: Done; count: number; next: Step | null; fast: FastMarkets; extras: Set<string> } {
+export function useOnboarding(): { owner: string | null; done: Done; count: number; next: Step | null; fast: FastMarkets; extras: Set<string> } {
   const actor = useActor();
   const owner = actor.address ?? null;
   const { sol, cash } = useBalances();
@@ -70,7 +70,7 @@ export function useOnboarding(): { done: Done; count: number; next: Step | null;
     setExtras(visitedExtras());
   }, [loc.pathname]);
 
-  return { done, count: doneCount(done), next: nextStep(done), fast, extras };
+  return { owner, done, count: doneCount(done), next: nextStep(done), fast, extras };
 }
 
 /** Where a step's link goes: the five-minute market itself when one is trading. */
@@ -201,16 +201,14 @@ export function ChecklistSteps({ done, fast, extras, onNavigate, compact = false
  * (the first step is connecting one). Off mainnet only: the steps use the faucet.
  */
 export function ChecklistButton({ className = "" }: { className?: string }) {
-  const { done, count, fast, extras } = useOnboarding();
+  const { owner, done, count, fast, extras } = useOnboarding();
   const [open, setOpen] = useState(false);
-  const [fresh, setFresh] = useState(() => !everOpened());
   const box = useRef<HTMLDivElement>(null);
   const headId = useId();
   const loc = useLocation();
 
   const show = useCallback(() => {
     setOpen(true);
-    setFresh(false);
     markOpened();
   }, []);
   useEffect(() => {
@@ -246,13 +244,29 @@ export function ChecklistButton({ className = "" }: { className?: string }) {
     return () => clearTimeout(t);
   }, [loc.pathname, all, show]);
 
+  // A step finished just now (an order filled, a market settled, a badge minted): open on the
+  // next one, so the visitor never has to look for how to go on.
+  const seen = useRef({ owner, count, since: Date.now() });
+  useEffect(() => {
+    const prev = seen.current;
+    const at = Date.now();
+    if (owner !== prev.owner) {
+      seen.current = { owner, count, since: at };
+      return;
+    }
+    if (count === prev.count) return;
+    seen.current = { ...prev, count };
+    if (!HAS_FAUCET || config.mock) return;
+    if (steppedForward(prev, { owner, count, at, width: window.innerWidth })) show();
+  }, [owner, count, show]);
+
   if (!HAS_FAUCET) return null;
   const words = all ? "Start here: every step done" : `Start here: ${count} of ${STEPS.length} steps done`;
   return (
     <div ref={box} className="max-[1279px]:contents">
       <button
         type="button"
-        className={`btn btn--secondary gift-btn relative h-11 w-11 shrink-0 px-0 max-[1279px]:hidden ${fresh && !all ? "onb-btn--fresh" : ""} ${className}`}
+        className={`btn btn--secondary gift-btn relative h-11 w-11 shrink-0 gap-2 px-0 max-[1279px]:hidden min-[1500px]:w-auto min-[1500px]:px-3.5 ${all ? "" : "onb-btn--fresh"} ${className}`}
         aria-label={words}
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -261,6 +275,11 @@ export function ChecklistButton({ className = "" }: { className?: string }) {
         onClick={() => (open ? setOpen(false) : show())}
       >
         <ListChecks size={20} style={all ? { color: "var(--yes)" } : { color: "var(--p-accent)" }} aria-hidden />
+        {!all && (
+          <span className="text-[14px] font-medium max-[1499px]:hidden" style={{ color: "var(--p-accent)" }} aria-hidden>
+            {count === 0 ? "Start here" : "Next step"}
+          </span>
+        )}
         <span className="gift-pct num" aria-hidden>
           {count}/{STEPS.length}
         </span>
