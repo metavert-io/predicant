@@ -2,6 +2,7 @@
 // The home page in demo mode: the protocol totals, cards grouped by stage, and
 // the search and kind filters.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { FILM_URL } from "../lib/film";
 import { button, click, closePage, main, openPage, setValue, waitFor } from "../test/app";
 
 const group = (id: string) => main().querySelector(`[data-testid='group-${id}']`);
@@ -19,6 +20,30 @@ describe("the markets page", () => {
     expect(values[1]).toMatch(/^\d+$/);
     expect(values[2]).toMatch(/^\$[\d,.]+[KM]?$/);
     expect(main().textContent).not.toMatch(/Admin keys|Traded, all time/i);
+  });
+
+  it("links every part of the product under the hero, with the reviewers' guide and the film", () => {
+    const strip = main().querySelector("section[aria-labelledby='ecosystem-title']")!;
+    expect(strip.querySelector("h2")?.textContent).toBe("One ecosystem, all of it live on devnet");
+    expect([...strip.querySelectorAll("li a")].map((a) => a.getAttribute("href"))).toEqual([
+      "#/",
+      "#/create",
+      "#/agents",
+      "#/portfolio",
+      "#/rewards",
+      "#/get-involved",
+      "#/build",
+      "#/whitepaper",
+      "#/health",
+    ]);
+    const guide = strip.querySelector<HTMLAnchorElement>("p a")!;
+    expect(guide.textContent?.trim()).toBe("guide for reviewers");
+    expect(guide.getAttribute("href")).toBe("https://github.com/metavert-io/predicant/blob/main/docs/REVIEWERS.md");
+    expect(guide.getAttribute("rel")).toBe("noopener noreferrer");
+    const film = [...main().querySelectorAll<HTMLAnchorElement>("a")].find((a) => a.textContent?.includes("Watch the 3-minute film"))!;
+    expect(film.getAttribute("href")).toBe(FILM_URL);
+    expect(FILM_URL).toMatch(/^https:\/\/youtu\.be\//);
+    expect(film.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
   it("groups the cards: trading, then closed and awaiting the result", () => {

@@ -1,5 +1,5 @@
 import { config } from "../lib/config";
-import { MagnifyingGlass, Plus, Wallet, X } from "@phosphor-icons/react";
+import { BookOpenText, Heartbeat, MagnifyingGlass, Medal, Play, Plus, Robot, Storefront, UsersThree, Wallet, Wrench, X } from "@phosphor-icons/react";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { TagChips, tagHref } from "../components/Tags";
@@ -23,6 +23,22 @@ import { CardPosition, SettledMine, useMyPositions } from "../components/MyPosit
 import { holds, isMine, type MyPosition } from "../lib/mypositions";
 import { pollVisible } from "../lib/visible";
 import { useCardClick } from "../lib/cardclick";
+import { FILM_URL } from "../lib/film";
+
+/** The parts of the product, linked from the strip under the hero. */
+const ECOSYSTEM: ReadonlyArray<{ to: string; label: string; note: string; icon: ReactNode }> = [
+  { to: "/", label: "Markets", note: "Trade YES or NO in fair batches", icon: <Storefront size={20} aria-hidden /> },
+  { to: "/create", label: "Create", note: "Open a market from a rule in code", icon: <Plus size={20} aria-hidden /> },
+  { to: "/agents", label: "Agents", note: "Give an agent a budget it can't exceed", icon: <Robot size={20} aria-hidden /> },
+  { to: "/portfolio", label: "Portfolio", note: "Your positions, orders and history", icon: <Wallet size={20} aria-hidden /> },
+  { to: "/rewards", label: "Badges", note: "Earned on-chain for taking part", icon: <Medal size={20} aria-hidden /> },
+  { to: "/get-involved", label: "Get involved", note: "Every way to take part", icon: <UsersThree size={20} aria-hidden /> },
+  { to: "/build", label: "Build", note: "Open API, MCP server, SDK and CLI", icon: <Wrench size={20} aria-hidden /> },
+  { to: "/whitepaper", label: "White paper", note: "How Predicant works, in full", icon: <BookOpenText size={20} aria-hidden /> },
+  { to: "/health", label: "Health", note: "Live checks of this deployment", icon: <Heartbeat size={20} aria-hidden /> },
+];
+
+const REVIEWERS_URL = "https://github.com/metavert-io/predicant/blob/main/docs/REVIEWERS.md";
 
 /** Settled markets listed before "Show all". */
 const SETTLED_FIRST = 6;
@@ -317,9 +333,8 @@ export function MarketsPage() {
         <div className="enter lg:col-span-6">
           <h1 className="text-[44px] leading-[1.05] sm:text-[60px]">Prediction markets settled by code, for people and agents</h1>
           <p className="mt-6 max-w-[54ch] text-[18px] leading-relaxed text-soft">
-            Buy YES or NO on prices and public web data like game results, or let an agent do it within a budget. Every rule is code you can check,
-            orders clear in batches every few seconds at one price, and every outcome follows from a reading fixed in the market's rule: no admin key,
-            no discretionary adjudication.
+            A whole prediction-market ecosystem on Solana. Anyone can open a market, no key can settle it, and the program checks the evidence
+            itself. Trade YES or NO on game results, weather, exchange rates and token prices, or let an agent do it within a budget you set.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <a
@@ -339,6 +354,11 @@ export function MarketsPage() {
             <Link to="/create" className="btn btn--secondary">
               <Plus size={16} aria-hidden /> Create a market
             </Link>
+            {FILM_URL && (
+              <a href={FILM_URL} className="btn btn--secondary" target="_blank" rel="noopener noreferrer">
+                <Play size={16} aria-hidden /> Watch the 3-minute film
+              </a>
+            )}
           </div>
           <dl className="mt-10 grid max-w-[520px] grid-cols-3 gap-6 border-t border-line pt-6">
             <div>
@@ -385,6 +405,41 @@ export function MarketsPage() {
             <Skeleton className="h-[360px] w-full" />
           )}
         </div>
+      </section>
+
+      <section className="wrap pb-12" aria-labelledby="ecosystem-title">
+        <h2 id="ecosystem-title" className="text-[22px] sm:text-[26px]">
+          One ecosystem, all of it live on {config.cluster === "mainnet-beta" ? "Solana" : config.cluster}
+        </h2>
+        <p className="mt-2 text-[14px] leading-relaxed text-muted">
+          Built from scratch during the Solana Perps and Prediction Markets hackathon. See the{" "}
+          <a className="link text-soft" href={REVIEWERS_URL} target="_blank" rel="noopener noreferrer">
+            guide for reviewers
+          </a>
+          .
+        </p>
+        <ul className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {ECOSYSTEM.map((e) => (
+            <li key={e.to} className="min-w-0">
+              <Link
+                to={e.to}
+                className="card h-full p-4"
+                onClick={(ev) => {
+                  if (e.to !== "/" || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
+                  if (scrollToSection("markets")) ev.preventDefault();
+                }}
+              >
+                <span className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
+                  <span className="text-muted sm:mt-0.5">{e.icon}</span>
+                  <span className="grid min-w-0 gap-0.5">
+                    <span className="text-[16px] font-medium leading-snug">{e.label}</span>
+                    <span className="text-[13px] leading-snug text-muted sm:text-[14px]">{e.note}</span>
+                  </span>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
       </section>
 
       <section id="markets" className="wrap scroll-mt-24 pt-6">
