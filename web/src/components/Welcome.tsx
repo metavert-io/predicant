@@ -1,4 +1,4 @@
-import { ArrowSquareOut, CheckCircle, Drop } from "@phosphor-icons/react";
+import { ArrowSquareOut, CheckCircle, Drop, ListChecks } from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useBalances } from "../lib/balances";
@@ -8,6 +8,7 @@ import { useData } from "../lib/data";
 import { claimLabel, claimToast, claimWaitSecs, solCovers, SolOffer, solOffer, solText, waitText } from "../lib/faucet";
 import { solAmount } from "../lib/format";
 import type { FaucetClaim, FaucetStatus } from "../lib/types";
+import { openChecklist } from "../lib/onboarding";
 import { useActor } from "../lib/wallet";
 import { Modal } from "./Dialog";
 import { WalletNetworkHint } from "./WalletNetworkHint";
@@ -173,12 +174,26 @@ export function WelcomeDialog({ owner, onClose }: { owner: string; onClose(): vo
         )}
       </div>
 
+      <p className="mt-5 text-[14px] text-soft" data-testid="welcome-try">
+        Then try it: take a position in the five-minute market, watch the program settle it, mint a badge and create a market of your own. The
+        checklist in the header keeps track.
+      </p>
+
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <Link to="/faucet" className="link text-[14px]" onClick={onClose}>
           Faucet page
         </Link>
-        <button ref={claim.state === "done" || !faucet || wait > 0 ? primary : undefined} type="button" className="btn btn--secondary" onClick={onClose}>
-          Start exploring
+        <button
+          ref={claim.state === "done" || !faucet || wait > 0 ? primary : undefined}
+          type="button"
+          className="btn btn--secondary"
+          data-testid="welcome-next"
+          onClick={() => {
+            onClose();
+            openChecklist();
+          }}
+        >
+          <ListChecks size={16} aria-hidden /> What to try next
         </button>
       </div>
     </Modal>

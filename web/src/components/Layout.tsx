@@ -17,6 +17,8 @@ import type { PortfolioUpdates } from "../lib/mypositions";
 import { SourceSwitch } from "./SourceSwitch";
 import { TimeZoneSwitch } from "./TimeZoneSwitch";
 import { WelcomeModal } from "./Welcome";
+import { ChecklistButton } from "./Onboarding";
+import { openChecklist } from "../lib/onboarding";
 import { scrollToSection } from "../lib/scroll";
 
 /** The header's own links, in order. */
@@ -387,6 +389,7 @@ export function Layout() {
             </div>
             <PortfolioStat />
             {/* Icon buttons (44x44) go before the wallet; the row has room for this one at every width. */}
+            <ChecklistButton />
             <RewardsButton />
             <div className="hidden flex-col items-end gap-1.5 sm:flex">
               <WalletButton compact />
@@ -416,6 +419,20 @@ export function Layout() {
                 <NavLabel to={to} label={label} />
               </NavLink>
             ))}
+            {HAS_FAUCET && (
+              <button
+                type="button"
+                className="sheet-link w-full cursor-pointer bg-transparent text-left"
+                style={{ border: 0, borderBottom: "1px solid var(--line)", fontFamily: "inherit" }}
+                data-testid="sheet-start-here"
+                onClick={() => {
+                  setMenu(false);
+                  openChecklist();
+                }}
+              >
+                Start here: what to try
+              </button>
+            )}
             <p className="label mt-7 pb-1" id="sheet-protocol">
               Protocol
             </p>

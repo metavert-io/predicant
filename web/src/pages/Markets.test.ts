@@ -46,6 +46,24 @@ describe("the markets page", () => {
     expect(film.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
+  it("offers first-time visitors a Start here checklist of six steps, opened from the strip under the hero", async () => {
+    const strip = main().querySelector("[data-testid='start-here']")!;
+    // The demo has no five-minute market, so the strip doesn't promise one.
+    expect(strip.querySelector("h2")?.textContent).toBe("Six things to try in fifteen minutes");
+    expect(strip.querySelector("[data-testid='fast-market']")).toBeNull();
+    expect(document.querySelector("[data-testid='checklist-panel']")).toBeNull();
+    await click(strip.querySelector("[data-testid='start-here-open']"));
+    await waitFor(() => !!document.querySelector("[data-testid='checklist-panel']"));
+    const panel = document.querySelector("[data-testid='checklist-panel']")!;
+    expect([...panel.querySelectorAll("[data-testid='checklist-steps'] > li")].map((li) => li.getAttribute("data-step"))).toEqual(["connect", "fund", "trade", "settle", "badge", "create"]);
+    // The demo wallet is connected, so the first step is done and exactly one step is the current one.
+    expect(panel.querySelector("[data-step='connect']")?.getAttribute("data-done")).toBe("true");
+    expect(panel.querySelectorAll("[aria-current='step']").length).toBeLessThanOrEqual(1);
+    expect([...panel.querySelectorAll("a")].map((x) => x.getAttribute("href"))).toEqual(expect.arrayContaining(["#/agents", "#/build"]));
+    await click(panel.querySelector("button[aria-label='Close']"));
+    await waitFor(() => !document.querySelector("[data-testid='checklist-panel']"));
+  });
+
   it("groups the cards: trading, then closed and awaiting the result", () => {
     expect(cards("trading").length).toBeGreaterThan(0);
     expect(cards("awaiting").length).toBeGreaterThan(0);

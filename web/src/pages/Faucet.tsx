@@ -1,4 +1,5 @@
 import { ArrowSquareOut, CheckCircle, Coins, Copy, Drop, GasPump, Wallet } from "@phosphor-icons/react";
+import { openChecklist } from "../lib/onboarding";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { useDialog } from "../components/Dialog";
@@ -86,6 +87,13 @@ export function FaucetPage() {
         Trading on Predicant's devnet needs two things in your wallet: <strong className="text-ink">{CASH}</strong>, the test dollar every market here trades
         and pays out in, and a little <strong className="text-ink">devnet SOL</strong> for Solana's fees and the rent a new market or an open order locks. Neither has any
         value.{offer.state === "available" && " Your first claim here sends both."}
+      </p>
+      <p className="mt-3 text-[15px] text-soft" data-testid="faucet-next">
+        New here? Once you have both,{" "}
+        <button type="button" className="link" onClick={openChecklist}>
+          open the Start here checklist
+        </button>{" "}
+        for what to try, starting with a market that settles in minutes.
       </p>
 
       {!actor.address ? (

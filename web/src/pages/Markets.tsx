@@ -24,6 +24,8 @@ import { holds, isMine, type MyPosition } from "../lib/mypositions";
 import { pollVisible } from "../lib/visible";
 import { useCardClick } from "../lib/cardclick";
 import { FILM_URL } from "../lib/film";
+import { StartHereStrip } from "../components/Onboarding";
+import { FAST_TAG, isFast } from "../lib/onboarding";
 
 /** The parts of the product, linked from the strip under the hero. */
 const ECOSYSTEM: ReadonlyArray<{ to: string; label: string; note: string; icon: ReactNode }> = [
@@ -298,7 +300,8 @@ export function MarketsPage() {
   const listsAll = config.cluster !== "mainnet-beta";
   const listed = (m: MarketView) => listsAll || listedByDefault(warningsOf(m));
   // Sources that don't filter by tag (an older gateway) still show only the tag's markets.
-  const shownAll = (data?.markets ?? []).filter((m) => (showAll || listed(m)) && (!tag || (m.tags ?? []).includes(tag)));
+  // The five-minute markets (a new one every few minutes) have their own strip and tag; the main list leaves them out.
+  const shownAll = (data?.markets ?? []).filter((m) => (showAll || listed(m)) && (!tag || (m.tags ?? []).includes(tag)) && (tag === FAST_TAG || !isFast(m)));
   const myCount = shownAll.filter((m) => isMine(mineOf(m))).length;
   const filteringMine = mineOnly && !!myPositions;
   const shown = filteringMine ? shownAll.filter((m) => isMine(mineOf(m))) : shownAll;
@@ -406,6 +409,8 @@ export function MarketsPage() {
           )}
         </div>
       </section>
+
+      <StartHereStrip />
 
       <section className="wrap pb-12" aria-labelledby="ecosystem-title">
         <h2 id="ecosystem-title" className="text-[22px] sm:text-[26px]">
