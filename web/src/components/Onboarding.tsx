@@ -6,7 +6,7 @@ import { useBalances } from "../lib/balances";
 import { HAS_FAUCET } from "../lib/cash";
 import { config } from "../lib/config";
 import { useLoad } from "../lib/data";
-import { countdown, doneCount, Done, everOpened, EXTRAS, FAST_TAG, fastMarkets, FastMarkets, markOpened, markVisited, mergeDone, nextStep, OPEN_EVENT, openChecklist, Step, STEPS, stepsFromFacts, visitedExtras } from "../lib/onboarding";
+import { countdown, doneCount, Done, everOpened, EXTRAS, FAST_TAG, fastMarkets, FastMarkets, markAutoOpened, markOpened, markVisited, mergeDone, nextStep, OPEN_EVENT, openChecklist, shouldAutoOpen, Step, STEPS, stepsFromFacts, visitedExtras } from "../lib/onboarding";
 import { outcomeLabel } from "../lib/marketlist";
 import { headline } from "../lib/render";
 import { useBadges } from "../lib/useBadges";
@@ -232,8 +232,21 @@ export function ChecklistButton({ className = "" }: { className?: string }) {
   }, [open]);
   useEffect(() => setOpen(false), [loc.pathname]);
 
-  if (!HAS_FAUCET) return null;
+  // A new visit opens the checklist by itself, once per browser session, so nobody has to
+  // find the button first. Not in the demo build, and not over another dialog.
   const all = count === STEPS.length;
+  useEffect(() => {
+    if (!HAS_FAUCET || config.mock) return;
+    if (!shouldAutoOpen({ pathname: loc.pathname, allDone: all, width: window.innerWidth })) return;
+    const t = setTimeout(() => {
+      if (document.querySelector("[role='dialog']")) return;
+      markAutoOpened();
+      show();
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [loc.pathname, all, show]);
+
+  if (!HAS_FAUCET) return null;
   const words = all ? "Start here: every step done" : `Start here: ${count} of ${STEPS.length} steps done`;
   return (
     <div ref={box} className="max-[1279px]:contents">

@@ -90,3 +90,23 @@ describe("the five-minute markets", () => {
     expect(countdown(0)).toBe("");
   });
 });
+
+describe("opening by itself", () => {
+  const mem = () => {
+    const m = new Map<string, string>();
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+  };
+  it("once per session, on the home page, with steps left and room for it", async () => {
+    const { shouldAutoOpen, markAutoOpened } = await import("./onboarding");
+    const s = mem();
+    const home = { pathname: "/", allDone: false, width: 1440 };
+    expect(shouldAutoOpen(home, s)).toBe(true);
+    expect(shouldAutoOpen({ ...home, pathname: "/faucet" }, s)).toBe(false);
+    expect(shouldAutoOpen({ ...home, allDone: true }, s)).toBe(false);
+    expect(shouldAutoOpen({ ...home, width: 390 }, s)).toBe(false);
+    markAutoOpened(s);
+    expect(shouldAutoOpen(home, s)).toBe(false);
+    // A new session (a new tab or window) starts again.
+    expect(shouldAutoOpen(home, mem())).toBe(true);
+  });
+});

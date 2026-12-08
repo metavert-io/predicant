@@ -175,6 +175,33 @@ export function markOpened(s: Store | null = store()): void {
   }
 }
 
+const SESSION_KEY = "predicant.onboarding.shownThisSession";
+const session = (): Store | null => {
+  try {
+    return typeof sessionStorage === "undefined" ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Whether the checklist should open by itself now: once per browser session
+ * (a new tab or window starts again), on the home page, on a screen with room
+ * for it, while there are steps left. `shown` is this session's memory.
+ */
+export function shouldAutoOpen(o: { pathname: string; allDone: boolean; width: number }, s: Store | null = session()): boolean {
+  if (o.pathname !== "/" || o.allDone || o.width < 640) return false;
+  return s?.getItem(SESSION_KEY) !== "1";
+}
+
+export function markAutoOpened(s: Store | null = session()): void {
+  try {
+    s?.setItem(SESSION_KEY, "1");
+  } catch {
+    /* storage blocked: it opens again on the next load */
+  }
+}
+
 /** Ask the header's checklist to open (from the home page, the welcome dialog, the faucet page). */
 export const OPEN_EVENT = "predicant:start-here";
 export function openChecklist(): void {
