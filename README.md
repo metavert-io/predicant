@@ -12,6 +12,7 @@ and the tests that check all of it against the live chain.
 https://github.com/user-attachments/assets/04a55ad5-c7c9-472a-8035-9dcd807941ba
 
 **[Live site](https://predicant.metavert.io)** · **[Watch on YouTube](https://youtu.be/zFYBJDPXHG4)** ·
+**[Technical walkthrough](https://youtu.be/bqRCBxoaEgQ)** ·
 **[Guide for reviewers](docs/REVIEWERS.md)** · **[White paper](docs/WHITEPAPER.md)**
 
 > **Status:** built for the Solana Foundation *Perps and Prediction Markets*
@@ -37,6 +38,14 @@ in this repository.
 | **Services anyone can run** | Keeper, market maker, witness and gateway. Nobody has to run ours. | [Health](https://predicant.metavert.io/#/health) | [`crates`](crates) |
 | **Test harness** | Tests from the math to the live site, and a swarm of thirty-four test agents trading on devnet. | [Health](https://predicant.metavert.io/#/health) | [Testing](#testing) |
 | **White paper** | The design, its trust assumptions and its limits. | [White paper](https://predicant.metavert.io/#/whitepaper) | [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md) |
+
+### Technical walkthrough (5 minutes)
+
+How it works, from the product down to the program: the architecture, the rule as code, liquidity, batch
+trading, settlement by signed evidence, fault tolerance, price markets, agents, data and badges, testing, and
+why it needs Solana. Also [on YouTube](https://youtu.be/bqRCBxoaEgQ).
+
+https://github.com/user-attachments/assets/ddaf0480-6891-45cf-bd42-f5c0bf5a9b76
 
 ## What it settles
 
