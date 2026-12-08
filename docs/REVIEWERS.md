@@ -5,7 +5,8 @@
 **Live app (Solana devnet):** https://predicant.metavert.io ·
 **Code (MIT):** https://github.com/metavert-io/predicant ·
 **White paper:** https://predicant.metavert.io/#/whitepaper ·
-**Video (3 minutes):** https://youtu.be/zFYBJDPXHG4
+**Video (3 minutes):** https://youtu.be/zFYBJDPXHG4 ·
+**Technical walkthrough (5 minutes):** https://youtu.be/bqRCBxoaEgQ
 
 **What was built during the hackathon is a whole ecosystem, not one feature:** creating markets,
 trading, settlement the program checks itself, budgets for agents, a portfolio, badges, a developer
