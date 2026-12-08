@@ -21,6 +21,27 @@ describe("the markets page", () => {
     expect(main().textContent).not.toMatch(/Admin keys|Traded, all time/i);
   });
 
+  it("links every part of the product under the hero, with the reviewers' guide, and no film button until it has an address", () => {
+    const strip = main().querySelector("section[aria-labelledby='ecosystem-title']")!;
+    expect(strip.querySelector("h2")?.textContent).toBe("One ecosystem, all of it live on devnet");
+    expect([...strip.querySelectorAll("li a")].map((a) => a.getAttribute("href"))).toEqual([
+      "#/",
+      "#/create",
+      "#/agents",
+      "#/portfolio",
+      "#/rewards",
+      "#/get-involved",
+      "#/build",
+      "#/whitepaper",
+      "#/health",
+    ]);
+    const guide = strip.querySelector<HTMLAnchorElement>("p a")!;
+    expect(guide.textContent?.trim()).toBe("guide for reviewers");
+    expect(guide.getAttribute("href")).toBe("https://github.com/metavert-io/predicant/blob/main/docs/REVIEWERS.md");
+    expect(guide.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(main().textContent).not.toContain("Watch the 3-minute film");
+  });
+
   it("groups the cards: trading, then closed and awaiting the result", () => {
     expect(cards("trading").length).toBeGreaterThan(0);
     expect(cards("awaiting").length).toBeGreaterThan(0);
