@@ -7,6 +7,8 @@ import { NetworkGuideProvider, useNetworkGuide } from "../components/WalletNetwo
 import { config } from "./config";
 import { DEMO_WALLET } from "./mock";
 import type { Signer } from "./send";
+import { askWallet } from "./walletwait";
+import { WalletWaitNotice } from "../components/WalletWait";
 
 /**
  * Wallets are found through the Wallet Standard (Phantom, Solflare, Backpack
@@ -19,7 +21,10 @@ export function WalletProviders({ children }: { children: ReactNode }) {
     <ConnectionProvider endpoint={config.rpcUrl} config={{ commitment: "confirmed", wsEndpoint: config.rpcWsUrl }}>
       <WalletProvider wallets={wallets} autoConnect>
         <WalletModalProvider>
-          <NetworkGuideProvider>{children}</NetworkGuideProvider>
+          <NetworkGuideProvider>
+            {children}
+            <WalletWaitNotice />
+          </NetworkGuideProvider>
         </WalletModalProvider>
       </WalletProvider>
     </ConnectionProvider>
@@ -62,18 +67,21 @@ export function useActor(): Actor {
         tx.lastValidBlockHeight = lastValidBlockHeight;
       }
     };
+    // The wallet asks in its own window, which may open behind this one or be left
+    // unanswered: the wait is tracked so the page can say so and let the visitor out.
+    const name = wallet?.adapter.name ?? null;
     const signer: Signer | null =
       publicKey && signTransaction
         ? {
             publicKey,
             signTransaction: async (tx) => {
               await ready([tx]);
-              return signTransaction(tx);
+              return askWallet(name, () => signTransaction(tx));
             },
             signAllTransactions: signAllTransactions
               ? async (txs) => {
                   await ready(txs);
-                  return signAllTransactions(txs);
+                  return askWallet(name, () => signAllTransactions(txs));
                 }
               : undefined,
           }

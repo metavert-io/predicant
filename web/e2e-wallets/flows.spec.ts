@@ -18,10 +18,13 @@ async function open(page: Page, route: string): Promise<void> {
   await expect(page.locator("main")).toBeVisible();
 }
 
-/** The first-visit welcome window, if it's up. */
+/** The first-visit welcome window, if it's up: its button opens the "Start here" checklist, which Escape closes. */
 async function dismissWelcome(page: Page): Promise<void> {
-  const start = page.getByRole("button", { name: /^Start exploring$/ });
-  if (await start.isVisible().catch(() => false)) await start.click();
+  const next = page.getByTestId("welcome-next");
+  if (await next.isVisible().catch(() => false)) {
+    await next.click();
+    await page.keyboard.press("Escape");
+  }
 }
 
 /** Nothing failed in the app during this step: no error report, no failure toast, no page error. */

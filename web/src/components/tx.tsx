@@ -8,6 +8,7 @@ import type { Transaction } from "@solana/web3.js";
 import type { ChainSource } from "../lib/chain";
 import type { SendProgress, Signer } from "../lib/send";
 import { useActor } from "../lib/wallet";
+import { isCancelled } from "../lib/walletwait";
 import { useDialog } from "./Dialog";
 
 export interface TxOpts {
@@ -38,6 +39,11 @@ export function useTx() {
         if (opts.success) toast({ title: opts.success, tone: "ok" });
         return r;
       } catch (e) {
+        // The visitor called it off before the wallet answered: nothing failed.
+        if (isCancelled(e)) {
+          setProgress(null);
+          return null;
+        }
         const raw = e instanceof Error ? e.message : String(e);
         const msg = opts.explain?.(raw) ?? raw;
         toast({ title: "That did not go through", body: msg, tone: "error" });

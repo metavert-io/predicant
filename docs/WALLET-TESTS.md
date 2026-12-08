@@ -25,6 +25,14 @@ browser error reports are intercepted and answered locally, so test runs don't r
 page; `PREDICANT_WALLETS_FORWARD_TELEMETRY=1` forwards them), shows "That did not go through",
 throws an uncaught error, or a transaction doesn't confirm on chain without an error.
 
+`midflow.spec.ts` covers a first-time visitor whose Phantom is still on mainnet, where the devnet
+guide interrupts the first order: closing the guide calls the order off; a request left unanswered
+in Phantom's window (it opens on its own, often behind the browser) brings up "Waiting for
+Phantom" with a Cancel button after a few seconds; and turning Testnet Mode on while the order
+waits lets it land. It runs only with `PREDICANT_PHANTOM_MAINNET_MODE=1`
+(`npm run e2e:wallets -- --project=phantom midflow.spec.ts`), which sets the wallet up without
+Testnet Mode.
+
 Recorded for every run (in `<wallet>-summary.json` and `summary.md`):
 
 - **Wallet warnings** with a screenshot of the wallet's window (`wallet-warnings/`), and a

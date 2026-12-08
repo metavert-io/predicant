@@ -2,6 +2,7 @@ import { CaretRight, Check, CheckCircle, GearSix, Wallet } from "@phosphor-icons
 import { useWallet } from "@solana/wallet-adapter-react";
 import { createContext, ReactNode, useCallback, useContext, useId, useMemo, useRef, useState } from "react";
 import { config } from "../lib/config";
+import { WAIT_CANCELLED } from "../lib/walletwait";
 import { detectCluster, DEVNET_RPC, Guide, GUIDES, GuideWallet, guideWallet, readChoice, saveChoice, shouldShowGuide } from "../lib/walletnet";
 import { CopyButton } from "./CodeBlock";
 import { Modal } from "./Dialog";
@@ -10,7 +11,9 @@ interface NetworkGuideApi {
   /**
    * Before a transaction: show the guide if this wallet needs it, and resolve
    * once the visitor has answered it. True when the guide was shown (the
-   * transaction's blockhash may be stale by then).
+   * transaction's blockhash may be stale by then). Closing the guide without
+   * an answer (Escape, a click outside) calls the transaction off: it rejects
+   * with WAIT_CANCELLED, so a wallet still on mainnet isn't asked.
    */
   ensure(): Promise<boolean>;
   /** Open the guide for the connected wallet, if there is one for it. */
@@ -41,11 +44,17 @@ export function NetworkGuideProvider({ children }: { children: ReactNode }) {
   const adapter = wallet?.adapter ?? null;
   const which = config.cluster === "devnet" && !config.mock ? guideWallet(adapter?.name) : null;
   const [open, setOpen] = useState<GuideWallet | null>(null);
-  const pending = useRef<{ promise: Promise<boolean>; resolve: (v: boolean) => void } | null>(null);
+  const pending = useRef<{ promise: Promise<boolean>; resolve: (v: boolean) => void; reject: (e: Error) => void } | null>(null);
 
   const finish = useCallback(() => {
     setOpen(null);
     pending.current?.resolve(true);
+    pending.current = null;
+  }, []);
+
+  const dismiss = useCallback(() => {
+    setOpen(null);
+    pending.current?.reject(new Error(WAIT_CANCELLED));
     pending.current = null;
   }, []);
 
@@ -55,8 +64,12 @@ export function NetworkGuideProvider({ children }: { children: ReactNode }) {
     const detected = await detectCluster(which, standardWallet(adapter));
     if (!shouldShowGuide(which, readChoice(which), detected)) return false;
     let resolve!: (v: boolean) => void;
-    const promise = new Promise<boolean>((r) => (resolve = r));
-    pending.current = { promise, resolve };
+    let reject!: (e: Error) => void;
+    const promise = new Promise<boolean>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    pending.current = { promise, resolve, reject };
     setOpen(which);
     return promise;
   }, [which, adapter]);
@@ -74,10 +87,12 @@ export function NetworkGuideProvider({ children }: { children: ReactNode }) {
         <NetworkGuideDialog
           guide={GUIDES[open]}
           recheck={open === "backpack" ? () => detectCluster("backpack", standardWallet(adapter)) : undefined}
+          waiting={!!pending.current}
           onAnswer={(choice) => {
             saveChoice(open, choice);
             finish();
           }}
+          onDismiss={dismiss}
         />
       )}
     </NetworkGuideContext.Provider>
@@ -88,10 +103,16 @@ export function NetworkGuideProvider({ children }: { children: ReactNode }) {
 export function NetworkGuideDialog({
   guide,
   onAnswer,
+  onDismiss,
+  waiting,
   recheck,
 }: {
   guide: Guide;
   onAnswer(choice: "on" | "later"): void;
+  /** Closed without an answer (Escape, a click outside). Default: the same as "Remind me later". */
+  onDismiss?(): void;
+  /** A transaction is waiting for the answer. */
+  waiting?: boolean;
   /** Backpack: read its cluster again before accepting "I've turned it on". */
   recheck?: () => Promise<"devnet" | "other" | null>;
 }) {
@@ -114,7 +135,7 @@ export function NetworkGuideDialog({
   }
 
   return (
-    <Modal open onClose={() => onAnswer("later")} labelledBy={headId} initialFocus={primary} className="max-h-[calc(100dvh-2rem)] max-w-2xl overflow-y-auto p-6 sm:p-7">
+    <Modal open onClose={() => (onDismiss ? onDismiss() : onAnswer("later"))} labelledBy={headId} initialFocus={primary} className="max-h-[calc(100dvh-2rem)] max-w-2xl overflow-y-auto p-6 sm:p-7">
       <div data-testid="network-guide" data-wallet={guide.wallet}>
         <p className="label">Before your first transaction</p>
         <h2 id={headId} className="mt-1 text-[26px] leading-tight">
@@ -149,6 +170,11 @@ export function NetworkGuideDialog({
           <CheckCircle size={18} weight="fill" className="mt-0.5 shrink-0" style={{ color: "var(--yes)" }} aria-hidden />
           <span>{guide.done}</span>
         </p>
+        {waiting && (
+          <p className="mt-3 text-[14px] leading-relaxed text-soft" data-testid="network-guide-waiting">
+            Your transaction is waiting here and nothing has been sent. Come back to this page when the setting is on: {guide.name} then asks you to approve it in a window of its own.
+          </p>
+        )}
         {still && (
           <p className="mt-3 text-[14px] leading-relaxed" style={{ color: "var(--no)" }} role="status" data-testid="network-guide-still">
             {guide.name} still reports mainnet. Check that the custom RPC address is saved, then try again.
