@@ -1,15 +1,14 @@
-# Nightly and on demand: the live end-to-end tests (web/e2e-live). Chromium drives the
+# On demand (nightly while the hosted demo was up; it is offline now, so pass the address of a
+# deployment): the live end-to-end tests (web/e2e-live). Chromium drives the
 # deployed web app with a test wallet against devnet and the live gateway: real
 # simulation, real transactions, real confirmations. A fresh run wallet is funded from the
 # e2e treasury and swept back at the end. Devnet only (the tests refuse anything else).
 #
 # Needs the repository secret PREDICANT_E2E_TREASURY: the devnet treasury keypair file's
 # contents (a JSON byte array). It is written to a file only for the test step and removed after.
-name: E2E live (nightly)
+name: E2E live
 
 on:
-  schedule:
-    - cron: "41 6 * * *"
   workflow_dispatch:
     inputs:
       url:

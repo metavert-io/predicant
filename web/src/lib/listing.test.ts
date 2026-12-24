@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { feedRows, hiddenReason, hideUnlisted, INVALID_CUTOFF_TS, isListed, OWN_POSITIONS } from "./listing";
 import { mockSource } from "./mock";
 import { groupPositions } from "./positiongroups";
@@ -38,6 +38,15 @@ describe("which markets lists leave out", () => {
 });
 
 describe("the data source's lists", () => {
+  // The demo data's dates are relative to now and the INVALID cutoff is a fixed date, so hold the
+  // clock where the demo's INVALID market still closed before the cutoff.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-08T12:00:00Z") });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("leave out the demo's test market and old INVALID market, which still open by address", async () => {
     const raw = mockSource();
     const all = (await raw.listMarkets({})).markets;

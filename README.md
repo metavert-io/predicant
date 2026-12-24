@@ -2,54 +2,44 @@
 
 **Prediction markets settled by code, for people and agents who'd rather verify than trust.**
 
-<p align="center">
-  <a href="https://predicant.metavert.io"><img alt="Live demo: predicant.metavert.io" src="https://img.shields.io/badge/%E2%96%B6%20Live%20demo-predicant.metavert.io-c9a45a?style=for-the-badge&labelColor=181512"></a>
-</p>
-
-> [!TIP]
-> ### ▶ Try the live demo: [predicant.metavert.io](https://predicant.metavert.io)
-> It runs on Solana **devnet**, so nothing costs real money. Bring any Solana wallet set to devnet
-> (Phantom: *Settings → Developer Settings → Testnet Mode*; the site walks you through it), take free
-> test SOL and pUSDC from the [faucet](https://predicant.metavert.io/#/faucet), and follow
-> **Start here**. A new five-minute SOL/USD market opens every five minutes, so you can trade one
-> and watch the program settle it in a single visit. You can browse everything without a wallet.
-
 Predicant is a whole prediction-market ecosystem on Solana, built from scratch during the
 Solana Foundation *Perps and Prediction Markets* hackathon. It rests on three principles:
 **anyone can open a market, no key can settle one, and the program checks the evidence
-itself.** Everything around those principles is built and running on devnet: creating
+itself.** Everything around those principles is built and was run on devnet: creating
 markets, trading, settlement, tools for agents, a portfolio, badges, a developer portal,
 and the tests that check all of it against the live chain.
 
 https://github.com/user-attachments/assets/04a55ad5-c7c9-472a-8035-9dcd807941ba
 
-**[Live demo](https://predicant.metavert.io)** · **[Watch on YouTube](https://youtu.be/zFYBJDPXHG4)** ·
+**[Watch on YouTube](https://youtu.be/zFYBJDPXHG4)** ·
 **[Technical walkthrough](https://youtu.be/bqRCBxoaEgQ)** ·
 **[Guide for reviewers](docs/REVIEWERS.md)** · **[White paper](docs/WHITEPAPER.md)**
 
 > **Status:** built for the Solana Foundation *Perps and Prediction Markets*
-> hackathon (December 2026). Unaudited research prototype. Devnet only. On
-> devnet the demo witnesses are run by one operator on one server; a real
-> deployment needs independent witness operators.
+> hackathon (December 2026). Unaudited research prototype. Devnet only. The
+> hosted demo that ran during the hackathon is offline; both programs are still
+> on devnet, and you can [run the rest yourself](#try-it). The demo's witnesses
+> were run by one operator on one server; a real deployment needs independent
+> witness operators.
 
 ## What we built
 
-Not one feature: every part a prediction market needs, each one live on devnet and open
+Not one feature: every part a prediction market needs, each one built, run on devnet and open
 in this repository.
 
-| Part | What it does | Live | Code |
-|---|---|---|---|
-| **Create a market** | Pick a template, see the generated rule and its warnings, fund it. No permission needed. | [Create](https://predicant.metavert.io/#/create) | [`programs/predicant`](programs/predicant), [`web`](web) |
-| **Trade** | Orders collect for about two seconds and clear together at one price, on-chain. | [Markets](https://predicant.metavert.io) · [Live](https://predicant.metavert.io/#/live) | [`programs/predicant`](programs/predicant) |
-| **Settle** | The rule is code, fixed at creation. Evidence is signed and the program checks every signature. No key can override it. | [Witnesses](https://predicant.metavert.io/#/witnesses) · [Sources](https://predicant.metavert.io/#/sources) | [`programs/predicant`](programs/predicant), [`crates/predicant-witness`](crates/predicant-witness) |
-| **Agents** | An open MCP server and REST API with no key, `verify_market`, unsigned transactions, and budgets the chain enforces. | [Agents](https://predicant.metavert.io/#/agents) | [`crates/predicant-gateway`](crates/predicant-gateway), [`skills`](skills), [`examples/agent`](examples/agent) |
-| **Portfolio** | Gains and losses over time, win rate, fees paid, anything ready to redeem. | [Portfolio](https://predicant.metavert.io/#/portfolio) | [`web`](web) |
-| **Badges** | Fourteen non-transferable badges, minted by a second program from what you did on-chain. | [Rewards](https://predicant.metavert.io/#/rewards) | [`programs/predicant-badges`](programs/predicant-badges) |
-| **Developer portal** | Eight ways to take part, and what you can build on the program. | [Get involved](https://predicant.metavert.io/#/get-involved) · [Build](https://predicant.metavert.io/#/build) | [Building on Predicant](docs/BUILDING-ON-PREDICANT.md) |
-| **CLI and SDK** | Every action from the command line with `--json`, and a Rust SDK. | | [`crates/predicant-cli`](crates/predicant-cli), [`crates/predicant-sdk`](crates/predicant-sdk) |
-| **Services anyone can run** | Keeper, market maker, witness and gateway. Nobody has to run ours. | [Health](https://predicant.metavert.io/#/health) | [`crates`](crates) |
-| **Test harness** | Tests from the math to the live site, and a swarm of thirty-four test agents trading on devnet. | [Health](https://predicant.metavert.io/#/health) | [Testing](#testing) |
-| **White paper** | The design, its trust assumptions and its limits. | [White paper](https://predicant.metavert.io/#/whitepaper) | [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md) |
+| Part | What it does | Code |
+|---|---|---|
+| **Create a market** | Pick a template, see the generated rule and its warnings, fund it. No permission needed. | [`programs/predicant`](programs/predicant), [`web`](web) |
+| **Trade** | Orders collect for about two seconds and clear together at one price, on-chain. | [`programs/predicant`](programs/predicant) |
+| **Settle** | The rule is code, fixed at creation. Evidence is signed and the program checks every signature. No key can override it. | [`programs/predicant`](programs/predicant), [`crates/predicant-witness`](crates/predicant-witness) |
+| **Agents** | An open MCP server and REST API with no key, `verify_market`, unsigned transactions, and budgets the chain enforces. | [`crates/predicant-gateway`](crates/predicant-gateway), [`skills`](skills), [`examples/agent`](examples/agent) |
+| **Portfolio** | Gains and losses over time, win rate, fees paid, anything ready to redeem. | [`web`](web) |
+| **Badges** | Fourteen non-transferable badges, minted by a second program from what you did on-chain. | [`programs/predicant-badges`](programs/predicant-badges) |
+| **Developer portal** | Eight ways to take part, and what you can build on the program. | [Building on Predicant](docs/BUILDING-ON-PREDICANT.md) |
+| **CLI and SDK** | Every action from the command line with `--json`, and a Rust SDK. | [`crates/predicant-cli`](crates/predicant-cli), [`crates/predicant-sdk`](crates/predicant-sdk) |
+| **Services anyone can run** | Keeper, market maker, witness and gateway. Nobody has to run ours. | [`crates`](crates) |
+| **Test harness** | Tests from the math to a deployed site, and a swarm of thirty-four test agents that trade on devnet. | [Testing](#testing) |
+| **White paper** | The design, its trust assumptions and its limits. | [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md) |
 
 ### Technical walkthrough (5 minutes)
 
@@ -81,11 +71,10 @@ market settles INVALID and everyone is paid what their position was worth
   compiled program in LiteSVM; the real keeper, market-maker and seeder binaries; browser
   tests with screenshot comparison; real wallet extensions; a full local stack
   ([Testing](#testing)).
-- **Tested live:** after every deploy and every night, a real wallet goes through connect,
-  faucet, create, trade, sell, redeem, badge and agent budget on the deployed site.
-- **Watched live:** the [Health page](https://predicant.metavert.io/#/health) checks every
-  market's vault against what it owes, and a daily workflow fails if devnet isn't running
-  exactly this code.
+- **Tested on a deployed site:** while the demo was up, a real wallet went through connect,
+  faucet, create, trade, sell, redeem, badge and agent budget after every deploy and every night.
+- **Watched:** the app's Health page checks every market's vault against what it owes, and a
+  daily workflow fails if devnet isn't running exactly this code.
 - **No admin key:** no pause, no fee switch, no protocol wallet.
 
 ## How it was built
@@ -110,8 +99,8 @@ outcome nobody can overrule, and limits that hold.
 Nobody gates Predicant. Anyone can create a market, trade from any wallet, run the keeper
 that clears and settles, run a witness or run a gateway, without an account, an API key or
 anyone's permission. No key can override a result or pause a market, there is no protocol
-wallet or fee switch, and the app keeps working against Solana directly if our server is
-down.
+wallet or fee switch, and the app keeps working against Solana directly when no gateway is
+up.
 
 We built it to see how much settlement could move into code without handing outcomes to an
 oracle network. For prices, Predicant uses Pyth and verifies every reading on-chain. For
@@ -136,14 +125,14 @@ Markets pay out in a token their creator chooses (any classic SPL token). The re
 app uses USDC (on devnet, a test dollar called pUSDC, from the app's faucet) and warns when a market is settled in anything
 that isn't a known dollar stablecoin.
 
-## What you can do today
+## What you can do with it
 
-All of this runs on Solana devnet at https://predicant.metavert.io, with test money:
+With the services running on devnet ([Try it](#try-it)), all with test money:
 
-- **Watch a market settle in about ten minutes.** A SOL/USD market opens every five minutes
-  and closes five minutes later; about six minutes after that the program settles it from
-  verified Pyth readings. The home page shows the one open now, and the **Start here**
-  checklist in the header walks a first-time visitor from no wallet to a settled position.
+- **Watch a market settle in about ten minutes.** Open a five-minute SOL/USD market; about six
+  minutes after it closes, the program settles it from verified Pyth readings. The **Start
+  here** checklist in the app's header walks a first-time visitor from no wallet to a settled
+  position.
 - **Trade markets on** European football, international cricket and US leagues (from
   public ESPN results), airport weather around the world (METAR), euro exchange rates (ECB
   reference rates), and SOL and BTC prices (Pyth). Each market page shows the rule in plain
@@ -154,7 +143,7 @@ All of this runs on Solana devnet at https://predicant.metavert.io, with test mo
   and worst markets, fees paid and anything ready to redeem.
 - **Earn badges** for trying more of the platform: fourteen non-transferable badges, minted
   from what you did on-chain.
-- **Hand it to an agent.** Connect any MCP client to `https://predicant.metavert.io/mcp` (no
+- **Hand it to an agent.** Connect any MCP client to a gateway's `/mcp` (no
   key), verify a market with `verify_market`, trade with the [agent skills](skills) or the
   [reference agent](examples/agent), and give the agent a budget it can't exceed on the
   Agents page. Agents find all of this from `/llms.txt`, `/skill.md` and
@@ -223,16 +212,16 @@ anchor build
 cargo test --workspace
 ```
 
-Install the CLI (macOS or Linux). The script checks the download's SHA-256 against the site's checksum and
-the one published on GitHub (release `cli`), and refuses to install if either differs:
+Build the CLI and make a wallet:
 
 ```sh
-curl -fsSL https://predicant.metavert.io/install.sh | sh
+cargo build --release -p predicant-cli      # target/release/predicant
 predicant wallet new        # a wallet of your own (~/.config/predicant/id.json)
-predicant faucet claim      # 100 pUSDC, once an hour; devnet SOL: https://faucet.solana.com
+                            # devnet SOL: https://faucet.solana.com
 ```
 
-Or build it from source (`cargo build --release -p predicant-cli`). Use it against devnet:
+Use it against devnet. Price and web markets need witnesses to sign readings, and the demo's are
+offline, so run your own ([`crates/predicant-witness`](crates/predicant-witness)) to open new ones:
 
 ```sh
 predicant feeds                                   # live Pyth prices
@@ -254,9 +243,10 @@ A creator can give a market up to three tags, short lowercase words people find 
 markets by tag with `predicant markets --tag nba`. Tags are the creator's labels; nothing
 checks them against the rule.
 
-Run a gateway (MongoDB is optional):
+Run a gateway (MongoDB is optional), and point the CLI at it:
 
 ```sh
+export PREDICANT_GATEWAY=http://127.0.0.1:4881
 cargo run --release -p predicant-gateway -- serve      # http://127.0.0.1:4881
 curl -s 127.0.0.1:4881/v1/markets | jq
 curl -s '127.0.0.1:4881/v1/markets?tag=nba' | jq                # one tag; GET /v1/tags lists them
@@ -286,7 +276,7 @@ Connect an AI agent over MCP, using an MCP client config like this:
 The MCP tools include `find_markets`, `describe_market`, `verify_market`, `quote`, `build_order`,
 `build_create_market`, `build_tag_market`, `build_settle`, `witnesses`, `web_sources`, `positions`,
 `recent_trades`, `live_prices`, `pilot_stats`, `badges`, `build_claim_badge` and `verify_market`. Build tools return unsigned transactions, which the agent
-signs with its own key. The live server is `https://predicant.metavert.io/mcp`, with no key.
+signs with its own key.
 
 Agents should call `verify_market` before trading (or run `predicant verify`, which needs no
 gateway): it checks from chain data that a market's typed rule is the one it was created with,
@@ -294,11 +284,9 @@ and returns the rule, its trust assumption and the checks, so an agent decides f
 rather than prose. Every answer keeps titles, tags and descriptions apart under `untrusted`, as
 text that decides nothing.
 
-For agents that discover things on their own, the live site serves
-[`/llms.txt`](https://predicant.metavert.io/llms.txt) (a docs index),
-[`/skill.md`](https://predicant.metavert.io/skill.md) (what an agent can do and the safe workflow) and
-[`/.well-known/mcp.json`](https://predicant.metavert.io/.well-known/mcp.json) (the MCP server and its
-tools). [`skills/`](skills) has Agent Skills for Claude Code and other agents
+For agents that discover things on their own, the web app serves `/llms.txt` (a docs index),
+`/skill.md` (what an agent can do and the safe workflow) and `/.well-known/mcp.json` (the MCP
+server and its tools). [`skills/`](skills) has Agent Skills for Claude Code and other agents
 (`npx skills add metavert-io/predicant`), and [`examples/agent`](examples/agent) is a short reference
 agent that finds, verifies, quotes and trades, dry run by default.
 
@@ -306,9 +294,9 @@ To let an agent trade for you, give it a budget on the web app's Agents page: a 
 wallet owned by your passkey lets the agent's key buy on Predicant only, up to the budget, until
 a date ([how it works](docs/ARCHITECTURE.md#agent-mandates)).
 
-The public devnet deployment also runs a swarm of thirty-four procedural test agents (no language
-model) that trade through the same MCP tools and mandates, so the site has live activity and the
-agent path is always exercised. It runs only on devnet, its addresses are counted as "ours" in
+A devnet deployment can also run a swarm of thirty-four procedural test agents (no language
+model) that trade through the same MCP tools and mandates, so the site has activity and the
+agent path is always exercised. It runs only on devnet and only when `SWARM_SEED` is set, its addresses are counted as "ours" in
 `/v1/stats`, and `SWARM_ENABLE=0` turns it off
 ([details](docs/ARCHITECTURE.md#devnet-test-apparatus-the-agent-swarm)).
 
@@ -324,9 +312,9 @@ at every level of the project:
 | Bots | The real keeper, market maker and seeder binaries against the program | Every PR |
 | Contracts | Rust and TypeScript against the same vectors; gateway routes, OpenAPI and docs kept identical; snapshots | Every PR |
 | App | Browser tests with screenshot comparison at desktop and phone sizes; coverage floors | Every PR |
-| Wallets | Real Phantom, Solflare and Backpack extensions against the live site | Nightly |
+| Wallets | Real Phantom, Solflare and Backpack extensions against a deployed site | On demand |
 | Full stack | Both programs, CLI, witness, keeper and gateway on a local validator | Nightly |
-| Live | A real wallet through connect, faucet, create, trade, sell, redeem, badge and agent budget on the deployed site | After every deploy and nightly |
+| Live | A real wallet through connect, faucet, create, trade, sell, redeem, badge and agent budget on a deployed site | After a deploy, or on demand |
 
 **Live checks.** The Health page shows the indexer, keeper, witnesses, deadlines and money
 checks (every market's vault against what it owes), and stored logs back it up. A daily
@@ -391,17 +379,17 @@ committing. CI runs these as the `e2e` check and uploads the report and traces w
 test fails.
 
 **Live, on devnet.** `cd web && npm run e2e:live` drives the deployed app
-(https://predicant.metavert.io, or `PREDICANT_E2E_URL`) in Chromium with a test wallet
-against devnet and the live gateway: connect, the faucet, creating and opening a short
+(set `PREDICANT_E2E_URL` to its address) in Chromium with a test wallet
+against devnet and its gateway: connect, the faucet, creating and opening a short
 test market, buying and selling, redeeming, a badge, a donation, an agent budget with a
 passkey, and the Health page, each with real simulation, transactions and confirmations.
 Every test also fails on a page error, a browser error report or a refused send. Each run
 uses a fresh wallet funded from a devnet treasury (`PREDICANT_E2E_TREASURY`) and swept back
 afterwards, and prints what it cost; its wallets count as "ours" in `/v1/stats`. It runs
-nightly (`e2e-live.yml`) and after each deploy from `scripts/canary.sh`; see
+on demand (`e2e-live.yml`) and after each deploy from `scripts/canary.sh`; see
 [docs/E2E-LIVE.md](docs/E2E-LIVE.md).
 
-**Real wallets.** `web/e2e-wallets` drives the live site with the real Phantom, Solflare
+**Real wallets.** `web/e2e-wallets` drives a deployed site (`PREDICANT_E2E_SITE`) with the real Phantom, Solflare
 and Backpack extensions in headless Chromium: connect, donate, a small order and a badge
 mint, each approved in the wallet's own window. It records the wallets' warnings, what
 each wallet changed in a transaction before signing, and any browser error report the app
@@ -417,7 +405,7 @@ gateway's `/v1` answers. A run takes about 4 minutes, and it also runs nightly i
 `.github/workflows/fullstack.yml`. Build first with
 `anchor build && cargo build -p predicant-cli -p predicant-gateway -p predicant-witness`.
 Add `FULLSTACK_AFTER="k6 run scripts/load/gateway.js"` to load-test that local gateway;
-never point k6 at the live site. After a deploy, `scripts/canary.sh [url] [commit]` checks
+never point k6 at a public site. After a deploy, `scripts/canary.sh [url] [commit]` checks
 health, the commit served, totals, markets and the web bundle, and
 `scripts/credits.sh [url]` projects the month's RPC credits against the plan.
 
